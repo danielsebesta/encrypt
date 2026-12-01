@@ -10,11 +10,15 @@ export default class WhiteboardRoom {
     this.access = new RoomAccess(host, 300);
   }
 
+  onStart() {
+    this.access.enforceDeadlines();
+  }
+
   onConnect(conn: RoomConnection) {
     if (!this.access.admit(conn)) return;
     if (this.access.locked()) {
       conn.send(JSON.stringify({ type: "error", code: "ROOM_LOCKED" }));
-      conn.close(4001, "ROOM_LOCKED");
+      this.access.revoke(conn, 4001, "ROOM_LOCKED");
       return;
     }
     this.access.open(conn);
@@ -34,10 +38,10 @@ export default class WhiteboardRoom {
       return;
     }
 
-    if (!parsed || typeof parsed !== 'object') return;
+    if (!parsed || typeof parsed !== 'object' || this.access.closed(sender)) return;
     if (parsed.type === 'join') {
-      if (this.access.full(sender)) { sender.close(4008, 'ROOM_FULL'); return; }
-      if (!await this.access.join(sender, parsed.token, () => this.access.locked())) { sender.close(4003, 'FORBIDDEN'); return; }
+      if (this.access.full(sender)) { this.access.revoke(sender, 4008, 'ROOM_FULL'); return; }
+      if (!await this.access.join(sender, parsed.token, () => this.access.locked())) { this.access.revoke(sender, 4003, 'FORBIDDEN'); return; }
       sender.send(JSON.stringify({ type: 'init', connId: sender.id, presence: this.getConnectionCount(), locked: this.access.locked() }));
       this.broadcastPresence();
       return;

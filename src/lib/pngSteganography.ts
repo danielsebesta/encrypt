@@ -1,6 +1,16 @@
 const MARKER = new TextEncoder().encode('!!DONE!!');
 const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-const MAX_RAW_BYTES = 256 * 1024 * 1024;
+const MAX_SIDE = 4096;
+const MAX_PIXELS = 2048 * 2048;
+const MAX_FILE_BYTES = 32 * 1024 * 1024;
+const SNIFF_MAX_SIDE = 1536;
+const SNIFF_MAX_FILE_BYTES = 8 * 1024 * 1024;
+const IHDR_TYPE = 0x49484452;
+/** The signature and the start of the header chunk, enough to read the dimensions. */
+export const STEGO_SNIFF_BYTES = 24;
+
+const fitsCarrier = (width: number, height: number) => width <= MAX_SIDE && height <= MAX_SIDE && width * height <= MAX_PIXELS;
+const isPng = (file: Uint8Array) => file.length >= PNG_SIGNATURE.length && PNG_SIGNATURE.every((byte, i) => file[i] === byte);
 
 const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -32,6 +42,7 @@ export async function createStegoImage(data: Uint8Array): Promise<Uint8Array> {
 
   const bitCount = payload.length * 8;
   const size = Math.ceil(Math.sqrt(Math.ceil(bitCount / 3))) + 20;
+  if (!fitsCarrier(size, size)) throw new Error('Data too large to hide in an image');
   const stride = 1 + size * 4;
   const raw = new Uint8Array(stride * size);
 
@@ -104,7 +115,7 @@ function paeth(left: number, up: number, corner: number): number {
 
 /** Decodes 8-bit RGB and RGBA PNGs without interlacing; anything else returns null. */
 async function readPng(file: Uint8Array): Promise<Pixels | null> {
-  if (file.length < PNG_SIGNATURE.length || !PNG_SIGNATURE.every((byte, i) => file[i] === byte)) return null;
+  if (!isPng(file)) return null;
   const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
   const compressed: Uint8Array[] = [];
   let width = 0;
@@ -129,7 +140,7 @@ async function readPng(file: Uint8Array): Promise<Pixels | null> {
   }
   const row = width * channels;
   const total = (row + 1) * height;
-  if (!width || !height || !compressed.length || total > MAX_RAW_BYTES) return null;
+  if (!width || !height || !compressed.length || !fitsCarrier(width, height)) return null;
   const raw = await inflateExactly(compressed, total);
   if (!raw) return null;
 
@@ -152,6 +163,10 @@ async function readPng(file: Uint8Array): Promise<Pixels | null> {
 
 async function canvasPixels(file: Uint8Array): Promise<Pixels | null> {
   const bitmap = await createImageBitmap(new Blob([file as BlobPart]));
+  if (!fitsCarrier(bitmap.width, bitmap.height)) {
+    bitmap.close();
+    return null;
+  }
   const canvas = document.createElement('canvas');
   canvas.width = bitmap.width;
   canvas.height = bitmap.height;
@@ -182,7 +197,25 @@ function hiddenPayload({ data, channels }: Pixels): Uint8Array | null {
   return null;
 }
 
+/** Whether any PNG header declares more pixels than a carrier may have, so no decoder is ever handed the file. */
+function oversizedPng(file: Uint8Array): boolean {
+  if (!isPng(file)) return false;
+  const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
+  for (let at = PNG_SIGNATURE.length; at + 16 <= file.length; at += 12 + view.getUint32(at)) {
+    if (view.getUint32(at + 4) === IHDR_TYPE && !fitsCarrier(view.getUint32(at + 8), view.getUint32(at + 12))) return true;
+  }
+  return false;
+}
+
+/** Whether an image is small enough to look inside before the user asks to decrypt it. */
+export function canSniffStego(head: Uint8Array, fileSize: number): boolean {
+  if (fileSize > SNIFF_MAX_FILE_BYTES || head.length < STEGO_SNIFF_BYTES || !isPng(head)) return false;
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  return view.getUint32(12) === IHDR_TYPE && view.getUint32(16) <= SNIFF_MAX_SIDE && view.getUint32(20) <= SNIFF_MAX_SIDE;
+}
+
 export async function extractStego(imageData: Uint8Array): Promise<Uint8Array | null> {
+  if (imageData.length > MAX_FILE_BYTES || oversizedPng(imageData)) return null;
   const pixels = (await readPng(imageData)) ?? (await canvasPixels(imageData));
   return pixels ? hiddenPayload(pixels) : null;
 }

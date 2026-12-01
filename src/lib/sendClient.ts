@@ -1,4 +1,5 @@
-import { readLimited, MAX_TRANSFER_BYTES, SLOW_TRANSFER_TIMEOUT_MS, fetchNoRedirect } from './httpLimits';
+import { readLimited, MAX_FIRST_PARTY_BYTES, MAX_TRANSFER_BYTES, SLOW_TRANSFER_TIMEOUT_MS, fetchNoRedirect } from './httpLimits';
+import { readResponseProgress, type ByteProgress } from './httpProgress';
 import { parseAllowedFetchUrl } from './sendAllowlist';
 import { trimTrailing } from './trailing';
 const DEFAULT_NONCE = 'yRCdyQ1EMSA3mo4rqSkuNQ==';
@@ -6,6 +7,11 @@ const KEY_LENGTH = 16;
 const NONCE_LENGTH = 12;
 const TAG_LENGTH = 16;
 const ECE_RECORD_SIZE = 1024 * 64;
+const ECE_HEADER_LENGTH = KEY_LENGTH + 5;
+const MIN_ECE_RECORD_SIZE = 1024;
+const MAX_ECE_RECORDS = 4096;
+export const MAX_DOWNLOAD_SOURCES = 2;
+export const DOWNLOAD_BUDGET_BYTES = MAX_FIRST_PARTY_BYTES + MAX_TRANSFER_BYTES;
 const DEFAULT_TIME_LIMIT = 604800;
 const DEFAULT_DOWNLOAD_LIMIT = 100;
 
@@ -597,23 +603,26 @@ function eceUnpad(data: Uint8Array, isLast: boolean) {
 }
 
 async function decryptEceBytes(encryptedBytes: Uint8Array, ikm: Uint8Array, onDebug?: DebugFn): Promise<Uint8Array> {
+  if (encryptedBytes.length <= ECE_HEADER_LENGTH + TAG_LENGTH) throw new Error('Truncated Send blob');
   const headerView = new DataView(encryptedBytes.buffer, encryptedBytes.byteOffset, encryptedBytes.byteLength);
   const salt = encryptedBytes.slice(0, KEY_LENGTH);
   const rs = headerView.getUint32(KEY_LENGTH);
   const idlen = headerView.getUint8(KEY_LENGTH + 4);
-  const headerLen = KEY_LENGTH + 5 + idlen;
-  onDebug?.(`ECE header: salt=${salt.length}B, rs=${rs}, idlen=${idlen}, headerLen=${headerLen}`);
+  onDebug?.(`ECE header: salt=${salt.length}B, rs=${rs}, idlen=${idlen}`);
+  if (idlen !== 0) throw new Error('Unsupported ECE key id');
+  if (rs < MIN_ECE_RECORD_SIZE) throw new Error('ECE record size too small');
+  const body = encryptedBytes.subarray(ECE_HEADER_LENGTH);
+  if (Math.ceil(body.length / rs) > MAX_ECE_RECORDS) throw new Error('Too many ECE records');
 
   const { aesKey, nonceBase } = await deriveEceKey(ikm, salt);
 
-  const body = encryptedBytes.slice(headerLen);
   const parts: Uint8Array[] = [];
   let offset = 0;
   let seq = 0;
 
   while (offset < body.length) {
     const end = Math.min(offset + rs, body.length);
-    const record = body.slice(offset, end);
+    const record = body.subarray(offset, end);
     const isLast = end >= body.length;
 
     const nonce = eceNonce(nonceBase, seq);
@@ -670,12 +679,12 @@ function sameOriginDownload(urlString: string): boolean {
 }
 
 /** The proxy gets only the HMAC key Send checks on download; the content key in the fragment stays in the browser. */
-export async function fetchViaProxy(urlString: string): Promise<Response> {
-  if (sameOriginDownload(urlString)) return fetch(urlString, { cache: 'no-store' });
+export async function fetchViaProxy(urlString: string, signal?: AbortSignal): Promise<Response> {
+  if (sameOriginDownload(urlString)) return fetch(urlString, { cache: 'no-store', signal });
   const { secret } = parseSendDownloadUrl(urlString);
   const bare = urlString.slice(0, urlString.indexOf('#'));
   const authKey = await new SendKeychain(secret).authKeyB64();
-  return fetch(`/api/send/fetch?url=${encodeURIComponent(bare)}`, { headers: { [SEND_AUTH_KEY_HEADER]: authKey } });
+  return fetch(`/api/send/fetch?url=${encodeURIComponent(bare)}`, { headers: { [SEND_AUTH_KEY_HEADER]: authKey }, signal });
 }
 
 export function isSendUrl(urlString: string) {
@@ -685,4 +694,82 @@ export function isSendUrl(urlString: string) {
   } catch {
     return false;
   }
+}
+
+function downloadTarget(urlString: string): string | null {
+  try {
+    if (isSendUrl(urlString)) {
+      const { baseUrl, id } = parseSendDownloadUrl(urlString);
+      return `${baseUrl}/${id}`.toLowerCase();
+    }
+    const url = new URL(urlString);
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+/** The distinct downloads a share may try. Its list is sender-controlled, so repeats and extras are dropped. */
+export function downloadSources(urls: unknown): string[] {
+  const sources = new Map<string, string>();
+  for (const url of Array.isArray(urls) ? urls : []) {
+    if (sources.size === MAX_DOWNLOAD_SOURCES) break;
+    if (typeof url !== 'string') continue;
+    const target = downloadTarget(url);
+    if (target && !sources.has(target)) sources.set(target, url);
+  }
+  return [...sources.values()];
+}
+
+export type DownloadHooks = {
+  onSource?: (url: string) => void;
+  onResponse?: (status: number, url: string) => void;
+  onProgress?: ByteProgress;
+  onFailure?: (url: string, reason: string) => void;
+};
+
+/**
+ * Returns the first source that downloads completely. Only transport failures move on to the next one, and every byte
+ * received counts against one shared budget because nothing is authenticated yet.
+ */
+export async function downloadFirstSource(
+  urls: string[],
+  hooks: DownloadHooks = {},
+  limits: { budget?: number; timeoutMs?: number } = {},
+): Promise<{ url: string; bytes: Uint8Array; sendEncrypted: boolean } | null> {
+  let budget = limits.budget ?? DOWNLOAD_BUDGET_BYTES;
+  for (const url of urls) {
+    if (budget <= 0) break;
+    hooks.onSource?.(url);
+    let res: Response;
+    const unanswered = new AbortController();
+    const timer = setTimeout(() => unanswered.abort(), limits.timeoutMs ?? SLOW_TRANSFER_TIMEOUT_MS);
+    try {
+      res = await fetchViaProxy(url, unanswered.signal);
+    } catch (e: any) {
+      hooks.onFailure?.(url, e?.message || 'request failed');
+      continue;
+    } finally {
+      clearTimeout(timer);
+    }
+    hooks.onResponse?.(res.status, url);
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      hooks.onFailure?.(url, `HTTP ${res.status}`);
+      continue;
+    }
+    const sourceLimit = isSendUrl(url) ? MAX_TRANSFER_BYTES : MAX_FIRST_PARTY_BYTES;
+    let received = 0;
+    try {
+      const bytes = await readResponseProgress(res, (loaded, total) => {
+        received = loaded;
+        hooks.onProgress?.(loaded, total);
+      }, { maxBytes: Math.min(sourceLimit, budget), timeoutMs: limits.timeoutMs });
+      return { url, bytes, sendEncrypted: res.headers.get('X-Send-Encrypted') === 'true' && isSendUrl(url) };
+    } catch (e: any) {
+      budget -= received;
+      hooks.onFailure?.(url, e?.message || 'download failed');
+    }
+  }
+  return null;
 }

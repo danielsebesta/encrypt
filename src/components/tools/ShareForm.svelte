@@ -790,7 +790,7 @@
       resultKeyInLink = false;
       resultUrl = urls.direct;
       resultPassword = '';
-      shortenableUrl = urls.shortenable;
+      shortenableUrl = uploadUrls.some((url) => url.includes('#')) ? '' : urls.shortenable;
       resultHasTemporaryUpload = true;
       resultExpires = expires;
       resultBurn = false;

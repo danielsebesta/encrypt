@@ -13,6 +13,7 @@ import { RoomAccess, connectionRequest } from '../party/access';
 import { GET as fetchFile } from '../src/pages/api/send/fetch';
 import { SEND_AUTH_KEY_HEADER } from '../src/lib/sendClient';
 import { generateVapidKeys } from '../src/lib/webPush';
+import { RealtimeRooms } from '../src/adapters/node/realtime';
 
 test('new text encryption round trips Unicode, randomizes output and authenticates every part', async () => {
   const first = await encrypt('Příliš 🔒', 'secret');
@@ -237,4 +238,182 @@ for (const Server of [Chat, Whiteboard]) test(`${Server.name}: authorization and
   assert.equal(after.access.locked(), true);
   await after.onMessage(JSON.stringify({ type: 'unlock' }), member as any);
   assert.equal(after.access.locked(), false);
+});
+
+for (const [Server, budget] of [[Chat, 150], [Whiteboard, 300]] as const) test(`${Server.name}: a rate-limited member is revoked before its socket finishes closing`, async () => {
+  const token = 'a'.repeat(64);
+  const room = fakeRoom(await accessChannel(token));
+  const server = new Server(room.host);
+  const flooder = room.conn('flooder'), peer = room.conn('peer');
+  const join = JSON.stringify({ type: 'join', token, config: { mode: 'live', authMode: 'password', v: 3 } });
+  for (const c of [flooder, peer]) { server.onConnect(c as any); await server.onMessage(join, c as any); }
+  await server.onMessage(JSON.stringify({ type: 'lock' }), flooder as any);
+  for (let i = 0; i < budget && !flooder.closed; i++) await server.onMessage('{}', flooder as any);
+  assert.equal(flooder.closed, 4008);
+  assert.equal(server.access.has(flooder as any), false);
+  assert.equal(server.access.locked(), false);
+
+  const relay = JSON.stringify(Server === Chat
+    ? { type: 'message', id: 'late', payload: 'A'.repeat(64) }
+    : { type: 'envelope', kind: 'doc', id: 'late', payload: 'A'.repeat(64) });
+  const received = peer.messages.length;
+  const original = Date.now;
+  Date.now = () => original() + 11_000;
+  try {
+    await server.onMessage(relay, flooder as any);
+    await server.onMessage(join, flooder as any);
+    const rebuilt = new Server(room.host);
+    await (rebuilt as any).onStart?.();
+    await rebuilt.onMessage(relay, flooder as any);
+    await rebuilt.onMessage(join, flooder as any);
+    assert.equal(rebuilt.access.has(flooder as any), false);
+  } finally { Date.now = original; }
+  assert.equal(peer.messages.length, received);
+  const sent = flooder.messages.length;
+  await server.onMessage(relay, peer as any);
+  assert.equal(flooder.messages.length, sent);
+
+  const before = peer.messages.length;
+  room.drop(flooder); server.onClose(flooder as any);
+  const departure = peer.messages.slice(before);
+  assert.ok(departure.some(m => m.type === 'unlocked'));
+  assert.ok(departure.some(m => m.type === 'presence' && m.count === 1 && (Server !== Chat || m.left === flooder.state.tag)));
+  server.onClose(peer as any);
+});
+
+test('node rooms stop dispatching a connection once the server has started closing it', async () => {
+  const storage = { get: async () => undefined, put: async () => {}, setAlarm: async () => {} };
+  const db = { setAlarmListener() {}, nextAlarm: () => null, takeDueAlarms: () => [], storage: () => storage };
+  const rooms = new RealtimeRooms(db as any, {}, 0);
+  const name = await accessChannel('a'.repeat(64));
+  const codes: number[] = [];
+  const peer = rooms.connect('main', name, { send() {}, close(code) { codes.push(code!); } });
+  const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+  await settle();
+  const { room } = (rooms as any).instances.get(`main:${name}`);
+  const handle = room.onMessage.bind(room);
+  let dispatched = 0;
+  room.onMessage = (...args: unknown[]) => { dispatched++; return handle(...args); };
+  for (let i = 0; i < 170; i++) peer.message('{}');
+  await settle();
+  assert.deepEqual(codes, [4008]);
+  assert.equal(dispatched, 151);
+  peer.message('{}');
+  await settle();
+  assert.equal(dispatched, 151);
+  peer.closed();
+  await rooms.shutdown(100);
+});
+
+async function pushRoom(stored: object[] = []) {
+  const token = 'a'.repeat(64);
+  const room = fakeRoom(await accessChannel(token));
+  room.host.env = { VAPID_PUBLIC_KEY: 'A'.repeat(87), VAPID_PRIVATE_KEY: 'A'.repeat(43) };
+  room.stored.set('push-endpoints', stored);
+  const server = new Chat(room.host);
+  const send = (conn: any, message: object, target = server) => target.onMessage(JSON.stringify(message), conn);
+  const member = async (id: string) => {
+    const c = room.conn(id);
+    server.onConnect(c as any);
+    await send(c, { type: 'join', token, config: { mode: 'live', authMode: 'password', v: 3 } });
+    return c;
+  };
+  const targets = () => room.stored.get('push-endpoints') as { endpoint: string; tag?: string }[];
+  const endpoints = () => targets().map(item => item.endpoint);
+  const leave = () => { for (const c of [...room.host.getConnections()]) server.onClose(c); };
+  return { room, server, send, member, targets, endpoints, leave };
+}
+
+const pushEndpoint = (name: string | number) => `https://fcm.googleapis.com/fcm/send/${name}`;
+const pushTag = (letter: string) => letter.repeat(22);
+const subscription = (name: string, letter: string, epoch?: unknown) =>
+  ({ type: 'push-subscribe', endpoint: pushEndpoint(name), tag: pushTag(letter), keys: { p256dh: 'B'.repeat(87), auth: 'C'.repeat(22) }, epoch });
+
+test('a full push list refuses newcomers instead of evicting other devices', async () => {
+  const others = Array.from({ length: 64 }, (_, i) => ({ endpoint: pushEndpoint(i) }));
+  const h = await pushRoom(others);
+  const newcomer = await h.member('newcomer');
+  for (let i = 0; i < 70; i++) await h.send(newcomer, subscription(`flood${i}`, 'F'));
+  assert.deepEqual(h.targets(), others);
+  assert.equal(newcomer.state.push, undefined);
+
+  const owner = await h.member('owner');
+  await h.send(owner, subscription('5', 'O'));
+  assert.equal(h.targets().length, 64);
+  assert.equal(h.targets().find(item => item.endpoint === pushEndpoint(5))?.tag, pushTag('O'));
+  await h.send(owner, subscription('rotated', 'O'));
+  const expected = [...others.map(item => item.endpoint).filter(e => e !== pushEndpoint(5)), pushEndpoint('rotated')];
+  assert.deepEqual(h.endpoints().sort(), expected.sort());
+  h.leave();
+});
+
+test('each connection and each device tag holds one push registration', async () => {
+  const h = await pushRoom();
+  const a = await h.member('a'), b = await h.member('b');
+  await h.send(b, subscription('other', 'B'));
+  await h.send(a, subscription('first', 'A'));
+  await h.send(a, subscription('second', 'D'));
+  assert.deepEqual(h.endpoints(), [pushEndpoint('other'), pushEndpoint('second')]);
+  const again = await h.member('again');
+  await h.send(again, subscription('third', 'D'));
+  assert.deepEqual(h.endpoints(), [pushEndpoint('other'), pushEndpoint('third')]);
+  h.leave();
+});
+
+test('push registrations can be revoked by endpoint or tag after a reconnect, with an acknowledgement', async () => {
+  const h = await pushRoom();
+  const first = await h.member('first'), second = await h.member('second'), other = await h.member('other');
+  await h.send(first, subscription('mine', 'M'));
+  await h.send(second, subscription('tagged', 'T'));
+  await h.send(other, subscription('theirs', 'X'));
+  const fresh = await h.member('fresh');
+  const acks = (c: any) => c.messages.filter((m: any) => m.type === 'push-unsubscribed');
+
+  const stranger = h.room.conn('stranger');
+  h.server.onConnect(stranger as any);
+  await h.send(stranger, { type: 'push-unsubscribe', endpoint: pushEndpoint('theirs') });
+  await h.send(fresh, { type: 'push-unsubscribe' });
+  await h.send(fresh, { type: 'push-unsubscribe', endpoint: 'https://evil.example/x', tag: 'short' });
+  assert.equal(h.targets().length, 3);
+  assert.equal(acks(stranger).length, 0);
+  assert.deepEqual(acks(fresh), [{ type: 'push-unsubscribed' }, { type: 'push-unsubscribed' }]);
+
+  fresh.messages.length = 0;
+  const mine = { endpoint: pushEndpoint('mine'), tag: pushTag('M') };
+  await h.send(fresh, { type: 'push-unsubscribe', ...mine });
+  await h.send(fresh, { type: 'push-unsubscribe', ...mine });
+  await h.send(fresh, { type: 'push-unsubscribe', tag: pushTag('T') });
+  assert.deepEqual(h.endpoints(), [pushEndpoint('theirs')]);
+  assert.equal(first.state.push, undefined);
+  assert.equal(second.state.push, undefined);
+  assert.equal(other.state.push, pushEndpoint('theirs'));
+  assert.deepEqual(acks(fresh), [
+    { type: 'push-unsubscribed', ...mine },
+    { type: 'push-unsubscribed', ...mine },
+    { type: 'push-unsubscribed', tag: pushTag('T') },
+  ]);
+
+  await h.send(other, { type: 'push-unsubscribe' });
+  assert.deepEqual(h.targets(), []);
+  assert.deepEqual(acks(other), [{ type: 'push-unsubscribed', endpoint: pushEndpoint('theirs') }]);
+  h.leave();
+});
+
+test('a push subscribe older than the latest mute is ignored, also after hibernation', async () => {
+  const h = await pushRoom();
+  const c = await h.member('c');
+  await h.send(c, { type: 'push-unsubscribe', epoch: 2 });
+  await h.send(c, subscription('device', 'D', 1));
+  assert.deepEqual(h.targets(), []);
+  await h.send(c, subscription('device', 'D', 3));
+  await h.send(c, subscription('device', 'D', 3));
+  assert.deepEqual(h.endpoints(), [pushEndpoint('device')]);
+  await h.send(c, { type: 'push-unsubscribe', endpoint: pushEndpoint('device'), tag: pushTag('D'), epoch: 4 });
+  const rebuilt = new Chat(h.room.host);
+  await rebuilt.onStart();
+  await h.send(c, subscription('device', 'D', 3), rebuilt);
+  assert.deepEqual(h.targets(), []);
+  await h.send(c, subscription('device', 'D', 5), rebuilt);
+  assert.deepEqual(h.endpoints(), [pushEndpoint('device')]);
+  h.leave();
 });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { createStegoImage, extractStego } from '../src/lib/pngSteganography';
+import { canSniffStego, createStegoImage, extractStego, STEGO_SNIFF_BYTES } from '../src/lib/pngSteganography';
 
 const random = (length: number) => {
   const out = new Uint8Array(length);
@@ -35,6 +35,62 @@ test('hidden data survives the round trip without a canvas', async () => {
     assert.deepEqual([...png.subarray(1, 4)], [...Buffer.from('PNG')]);
     assert.deepEqual(await extractStego(png), data);
   }
+});
+
+function header(width: number, height: number, depth = 8): Uint8Array {
+  const body = Buffer.alloc(13);
+  body.writeUInt32BE(width, 0);
+  body.writeUInt32BE(height, 4);
+  body.set([depth, 6, 0, 0, 0], 8);
+  return body;
+}
+
+/** Stands in for the browser decoder and counts how far an image gets into it. */
+async function withCanvas(width: number, height: number, run: () => Promise<void>) {
+  const calls = { decoded: 0, read: 0, closed: 0 };
+  const globals = globalThis as any;
+  globals.createImageBitmap = async () => { calls.decoded++; return { width, height, close: () => { calls.closed++; } }; };
+  globals.document = {
+    createElement: () => ({ getContext: () => ({ drawImage() {}, getImageData: () => { calls.read++; return { data: new Uint8ClampedArray(4) }; } }) }),
+  };
+  try { await run(); } finally { delete globals.createImageBitmap; delete globals.document; }
+  return calls;
+}
+
+test('images larger than a carrier are refused before any decoder sees them', async () => {
+  const signature = (await createStegoImage(new Uint8Array(1))).subarray(0, 8);
+  const image = (parts: Uint8Array[]) => rebuild(signature, [
+    ...parts.map((body) => ({ type: 'IHDR', body })),
+    { type: 'IDAT', body: deflateSync(Buffer.alloc(1024)) },
+    { type: 'IEND', body: new Uint8Array(0) },
+  ]);
+  const calls = await withCanvas(10, 10, async () => {
+    for (const parts of [[header(8000, 8000)], [header(4097, 1)], [header(2049, 2048)], [header(8000, 8000, 16)], [header(10, 10), header(9000, 9000)]]) {
+      assert.equal(await extractStego(image(parts)), null);
+    }
+    assert.equal(await extractStego(new Uint8Array(32 * 1024 * 1024 + 1)), null);
+  });
+  assert.deepEqual(calls, { decoded: 0, read: 0, closed: 0 });
+});
+
+test('the canvas fallback checks the decoded size before reading pixels', async () => {
+  const big = await withCanvas(5000, 100, async () => { assert.equal(await extractStego(new Uint8Array(64)), null); });
+  assert.deepEqual(big, { decoded: 1, read: 0, closed: 1 });
+  const small = await withCanvas(1, 1, async () => { assert.equal(await extractStego(new Uint8Array(64)), null); });
+  assert.deepEqual(small, { decoded: 1, read: 1, closed: 0 });
+});
+
+test('the largest share image still opens, and only small images are inspected unasked', async () => {
+  const data = random(500 * 1024);
+  const png = await createStegoImage(data);
+  assert.deepEqual(await extractStego(png), data);
+  const head = png.subarray(0, STEGO_SNIFF_BYTES);
+  assert.equal(canSniffStego(head, png.length), true);
+  assert.equal(canSniffStego(head, 8 * 1024 * 1024 + 1), false);
+  assert.equal(canSniffStego(png.subarray(0, 8), png.length), false);
+  const wide = rebuild(png.subarray(0, 8), [{ type: 'IHDR', body: header(2000, 1000) }]);
+  assert.equal(canSniffStego(wide.subarray(0, STEGO_SNIFF_BYTES), wide.length), false);
+  await assert.rejects(createStegoImage(new Uint8Array(2 * 1024 * 1024)), /too large/);
 });
 
 test('every PNG row filter and split image data decode to the same payload', async () => {

@@ -11,6 +11,7 @@
   import { generatePassphrase } from '../../lib/passphrase';
   import { openPassword as openEnvelope, sealPassword as sealEnvelope, PASSWORD_ENVELOPE_MAGIC } from '../../lib/passwordEnvelope';
   import { t } from '../../lib/t';
+  import { trimTrailing } from '../../lib/trailing';
   import { DRAND_CHAIN, lockTimeSecret, roundAt, tlock as getTlock, unlockTimeSecret } from '../../lib/timelock';
   import LinkWithQr from '../share/LinkWithQr.svelte';
   import PassphraseField from '../PassphraseField.svelte';
@@ -89,6 +90,8 @@
   let capsuleLink = '';
   let fromLink = false;
   const CAPSULE_HASH_RE = /^#c=([A-Za-z0-9_-]+)$/;
+  const MAX_TOKEN_CHARS = 3 * 1024 * 1024;
+  const MAX_CAPSULE_BYTES = 2 * 1024 * 1024;
 
   let countdownTarget: number | null = null;
   let countdownDisplay = '';
@@ -150,9 +153,13 @@
     const shared = location.hash.match(CAPSULE_HASH_RE);
     if (shared) {
       mode = 'decrypt';
-      decryptInput = shared[1];
-      fromLink = true;
-      void handleDecrypt();
+      if (shared[1].length > MAX_TOKEN_CHARS) {
+        decryptError = t(dict, 'tools.timeCapsule.tooEarly').replace('{time}', t(dict, 'tools.timeCapsule.unlockTimeUtcLabel'));
+      } else {
+        decryptInput = shared[1];
+        fromLink = true;
+        void handleDecrypt();
+      }
     }
     return () => { if (countdownInterval) clearInterval(countdownInterval); };
   });
@@ -180,7 +187,48 @@
     // A capsule token is a few hundred bytes, so a crafted one is cut off long before it can inflate into one
     // that buries the tab.
     const stream = new Blob([input]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return readLimited(new Response(stream), 2 * 1024 * 1024);
+    return readLimited(new Response(stream), MAX_CAPSULE_BYTES);
+  }
+
+  // LZString cannot be told to stop, so the code stream is walked first, counting lengths without building strings.
+  function lzOutputFits(base64: string, limit: number): boolean {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
+    let at = 0;
+    const read = (count: number) => {
+      let value = 0;
+      for (let i = 0; i < count; i++, at++) {
+        if (alphabet.indexOf(base64.charAt(Math.floor(at / 6))) & (32 >> (at % 6))) value |= 1 << i;
+      }
+      return value;
+    };
+    const first = read(2);
+    if (first > 1) return first === 2;
+    read(first ? 16 : 8);
+    const lengths = [0, 0, 0, 1];
+    let previous = 1;
+    let total = 1;
+    let width = 3;
+    let untilWider = 4;
+    const widen = () => {
+      if (--untilWider === 0) untilWider = 2 ** width++;
+    };
+    while (Math.floor(at / 6) < base64.length) {
+      let code = read(width);
+      if (code === 2) return true;
+      if (code < 2) {
+        read(code ? 16 : 8);
+        code = lengths.push(1) - 1;
+        widen();
+      }
+      if (code > lengths.length) return false;
+      const length = code === lengths.length ? previous + 1 : lengths[code];
+      total += length;
+      if (total > limit) return false;
+      lengths.push(previous + 1);
+      widen();
+      previous = length;
+    }
+    return false;
   }
 
   async function sealWithTimeSecret(bytes: Uint8Array, secret: Uint8Array): Promise<Uint8Array> {
@@ -207,11 +255,12 @@
     // A quarter of every v1 token ever made is a quarter-byte long — the LZString encoder left lengths that
     // no padding rule calls for — so nothing is rejected on shape beyond the alphabet. Standard base64 is
     // normalised too: those tokens were legal input once, and they still open.
-    const raw = input.trim().replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    if (input.length > MAX_TOKEN_CHARS) return null;
+    const raw = trimTrailing(input.trim().replace(/\+/g, '-').replace(/\//g, '_'), '=');
     if (!raw || raw.includes('\n') || !B64URL_RE.test(raw)) return null;
     try {
       const b64 = raw.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(raw.length / 4) * 4, '=');
-      const json = LZString.decompressFromBase64(b64);
+      const json = lzOutputFits(b64, MAX_CAPSULE_BYTES) ? LZString.decompressFromBase64(b64) : null;
       const obj = json ? JSON.parse(json) as { v: number; r?: number; t?: number; c: string } : null;
       if (obj?.v === 1 && typeof obj.c === 'string' && obj.c) return { v: 1, r: obj.r, t: obj.t, c: obj.c };
     } catch {}
