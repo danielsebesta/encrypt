@@ -10,9 +10,8 @@
   import { findContact, type Contact } from '../../lib/contacts';
   import { cardToText, fingerprint, sameKeys, type Card } from '../../lib/identity';
   import { keyErrorText } from '../keys/keysUi';
-  import { extractStego } from '../../lib/pngSteganography';
-  import { decryptSendBlob, fetchViaProxy, isSendUrl } from '../../lib/sendClient';
-  import { readResponseProgress } from '../../lib/httpProgress';
+  import { canSniffStego, extractStego, STEGO_SNIFF_BYTES } from '../../lib/pngSteganography';
+  import { decryptSendBlob, downloadFirstSource, downloadSources } from '../../lib/sendClient';
   import {
     TransferMeter,
     formatTransferLine,
@@ -24,7 +23,7 @@
   import ProgressPulse from '../ProgressPulse.svelte';
   import { t } from '../../lib/t';
   import ShareLinkFacts from '../share/ShareLinkFacts.svelte';
-  import { decodeShareKey, isCapsuleFragment, parseShareFragment, type ShareLink } from '../../lib/shareLink';
+  import { isCapsuleFragment, parseShareFragment, splitShareKey, viewOnceMarker, type ShareLink } from '../../lib/shareLink';
   import { parseShareDrop } from '../../lib/shareDrop';
   import { loadSharePassword } from '../../lib/sharePasswordVault';
   import { roundTime, unlockTimeSecret } from '../../lib/timelock';
@@ -48,8 +47,8 @@
 
   let hashPayload = '';
   let hasHash = false;
+  let linkCarriedKey = false;
   $: shareLink = hashPayload ? parseShareFragment(hashPayload) : null;
-  $: if (shareLink?.key) password = decodeShareKey(shareLink.key) ?? '';
   $: unlockTime = shareLink?.lock ? roundTime(shareLink.lock.round) : undefined;
 
   function lockedMessage(unlock: number): string {
@@ -69,32 +68,38 @@
   let openedEnvEntries: { key: string; value: string; visible: boolean; isComment: boolean }[] = [];
 
   type ZipTreeNode = { label: string; depth: number; isDir: boolean; size: number };
-  $: zipTree = buildZipTree(openedZipEntries);
+  type ZipFolder = Map<string, ZipFolder>;
+  let zipTree: ZipTreeNode[] = [];
 
-  function buildZipTree(entries: typeof openedZipEntries): ZipTreeNode[] {
-    const seenDirs = new Set<string>();
+  const ZIP_ENTRY_LIMIT = 1000;
+  const ZIP_NAME_LIMIT = 1024;
+  const ZIP_DEPTH_LIMIT = 32;
+  const ZIP_NODE_LIMIT = 2000;
+
+  function buildZipTree(entries: typeof openedZipEntries): { nodes: ZipTreeNode[]; truncated: boolean } {
+    const root: ZipFolder = new Map();
     const nodes: ZipTreeNode[] = [];
+    let truncated = false;
     const sorted = [...entries].sort((a, b) => a.name.localeCompare(b.name));
     for (const e of sorted) {
-      const parts = e.name.replace(/\/$/, '').split('/');
-      for (let i = 1; i < parts.length; i++) {
-        const dir = parts.slice(0, i).join('/');
-        if (!seenDirs.has(dir)) {
-          seenDirs.add(dir);
-          nodes.push({ label: parts[i - 1], depth: i - 1, isDir: true, size: 0 });
-        }
+      const parts = e.name.replace(/\/$/, '').split('/', ZIP_DEPTH_LIMIT + 1);
+      if (parts.length > ZIP_DEPTH_LIMIT) {
+        truncated = true;
+        continue;
       }
-      if (!e.isDir) {
-        nodes.push({ label: parts[parts.length - 1], depth: parts.length - 1, isDir: false, size: e.size });
-      } else {
-        const dir = e.name.replace(/\/$/, '');
-        if (!seenDirs.has(dir)) {
-          seenDirs.add(dir);
-          nodes.push({ label: parts[parts.length - 1], depth: parts.length - 1, isDir: true, size: 0 });
+      let folder = root;
+      for (let depth = 0; depth < parts.length; depth++) {
+        const isDir = e.isDir || depth < parts.length - 1;
+        let child = isDir ? folder.get(parts[depth]) : undefined;
+        if (!child) {
+          if (nodes.length === ZIP_NODE_LIMIT) return { nodes, truncated: true };
+          nodes.push({ label: parts[depth], depth, isDir, size: isDir ? 0 : e.size });
+          if (isDir) folder.set(parts[depth], child = new Map());
         }
+        if (child) folder = child;
       }
     }
-    return nodes;
+    return { nodes, truncated };
   }
   let previewTruncated = false;
 
@@ -128,15 +133,16 @@
     return 'none';
   }
 
-  function parseZipDirectory(bytes: Uint8Array): typeof openedZipEntries {
+  function parseZipDirectory(bytes: Uint8Array): { entries: typeof openedZipEntries; truncated: boolean } {
     const entries: typeof openedZipEntries = [];
+    let truncated = false;
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let eocdOffset = -1;
     const searchStart = Math.max(0, bytes.length - 65557);
     for (let i = bytes.length - 22; i >= searchStart; i--) {
       if (view.getUint32(i, true) === 0x06054b50) { eocdOffset = i; break; }
     }
-    if (eocdOffset === -1) return entries;
+    if (eocdOffset === -1) return { entries, truncated };
 
     const cdOffset = view.getUint32(eocdOffset + 16, true);
     const cdCount = view.getUint16(eocdOffset + 10, true);
@@ -144,17 +150,24 @@
 
     for (let i = 0; i < cdCount && pos + 46 <= bytes.length; i++) {
       if (view.getUint32(pos, true) !== 0x02014b50) break;
+      if (entries.length === ZIP_ENTRY_LIMIT) {
+        truncated = true;
+        break;
+      }
       const compressed = view.getUint32(pos + 20, true);
       const size = view.getUint32(pos + 24, true);
       const nameLen = view.getUint16(pos + 28, true);
       const extraLen = view.getUint16(pos + 30, true);
       const commentLen = view.getUint16(pos + 32, true);
-      const name = new TextDecoder().decode(bytes.slice(pos + 46, pos + 46 + nameLen));
-      const isDir = name.endsWith('/');
-      entries.push({ name, size, compressed, isDir });
+      if (nameLen > ZIP_NAME_LIMIT) {
+        truncated = true;
+      } else {
+        const name = new TextDecoder().decode(bytes.subarray(pos + 46, pos + 46 + nameLen));
+        entries.push({ name, size, compressed, isDir: name.endsWith('/') });
+      }
       pos += 46 + nameLen + extraLen + commentLen;
     }
-    return entries;
+    return { entries, truncated };
   }
 
   function extensionFromName(name: string): string {
@@ -239,18 +252,106 @@
       .replace(/'/g, '&#39;');
   }
 
-  function tokenizeAndHighlight(text: string, language: string): string {
-    const patterns: Record<string, RegExp> = {
-      markup: /<!--[\s\S]*?-->|<\/?[A-Za-z][^>]*?>|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g,
-      json: /"(?:\\.|[^"\\])*"(?=\s*:)|"(?:\\.|[^"\\])*"|\btrue\b|\bfalse\b|\bnull\b|-?\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b/gi,
-      python: /#[^\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:False|None|True|and|as|assert|async|await|break|class|continue|def|del|elif|else|except|finally|for|from|if|import|in|is|lambda|not|or|pass|raise|return|try|while|with|yield)\b|\b\d+(?:\.\d+)?\b/g,
-      php: /\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:abstract|array|as|break|case|catch|class|const|continue|declare|default|do|echo|else|elseif|extends|final|for|foreach|function|if|implements|include|instanceof|interface|namespace|new|private|protected|public|require|return|static|switch|throw|trait|try|use|var|while)\b|\$\w+|\b\d+(?:\.\d+)?\b/g,
-      sql: /--[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:select|from|where|join|left|right|inner|outer|insert|into|update|delete|create|alter|drop|table|index|order|group|by|having|limit|offset|and|or|not|null|values|set|as|on|union|distinct)\b|\b\d+(?:\.\d+)?\b/gi,
-      css: /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[0-9a-fA-F]{3,8}\b|\b\d+(?:\.\d+)?(?:px|rem|em|%|vh|vw|s|ms)?\b|(?<=^|[;{}]\s*)[.#]?[A-Za-z_-][\w-]*(?=\s*\{)|(?<=[{;]\s*)[A-Za-z-]+(?=\s*:)/gm,
-      bash: /#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:if|then|else|elif|fi|for|do|done|case|esac|while|function|in|echo|export|local|readonly)\b|\$\w+|\b\d+(?:\.\d+)?\b/g,
-      general: /\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b(?:async|await|break|case|catch|class|const|continue|default|delete|do|else|enum|export|extends|false|finally|for|from|function|if|implements|import|in|interface|let|new|null|private|protected|public|return|static|super|switch|this|throw|true|try|type|typeof|var|void|while)\b|\b\d+(?:\.\d+)?\b/g,
-    };
+  type Syntax = {
+    line?: string[];
+    blocks?: [string, string][];
+    quotes: string;
+    patterns: RegExp[];
+    words?: Set<string>;
+    anyCase?: boolean;
+  };
 
+  const words = (list: string) => new Set(list.split(' '));
+  const DECIMAL = /\d+(?:\.\d+)?\b/y;
+  const VARIABLE = /\$\w+/y;
+
+  const syntaxes: Record<string, Syntax> = {
+    markup: { blocks: [['<!--', '-->']], quotes: '"\'', patterns: [] },
+    json: { quotes: '"', patterns: [/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?\b/iy], words: words('true false null'), anyCase: true },
+    python: {
+      line: ['#'], blocks: [['"""', '"""'], ["'''", "'''"]], quotes: '"\'', patterns: [DECIMAL],
+      words: words('False None True and as assert async await break class continue def del elif else except finally for from if import in is lambda not or pass raise return try while with yield'),
+    },
+    php: {
+      line: ['//', '#'], blocks: [['/*', '*/']], quotes: '"\'', patterns: [VARIABLE, DECIMAL],
+      words: words('abstract array as break case catch class const continue declare default do echo else elseif extends final for foreach function if implements include instanceof interface namespace new private protected public require return static switch throw trait try use var while'),
+    },
+    sql: {
+      line: ['--'], blocks: [['/*', '*/']], quotes: '"\'', patterns: [DECIMAL], anyCase: true,
+      words: words('select from where join left right inner outer insert into update delete create alter drop table index order group by having limit offset and or not null values set as on union distinct'),
+    },
+    css: { blocks: [['/*', '*/']], quotes: '"\'', patterns: [/#[0-9a-fA-F]{3,8}\b/y, /\d+(?:\.\d+)?(?:px|rem|em|%|vh|vw|s|ms)?\b/y] },
+    bash: {
+      line: ['#'], quotes: '"\'', patterns: [VARIABLE, DECIMAL],
+      words: words('if then else elif fi for do done case esac while function in echo export local readonly'),
+    },
+    general: {
+      line: ['//', '#'], blocks: [['/*', '*/']], quotes: '"\'`', patterns: [DECIMAL],
+      words: words('async await break case catch class const continue default delete do else enum export extends false finally for from function if implements import in interface let new null private protected public return static super switch this throw true try type typeof var void while'),
+    },
+  };
+
+  function stickyEnd(pattern: RegExp, text: string, at: number): number {
+    pattern.lastIndex = at;
+    return pattern.test(text) ? pattern.lastIndex : 0;
+  }
+
+  function cssNameEnd(text: string, at: number): number {
+    if (!/[.#A-Za-z_-]/.test(text[at])) return 0;
+    let before = at - 1;
+    while (before >= 0 && /\s/.test(text[before])) before--;
+    const anchor = before < 0 ? '' : text[before];
+    const inRule = anchor === '{' || anchor === ';';
+    if (!inRule && anchor !== '}' && at > 0 && text[at - 1] !== '\n') return 0;
+    const followedBy = (end: number, char: string) => {
+      while (end < text.length && /\s/.test(text[end])) end++;
+      return text[end] === char;
+    };
+    const selector = stickyEnd(/[.#]?[A-Za-z_-][\w-]*/y, text, at);
+    if (selector && followedBy(selector, '{')) return selector;
+    const property = inRule ? stickyEnd(/[A-Za-z-]+/y, text, at) : 0;
+    return property && followedBy(property, ':') ? property : 0;
+  }
+
+  // Preview text is sender-controlled, so every scan is linear: a delimiter found to be unclosed is never searched again.
+  function tokenEnd(text: string, at: number, family: string, unclosed: Set<string>): number {
+    const syntax = syntaxes[family];
+    if (syntax.line?.some((opener) => text.startsWith(opener, at))) {
+      const newline = text.indexOf('\n', at);
+      return newline < 0 ? text.length : newline;
+    }
+    for (const [open, close] of syntax.blocks ?? []) {
+      if (unclosed.has(open) || !text.startsWith(open, at)) continue;
+      const end = text.indexOf(close, at + open.length);
+      if (end >= 0) return end + close.length;
+      unclosed.add(open);
+    }
+    const tagName = family === 'markup' && !unclosed.has('<') ? stickyEnd(/<\/?[A-Za-z]/y, text, at) : 0;
+    if (tagName) {
+      const end = text.indexOf('>', tagName);
+      if (end >= 0) return end + 1;
+      unclosed.add('<');
+    }
+    const quote = text[at];
+    if (syntax.quotes.includes(quote) && !unclosed.has(quote)) {
+      for (let i = at + 1; i < text.length; i++) {
+        if (text[i] === '\\') i++;
+        else if (text[i] === quote) return i + 1;
+      }
+      unclosed.add(quote);
+    }
+    for (const pattern of syntax.patterns) {
+      const end = stickyEnd(pattern, text, at);
+      if (end) return end;
+    }
+    if (family === 'css') return cssNameEnd(text, at);
+    const end = syntax.words ? stickyEnd(/\w+/y, text, at) : 0;
+    if (!end) return 0;
+    const word = text.slice(at, end);
+    return syntax.words?.has(syntax.anyCase ? word.toLowerCase() : word) ? end : 0;
+  }
+
+  function tokenizeAndHighlight(text: string, language: string): string {
     const family =
       language === 'html' || language === 'xml' ? 'markup' :
       language === 'json' ? 'json' :
@@ -261,14 +362,18 @@
       language === 'bash' ? 'bash' :
       'general';
 
-    const pattern = patterns[family];
+    const unclosed = new Set<string>();
     let out = '';
     let lastIndex = 0;
 
-    for (const match of text.matchAll(pattern)) {
-      const token = match[0];
-      const index = match.index ?? 0;
-      out += escapeHtml(text.slice(lastIndex, index));
+    for (let at = 0; at < text.length;) {
+      const end = tokenEnd(text, at, family, unclosed);
+      if (!end) {
+        at = stickyEnd(/\w+/y, text, at) || at + 1;
+        continue;
+      }
+      const token = text.slice(at, end);
+      out += escapeHtml(text.slice(lastIndex, at));
 
       let cls = 'decrypt-code-token';
       if (token.startsWith('//') || token.startsWith('#') || token.startsWith('/*') || token.startsWith('--') || token.startsWith('<!--')) cls = 'decrypt-code-comment';
@@ -278,7 +383,7 @@
       else if (/^-?\d/.test(token) || /^#[0-9a-fA-F]{3,8}\b/.test(token)) cls = 'decrypt-code-number';
 
       out += `<span class="${cls}">${escapeHtml(token)}</span>`;
-      lastIndex = index + token.length;
+      at = lastIndex = end;
     }
 
     out += escapeHtml(text.slice(lastIndex));
@@ -333,6 +438,7 @@
     openedCodeLanguage = '';
     openedCsvRows = [];
     openedZipEntries = [];
+    zipTree = [];
     openedEnvEntries = [];
     previewTruncated = false;
     previewType = 'none';
@@ -500,13 +606,12 @@
     keyFile = false;
     if (!file) return;
     try {
-      const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+      const head = new Uint8Array(await file.slice(0, STEGO_SNIFF_BYTES).arrayBuffer());
       if (isRecipientEnvelope(head)) {
         if (file === (encryptedFile ?? stegoFile)) keyFile = true;
         return;
       }
-      const png = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
-      if (!png || file.size > 64 * 1024 * 1024) return;
+      if (!canSniffStego(head, file.size)) return;
       const extracted = await extractStego(new Uint8Array(await file.arrayBuffer()));
       if (extracted && isRecipientEnvelope(extracted) && file === (encryptedFile ?? stegoFile)) keyFile = true;
     } catch {}
@@ -581,6 +686,48 @@
     return readLimited(new Response(stream), 64 * 1024 * 1024);
   }
 
+  function safeDecode(value: string): string {
+    try { return decodeURIComponent(value); } catch { return value; }
+  }
+
+  function showFragment(fragment: string) {
+    history.replaceState(null, '', `${window.location.pathname}#${encodeURIComponent(fragment)}`);
+  }
+
+  function forgetShare() {
+    hashPayload = '';
+    hasHash = false;
+    password = '';
+    keyPassword = '';
+    linkCarriedKey = false;
+  }
+
+  function resetReceiveState() {
+    resetOpenResult();
+    setProgress('', '');
+    forgetShare();
+    error = '';
+    burnedNotice = '';
+    linkDraft = '';
+    linkError = '';
+    encryptedFile = null;
+    stegoFile = null;
+    entryMode = 'pick';
+    senderChecked = false;
+    openedSender = null;
+  }
+
+  function installFragment(fragment: string, rewrite = false) {
+    const share = splitShareKey(fragment);
+    hashPayload = share.fragment;
+    hasHash = true;
+    if (share.password !== null) {
+      password = share.password;
+      linkCarriedKey = true;
+    }
+    if (rewrite || share.fragment !== fragment) showFragment(share.fragment);
+  }
+
   onMount(() => {
     if (typeof window === 'undefined') return;
     const hash = window.location.hash || '';
@@ -588,22 +735,14 @@
       window.location.replace(`/tools/time-capsule${hash}`);
       return;
     }
-    pushDebug(`Page opened: path=${window.location.pathname}, hashLength=${hash.length}, search=${window.location.search || '(empty)'}`);
+    pushDebug(`Page opened: path=${window.location.pathname}, hashLength=${hash.length}`);
+    const queryPayload = new URLSearchParams(window.location.search).get('p');
     if (hash.length > 1) {
-      hasHash = true;
-      hashPayload = decodeURIComponent(hash.slice(1));
+      installFragment(safeDecode(hash.slice(1)), queryPayload !== null);
       pushDebug(`Hash payload detected (${hashPayload.length} chars)`);
-      return;
-    }
-
-    const params = new URLSearchParams(window.location.search);
-    const queryPayload = params.get('p');
-    if (queryPayload) {
-      hasHash = true;
-      hashPayload = decodeURIComponent(queryPayload);
-      pushDebug(`Query payload detected (${hashPayload.length} chars), normalizing to hash`);
-      history.replaceState(null, '', `${window.location.pathname}#${encodeURIComponent(queryPayload)}`);
-      pushDebug(`URL normalized to hash on ${window.location.pathname}`);
+    } else if (queryPayload) {
+      installFragment(safeDecode(queryPayload), true);
+      pushDebug(`Query payload normalized to hash (${hashPayload.length} chars)`);
     } else {
       pushDebug('No encrypted payload found in URL on initial load');
     }
@@ -615,23 +754,18 @@
       window.location.replace(`/tools/time-capsule${hash}`);
       return;
     }
-    if (hash.length <= 1 || loading) return;
+    if (hash.length <= 1) return;
     let next: string;
     try { next = decodeURIComponent(hash.slice(1)); } catch { return; }
+    if (loading) {
+      const { fragment } = splitShareKey(next);
+      if (fragment !== next) showFragment(fragment);
+      return;
+    }
     if (next === hashPayload) return;
-    resetOpenResult();
-    setProgress('', '');
-    error = '';
-    burnedNotice = '';
-    password = '';
-    encryptedFile = null;
-    stegoFile = null;
-    entryMode = 'pick';
-    hashPayload = next;
-    hasHash = true;
-    senderChecked = false;
-    openedSender = null;
-    pushDebug(`Hash payload replaced (${next.length} chars)`);
+    resetReceiveState();
+    installFragment(next);
+    pushDebug(`Hash payload replaced (${hashPayload.length} chars)`);
   }
 
   onMount(() => {
@@ -644,10 +778,17 @@
     return () => window.removeEventListener('hashchange', openLinkFromHash);
   });
 
+  function selectFile(file: File | null, slot: 'encrypted' | 'stego') {
+    resetReceiveState();
+    if (window.location.hash) history.replaceState(null, '', window.location.pathname);
+    if (slot === 'stego') stegoFile = file;
+    else encryptedFile = file;
+    entryMode = 'file';
+  }
+
   function handleStegoFile(e: Event) {
-    const target = e.target as HTMLInputElement;
-    stegoFile = target.files?.[0] ?? null;
-    if (stegoFile) encryptedFile = null;
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (file && !loading) selectFile(file, 'stego');
   }
 
   async function tryLoadShareDrop(file: File): Promise<boolean> {
@@ -656,12 +797,8 @@
       const text = await file.text();
       const drop = parseShareDrop(text);
       if ('error' in drop) return false;
-      hashPayload = drop.fragment;
-      hasHash = true;
-      encryptedFile = null;
-      stegoFile = null;
-      entryMode = 'pick';
-      history.replaceState(null, '', `${window.location.pathname}#${encodeURIComponent(drop.fragment)}`);
+      resetReceiveState();
+      installFragment(drop.fragment, true);
       pushDebug(`Offline drop file loaded (${drop.fragment.length} chars)`);
       return true;
     } catch {
@@ -670,12 +807,9 @@
   }
 
   async function handleEncryptedFile(e: Event) {
-    const target = e.target as HTMLInputElement;
-    const file = target.files?.[0] ?? null;
-    encryptedFile = file;
-    if (file) stegoFile = null;
-    if (!file) return;
-    await tryLoadShareDrop(file);
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file || loading) return;
+    if (!(await tryLoadShareDrop(file))) selectFile(file, 'encrypted');
   }
 
   function isLikelyImageFile(file: File): boolean {
@@ -684,16 +818,8 @@
   }
 
   async function acceptDroppedPickFile(file: File) {
-    if (await tryLoadShareDrop(file)) return;
-    if (isLikelyImageFile(file)) {
-      stegoFile = file;
-      encryptedFile = null;
-      entryMode = 'file';
-      return;
-    }
-    encryptedFile = file;
-    stegoFile = null;
-    entryMode = 'file';
+    if (loading || await tryLoadShareDrop(file)) return;
+    selectFile(file, isLikelyImageFile(file) ? 'stego' : 'encrypted');
   }
 
   function handlePickFileDragOver(e: DragEvent) {
@@ -714,16 +840,10 @@
   }
 
   function acceptFragment(fragment: string) {
-    const decoded = (() => {
-      try { return decodeURIComponent(fragment); } catch { return fragment; }
-    })();
+    const decoded = safeDecode(fragment);
     if (!parseShareFragment(decoded)) return false;
-    hashPayload = decoded;
-    hasHash = true;
-    linkError = '';
-    linkDraft = '';
-    entryMode = 'pick';
-    history.replaceState(null, '', `${window.location.pathname}#${encodeURIComponent(decoded)}`);
+    resetReceiveState();
+    installFragment(decoded, true);
     pushDebug(`Manual link accepted (${decoded.length} chars)`);
     return true;
   }
@@ -778,28 +898,27 @@
 
   async function fillPasswordFromPasskey() {
     if (!hashPayload || passkeyLoading) return;
+    const requested = hashPayload;
     passkeyLoading = true;
     error = '';
-    try {
-      const value = await loadSharePassword(hashPayload);
-      if (value) password = value;
-      else error = t(dict, 'tools.decryptForm.passkeyMiss');
-    } catch {
-      error = t(dict, 'tools.decryptForm.passkeyMiss');
-    } finally {
-      passkeyLoading = false;
-    }
+    let value: string | null = null;
+    try { value = await loadSharePassword(requested); } catch {}
+    passkeyLoading = false;
+    if (hashPayload !== requested) return;
+    if (value) password = value;
+    else error = t(dict, 'tools.decryptForm.passkeyMiss');
   }
 
-  function markViewOnceConsumed(fragment: string) {
-    try { sessionStorage.setItem(`encrypt-click:once:${fragment.slice(0, 64)}`, '1'); } catch {}
+  async function markViewOnceConsumed(fragment: string) {
+    const marker = await viewOnceMarker(fragment);
+    try { if (marker) sessionStorage.setItem(marker, '1'); } catch {}
     try { history.replaceState(null, '', window.location.pathname); } catch {}
-    hashPayload = '';
-    hasHash = false;
+    forgetShare();
   }
 
-  function alreadyBurned(fragment: string): boolean {
-    try { return sessionStorage.getItem(`encrypt-click:once:${fragment.slice(0, 64)}`) === '1'; } catch { return false; }
+  async function alreadyBurned(fragment: string): Promise<boolean> {
+    const marker = await viewOnceMarker(fragment);
+    try { return !!marker && sessionStorage.getItem(marker) === '1'; } catch { return false; }
   }
 
   async function handleDecrypt() {
@@ -879,7 +998,9 @@
       const innerHash = url.hash.slice(1);
       pushDebug(`Stego payload contained URL ${url.origin}${url.pathname}, hashLength=${innerHash.length}`);
       if (innerHash) {
-        hashPayload = decodeURIComponent(innerHash);
+        const inner = splitShareKey(decodeURIComponent(innerHash));
+        hashPayload = inner.fragment;
+        if (inner.password !== null) password = inner.password;
         pushDebug(`Inner hash payload accepted (${hashPayload.length} chars)`);
         await decryptFromHash();
       } else {
@@ -927,7 +1048,7 @@
   async function decryptFromHash() {
     setProgress(t(dict, 'tools.decryptForm.progressDecryptingTitle'), t(dict, 'tools.decryptForm.progressDecryptingDetail'));
     pushDebug(`Decoding hash payload (${hashPayload.length} chars)`);
-    if (alreadyBurned(hashPayload)) {
+    if (await alreadyBurned(hashPayload)) {
       throw new Notice(t(dict, 'tools.decryptForm.viewOnceGone'));
     }
     const link: ShareLink | null = parseShareFragment(hashPayload);
@@ -980,13 +1101,13 @@
     if (data.mode === 'inline') {
       await handleInlinePayload(data);
       if (data.once === true || link.burn) {
-        markViewOnceConsumed(hashPayload);
+        await markViewOnceConsumed(hashPayload);
         burnedNotice = t(dict, 'tools.decryptForm.viewOnceBurned');
       }
     } else if (data.mode === 'upload') {
       await openUploadedShare(data, timeSecret, link.burn === true);
       if (link.burn) {
-        markViewOnceConsumed(hashPayload);
+        await markViewOnceConsumed(hashPayload);
         burnedNotice = t(dict, 'tools.decryptForm.burnOpened');
       }
     } else {
@@ -1005,7 +1126,11 @@
     openedFileUrl = URL.createObjectURL(blob);
 
     if (previewType === 'zip') {
-      openedZipEntries = parseZipDirectory(bytes);
+      const listing = parseZipDirectory(bytes);
+      const tree = buildZipTree(listing.entries);
+      openedZipEntries = listing.entries;
+      zipTree = tree.nodes;
+      previewTruncated = listing.truncated || tree.truncated;
       pushDebug(`ZIP archive: ${openedZipEntries.length} entries parsed`);
     } else if (previewType === 'none') {
       prepareTextualPreview(bytes, name);
@@ -1032,82 +1157,63 @@
   }
 
   async function openUploadedShare(data: any, timeSecret?: Uint8Array, burn = false) {
-    const urls: string[] = Array.isArray(data.urls) ? data.urls.filter((url: unknown): url is string => typeof url === 'string') : [];
+    const urls = downloadSources(data.urls);
     const isStego: boolean = data.stego ?? false;
-    pushDebug(`Upload payload opened: urls=${urls.length}, stego=${isStego}`);
+    pushDebug(`Upload payload opened: sources=${urls.length}, stego=${isStego}`);
 
     if (urls.length === 0) throw new Error(t(dict, 'tools.decryptForm.errorNoDownloadUrls'));
 
-    let lastErr = '';
-
-    for (const url of urls) {
-      try {
+    const source = await downloadFirstSource(urls, {
+      onSource: (url) => {
         transferMeter.reset();
         transferSnap = null;
         setProgress(t(dict, 'tools.decryptForm.progressFetchingTitle'), t(dict, 'tools.decryptForm.progressFetchingDetail'));
         pushDebug(`Trying download source ${url}`);
-        let fileBytes: Uint8Array;
+      },
+      onResponse: (status, url) => {
+        pushDebug(`Proxy fetch response HTTP ${status} for ${url}`);
+        if (burn && status === 404) throw new Notice(t(dict, 'tools.decryptForm.burnGone'));
+      },
+      onProgress: onTransferProgress,
+      onFailure: (url, reason) => pushDebug(`Source ${url} failed: ${reason}`),
+    });
+    if (!source) throw new Error(t(dict, 'tools.decryptForm.errorAllSourcesFailed'));
+    pushDebug(`Downloaded blob (${source.bytes.byteLength} bytes)`);
 
-        const res = await fetchViaProxy(url);
-        pushDebug(`Proxy fetch response HTTP ${res.status} for ${url}`);
-        if (burn && res.status === 404) throw new Notice(t(dict, 'tools.decryptForm.burnGone'));
-        if (!res.ok) {
-          lastErr = t(dict, 'tools.decryptForm.errorFetchFailed');
-          pushDebug(`Source failed before body read: ${lastErr}`);
-          continue;
-        }
-        const rawBytes = await readResponseProgress(res, onTransferProgress);
-        pushDebug(`Downloaded blob (${rawBytes.byteLength} bytes)`);
+    let fileBytes = source.bytes;
+    if (source.sendEncrypted) {
+      pushDebug('Decrypting Send ECE layer client-side...');
+      fileBytes = await decryptSendBlob(fileBytes, source.url, pushDebug);
+    }
 
-        if (res.headers.get('X-Send-Encrypted') === 'true' && isSendUrl(url)) {
-          pushDebug('Decrypting Send ECE layer client-side...');
-          fileBytes = await decryptSendBlob(rawBytes, url, pushDebug);
-        } else {
-          fileBytes = rawBytes;
-        }
+    setProgress(t(dict, 'tools.decryptForm.progressDownloadedTitle'), t(dict, 'tools.decryptForm.progressDownloadedDetail'));
 
-        setProgress(t(dict, 'tools.decryptForm.progressDownloadedTitle'), t(dict, 'tools.decryptForm.progressDownloadedDetail'));
+    let encrypted = fileBytes;
+    if (isStego) {
+      setProgress(t(dict, 'tools.decryptForm.progressExtractingTitle'), t(dict, 'tools.decryptForm.progressExtractingDetail'));
+      const extracted = await extractStego(fileBytes);
+      if (!extracted) throw new Error(t(dict, 'tools.decryptForm.errorNoHiddenData'));
+      encrypted = extracted;
+      pushDebug(`Extracted encrypted payload from image (${encrypted.byteLength} bytes)`);
+    } else {
+      pushDebug(`Using raw encrypted payload (${encrypted.byteLength} bytes)`);
+    }
 
-        let encrypted: Uint8Array;
-        if (isStego) {
-          setProgress(t(dict, 'tools.decryptForm.progressExtractingTitle'), t(dict, 'tools.decryptForm.progressExtractingDetail'));
-          const extracted = await extractStego(fileBytes);
-          if (!extracted) {
-            lastErr = t(dict, 'tools.decryptForm.errorNoHiddenData');
-            pushDebug('Downloaded image had no hidden payload');
-            continue;
-          }
-          encrypted = extracted;
-          pushDebug(`Extracted encrypted payload from image (${encrypted.byteLength} bytes)`);
-        } else {
-          encrypted = fileBytes;
-          pushDebug(`Using raw encrypted payload (${encrypted.byteLength} bytes)`);
-        }
+    const { data: decryptedData, name } = await openEncrypted(encrypted, timeSecret);
+    pushDebug(`Inner payload decrypted successfully (${decryptedData.byteLength} bytes, name=${name})`);
 
-        const { data: decryptedData, name } = await openEncrypted(encrypted, timeSecret);
-        pushDebug(`Inner payload decrypted successfully (${decryptedData.byteLength} bytes, name=${name})`);
-
-        if (name.endsWith('.txt') && decryptedData.length < 100_000) {
-          const text = new TextDecoder().decode(decryptedData);
-          const isPrintable = !/[\x00-\x08\x0E-\x1F]/.test(text.slice(0, 200));
-          if (isPrintable) {
-            openedText = text;
-            pushDebug(`Printable text result detected (${text.length} chars)`);
-            setProgress(t(dict, 'tools.decryptForm.progressReadyTitle'), t(dict, 'tools.decryptForm.progressReadyText'));
-            return;
-          }
-        }
-
-        presentFile(decryptedData, name);
+    if (name.endsWith('.txt') && decryptedData.length < 100_000) {
+      const text = new TextDecoder().decode(decryptedData);
+      const isPrintable = !/[\x00-\x08\x0E-\x1F]/.test(text.slice(0, 200));
+      if (isPrintable) {
+        openedText = text;
+        pushDebug(`Printable text result detected (${text.length} chars)`);
+        setProgress(t(dict, 'tools.decryptForm.progressReadyTitle'), t(dict, 'tools.decryptForm.progressReadyText'));
         return;
-      } catch (e: any) {
-        if (e instanceof Notice) throw e;
-        lastErr = e?.message || t(dict, 'tools.decryptForm.errorDecryptFailed');
-        pushDebug(`Source ${url} failed: ${lastErr}`);
       }
     }
 
-    throw new Error(lastErr || t(dict, 'tools.decryptForm.errorAllSourcesFailed'));
+    presentFile(decryptedData, name);
   }
 
   function downloadFile() {
@@ -1122,7 +1228,7 @@
 </script>
 <div class="stack text-left">
   {#if hasHash}
-    <p class="status status--ok">{t(dict, shareLink?.recipients ? 'tools.decryptForm.key.payloadFound' : shareLink?.key ? 'tools.decryptForm.payloadFoundKey' : 'tools.decryptForm.payloadFound')}</p>
+    <p class="status status--ok">{t(dict, shareLink?.recipients ? 'tools.decryptForm.key.payloadFound' : linkCarriedKey ? 'tools.decryptForm.payloadFoundKey' : 'tools.decryptForm.payloadFound')}</p>
     {#if shareLink}
       <ShareLinkFacts {dict} {locale} expires={shareLink.expires} burn={shareLink.burn} unlock={unlockTime} />
     {/if}
@@ -1182,14 +1288,14 @@
     <button type="button" class="btn-ghost btn-sm justify-self-start" bind:this={viewBackButton} on:click={backToPick}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
     <QrScanner {dict} />
   {:else}
-    <button type="button" class="btn-ghost btn-sm justify-self-start" bind:this={viewBackButton} on:click={() => { encryptedFile = null; stegoFile = null; backToPick(); }}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
+    <button type="button" class="btn-ghost btn-sm justify-self-start" bind:this={viewBackButton} disabled={loading} on:click={() => { resetReceiveState(); backToPick(); }}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
     <div class="grid gap-3 *:min-w-0 sm:grid-cols-2">
       {#if encryptedFile}
         <div class="dropzone dropzone--active">
           <Icon name="circle-check-big" size={20} class="text-accent" />
           <span class="dropzone__title max-w-full truncate">{encryptedFile.name}</span>
           <span class="font-mono tabular-nums">{encryptedFile.size < 1024 * 1024 ? `${(encryptedFile.size / 1024).toFixed(1)} KB` : `${(encryptedFile.size / (1024 * 1024)).toFixed(1)} MB`}</span>
-          <button type="button" class="btn-ghost btn-sm" on:click={() => encryptedFile = null}>{t(dict, 'tools.decryptForm.upload.remove')}</button>
+          <button type="button" class="btn-ghost btn-sm" disabled={loading} on:click={() => selectFile(null, 'encrypted')}>{t(dict, 'tools.decryptForm.upload.remove')}</button>
         </div>
       {:else}
         <label class="dropzone" for="decrypt-enc">
@@ -1203,7 +1309,7 @@
         <div class="dropzone dropzone--active">
           <Icon name="circle-check-big" size={20} class="text-accent" />
           <span class="dropzone__title max-w-full truncate">{stegoFile.name}</span>
-          <button type="button" class="btn-ghost btn-sm" on:click={() => stegoFile = null}>{t(dict, 'tools.decryptForm.upload.remove')}</button>
+          <button type="button" class="btn-ghost btn-sm" disabled={loading} on:click={() => selectFile(null, 'stego')}>{t(dict, 'tools.decryptForm.upload.remove')}</button>
         </div>
       {:else}
         <label class="dropzone" for="decrypt-stego">
@@ -1349,6 +1455,9 @@
             {/each}
           </ul>
         </div>
+        {#if previewTruncated}
+          <p class="hint">{t(dict, 'tools.decryptForm.previewTruncated')}</p>
+        {/if}
       {:else if previewType === 'env' && openedEnvEntries.length > 0}
         <div class="decrypt-preview">
           <div class="decrypt-preview__head">

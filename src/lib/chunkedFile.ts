@@ -201,20 +201,21 @@ export async function openChunkedFile(data: Uint8Array, password: string, timeSe
 
   const { manifest, fileKey, end } = opened;
   try {
+    const expected = manifest.size + manifest.chunks * CHUNK_CIPHER_OVERHEAD;
+    if (data.length - end < expected) throw new Error('Truncated chunked file');
+    if (data.length - end > expected) throw new Error('Trailing chunked bytes');
     const sizes = chunkPlainSizes(manifest.size, manifest.chunkSize);
     const out = new Uint8Array(manifest.size);
     let wire = end;
     let offset = 0;
     for (let i = 0; i < sizes.length; i++) {
       const partLen = chunkCipherSize(sizes[i]);
-      if (wire + partLen > data.length) throw new Error('Truncated chunked file');
       const plain = await openChunk(fileKey, i, data.subarray(wire, wire + partLen));
       if (plain.length !== sizes[i]) throw new Error('Invalid chunk length');
       out.set(plain, offset);
       offset += plain.length;
       wire += partLen;
     }
-    if (wire !== data.length) throw new Error('Trailing chunked bytes');
     return { data: out, name: manifest.name || 'decrypted-file' };
   } finally {
     fileKey.fill(0);

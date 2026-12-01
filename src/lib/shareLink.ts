@@ -128,6 +128,24 @@ export function parseShareFragment(fragment: string): ShareLink | null {
   return link;
 }
 
+/** Separates an embedded password from a fragment, so the address bar never has to keep it. */
+export function splitShareKey(fragment: string): { fragment: string; password: string | null } {
+  const parts = fragment.split('&');
+  const kept = parts.filter(part => !part.startsWith('k='));
+  if (kept.length === parts.length) return { fragment, password: null };
+  const key = parseShareFragment(fragment)?.key;
+  return { fragment: kept.join('&'), password: key ? decodeShareKey(key) : null };
+}
+
+/** The session key that remembers an opened view-once share: one per encrypted payload, however the link is spelled. */
+export async function viewOnceMarker(fragment: string): Promise<string | null> {
+  const link = parseShareFragment(fragment);
+  if (!link) return null;
+  const payload = fromBase64Url(link.payload) ?? new TextEncoder().encode(link.payload);
+  const digest = await crypto.subtle.digest('SHA-256', payload as BufferSource);
+  return `encrypt-click:once:${[...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('')}`;
+}
+
 export function isCapsuleFragment(fragment: string): boolean {
   return /^c=[A-Za-z0-9_-]+$/.test(fragment);
 }

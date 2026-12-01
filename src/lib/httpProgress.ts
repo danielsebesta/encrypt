@@ -1,4 +1,9 @@
+import { MAX_FIRST_PARTY_BYTES, SLOW_TRANSFER_TIMEOUT_MS } from './httpLimits';
+
 export type ByteProgress = (loaded: number, total: number) => void;
+export type ReadLimits = { maxBytes?: number; timeoutMs?: number };
+
+const MIN_BYTES_PER_MS = 4;
 
 function headersToObject(headers?: HeadersInit): Record<string, string> {
   if (!headers) return {};
@@ -99,26 +104,54 @@ export function xhrRequest(
   });
 }
 
+/** `timeoutMs` bounds each stall; beyond that grace the whole body must also average `MIN_BYTES_PER_MS`. */
 export async function readResponseProgress(
   res: Response,
   onProgress?: ByteProgress,
+  limits: ReadLimits = {},
 ): Promise<Uint8Array> {
+  const maxBytes = limits.maxBytes ?? MAX_FIRST_PARTY_BYTES;
+  const timeoutMs = limits.timeoutMs ?? SLOW_TRANSFER_TIMEOUT_MS;
   const declared = Number(res.headers.get('content-length'));
   const total = Number.isFinite(declared) && declared > 0 ? declared : 0;
+  if (total > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error('Body too large');
+  }
   if (!res.body) {
     onProgress?.(0, total);
     return new Uint8Array();
   }
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
+  const started = Date.now();
   let loaded = 0;
-  onProgress?.(0, total);
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    loaded += value.length;
-    onProgress?.(loaded, total > 0 ? total : loaded);
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    clearTimeout(timer);
+    const allowance = started + timeoutMs + loaded / MIN_BYTES_PER_MS - Date.now();
+    timer = setTimeout(() => { expired = true; void reader.cancel().catch(() => {}); }, Math.max(0, Math.min(timeoutMs, allowance)));
+  };
+  try {
+    onProgress?.(0, total);
+    arm();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (expired) throw new Error('Body timeout');
+      if (done) break;
+      if (loaded + value.length > maxBytes) throw new Error('Body too large');
+      chunks.push(value);
+      loaded += value.length;
+      onProgress?.(loaded, total > 0 ? total : loaded);
+      arm();
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    reader.releaseLock();
   }
   const out = new Uint8Array(loaded);
   let offset = 0;
