@@ -9,6 +9,10 @@ export type ChatHistoryMessageInput = {
   sender: string;
   text: string;
   file?: { name?: string; voice?: true; duration?: number } | null;
+  once?: boolean;
+  ttl?: number;
+  pending?: boolean;
+  failed?: boolean;
 };
 
 export type ChatHistoryExportMessage = {
@@ -33,6 +37,11 @@ function attachmentOf(file: NonNullable<ChatHistoryMessageInput['file']>): ChatH
   return file.voice === true ? 'voice' : 'file';
 }
 
+// A file outlives the room's rules, so it takes only messages that were delivered and were never meant to disappear.
+function exportable(msg: ChatHistoryMessageInput): boolean {
+  return !msg.once && !(msg.ttl && msg.ttl > 0) && !msg.pending && !msg.failed;
+}
+
 export function buildChatHistoryExport(
   roomId: string,
   messages: readonly ChatHistoryMessageInput[],
@@ -43,7 +52,7 @@ export function buildChatHistoryExport(
     v: CHAT_HISTORY_VERSION,
     exportedAt: exportedAt.toISOString(),
     roomId,
-    messages: messages.map((msg) => {
+    messages: messages.filter(exportable).map((msg) => {
       const entry: ChatHistoryExportMessage = {
         id: msg.id,
         time: new Date(msg.time).toISOString(),

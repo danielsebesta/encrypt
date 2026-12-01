@@ -4,7 +4,7 @@
   import PassphraseField from '../PassphraseField.svelte';
   import WizardProgress from '../WizardProgress.svelte';
   import PasswordChecklist from '../PasswordChecklist.svelte';
-  import { RETENTION_CHOICES, checkRoomPassword, passwordLongEnough, formatDuration, type ChatMode } from '../../lib/chatRoomSettings';
+  import { RETENTION_CHOICES, checkRoomPassword, roomPasswordOk, formatDuration, type ChatMode } from '../../lib/chatRoomSettings';
   import { genRoomPassphrase } from '../../lib/roomPassphrase';
   import MyRooms from './MyRooms.svelte';
   import Field from '../ui/Field.svelte';
@@ -71,12 +71,14 @@
   $: checks = checkRoomPassword(password, roomId);
   $: rules = [
     { ok: checks.length, label: t(dict, 'common.passwordRuleLength') },
-    { ok: checks.variety, label: t(dict, 'common.passwordRuleVariety'), recommended: true },
-    { ok: checks.strength, label: t(dict, 'common.passwordRuleStrength'), recommended: true },
-    { ok: checks.distinct, label: t(dict, 'common.passwordRuleDistinct'), recommended: true },
+    { ok: checks.variety, label: t(dict, 'common.passwordRuleVariety') },
+    { ok: checks.strength, label: t(dict, 'common.passwordRuleStrength') },
+    { ok: checks.distinct, label: t(dict, 'common.passwordRuleDistinct') },
   ];
   $: roomError = roomAttempted && !roomId ? t(dict, 'chat.roomNameRequired') : '';
-  $: passwordError = passwordAttempted && !passwordLongEnough(password) ? t(dict, 'common.passwordTooShort') : '';
+  $: passwordError = passwordAttempted && !roomPasswordOk(password, roomId)
+    ? t(dict, checks.length ? 'common.passwordWeak' : 'common.passwordTooShort')
+    : '';
   $: retentionSeconds = RETENTION_CHOICES[retentionIndex];
   $: stepText = t(dict, 'common.wizardStep').replace('{current}', String(step)).replace('{total}', String(steps));
 
@@ -103,7 +105,7 @@
   function startChat() {
     if (!roomId) return goTo(2);
     passwordAttempted = true;
-    if (!passwordLongEnough(password)) {
+    if (!roomPasswordOk(password, roomId)) {
       void focusFirstInvalid(stepEl);
       return;
     }

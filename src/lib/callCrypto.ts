@@ -319,3 +319,46 @@ export function hideVoiceActivity<T extends { sdp?: string }>(description: T): T
   }
   return { ...description, sdp: lines.join(eol) };
 }
+
+export const MAX_CALL_CLIENTS_PER_SIGNER = 4;
+export const MAX_CALL_CLIENTS = 64;
+export const MAX_OFFERS_PER_WINDOW = 8;
+export const OFFER_WINDOW_MS = 10_000;
+
+/**
+ * Whether one more client id may take a place in a call. A signing key can announce any number of ids, so it gets only a
+ * few of them, and the room as a whole only so many.
+ */
+export function admitCallClient(id: string, signer: string, held: Iterable<string>, ownerOf: (id: string) => string | undefined): boolean {
+  const ids = new Set(held);
+  if (ids.has(id)) return true;
+  if (ids.size >= MAX_CALL_CLIENTS) return false;
+  let owned = 0;
+  for (const other of ids) if (ownerOf(other) === signer) owned++;
+  return owned < MAX_CALL_CLIENTS_PER_SIGNER;
+}
+
+/** A sliding window per key, for requests that are cheap to send and costly to answer. */
+export class RateWindow {
+  private readonly hits = new Map<string, number[]>();
+
+  constructor(private readonly limit: number, private readonly windowMs: number, private readonly now: () => number = Date.now) {}
+
+  /** Counts a request and returns 0, or returns how long until the next one fits. */
+  take(key: string): number {
+    const now = this.now();
+    const recent = (this.hits.get(key) ?? []).filter((at) => now - at < this.windowMs);
+    this.hits.set(key, recent);
+    if (recent.length >= this.limit) return recent[0] + this.windowMs - now;
+    recent.push(now);
+    return 0;
+  }
+
+  forget(key: string) {
+    this.hits.delete(key);
+  }
+
+  clear() {
+    this.hits.clear();
+  }
+}
