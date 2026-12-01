@@ -3,7 +3,7 @@
   import { randomIndex } from "../../lib/random";
   import { t } from '../../lib/t';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
-  import { checkRoomPassword, passwordLongEnough } from '../../lib/chatRoomSettings';
+  import { checkRoomPassword, roomPasswordOk } from '../../lib/chatRoomSettings';
   import Field from '../ui/Field.svelte';
   import PassphraseField from '../PassphraseField.svelte';
   import WizardProgress from '../WizardProgress.svelte';
@@ -62,7 +62,14 @@
     customRoomId = sanitizeRoomId(customRoomId);
   }
 
+  // A suggestion can happen to contain the board name, which the rules refuse.
   function genPassphrase(): string {
+    let phrase = drawPassphrase();
+    for (let tries = 0; tries < 20 && !roomPasswordOk(phrase, sanitizeRoomId(customRoomId, true)); tries++) phrase = drawPassphrase();
+    return phrase;
+  }
+
+  function drawPassphrase(): string {
     const count = 8;
     const words: string[] = [];
     for (let i = 0; i < count; i++) {
@@ -75,17 +82,18 @@
     words[numIdx] = (randomIndex(2)) ? `${num}${words[numIdx]}` : `${words[numIdx]}${num}`;
     return words.join('-');
   }
-  password = genPassphrase();
+  let suggested = genPassphrase();
+  password = suggested;
 
   $: roomName = sanitizeRoomId(customRoomId.trim(), true);
   $: checks = checkRoomPassword(password, roomName);
   $: rules = [
     { ok: checks.length, label: t(dict, 'common.passwordRuleLength') },
-    { ok: checks.variety, label: t(dict, 'common.passwordRuleVariety'), recommended: true },
-    { ok: checks.strength, label: t(dict, 'common.passwordRuleStrength'), recommended: true },
-    { ok: checks.distinct, label: t(dict, 'common.passwordRuleDistinct'), recommended: true },
+    { ok: checks.variety, label: t(dict, 'common.passwordRuleVariety') },
+    { ok: checks.strength, label: t(dict, 'common.passwordRuleStrength') },
+    { ok: checks.distinct, label: t(dict, 'common.passwordRuleDistinct') },
   ];
-  $: passwordError = attempted && !passwordLongEnough(password) ? t(dict, 'common.passwordTooShort') : '';
+  $: passwordError = attempted && !roomPasswordOk(password, roomName) ? t(dict, 'common.passwordWeak') : '';
   const steps = 2;
   $: stepText = t(dict, 'common.wizardStep').replace('{current}', String(step)).replace('{total}', String(steps));
 
@@ -102,16 +110,17 @@
 
   function submitRoom() {
     customRoomId = roomName;
+    if (password === suggested && !roomPasswordOk(password, roomName)) password = suggested = genPassphrase();
     goTo(2);
   }
 
   function openBoard() {
     attempted = true;
-    if (!passwordLongEnough(password)) {
+    const roomId = roomName || genRoomId();
+    if (!roomPasswordOk(password, roomId)) {
       void focusFirstInvalid(stepEl);
       return;
     }
-    const roomId = roomName || genRoomId();
     const typed = password.trim();
     sessionStorage.setItem('whiteboard-password', typed);
     sessionStorage.setItem('whiteboard-share-password', typed);

@@ -50,12 +50,23 @@ test('a password checklist names each rule state in its text, without a live reg
 test('rules a form does not enforce are marked recommended, enforced ones are not', () => {
   const share = read('src/components/tools/ShareForm.svelte');
   assert.doesNotMatch(share, /recommended: true/, 'the share form refuses weak passwords, so every rule is required');
-  for (const path of ['ChatCreate', 'WhiteboardCreate', 'ChatCipher', 'PhotoCipher', 'Steganography', 'TimeCapsule'].map((n) => `src/components/tools/${n}.svelte`)) {
+  for (const path of ['ChatCipher', 'PhotoCipher', 'Steganography', 'TimeCapsule'].map((n) => `src/components/tools/${n}.svelte`)) {
     const text = read(path);
     assert.match(text, /passwordLongEnough\(/, `${path} enforces the length rule`);
     assert.match(text, /common\.passwordRuleLength'\) \}/, `${path}: the length rule is required`);
     assert.match(text, /common\.passwordRuleVariety'\), recommended: true/, `${path}: variety is advice only`);
   }
+});
+
+test('every form that creates a room refuses a weak password', () => {
+  for (const path of ['tools/ChatCreate', 'tools/WhiteboardCreate', 'app/MobileApp'].map((n) => `src/components/${n}.svelte`)) {
+    const text = read(path);
+    assert.match(text, /roomPasswordOk\(/, `${path} enforces every room password rule`);
+    assert.doesNotMatch(text, /passwordLongEnough\(/, `${path}: length alone must not create a room`);
+    assert.doesNotMatch(text, /recommended: true/, `${path}: every rule is required`);
+  }
+  const board = read('src/components/tools/Whiteboard.svelte');
+  assert.match(board, /canCreate = roomPasswordOk\(pwd, roomId\)/, 'a board opens as new only for a strong password');
 });
 
 test('field errors are visible, sit under their control and are linked to it', () => {

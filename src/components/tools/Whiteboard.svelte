@@ -9,17 +9,20 @@
   import { Editor, Store, THEMES, COLOR_IDS, SIZE_IDS, DASH_IDS, FILL_IDS, GEO_IDS, FONTS } from '@quickdrawjs/core';
   import type { Diff, ShapeRecord, AssetRecord, ScribbleStroke, ToolId, GeoId, Styles } from '@quickdrawjs/core';
   import '@quickdrawjs/core/quickdraw.css';
-  import { deriveBoardAccess, boardLocalKey, sealLocalBoard, openLocalBoard, bytesToB64, b64ToBytes } from '../../lib/whiteboardCrypto';
-  import { validShapeRecord, validAssetRecord, assetBytes, sanitizeScribbles, validBoardChatItem, BOARD_CHAT_MAX_TEXT, BOARD_CHAT_KEEP, BOARD_ASSET_BYTES, type BoardAsset, type BoardChatItem, type UnsignedBoardChatItem } from '../../lib/whiteboardRecords';
+  import { deriveBoardAccess, boardLocalKey, bytesToB64, b64ToBytes } from '../../lib/whiteboardCrypto';
+  import { assetBytes, sanitizeScribbles, validBoardChatItem, BOARD_CHAT_MAX_TEXT, BOARD_CHAT_KEEP, BOARD_ASSET_BYTES, type BoardAsset, type BoardChatItem, type UnsignedBoardChatItem } from '../../lib/whiteboardRecords';
   import { encodeBoardImage } from '../../lib/whiteboardImages';
-  import { sealEnvelope, openEnvelope, signBoardItem, verifyBoardItem, ConnectionKeys, BoardTrust, type WhiteboardKind, type BoardMember } from '../../lib/whiteboardProtocol';
+  import { sealEnvelope, openEnvelope, freshEnvelope, signBoardItem, verifyBoardItem, BoardItemSigners, ConnectionKeys, PeerSession, BoardTrust, type WhiteboardKind, type BoardMember } from '../../lib/whiteboardProtocol';
   import { safetyNumber, keyCode, type SigningIdentity } from '../../lib/chatCrypto';
   import { loadRoomIdentity, loadTrustTable, saveTrustTable } from '../../lib/chatIdentity';
   import { parseMarkdown, revealSpoilers } from '../../lib/chatMarkdown';
-  import { parseBurnSuffix, passwordLongEnough } from '../../lib/chatRoomSettings';
-  import { DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES } from '../../lib/whiteboardSync';
+  import { parseBurnSuffix, roomPasswordOk } from '../../lib/chatRoomSettings';
+  import {
+    DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES,
+    admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, mergeBoardImport, takeBoardPassword, BoardSyncQueue, BoardSnapshot,
+  } from '../../lib/whiteboardSync';
   import { encodeEncryptedBoardBackup, decodeEncryptedBoardBackup } from '../../lib/whiteboardBackupCrypto';
-  import { loadLocalBoard, saveLocalBoard, clearLocalBoard } from '../../lib/whiteboardLocalStore';
+  import { isAppLocked } from '../../lib/appLock';
   import { t } from '../../lib/t';
   import type { IconName } from '../../lib/iconManifest';
   import SaveRoomButton from './SaveRoomButton.svelte';
@@ -67,6 +70,7 @@
   const LOCAL_ORIGIN = 'local';
   const IMPORT_ORIGIN = 'import';
   const RESTORE_ORIGIN = 'local-restore';
+  const PRUNE_ORIGIN = 'prune';
   const LOCAL_PERSIST_MS = 800;
   const NOTICE_MS = 6000;
 
@@ -132,10 +136,9 @@
   let canCreate = false;
   let boardMissing = false;
   let roomFull = false;
-  let localKey: CryptoKey | null = null;
-  let localRestored = false;
+  let snapshot: BoardSnapshot | null = null;
   let persistTimer: ReturnType<typeof setTimeout> | null = null;
-  let persistEpoch = 0;
+  let destroyed = false;
 
   let connected = false;
   let netOffline = false;
@@ -258,22 +261,16 @@
 
   async function initRoom() {
     if (typeof window === 'undefined') return;
-    if (initialPassword.trim()) {
-      passwordInput = initialPassword.trim();
-      await enterWithPassword(initialPassword.trim());
-      return;
-    }
-    const stored = sessionStorage.getItem('whiteboard-password');
-    const sharePass = sessionStorage.getItem('whiteboard-share-password');
-    if (sharePass) {
-      sharePassword = sharePass;
-      sessionStorage.removeItem('whiteboard-share-password');
-    }
-    const remembered = stored || takeRoomKeyFromHash() || sessionStorage.getItem(`wb-pw:${roomId}`);
-    if (stored) sessionStorage.removeItem('whiteboard-password');
-    if (remembered) {
-      passwordInput = remembered;
-      await enterWithPassword(remembered);
+    const { password, share } = takeBoardPassword(sessionStorage, roomId, {
+      given: initialPassword.trim(),
+      appMode,
+      locked: !appMode && isAppLocked(),
+      linkKey: takeRoomKeyFromHash,
+    });
+    sharePassword = share;
+    if (password) {
+      passwordInput = password;
+      await enterWithPassword(password);
     } else {
       needsPassword = true;
     }
@@ -295,8 +292,12 @@
     boardKey = await loadRoomIdentity(`whiteboard:${roomId}`);
     myPk = boardKey.publicKey;
     const trustRoom = `whiteboard:${roomId}`;
-    trust = new BoardTrust(loadTrustTable(trustRoom), { pk: myPk, key: identity.key, name: identity.name }, (table) => saveTrustTable(trustRoom, table), onTrustChange);
+    trust = new BoardTrust(loadTrustTable(trustRoom), { pk: myPk, key: identity.key, name: identity.name }, (table) => saveTrustTable(trustRoom, table), onTrustChange, labelName);
     myKeyCode = await keyCode(myPk);
+  }
+
+  function labelName(key: string): string {
+    return senderInfo({ alias: key.split('-').map(Number) }).name;
   }
 
   let acceptedPassword = '';
@@ -309,22 +310,25 @@
 
   async function enterWithPassword(pwd: string) {
     if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
-    persistEpoch++;
+    snapshot?.invalidate();
+    snapshot = null;
     try {
       const access = await deriveBoardAccess(pwd, roomId);
       accessToken = access.token; channelId = access.channel;
       cryptoKey = access.key;
-      localKey = await boardLocalKey(access.key);
+      const localKey = await boardLocalKey(access.key);
       await setupIdentity();
-      canCreate = passwordLongEnough(pwd);
+      // Left or wiped while the key was derived: nothing may be stored for this board any more.
+      if (destroyed) return;
+      canCreate = roomPasswordOk(pwd, roomId);
       boardMissing = false;
       needsPassword = false;
       acceptedPassword = pwd;
       try { sessionStorage.setItem(`wb-pw:${roomId}`, pwd); } catch {}
-      localRestored = false;
+      snapshot = new BoardSnapshot(localKey, access.channel);
       setupYjs();
       await restoreLocalBoard();
-      connectWs();
+      if (!destroyed) connectWs();
     } catch {
       passwordError = t(dict, 'whiteboard.errorDeriveKey');
       needsPassword = true;
@@ -335,24 +339,32 @@
     return !!(ydoc && (store.size || ychat?.length));
   }
 
+  // What a snapshot keeps is the document, which may be empty while the editor still holds an unused picture.
+  function docHasContent(): boolean {
+    return !!(yrecords.size || ychat.length);
+  }
+
   async function restoreLocalBoard() {
-    if (!localKey || !channelId || !ydoc || localRestored) return;
-    localRestored = true;
-    const record = await loadLocalBoard(channelId);
-    if (!record) return;
-    const update = await openLocalBoard(localKey, channelId, record.sealed);
-    if (!update || update.length > BOARD_BACKUP_MAX_BYTES) return;
+    const target = snapshot;
+    if (!target || !ydoc) return;
+    const update = await target.load();
+    if (!update || target !== snapshot || destroyed) return;
     try {
       Y.applyUpdate(ydoc, update, RESTORE_ORIGIN);
       if (boardHasContent()) pendingFit = true;
     } catch {}
+    target.follow(docHasContent());
   }
 
   let persistingLocal = false;
   let persistAgain = false;
 
   function scheduleLocalPersist() {
-    if (!localKey || !channelId || !ydoc) return;
+    if (destroyed || !snapshot || !ydoc) return;
+    if (snapshot.follow(docHasContent())) {
+      if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+      return;
+    }
     if (persistingLocal) {
       persistAgain = true;
       return;
@@ -361,11 +373,11 @@
     persistTimer = setTimeout(() => { void persistLocalBoard(); }, LOCAL_PERSIST_MS);
   }
 
-  /** Snapshot bytes for IDB. Never deletes an existing snapshot — empty boards just skip the write (explicit clear calls clearLocalBoard). */
+  /** Snapshot bytes for IDB, null for an empty board: flushing the last deletion drops the stored copy. */
   function captureLocalUpdate(): Uint8Array | null {
-    if (!localKey || !channelId || !ydoc) return null;
+    if (!snapshot || !ydoc) return null;
     flushToDoc(true);
-    if (!boardHasContent()) return null;
+    if (!docHasContent()) return null;
     const update = Y.encodeStateAsUpdate(ydoc);
     if (!update.length || update.length > BOARD_BACKUP_MAX_BYTES) return null;
     return update;
@@ -373,18 +385,14 @@
 
   async function persistLocalBoard() {
     if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
-    if (persistingLocal || !localKey || !channelId || !ydoc) return;
-    const epoch = ++persistEpoch;
-    const key = localKey;
-    const channel = channelId;
+    const target = snapshot;
+    if (destroyed || persistingLocal || !target) return;
     const update = captureLocalUpdate();
     if (!update) return;
     persistingLocal = true;
     persistAgain = false;
     try {
-      const sealed = await sealLocalBoard(key, channel, update);
-      if (epoch !== persistEpoch) return;
-      await saveLocalBoard(channel, sealed);
+      await target.save(update);
     } catch {
     } finally {
       persistingLocal = false;
@@ -398,13 +406,10 @@
   /** Sync encode before teardown so leave/Back cannot race ydoc.destroy() or wipe IDB. */
   function flushLocalBoardOnLeave() {
     if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
-    persistEpoch++;
+    snapshot?.invalidate();
     try {
-      const key = localKey;
-      const channel = channelId;
       const update = captureLocalUpdate();
-      if (!key || !channel || !update) return;
-      void sealLocalBoard(key, channel, update).then((sealed) => saveLocalBoard(channel, sealed));
+      if (update) void snapshot?.save(update).catch(() => {});
     } catch {}
   }
 
@@ -454,7 +459,7 @@
           const old = yrecords.get(id);
           if (old) {
             yrecords.delete(id);
-            if (old.type === 'image') releaseAsset(old.props.assetId);
+            if (old.type === 'image') releaseAsset(old.props?.assetId);
           } else if (yassets.has(id)) {
             yassets.delete(id);
           }
@@ -486,7 +491,7 @@
     const rec = store.asset(assetId);
     if (!rec) return true;
     const asset = fromAssetRecord(rec);
-    if (!asset || !validAssetRecord(asset, assetId) || boardAssetBytes() + assetBytes(asset.data) > BOARD_ASSET_BYTES) {
+    if (!asset || !admittedAsset(asset, assetId) || boardAssetBytes() + assetBytes(asset.data) > BOARD_ASSET_BYTES) {
       refused.add(assetId);
       return false;
     }
@@ -496,7 +501,7 @@
 
   function releaseAsset(assetId: unknown) {
     if (typeof assetId !== 'string' || !yassets.has(assetId)) return;
-    for (const r of yrecords.values()) if (r.type === 'image' && r.props.assetId === assetId) return;
+    for (const r of yrecords.values()) if (r.type === 'image' && r.props?.assetId === assetId) return;
     yassets.delete(assetId);
   }
 
@@ -565,8 +570,9 @@
     yrecords = ydoc.getMap('records');
     yassets = ydoc.getMap('assets');
     ychat = ydoc.getArray('chat');
+    guardBoardDoc(ydoc, { local: LOCAL_ORIGIN, prune: PRUNE_ORIGIN });
     ychat.observe((_event, tr) => {
-      void refreshSavedChat(tr.origin !== LOCAL_ORIGIN && tr.origin !== RESTORE_ORIGIN);
+      void refreshSavedChat(tr.origin !== LOCAL_ORIGIN && tr.origin !== RESTORE_ORIGIN && tr.origin !== PRUNE_ORIGIN);
     });
 
     store.listen((diff: Diff) => {
@@ -583,11 +589,11 @@
       event.changes.keys.forEach((change, key) => {
         if (change.action === 'delete') {
           const cur = store.get(key);
-          if (cur) diff.removed[key] = cur;
+          if (cur?.typeName === 'shape') diff.removed[key] = cur;
           return;
         }
         const rec = yrecords.get(key);
-        if (validShapeRecord(rec, key)) diff.added[key] = rec;
+        if (admittedShape(rec, key)) diff.added[key] = rec;
       });
       store.applyDiff(diff, 'remote');
       if (wasEmpty && Object.keys(diff.added).length) {
@@ -606,23 +612,46 @@
           return;
         }
         const asset = yassets.get(key);
-        if (!store.asset(key) && validAssetRecord(asset, key)) diff.added[key] = toAssetRecord(key, asset);
+        if (!store.asset(key) && admittedAsset(asset, key)) diff.added[key] = toAssetRecord(key, asset);
       });
       store.applyDiff(diff, 'remote');
     });
 
     ydoc.on('update', (update: Uint8Array, origin: any) => {
-      if (origin !== 'remote' && origin !== RESTORE_ORIGIN) queueDocUpdate(update);
+      if (origin !== 'remote' && origin !== RESTORE_ORIGIN && origin !== PRUNE_ORIGIN) queueDocUpdate(update);
       if (origin !== RESTORE_ORIGIN) scheduleLocalPersist();
     });
   }
 
   let docQueue: Promise<void> = Promise.resolve();
-  const assembler = new DocPartAssembler();
+  let assembler = new DocPartAssembler();
   let syncProgress: { received: number; total: number } | null = null;
+  let peers = new PeerSession();
+  let inbound: Promise<void> = Promise.resolve();
+  const boardSync = new BoardSyncQueue(
+    (task) => { docQueue = docQueue.then(task).catch(() => {}); },
+    async (to) => {
+      if (!ws || !verified || !ydoc) return;
+      flushToDoc();
+      await sendDocUpdate(Y.encodeStateAsUpdate(ydoc), to || undefined);
+    },
+  );
 
-  function queueDocUpdate(update: Uint8Array, to?: string) {
-    docQueue = docQueue.then(() => sendDocUpdate(update, to)).catch(() => {});
+  // Everything known about the others belongs to one relay connection.
+  function resetMembership() {
+    peers = new PeerSession();
+    boardSync.clear();
+    assembler = new DocPartAssembler();
+    syncProgress = null;
+    myConnId = '';
+    onlineUsers = [];
+    cursors = [];
+    remoteScribbles.clear();
+    pushRemoteScribbles();
+  }
+
+  function queueDocUpdate(update: Uint8Array) {
+    docQueue = docQueue.then(() => sendDocUpdate(update)).catch(() => {});
   }
 
   async function waitForBudget(bytes: number) {
@@ -658,7 +687,10 @@
     const parts = docParts(update);
     if (!parts) return;
     const kind = parts.length === 1 ? 'doc' : 'doc-part';
-    for (const part of parts) await sendDocEnvelope(kind, part, to);
+    for (const part of parts) {
+      if (to && peers.left(to)) return;
+      await sendDocEnvelope(kind, part, to);
+    }
   }
 
   function roomLink(): string {
@@ -668,14 +700,7 @@
 
   function scheduleSyncAnswer(newcomer: string) {
     const delay = syncAnswerDelay(myConnId, newcomer, onlineUsers.map(u => u.id), !!(store.size || ychat.length));
-    if (delay === null) return;
-    const send = () => {
-      if (!ws || !verified || !ydoc) return;
-      flushToDoc();
-      queueDocUpdate(Y.encodeStateAsUpdate(ydoc), newcomer);
-    };
-    if (delay === 0) send();
-    else setTimeout(send, delay);
+    if (delay !== null) boardSync.request(newcomer, delay);
   }
 
   let heartbeatInterval: ReturnType<typeof setInterval> | undefined;
@@ -694,12 +719,13 @@
     });
 
     ws.addEventListener('open', async () => {
+      resetMembership();
       connected = true;
       const rejoin = verified;
       socketSend(JSON.stringify({ type: 'join', token: accessToken }), true);
       const verifyPayload = await seal('verify', { alias: aliasWire(alias) });
       if (verifyPayload) socketSend(JSON.stringify({ type: 'envelope', kind: 'verify', payload: verifyPayload, id: 'verify-' + genId() }), true);
-      if (rejoin && ydoc && (store.size || ychat.length)) queueDocUpdate(Y.encodeStateAsUpdate(ydoc));
+      if (rejoin && ydoc && (store.size || ychat.length)) boardSync.request('');
     });
 
     ws.addEventListener('close', (event) => {
@@ -713,7 +739,11 @@
 
     ws.addEventListener('error', () => {});
 
-    ws.addEventListener('message', handleServerMessage);
+    // Frames are handled one at a time, so a departure cannot overtake what that peer sent before it.
+    ws.addEventListener('message', (event) => {
+      const session = peers;
+      inbound = inbound.then(() => handleServerMessage(event, session)).catch(() => {});
+    });
 
     if (heartbeatInterval) clearInterval(heartbeatInterval);
     heartbeatInterval = setInterval(() => {
@@ -722,9 +752,12 @@
     }, HEARTBEAT_INTERVAL_MS);
   }
 
-  async function handleServerMessage(event: MessageEvent) {
+  async function handleServerMessage(event: MessageEvent, session: PeerSession) {
+    if (destroyed) return;
     let data: any;
     try { data = JSON.parse(event.data); } catch { return; }
+    // After a reconnect, an earlier connection's frames may still carry board content but say nothing about presence.
+    if (data.type !== 'envelope' && session !== peers) return;
 
     if (data.type === 'init') {
       myConnId = data.connId || '';
@@ -755,6 +788,8 @@
     if (data.type === 'locked') { roomLocked = true; return; }
     if (data.type === 'unlocked') { roomLocked = false; return; }
     if (data.type === 'peer-leave') {
+      session.leave(data.id);
+      boardSync.cancel(data.id);
       onlineUsers = onlineUsers.filter(u => u.id !== data.id);
       cursors = cursors.filter(c => c.id !== data.id);
       assembler.drop(data.id);
@@ -768,14 +803,16 @@
     if (!replay.accept(Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join(''))) return;
 
     const opened = await openEnvelope(cryptoKey, data.payload, data.kind, channelId);
-    if (!opened || !replay.accept(opened.body._id as string) || !connectionKeys.bind(data.from, opened.signer)) return;
+    if (!opened || !freshEnvelope(replay, data.kind, opened.body) || !connectionKeys.bind(data.from, opened.signer)) return;
     const { body, signer } = opened;
     const from: string = data.from;
     passwordConfirmed = true;
     if (verifying) { verified = true; verifying = false; }
+    const present = () => session === peers && !session.left(from);
 
     try {
       if (data.kind === 'cursor') {
+        if (!present()) return;
         const who = senderInfo(body);
         const warn = !trust.note(signer, who.key, who.name);
         if (Number.isFinite(body.x) && Number.isFinite(body.y)) upsertCursor(from, body.x as number, body.y as number, who, signer, warn);
@@ -795,7 +832,7 @@
         const item = body.item;
         if (!validBoardChatItem(item) || !item.ttl || item._pk !== signer || chatBurning.some((m) => m.id === item.id)) return;
         if (await verifyBoardItem(item, channelId) !== signer) return;
-        chatBurning = [...chatBurning, { ...toChatView(item, signer), expiresAt: Date.now() + item.ttl * 1000 }];
+        chatBurning = [...chatBurning, { ...toChatView(item, signer), expiresAt: Date.now() + item.ttl * 1000 }].slice(-BOARD_CHAT_KEEP);
         noteIncomingChat(1);
         return;
       }
@@ -809,10 +846,12 @@
       }
 
       if (data.kind === 'verify') {
+        if (session !== peers || !session.greet(from)) return;
         const who = senderInfo(body);
         addOnlineUser(from, who, signer, !trust.note(signer, who.key, who.name));
         if (verified && ws) {
           const ack = await seal('verify-ack', { alias: aliasWire(alias) });
+          if (!present()) return;
           if (ack) socketSend(JSON.stringify({ type: 'envelope', kind: 'verify-ack', payload: ack, id: 'vack-' + genId() }), true);
           scheduleSyncAnswer(from);
         }
@@ -820,6 +859,7 @@
       }
 
       if (data.kind === 'verify-ack') {
+        if (!present()) return;
         const who = senderInfo(body);
         addOnlineUser(from, who, signer, !trust.note(signer, who.key, who.name));
         return;
@@ -1106,8 +1146,14 @@
     const doClear = () => {
       onHaptic?.('medium');
       editor?.clearBoard();
+      flushToDoc(true);
+      // Entries the editor never showed have to go as well.
+      ydoc.transact(() => {
+        for (const map of [yrecords, yassets]) for (const key of [...map.keys()]) map.delete(key);
+      }, LOCAL_ORIGIN);
       focusBoard();
-      if (channelId) void clearLocalBoard(channelId);
+      void snapshot?.clear();
+      scheduleLocalPersist();
     };
     if (appMode && onClearRequest) return onClearRequest(doClear);
     pendingClear = doClear;
@@ -1199,25 +1245,15 @@
   }
 
   async function applyBoardUpdate(update: Uint8Array) {
-    if (!ydoc) return;
+    const doc = ydoc;
+    if (!doc) return;
     const tooLarge = t(dict, 'whiteboard.importTooLarge').replace('{size}', String(BOARD_BACKUP_MAX_BYTES / 1024 / 1024));
     if (update.length > BOARD_BACKUP_MAX_BYTES) { showNotice(tooLarge); return; }
-    const probe = new Y.Doc();
-    let added = 0;
-    try {
-      Y.applyUpdate(probe, update);
-      for (const [key, asset] of probe.getMap<BoardAsset>('assets')) {
-        if (!yassets.has(key) && validAssetRecord(asset, key)) added += assetBytes(asset.data);
-      }
-    } catch {
-      showNotice(t(dict, 'whiteboard.importInvalid'));
-      return;
-    } finally {
-      probe.destroy();
-    }
-    if (boardAssetBytes() + added > BOARD_ASSET_BYTES) { boardFullNotice(); return; }
+    const content = await readBoardImport(update, channelId);
+    if (doc !== ydoc || destroyed) return;
+    if (!content) { showNotice(t(dict, 'whiteboard.importInvalid')); return; }
     flushToDoc(true);
-    Y.applyUpdate(ydoc, update, IMPORT_ORIGIN);
+    if (!mergeBoardImport(doc, content, IMPORT_ORIGIN)) { boardFullNotice(); return; }
     editor?.fitContent({ animate: 200 });
     showNotice(t(dict, 'whiteboard.importDone'), false);
   }
@@ -1329,35 +1365,19 @@
   }
 
   // Saved messages travel inside the shared document, relayed by whoever syncs it, so each one is checked against its author's own signature.
-  const itemSigners = new Map<string, Promise<string | null>>();
+  const itemSigners = new BoardItemSigners();
   let chatRefresh = 0;
   let chatRemoteSeen = false;
-
-  function itemSigner(item: BoardChatItem): Promise<string | null> {
-    let signer = itemSigners.get(item._sig);
-    if (!signer) {
-      if (itemSigners.size > 2000) itemSigners.clear();
-      signer = verifyBoardItem(item, channelId);
-      itemSigners.set(item._sig, signer);
-    }
-    return signer;
-  }
 
   async function refreshSavedChat(remote: boolean) {
     const run = ++chatRefresh;
     chatRemoteSeen ||= remote;
-    const items = ychat.toArray().filter(validBoardChatItem);
-    const signers = await Promise.all(items.map(itemSigner));
-    if (run !== chatRefresh) return;
+    const room = channelId;
+    const admitted = await admitBoardChat(ychat, (item) => itemSigners.of(item, room), PRUNE_ORIGIN);
+    // A pass that dropped something has already started a newer one through the observer.
+    if (run !== chatRefresh || destroyed) return;
     const before = chatSaved.length;
-    const seen = new Set<string>();
-    const next: ChatView[] = [];
-    items.forEach((item, i) => {
-      const signer = signers[i];
-      if (!signer || seen.has(item.id)) return;
-      seen.add(item.id);
-      next.push(toChatView(item, signer));
-    });
+    const next = admitted.map(({ item, signer }) => toChatView(item, signer));
     chatSaved = next;
     if (chatRemoteSeen && next.length > before) noteIncomingChat(next.length - before);
     chatRemoteSeen = false;
@@ -1485,6 +1505,8 @@
 
   onDestroy(() => {
     flushLocalBoardOnLeave();
+    destroyed = true;
+    boardSync.clear();
     ws?.close();
     if (typeof window !== 'undefined') {
       window.removeEventListener('beforeunload', beforeUnloadHandler);

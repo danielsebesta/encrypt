@@ -1,0 +1,442 @@
+import { test, beforeEach, mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as Y from 'yjs';
+import { generateSigningIdentity } from '../src/lib/chatCrypto';
+import { aliasName, parseAlias } from '../src/lib/alias';
+import type { TrustTable } from '../src/lib/chatIdentity';
+import { ReplayWindow } from '../src/lib/roomAccess';
+import {
+  BoardItemSigners, BoardTrust, PeerSession, freshEnvelope, signBoardItem, stampEnvelope, LIVE_MAX_AGE_MS,
+} from '../src/lib/whiteboardProtocol';
+import {
+  BoardSnapshot, BoardSyncQueue, admitBoardChat, guardBoardDoc, mergeBoardImport, readBoardImport, refusedAssets, takeBoardPassword,
+} from '../src/lib/whiteboardSync';
+import { BOARD_ASSET_BYTES, BOARD_CHAT_KEEP, assetBytes, type BoardChatItem } from '../src/lib/whiteboardRecords';
+import { boardLocalKey, openLocalBoard } from '../src/lib/whiteboardCrypto';
+import { allowLocalBoards, forgetLocalBoards, loadLocalBoard, suppressLocalBoards } from '../src/lib/whiteboardLocalStore';
+import { PANIC_FLAG, beginWipeEpoch, endWipeEpoch } from '../src/lib/appWipe';
+import { hkdfKey } from '../src/lib/kdf';
+
+const ROOM = 'channel-a';
+const ORIGINS = { local: 'local', prune: 'prune' };
+
+function installMemoryIdb() {
+  const data = new Map<string, unknown>();
+  const request = <T>(value: T) => {
+    const req: { result?: T; onsuccess?: () => void } = {};
+    queueMicrotask(() => { req.result = value; req.onsuccess?.(); });
+    return req;
+  };
+  const store = {
+    get: (key: string) => request(data.get(key)),
+    put: (value: unknown, key: string) => { data.set(key, value); return request(value); },
+    delete: (key: string) => { data.delete(key); return request(undefined); },
+  };
+  const db = { transaction: () => ({ objectStore: () => store }), close() {}, createObjectStore: () => store };
+  Object.defineProperty(globalThis, 'indexedDB', {
+    value: { open: () => request(db), deleteDatabase: () => { data.clear(); return request(undefined); } },
+    configurable: true,
+  });
+}
+
+beforeEach(() => {
+  allowLocalBoards();
+  installMemoryIdb();
+});
+
+const shape = (id: string, type = 'text', props: Record<string, unknown> = { text: 'hi', color: 'black', size: 'm' }) =>
+  ({ id, typeName: 'shape', type, x: 0, y: 0, rot: 0, z: 1, props });
+const image = (id: string, assetId: string) => shape(id, 'image', { w: 10, h: 10, assetId });
+// 500 000 bytes of "picture", so 25 fit the 12 MiB budget and the 26th does not.
+const PICTURE_DATA = 'UklGR' + 'A'.repeat(666_663);
+const picture = () => ({ mime: 'image/webp', width: 100, height: 100, data: PICTURE_DATA });
+const FITTING = Math.floor(BOARD_ASSET_BYTES / assetBytes(PICTURE_DATA));
+const alias = [1, 2, 3] as [number, number, number];
+
+async function savedItem(identity: Awaited<ReturnType<typeof generateSigningIdentity>>, id: string, text = 'hello', room = ROOM) {
+  return signBoardItem(identity, { id, text, alias, at: 1_760_000_000_000 }, room) as Promise<BoardChatItem>;
+}
+
+const fakeItem = (id: string): BoardChatItem =>
+  ({ id, text: 'junk', alias, at: 1_760_000_000_000, _pk: 'k'.repeat(43), _sig: 's'.repeat(86) });
+
+/** Applies what `write` does on another client to `target`, the way a relayed envelope arrives. */
+function receive(target: Y.Doc, write: (doc: Y.Doc) => void) {
+  const source = new Y.Doc();
+  Y.applyUpdate(source, Y.encodeStateAsUpdate(target));
+  write(source);
+  Y.applyUpdate(target, Y.encodeStateAsUpdate(source, Y.encodeStateVector(target)), 'remote');
+}
+
+function guarded() {
+  const doc = new Y.Doc();
+  guardBoardDoc(doc, ORIGINS);
+  return doc;
+}
+
+const total = (doc: Y.Doc) => [...doc.getMap<any>('assets').values()].reduce((sum, a) => sum + assetBytes(a.data), 0);
+const verify = (signers: BoardItemSigners) => (item: BoardChatItem) => signers.of(item, ROOM);
+
+test('a lookalike of a label trusted in an earlier session is flagged after a reload', () => {
+  const dict: Record<string, string> = { 'chat.alias.adj.1': 'Swift', 'chat.alias.animal.2': 'Fox' };
+  const labelName = (key: string) => {
+    const parsed = parseAlias(key.split('-').map(Number));
+    return parsed ? aliasName(dict, parsed) : key;
+  };
+  const table: TrustTable = { '1-2-3': ['alice'] };
+  const saved: TrustTable[] = [];
+  const reloaded = new BoardTrust(table, { pk: 'me', key: '0-0-0', name: 'Calm Owl' }, (t) => saved.push(structuredClone(t)), () => {}, labelName);
+  assert.equal(reloaded.note('mallory', '1-2-200', labelName('1-2-200')), false);
+  assert.equal(table['1-2-200'], undefined);
+  assert.ok(saved.every((t) => !t['1-2-200']));
+  assert.equal(reloaded.note('alice', '1-2-200', labelName('1-2-200')), true, 'the trusted key may change its colour');
+  assert.equal(reloaded.note('bob', '4-5-6', 'Bold Bear'), true);
+});
+
+test('verify frames stay remembered through a flood that empties the sliding window', () => {
+  const replay = new ReplayWindow(4);
+  const now = 1_760_000_000_000;
+  const control = stampEnvelope('verify', { alias }, ROOM, now);
+  const ack = stampEnvelope('verify-ack', { alias }, ROOM, now);
+  const cursor = stampEnvelope('cursor', { alias }, ROOM, now);
+  assert.equal(freshEnvelope(replay, 'verify', control, now), true);
+  assert.equal(freshEnvelope(replay, 'verify-ack', ack, now), true);
+  assert.equal(freshEnvelope(replay, 'cursor', cursor, now), true);
+  assert.equal(freshEnvelope(replay, 'cursor', cursor, now), false);
+  for (let i = 0; i < 50; i++) freshEnvelope(replay, 'cursor', stampEnvelope('cursor', { alias }, ROOM, now), now);
+  assert.equal(freshEnvelope(replay, 'verify', control, now + LIVE_MAX_AGE_MS), false);
+  assert.equal(freshEnvelope(replay, 'verify-ack', ack, now + LIVE_MAX_AGE_MS), false);
+});
+
+test('a connection is greeted once and stays gone after it leaves', () => {
+  const peers = new PeerSession();
+  assert.equal(peers.greet('a'), true);
+  assert.equal(peers.greet('a'), false);
+  peers.leave('a');
+  peers.leave('b');
+  assert.equal(peers.left('a'), true);
+  assert.equal(peers.greet('b'), false, 'a verify decrypted after the departure adds nothing');
+  assert.equal(new PeerSession().greet('b'), true, 'a rejoin starts over');
+});
+
+test('a copied signature does not authenticate a changed saved message', async () => {
+  const victim = await generateSigningIdentity();
+  const item = await savedItem(victim, 'original');
+  const signers = new BoardItemSigners();
+  assert.equal(await signers.of(item, ROOM), victim.publicKey);
+  for (const forged of [{ ...item, id: 'forged' }, { ...item, text: 'send money' }, { ...item, at: 1 }, { ...item, alias: [4, 5, 6] }]) {
+    assert.equal(await signers.of(forged, ROOM), null);
+  }
+  assert.equal(await signers.of(item, 'channel-b'), null);
+
+  const doc = new Y.Doc();
+  doc.getArray('chat').push([item, { ...item, id: 'forged', text: 'send money' }]);
+  const admitted = await admitBoardChat(doc.getArray('chat'), verify(signers), ORIGINS.prune);
+  assert.deepEqual(admitted.map((m) => m.item.text), ['hello']);
+  assert.equal(doc.getArray('chat').length, 1);
+});
+
+test('waiting full-board sends are coalesced, encoded at their turn and dropped when the peer leaves', async () => {
+  let chain = Promise.resolve();
+  const sent: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const queue = new BoardSyncQueue((task) => { chain = chain.then(task); }, async (to) => { sent.push(to); await gate; });
+  assert.equal(queue.request('a'), true);
+  assert.equal(queue.request('b'), true);
+  for (let i = 0; i < 100; i++) assert.equal(queue.request('b'), false);
+  assert.equal(queue.request('c'), true);
+  queue.cancel('c');
+  release();
+  await chain;
+  assert.deepEqual(sent, ['a', 'b']);
+
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    queue.request('late', 1500);
+    queue.request('gone', 1500);
+    queue.request('', 0);
+    queue.cancel('gone');
+    mock.timers.tick(1500);
+    await chain;
+    assert.deepEqual(sent, ['a', 'b', '', 'late']);
+    queue.request('reset', 1500);
+    queue.clear();
+    mock.timers.tick(1500);
+    await chain;
+    assert.equal(sent.length, 4);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('remote pictures past the board budget never stay in the document', () => {
+  const doc = guarded();
+  receive(doc, (source) => {
+    for (let i = 0; i < FITTING + 5; i++) source.getMap('assets').set(`asset:${i}`, picture());
+  });
+  assert.equal(doc.getMap('assets').size, FITTING);
+  assert.ok(total(doc) <= BOARD_ASSET_BYTES);
+  receive(doc, (source) => source.getMap('assets').set('asset:more', picture()));
+  assert.equal(doc.getMap('assets').has('asset:more'), false);
+  receive(doc, (source) => source.getMap('assets').set('asset:0', picture()));
+  assert.equal(doc.getMap('assets').has('asset:0'), true, 'replacing a picture is counted once');
+  receive(doc, (source) => {
+    source.getMap('assets').delete('asset:1');
+    source.getMap('assets').set('asset:swap', picture());
+  });
+  assert.equal(doc.getMap('assets').has('asset:swap'), true);
+  assert.deepEqual(refusedAssets(doc.getMap('assets'), ['asset:0', 'asset:swap']), []);
+});
+
+test('remote entries that are not board content leave the document, local writes are left alone', () => {
+  const doc = guarded();
+  const pruned: unknown[] = [];
+  doc.on('update', (_update: Uint8Array, origin: unknown) => pruned.push(origin));
+  receive(doc, (source) => {
+    const records = source.getMap('records');
+    records.set('shape:ok', shape('shape:ok'));
+    records.set('shape:unknown-prop', shape('shape:unknown-prop', 'text', { text: 'x'.repeat(30_000), color: 'black', size: 'm' }));
+    records.set('asset:collide', shape('asset:collide'));
+    records.set('shape:blob', 'x'.repeat(1000));
+    records.set('shape:nested', new Y.Map());
+    records.set('shape:wrong-id', shape('shape:other'));
+    source.getMap('assets').set('asset:svg', { ...picture(), mime: 'image/svg+xml' });
+    source.getMap('assets').set('shape:ok', picture());
+    source.getArray('chat').push(['not a message']);
+  });
+  assert.deepEqual([...doc.getMap('records').keys()].sort(), ['shape:ok', 'shape:unknown-prop']);
+  assert.equal(doc.getMap('assets').size, 0);
+  assert.ok(pruned.includes('prune'));
+  doc.transact(() => doc.getMap('records').set('shape:mine', 'anything'), 'local');
+  assert.equal(doc.getMap('records').has('shape:mine'), true);
+});
+
+test('one update cannot push more saved messages to the signature check than the board keeps', async () => {
+  const me = await generateSigningIdentity();
+  const doc = guarded();
+  const real = await savedItem(me, 'real');
+  receive(doc, (source) => source.getArray('chat').push([real]));
+  receive(doc, (source) => source.getArray('chat').push(Array.from({ length: 1000 }, (_, i) => fakeItem(`junk${i}`))));
+  const chat = doc.getArray('chat');
+  assert.equal(chat.length, BOARD_CHAT_KEEP + 1);
+  let checks = 0;
+  const signers = new BoardItemSigners();
+  const admitted = await admitBoardChat(chat, (item) => { checks++; return signers.of(item, ROOM); }, ORIGINS.prune);
+  assert.equal(checks, BOARD_CHAT_KEEP + 1);
+  assert.deepEqual(admitted.map((m) => m.item.id), ['real'], 'junk does not evict real history');
+  assert.equal(chat.length, 1);
+});
+
+test('saved chat keeps one signed, non-burning message per id and the newest within the cap', async () => {
+  const me = await generateSigningIdentity();
+  const items = await Promise.all(Array.from({ length: BOARD_CHAT_KEEP + 3 }, (_, i) => savedItem(me, `m${i}`)));
+  const burning = await signBoardItem(me, { id: 'burn', text: 'soon gone', alias, at: 1, ttl: 5 }, ROOM);
+  const padded = await signBoardItem(me, { id: 'padded', text: 'x', alias, at: 1, extra: 'hidden' }, ROOM);
+  const foreign = await savedItem(me, 'foreign', 'other board', 'channel-b');
+  const doc = new Y.Doc();
+  const chat = doc.getArray('chat');
+  chat.push([burning, padded, foreign, ...items, { ...items.at(-1)! }]);
+  const signers = new BoardItemSigners();
+  const pending = admitBoardChat(chat, verify(signers), ORIGINS.prune);
+  const late = await savedItem(me, 'late');
+  chat.push([late]);
+  const admitted = await pending;
+  assert.equal(admitted.length, BOARD_CHAT_KEEP);
+  assert.equal(admitted[0].item.id, 'm3');
+  assert.deepEqual(chat.toArray().map((m: any) => m.id), [...admitted.map((m) => m.item.id), 'late']);
+});
+
+test('an import reads only admitted board content out of a hostile backup', async () => {
+  const me = await generateSigningIdentity();
+  const mine = await savedItem(me, 'mine');
+  const source = new Y.Doc();
+  const records = source.getMap('records');
+  records.set('shape:ok', { ...shape('shape:ok'), hidden: 'payload' });
+  records.set('shape:img', image('shape:img', 'asset:used'));
+  records.set('shape:bad', shape('shape:bad', 'text', { text: 'x', color: 'hotpink', size: 'm' }));
+  records.set('shape:blob', { secret: 'payload' });
+  records.set('asset:collide', shape('asset:collide'));
+  source.getMap('assets').set('asset:used', picture());
+  source.getMap('assets').set('asset:orphan', picture());
+  source.getMap('hidden').set('payload', 'x'.repeat(10_000));
+  source.getArray('records-shadow').push(['payload']);
+  source.getArray('chat').push([mine, await savedItem(me, 'foreign', 'other board', 'channel-b'), fakeItem('fake'), { text: 'raw' }]);
+
+  const content = await readBoardImport(Y.encodeStateAsUpdate(source), ROOM);
+  assert.ok(content);
+  const board = guarded();
+  assert.equal(mergeBoardImport(board, content, 'import'), true);
+  assert.deepEqual([...board.getMap('records').keys()].sort(), ['shape:img', 'shape:ok']);
+  assert.equal('hidden' in (board.getMap('records').get('shape:ok') as object), false);
+  assert.deepEqual([...board.getMap('assets').keys()], ['asset:used']);
+  assert.deepEqual(board.getArray('chat').toArray(), [mine]);
+  assert.deepEqual([...board.share.keys()].sort(), ['assets', 'chat', 'records']);
+
+  const peer = new Y.Doc();
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(board));
+  assert.doesNotMatch(Buffer.from(Y.encodeStateAsUpdate(peer)).toString('latin1'), /payload|hotpink|other board/);
+  assert.equal(await readBoardImport(new Uint8Array([9, 9, 9, 9]), ROOM), null);
+});
+
+test('an import overwrites nothing, counts replaced pictures once and respects the board limits', async () => {
+  const me = await generateSigningIdentity();
+  const source = new Y.Doc();
+  source.getMap('records').set('shape:a', image('shape:a', 'asset:0'));
+  source.getMap('records').set('shape:b', image('shape:b', 'asset:new'));
+  source.getMap('assets').set('asset:0', { ...picture(), width: 7 });
+  source.getMap('assets').set('asset:new', picture());
+  source.getArray('chat').push([await savedItem(me, 'old')]);
+  const content = (await readBoardImport(Y.encodeStateAsUpdate(source), ROOM))!;
+
+  const full = new Y.Doc();
+  for (let i = 0; i < FITTING; i++) full.getMap('assets').set(`asset:${i}`, picture());
+  assert.equal(mergeBoardImport(full, content, 'import'), false);
+  assert.equal(full.getMap('records').size, 0);
+  assert.equal(full.getArray('chat').length, 0);
+
+  const taken = new Y.Doc();
+  taken.getMap('records').set('shape:a', shape('shape:a'));
+  taken.getMap('records').set('shape:b', shape('shape:b'));
+  mergeBoardImport(taken, content, 'import');
+  assert.equal(taken.getMap('assets').size, 0, 'a picture no shape would use is not added');
+
+  const board = new Y.Doc();
+  board.getMap('records').set('shape:a', shape('shape:a'));
+  for (let i = 0; i < FITTING - 1; i++) board.getMap('assets').set(`asset:${i}`, picture());
+  const newer = Array.from({ length: BOARD_CHAT_KEEP }, (_, i) => fakeItem(`kept${i}`));
+  board.getArray('chat').push(newer);
+  for (let round = 0; round < 3; round++) assert.equal(mergeBoardImport(board, content, 'import'), true);
+  assert.equal((board.getMap('records').get('shape:a') as any).type, 'text');
+  assert.equal((board.getMap('assets').get('asset:0') as any).width, 100);
+  assert.equal(board.getMap('assets').size, FITTING);
+  assert.deepEqual(board.getArray('chat').toArray(), newer);
+
+  const cleared = new Y.Doc();
+  mergeBoardImport(cleared, content, 'import');
+  cleared.getMap('records').delete('shape:a');
+  mergeBoardImport(cleared, content, 'import');
+  assert.equal(cleared.getMap('records').has('shape:a'), true, 'a backup restores what was deleted');
+  assert.equal(cleared.getArray('chat').length, 1);
+});
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+const localKey = async () => boardLocalKey(await hkdfKey(crypto.getRandomValues(new Uint8Array(32))));
+
+test('emptying the board drops the stored copy, an empty board before its first sync does not', async () => {
+  const key = await localKey();
+  const channel = 'a'.repeat(64);
+  const first = new BoardSnapshot(key, channel);
+  assert.equal(first.follow(true), false);
+  await first.save(new Uint8Array([1, 2, 3]));
+
+  const reopened = new BoardSnapshot(key, channel);
+  const pending = reopened.load();
+  assert.equal(reopened.follow(false), false, 'nothing is dropped while the copy is being read');
+  assert.deepEqual(await pending, new Uint8Array([1, 2, 3]));
+  assert.equal(reopened.follow(false), false, 'nothing is dropped before anything arrived');
+  assert.ok(await loadLocalBoard(channel));
+  reopened.follow(true);
+  assert.equal(reopened.follow(false), true);
+  await settle();
+  assert.equal(await loadLocalBoard(channel), null);
+  assert.equal(await new BoardSnapshot(key, channel).load(), null, 'an offline reopen brings nothing back');
+});
+
+test('clearing, emptying or leaving cancels a snapshot that is still being sealed', async () => {
+  const key = await localKey();
+  const channel = 'b'.repeat(64);
+  const snapshot = new BoardSnapshot(key, channel);
+  for (const overtake of [() => { void snapshot.clear(); }, () => { snapshot.follow(false); }, () => snapshot.invalidate()]) {
+    snapshot.follow(true);
+    const saving = snapshot.save(new Uint8Array([1]));
+    overtake();
+    await saving;
+    await settle();
+    assert.equal(await loadLocalBoard(channel), null);
+  }
+  const older = snapshot.save(new Uint8Array([1]));
+  const newer = snapshot.save(new Uint8Array([2]));
+  await Promise.all([older, newer]);
+  assert.deepEqual(await openLocalBoard(key, channel, (await loadLocalBoard(channel))!.sealed), new Uint8Array([2]));
+});
+
+test('a snapshot sealed across a panic wipe is not written back', async () => {
+  const key = await localKey();
+  const channel = 'c'.repeat(64);
+  const snapshot = new BoardSnapshot(key, channel);
+
+  const across = snapshot.save(new Uint8Array([1]));
+  beginWipeEpoch();
+  suppressLocalBoards();
+  await forgetLocalBoards();
+  endWipeEpoch();
+  allowLocalBoards();
+  await across;
+  assert.equal(await loadLocalBoard(channel), null);
+
+  const flags = new Map([[PANIC_FLAG, '1']]);
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: { getItem: (k: string) => flags.get(k) ?? null }, configurable: true,
+  });
+  try {
+    const during = snapshot.save(new Uint8Array([2]));
+    flags.clear();
+    await during;
+    assert.equal(await loadLocalBoard(channel), null, 'a save started under the panic flag stays dropped');
+  } finally {
+    Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});
+
+const session = (entries: Record<string, string>) => {
+  const data = new Map(Object.entries(entries));
+  return { data, getItem: (k: string) => data.get(k) ?? null, removeItem: (k: string) => { data.delete(k); } };
+};
+const from = (over: Partial<Parameters<typeof takeBoardPassword>[2]> = {}) =>
+  ({ given: '', appMode: false, locked: false, linkKey: () => null, ...over });
+
+test('a password handed over for one board never opens another', () => {
+  const app = session({ 'whiteboard-password': 'for-a', 'whiteboard-share-password': 'for-a', 'wb-pw:a': 'for-a' });
+  assert.deepEqual(takeBoardPassword(app, 'a', from({ given: 'for-a', appMode: true })), { password: 'for-a', share: '' });
+  assert.deepEqual([...app.data.keys()], ['wb-pw:a']);
+  assert.deepEqual(takeBoardPassword(app, 'b', from({ appMode: true })), { password: '', share: '' });
+  assert.equal(app.data.has('wb-pw:b'), false);
+
+  const unscoped = session({ 'whiteboard-password': 'for-a' });
+  assert.equal(takeBoardPassword(unscoped, 'b', from({ appMode: true })).password, '');
+  assert.equal(unscoped.data.size, 0);
+
+  const created = session({ 'whiteboard-password': 'new', 'whiteboard-share-password': 'new' });
+  assert.deepEqual(takeBoardPassword(created, 'c', from()), { password: 'new', share: 'new' });
+  assert.equal(takeBoardPassword(created, 'd', from()).password, '');
+
+  const stale = session({ 'whiteboard-share-password': 'other', 'wb-pw:e': 'mine' });
+  assert.deepEqual(takeBoardPassword(stale, 'e', from()), { password: 'mine', share: '' });
+});
+
+test('stored board passwords stay put while the app lock is engaged', () => {
+  const stored = { 'whiteboard-password': 'secret', 'whiteboard-share-password': 'secret', 'wb-pw:a': 'secret' };
+  const storage = session(stored);
+  assert.deepEqual(takeBoardPassword(storage, 'a', from({ locked: true })), { password: '', share: '' });
+  assert.deepEqual(Object.fromEntries(storage.data), stored);
+  assert.equal(takeBoardPassword(storage, 'a', from({ locked: true, linkKey: () => 'from-link' })).password, 'from-link');
+});
+
+const component = readFileSync(new URL('../src/components/tools/Whiteboard.svelte', import.meta.url), 'utf8');
+
+test('the board component routes untrusted input through the guarded paths', () => {
+  assert.match(component, /takeBoardPassword\(sessionStorage, roomId, \{[\s\S]*?locked: !appMode && isAppLocked\(\),/);
+  assert.doesNotMatch(component, /sessionStorage\.getItem\(/);
+  assert.match(component, /inbound = inbound\.then\(\(\) => handleServerMessage\(event, session\)\)/);
+  assert.match(component, /ws\.addEventListener\('open', async \(\) => \{\s+resetMembership\(\);/);
+  assert.match(component, /!freshEnvelope\(replay, data\.kind, opened\.body\)/);
+  assert.match(component, /if \(session !== peers \|\| !session\.greet\(from\)\) return;/);
+  assert.match(component, /guardBoardDoc\(ydoc, [\s\S]*?yrecords\.observe/, 'the guard runs before the editor reads an update');
+  assert.match(component, /mergeBoardImport\(doc, content, IMPORT_ORIGIN\)/);
+  assert.doesNotMatch(component, /Y\.applyUpdate\(ydoc, update, IMPORT_ORIGIN\)/);
+  assert.match(component, /admitBoardChat\(ychat, \(item\) => itemSigners\.of\(item, room\), PRUNE_ORIGIN\)/);
+  assert.match(component, /flushLocalBoardOnLeave\(\);\s+destroyed = true;/);
+  assert.doesNotMatch(component, /saveLocalBoard|sealLocalBoard/, 'snapshots are written only through BoardSnapshot');
+});

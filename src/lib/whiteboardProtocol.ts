@@ -1,8 +1,9 @@
 import { parseAlias } from './alias';
-import { signPayload, verifyPayload, type SigningIdentity } from './chatCrypto';
+import { signPayload, stableStringify, verifyPayload, type SigningIdentity } from './chatCrypto';
 import { padPayload, validPad } from './padding';
 import { openBoardMessage, sealBoardMessage } from './whiteboardCrypto';
 import type { TrustTable } from './chatIdentity';
+import type { ReplayWindow } from './roomAccess';
 
 export const WHITEBOARD_KINDS = ['doc', 'doc-part', 'chat', 'cursor', 'verify', 'verify-ack'] as const;
 export type WhiteboardKind = typeof WHITEBOARD_KINDS[number];
@@ -50,6 +51,14 @@ export async function openEnvelope(key: CryptoKey, payload: string, kind: unknow
   return signer ? { body, signer } : null;
 }
 
+/** Control frames are remembered until they age out; the rest share a sliding window that a flood can outrun. */
+export function freshEnvelope(replay: ReplayWindow, kind: unknown, body: Record<string, unknown>, now = Date.now()): boolean {
+  const id = body._id as string;
+  return kind === 'verify' || kind === 'verify-ack'
+    ? replay.acceptControl(id, (body._sentAt as number) + LIVE_MAX_AGE_MS, now)
+    : replay.accept(id);
+}
+
 export async function signBoardItem<T extends Record<string, unknown>>(identity: SigningIdentity, item: T, room: string): Promise<T & { _pk: string; _sig: string }> {
   const signed = JSON.parse(await signPayload(identity, JSON.stringify({ ...item, _room: room })));
   delete signed._room;
@@ -60,6 +69,44 @@ export async function verifyBoardItem(item: unknown, room: string): Promise<stri
   if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
   const signer = await verifyPayload({ ...item, _room: room });
   return signer && signer === (item as Record<string, unknown>)._pk ? signer : null;
+}
+
+/** Remembers each verdict under the exact signed content it was reached for, so a copied signature vouches for nothing else. */
+export class BoardItemSigners {
+  private verdicts = new Map<string, Promise<string | null>>();
+
+  constructor(private capacity = 2000) {}
+
+  of(item: Record<string, unknown>, room: string): Promise<string | null> {
+    const signed = stableStringify({ ...item, _room: room });
+    let signer = this.verdicts.get(signed);
+    if (!signer) {
+      if (this.verdicts.size >= this.capacity) this.verdicts.clear();
+      signer = verifyBoardItem(item, room);
+      this.verdicts.set(signed, signer);
+    }
+    return signer;
+  }
+}
+
+/** The other connections seen since this client last joined. Each sends one verify, and one that left stays gone. */
+export class PeerSession {
+  private greeted = new Set<string>();
+  private gone = new Set<string>();
+
+  greet(id: string): boolean {
+    if (this.gone.has(id) || this.greeted.has(id)) return false;
+    this.greeted.add(id);
+    return true;
+  }
+
+  leave(id: string) {
+    this.gone.add(id);
+  }
+
+  left(id: string): boolean {
+    return this.gone.has(id);
+  }
 }
 
 /** A relay connection id belongs to the first key that signs from it. */
@@ -91,7 +138,7 @@ type Self = { pk: string; key: string; name: string };
 export class BoardTrust {
   readonly members = new Map<string, BoardMember>();
 
-  constructor(private table: TrustTable, private self: Self, private save: (table: TrustTable) => void = () => {}, private onChange: () => void = () => {}) {
+  constructor(private table: TrustTable, private self: Self, private save: (table: TrustTable) => void = () => {}, private onChange: () => void = () => {}, private labelName: (key: string) => string = (key) => key) {
     if (!table[self.key]?.includes(self.pk)) {
       table[self.key] = [...(table[self.key] || []), self.pk];
       save(table);
@@ -103,6 +150,7 @@ export class BoardTrust {
     if (!this.table[key]?.length) {
       const folded = lookalike(name);
       const clash = [...this.members.values()].some((m) => m.trusted && m.pk !== pk && m.key !== key && lookalike(m.name) === folded)
+        || Object.entries(this.table).some(([known, keys]) => known !== key && keys.length > 0 && !keys.includes(pk) && lookalike(this.labelName(known)) === folded)
         || (key !== this.self.key && lookalike(this.self.name) === folded);
       if (clash) return this.record(pk, key, name, false);
       this.table[key] = [pk];

@@ -1,4 +1,13 @@
-import { b64ToBytes, bytesToB64 } from './whiteboardCrypto';
+import * as Y from 'yjs';
+import type { ShapeRecord } from '@quickdrawjs/core';
+import { b64ToBytes, bytesToB64, openLocalBoard, sealLocalBoard } from './whiteboardCrypto';
+import {
+  validShapeRecord, validAssetRecord, validBoardChatItem, assetBytes, BOARD_ASSET_BYTES, BOARD_CHAT_KEEP,
+  type BoardAsset, type BoardChatItem,
+} from './whiteboardRecords';
+import { verifyBoardItem } from './whiteboardProtocol';
+import { clearLocalBoard, loadLocalBoard, saveLocalBoard } from './whiteboardLocalStore';
+import { getWipeEpoch, wipedSince } from './appWipe';
 
 // Doc updates travel encrypted and double base64 encoded (about 1.8x), so 360 kB parts stay under the relay's 720k-character cap.
 export const DOC_PART_BYTES = 360_000;
@@ -110,4 +119,273 @@ export function parseBoardBackup(text: string): BackupResult {
   const bytes = b64ToBytes(update);
   if (bytes.length > BOARD_BACKUP_MAX_BYTES) return { error: 'too-large' };
   return { update: bytes };
+}
+
+// Shapes and pictures share the editor's store, so an id outside its own namespace could replace the other kind.
+export function admittedShape(value: unknown, key: string): value is ShapeRecord {
+  return key.startsWith('shape:') && validShapeRecord(value, key);
+}
+
+export function admittedAsset(value: unknown, key: string): value is BoardAsset {
+  return key.startsWith('asset:') && validAssetRecord(value, key);
+}
+
+/** An entry no editor writes into the records map, as opposed to a shape this build merely cannot draw. */
+export function foreignRecord(value: unknown, key: string): boolean {
+  if (!key.startsWith('shape:') || !value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return true;
+  const record = value as Record<string, unknown>;
+  return record.id !== key || record.typeName !== 'shape';
+}
+
+function pictureBytes(assets: Y.Map<unknown>, skip: Set<string> = new Set()): number {
+  let total = 0;
+  for (const [key, value] of assets) if (!skip.has(key) && admittedAsset(value, key)) total += assetBytes(value.data);
+  return total;
+}
+
+/** Keys among `changed` that do not hold a picture, or would carry the board past its picture budget. */
+export function refusedAssets(assets: Y.Map<unknown>, changed: Iterable<string>): string[] {
+  const fresh = new Set(changed);
+  let total = pictureBytes(assets, fresh);
+  const refused: string[] = [];
+  for (const key of fresh) {
+    if (!assets.has(key)) continue;
+    const value = assets.get(key);
+    if (admittedAsset(value, key) && total + assetBytes(value.data) <= BOARD_ASSET_BYTES) total += assetBytes(value.data);
+    else refused.push(key);
+  }
+  return refused;
+}
+
+const SAVED_CHAT_FIELDS = ['id', 'text', 'alias', 'at', '_pk', '_sig'];
+
+/** Saved messages never burn and carry nothing beyond what their author signs for display. */
+export function validSavedChatItem(value: unknown): value is BoardChatItem {
+  return validBoardChatItem(value) && Object.keys(value).every((key) => SAVED_CHAT_FIELDS.includes(key));
+}
+
+export function removeBoardChat(chat: Y.Array<unknown>, entries: readonly unknown[]) {
+  if (!entries.length) return;
+  const stale = new Set(entries);
+  const items = chat.toArray();
+  let end = items.length;
+  for (let i = items.length - 1; i >= -1; i--) {
+    if (i >= 0 && stale.has(items[i])) continue;
+    if (end - i > 1) chat.delete(i + 1, end - i - 1);
+    end = i;
+  }
+}
+
+/**
+ * Drops what an applied update added but the board does not admit, before anything else reads it, so register it
+ * ahead of other observers. The removal is not sent on: every client applies the same rules to what it receives.
+ */
+export function guardBoardDoc(doc: Y.Doc, origins: { local: unknown; prune: unknown }) {
+  const records = doc.getMap<unknown>('records');
+  const assets = doc.getMap<unknown>('assets');
+  const chat = doc.getArray<unknown>('chat');
+  const own = (origin: unknown) => origin === origins.local || origin === origins.prune;
+  const written = (event: Y.YMapEvent<unknown>) => [...event.changes.keys].filter(([, change]) => change.action !== 'delete').map(([key]) => key);
+  const drop = (map: Y.Map<unknown>, keys: string[]) => {
+    if (keys.length) doc.transact(() => keys.forEach((key) => map.delete(key)), origins.prune);
+  };
+  records.observe((event, tr) => {
+    if (!own(tr.origin)) drop(records, written(event).filter((key) => foreignRecord(records.get(key), key)));
+  });
+  assets.observe((event, tr) => {
+    if (!own(tr.origin)) drop(assets, refusedAssets(assets, written(event)));
+  });
+  chat.observe((event, tr) => {
+    if (own(tr.origin)) return;
+    // Only the last BOARD_CHAT_KEEP messages of one update can stay, so the rest never reach a signature check.
+    const excess = event.changes.delta.flatMap((change) => (Array.isArray(change.insert) ? change.insert : [])).slice(0, -BOARD_CHAT_KEEP);
+    if (excess.length) doc.transact(() => removeBoardChat(chat, excess), origins.prune);
+  });
+}
+
+export type SignedChat = { item: BoardChatItem; signer: string };
+
+/** The saved chat to show: verified, one per id, the newest BOARD_CHAT_KEEP. Everything else leaves the document. */
+export async function admitBoardChat(chat: Y.Array<unknown>, verify: (item: BoardChatItem) => Promise<string | null>, prune: unknown): Promise<SignedChat[]> {
+  const checked = new Map<unknown, string | null>();
+  await Promise.all(chat.toArray().map(async (item) => {
+    checked.set(item, validSavedChatItem(item) ? await verify(item) : null);
+  }));
+  // Messages that arrived while signatures were checked are left for their own pass.
+  const ids = new Set<string>();
+  const kept: SignedChat[] = [];
+  const dropped: unknown[] = [];
+  for (const entry of chat.toArray()) {
+    if (!checked.has(entry)) continue;
+    const signer = checked.get(entry);
+    const item = entry as BoardChatItem;
+    if (!signer || ids.has(item.id)) {
+      dropped.push(entry);
+      continue;
+    }
+    ids.add(item.id);
+    kept.push({ item, signer });
+  }
+  dropped.push(...kept.splice(0, Math.max(0, kept.length - BOARD_CHAT_KEEP)).map((k) => k.item));
+  if (dropped.length) chat.doc?.transact(() => removeBoardChat(chat, dropped), prune);
+  return kept;
+}
+
+export type BoardImport = { records: ShapeRecord[]; assets: [string, BoardAsset][]; chat: BoardChatItem[] };
+
+/** A backup is untrusted: only what this board admits is read out of it, and the update itself is never merged. */
+export async function readBoardImport(update: Uint8Array, room: string): Promise<BoardImport | null> {
+  const probe = new Y.Doc();
+  try {
+    Y.applyUpdate(probe, update);
+    const records: ShapeRecord[] = [];
+    const assets = new Map<string, BoardAsset>();
+    const pictures = probe.getMap<unknown>('assets');
+    for (const [key, value] of probe.getMap<unknown>('records')) {
+      if (!admittedShape(value, key)) continue;
+      const { id, typeName, type, x, y, rot, z, props } = value;
+      records.push({ id, typeName, type, x, y, rot, z, props } as ShapeRecord);
+      if (type !== 'image') continue;
+      const assetId = (props as { assetId: string }).assetId;
+      const asset = pictures.get(assetId);
+      if (admittedAsset(asset, assetId)) assets.set(assetId, asset);
+    }
+    const chat: BoardChatItem[] = [];
+    for (const item of probe.getArray<unknown>('chat').toArray().filter(validSavedChatItem).slice(-BOARD_CHAT_KEEP)) {
+      if (await verifyBoardItem(item, room) && !chat.some((other) => other.id === item.id)) chat.push(item);
+    }
+    return { records, assets: [...assets], chat };
+  } catch {
+    return null;
+  } finally {
+    probe.destroy();
+  }
+}
+
+/** Adds what the board does not hold yet and overwrites nothing. False when the pictures would not fit. */
+export function mergeBoardImport(doc: Y.Doc, content: BoardImport, origin: unknown): boolean {
+  const records = doc.getMap<unknown>('records');
+  const assets = doc.getMap<unknown>('assets');
+  const chat = doc.getArray<unknown>('chat');
+  const fresh = content.records.filter((record) => !records.has(record.id));
+  const used = new Set([...records.values(), ...fresh].map((record) => (record as ShapeRecord | null)?.props?.assetId));
+  const pictures = content.assets.filter(([key]) => used.has(key) && !assets.has(key));
+  const added = pictures.reduce((sum, [, asset]) => sum + assetBytes(asset.data), 0);
+  if (pictureBytes(assets) + added > BOARD_ASSET_BYTES) return false;
+  doc.transact(() => {
+    for (const [key, asset] of pictures) assets.set(key, asset);
+    for (const record of fresh) records.set(record.id, record);
+    const ids = new Set(chat.toArray().map((item) => (item as BoardChatItem | null)?.id));
+    const free = BOARD_CHAT_KEEP - chat.length;
+    const messages = free > 0 ? content.chat.filter((item) => !ids.has(item.id)).slice(-free) : [];
+    if (messages.length) chat.push(messages);
+  }, origin);
+  return true;
+}
+
+/**
+ * The password a board opens with, or an empty string to ask for it. Handoffs that do not name a room are used at
+ * most once and never in /app, and nothing stored is read while the app lock is engaged.
+ */
+export function takeBoardPassword(
+  storage: Pick<Storage, 'getItem' | 'removeItem'>,
+  room: string,
+  from: { given: string; appMode: boolean; locked: boolean; linkKey: () => string | null },
+): { password: string; share: string } {
+  const take = (key: 'whiteboard-password' | 'whiteboard-share-password') => {
+    const value = storage.getItem(key) ?? '';
+    storage.removeItem(key);
+    return value;
+  };
+  if (from.given) {
+    take('whiteboard-password');
+    take('whiteboard-share-password');
+    return { password: from.given, share: '' };
+  }
+  const handed = from.locked ? '' : take('whiteboard-password');
+  const share = from.locked ? '' : take('whiteboard-share-password');
+  const password = (from.appMode ? '' : handed) || from.linkKey() || (from.locked ? '' : storage.getItem(`wb-pw:${room}`)) || '';
+  // The invite card only ever shows the password this board is opened with.
+  return { password, share: share === password ? share : '' };
+}
+
+/** At most one waiting full-board send per target, encoded only when its turn comes. An empty target means everyone. */
+export class BoardSyncQueue {
+  private waiting = new Map<string, { timer?: ReturnType<typeof setTimeout> }>();
+
+  constructor(private enqueue: (task: () => Promise<void>) => void, private send: (to: string) => Promise<void>) {}
+
+  request(to: string, delay = 0): boolean {
+    if (this.waiting.has(to)) return false;
+    const ticket: { timer?: ReturnType<typeof setTimeout> } = {};
+    this.waiting.set(to, ticket);
+    const run = () => this.enqueue(async () => {
+      if (this.waiting.get(to) !== ticket) return;
+      this.waiting.delete(to);
+      await this.send(to);
+    });
+    if (delay > 0) ticket.timer = setTimeout(run, delay);
+    else run();
+    return true;
+  }
+
+  cancel(to: string) {
+    clearTimeout(this.waiting.get(to)?.timer);
+    this.waiting.delete(to);
+  }
+
+  clear() {
+    for (const to of [...this.waiting.keys()]) this.cancel(to);
+  }
+}
+
+/** The sealed copy of one board on this device. Clearing, emptying or leaving moves it on, so an older write cannot land. */
+export class BoardSnapshot {
+  private revision = 0;
+  private held = false;
+  private loading = false;
+
+  constructor(private key: CryptoKey, readonly channel: string) {}
+
+  async load(): Promise<Uint8Array | null> {
+    this.loading = true;
+    try {
+      const record = await loadLocalBoard(this.channel);
+      const update = record ? await openLocalBoard(this.key, this.channel, record.sealed) : null;
+      return update && update.length <= BOARD_BACKUP_MAX_BYTES ? update : null;
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  /** Call after the document changes. True when the board has just been emptied and the stored copy dropped. */
+  follow(hasContent: boolean): boolean {
+    if (hasContent) {
+      this.held = true;
+      return false;
+    }
+    // A board that has not held anything yet, for instance before its first sync, says nothing about the stored copy.
+    if (!this.held || this.loading) return false;
+    void this.clear();
+    return true;
+  }
+
+  invalidate() {
+    this.revision++;
+  }
+
+  clear(): Promise<void> {
+    this.held = false;
+    this.invalidate();
+    return clearLocalBoard(this.channel);
+  }
+
+  async save(update: Uint8Array): Promise<void> {
+    const revision = ++this.revision;
+    const wipeEpoch = getWipeEpoch();
+    const stale = () => revision !== this.revision || wipedSince(wipeEpoch);
+    if (stale()) return;
+    const sealed = await sealLocalBoard(this.key, this.channel, update);
+    if (!stale()) await saveLocalBoard(this.channel, sealed, wipeEpoch);
+  }
 }
