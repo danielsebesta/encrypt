@@ -137,7 +137,8 @@ export class RealtimeRooms {
     return {
       id: conn.id,
       message: (data: string) => {
-        if (!gone) instance.run(() => conn.connected && instance.room.onMessage(data, conn));
+        // ws keeps delivering frames until the close handshake ends, so a closing connection is cut off here.
+        if (conn.open) instance.run(() => conn.connected && conn.open && instance.room.onMessage(data, conn));
       },
       closed: conn.release,
     };

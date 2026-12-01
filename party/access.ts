@@ -47,19 +47,37 @@ export const MAX_JOINED = 32;
 export const MAX_PENDING = 16;
 export const AUTH_TIMEOUT_MS = 5000;
 
+type AccessState = { joined?: boolean; revoked?: boolean; locker?: boolean; authDeadline?: number };
+
 export class RoomAccess {
   private left = new WeakSet<RoomConnection>();
   private windows = new WeakMap<RoomConnection, { start: number; count: number; bytes: number }>();
   private deadlines = new WeakMap<RoomConnection, ReturnType<typeof setTimeout>>();
   constructor(private room: RoomHost, private maxMessages = 150) {}
   open(conn: RoomConnection) {
-    this.deadlines.set(conn, setTimeout(() => {
-      if (!this.has(conn)) conn.close(4003, 'AUTH_TIMEOUT');
-      this.deadlines.delete(conn);
-    }, AUTH_TIMEOUT_MS));
+    this.patch(conn, { authDeadline: Date.now() + AUTH_TIMEOUT_MS });
+    this.arm(conn, AUTH_TIMEOUT_MS);
   }
-  // Authorization lives in the connection's own state so it survives Durable Object hibernation.
-  has(conn: RoomConnection) { return !this.left.has(conn) && (conn.state as { joined?: boolean } | null)?.joined === true; }
+  // Authorization, revocation and the join deadline live in the connection's own state so they survive Durable Object hibernation.
+  has(conn: RoomConnection) { return !this.closed(conn) && this.stateOf(conn).joined === true; }
+  closed(conn: RoomConnection) { return this.left.has(conn) || this.stateOf(conn).revoked === true; }
+  // Stays true for a revoked member until its departure has been handled.
+  wasMember(conn: RoomConnection) { return !this.left.has(conn) && this.stateOf(conn).joined === true; }
+  // A rebuilt instance has no timers: overdue sockets are closed and the others get their remaining time.
+  enforceDeadlines() {
+    for (const conn of this.room.getConnections()) {
+      const { authDeadline } = this.stateOf(conn);
+      if (authDeadline === undefined || this.closed(conn) || this.has(conn)) continue;
+      if (Date.now() >= authDeadline) this.revoke(conn, 4003, 'AUTH_TIMEOUT');
+      else if (!this.deadlines.has(conn)) this.arm(conn, authDeadline - Date.now());
+    }
+  }
+  // Membership ends before the close handshake, which the peer may never finish.
+  revoke(conn: RoomConnection, code: number, reason: string) {
+    this.disarm(conn);
+    this.patch(conn, { revoked: true });
+    conn.close(code, reason);
+  }
   joinedCount(exclude?: RoomConnection) {
     let count = 0;
     for (const conn of this.room.getConnections()) if (conn !== exclude && this.has(conn)) count++;
@@ -67,36 +85,48 @@ export class RoomAccess {
   }
   pendingCount(exclude?: RoomConnection) {
     let count = 0;
-    for (const conn of this.room.getConnections()) if (conn !== exclude && !this.left.has(conn) && !this.has(conn)) count++;
+    for (const conn of this.room.getConnections()) if (conn !== exclude && !this.closed(conn) && !this.has(conn)) count++;
     return count;
   }
   // Only joined members count toward the cap; sockets that have not proved the password get their own small budget.
   admit(conn: RoomConnection) {
-    if (this.joinedCount(conn) >= MAX_JOINED || this.pendingCount(conn) >= MAX_PENDING) { conn.close(4008, 'ROOM_FULL'); return false; }
+    this.enforceDeadlines();
+    if (this.joinedCount(conn) >= MAX_JOINED || this.pendingCount(conn) >= MAX_PENDING) { this.revoke(conn, 4008, 'ROOM_FULL'); return false; }
     return true;
   }
   full(conn: RoomConnection) { return !this.has(conn) && this.joinedCount(conn) >= MAX_JOINED; }
-  isLocker(conn: RoomConnection) { return (conn.state as { locker?: boolean } | null)?.locker === true; }
-  locked() { for (const conn of this.room.getConnections()) if (!this.left.has(conn) && this.isLocker(conn)) return true; return false; }
-  setLocker(conn: RoomConnection, locker: boolean) { conn.setState({ ...(conn.state as object | null), locker }); }
+  isLocker(conn: RoomConnection) { return this.stateOf(conn).locker === true; }
+  locked() { for (const conn of this.room.getConnections()) if (!this.closed(conn) && this.isLocker(conn)) return true; return false; }
+  setLocker(conn: RoomConnection, locker: boolean) { this.patch(conn, { locker }); }
   async join(conn: RoomConnection, token: unknown, locked: () => boolean) {
     if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token) || await accessChannel(token) !== this.room.name || locked() ||
-      ![...this.room.getConnections()].some(c => c === conn)) return false;
-    conn.setState({ ...(conn.state as object | null), joined: true });
-    clearTimeout(this.deadlines.get(conn)); this.deadlines.delete(conn);
+      this.closed(conn) || ![...this.room.getConnections()].some(c => c === conn)) return false;
+    this.patch(conn, { joined: true, authDeadline: undefined });
+    this.disarm(conn);
     return true;
   }
   allow(conn: RoomConnection, message: unknown) {
-    if (typeof message !== 'string' || message.length > 768000) return false;
+    if (this.closed(conn) || typeof message !== 'string' || message.length > 768000) return false;
     const now = Date.now();
+    const { authDeadline } = this.stateOf(conn);
+    if (authDeadline !== undefined && now >= authDeadline && !this.has(conn)) { this.revoke(conn, 4003, 'AUTH_TIMEOUT'); return false; }
     let window = this.windows.get(conn);
     if (!window || now - window.start > 10000) { window = { start: now, count: 0, bytes: 0 }; this.windows.set(conn, window); }
     window.count++; window.bytes += message.length;
-    if (window.count > this.maxMessages || window.bytes > 3 * 1024 * 1024) { conn.close(4008, 'RATE_LIMIT'); return false; }
+    if (window.count > this.maxMessages || window.bytes > 3 * 1024 * 1024) { this.revoke(conn, 4008, 'RATE_LIMIT'); return false; }
     return true;
   }
   remove(conn: RoomConnection) {
-    clearTimeout(this.deadlines.get(conn)); this.deadlines.delete(conn);
+    this.disarm(conn);
     this.left.add(conn); this.windows.delete(conn);
   }
+  private stateOf(conn: RoomConnection): AccessState { return (conn.state as AccessState | null) ?? {}; }
+  private patch(conn: RoomConnection, changes: AccessState) { conn.setState({ ...this.stateOf(conn), ...changes }); }
+  private arm(conn: RoomConnection, delay: number) {
+    this.deadlines.set(conn, setTimeout(() => {
+      this.deadlines.delete(conn);
+      if (!this.closed(conn) && !this.has(conn)) this.revoke(conn, 4003, 'AUTH_TIMEOUT');
+    }, delay));
+  }
+  private disarm(conn: RoomConnection) { clearTimeout(this.deadlines.get(conn)); this.deadlines.delete(conn); }
 }

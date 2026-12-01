@@ -10,6 +10,7 @@ import { accessChannel } from '../src/lib/roomAccess';
 import { FileBlobStore } from '../src/adapters/node/blobs';
 
 const TOKEN = 'a'.repeat(64);
+const START = 1_700_000_000_000;
 
 class Conn implements RoomConnection {
   state: unknown = null;
@@ -28,6 +29,7 @@ async function harness(make: (host: RoomHost) => ChatRoom | WhiteboardRoom, env:
     get: async (key: string) => store.get(key),
     put: async (key: string | Record<string, unknown>, value?: unknown) => { if (typeof key === 'string') store.set(key, value); },
     setAlarm: async () => {},
+    deleteAll: async () => store.clear(),
   } as unknown as RoomStorage;
   const host: RoomHost = {
     name: await accessChannel(TOKEN),
@@ -35,7 +37,7 @@ async function harness(make: (host: RoomHost) => ChatRoom | WhiteboardRoom, env:
     storage,
     getConnections: () => conns.filter(c => !c.closed),
   };
-  const room = make(host);
+  let room = make(host);
   await (room as { onStart?(): unknown }).onStart?.();
   let n = 0;
   const connect = () => {
@@ -47,7 +49,12 @@ async function harness(make: (host: RoomHost) => ChatRoom | WhiteboardRoom, env:
   const join = async (conn: Conn) => {
     await room.onMessage(JSON.stringify({ type: 'join', token: TOKEN, config: { mode: 'live', authMode: 'password', createdAt: 1, v: 3 } }), conn);
   };
-  return { room, conns, connect, join };
+  const rebuild = async () => {
+    room = make(host);
+    await (room as { onStart?(): unknown }).onStart?.();
+    return room;
+  };
+  return { room, conns, connect, join, rebuild };
 }
 
 for (const [label, make] of [
@@ -98,7 +105,76 @@ for (const [label, make] of [
       mock.timers.reset();
     }
   });
+
+  // Resetting the mocked timers drops every pending callback, as evicting a Durable Object does.
+  const evict = (elapsed: number) => {
+    mock.timers.reset();
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: START + elapsed });
+  };
+
+  const asleep = async (run: (h: Awaited<ReturnType<typeof harness>>) => Promise<void>) => {
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: START });
+    try {
+      await run(await harness(make));
+    } finally {
+      mock.timers.reset();
+    }
+  };
+
+  test(`${label}: a rebuilt room gives pending sockets only their remaining auth time`, () => asleep(async h => {
+    const idle = h.connect();
+    const member = h.connect();
+    await h.join(member);
+    evict(2000);
+    await h.rebuild();
+    mock.timers.tick(AUTH_TIMEOUT_MS - 2001);
+    assert.equal(idle.closed, null);
+    mock.timers.tick(1);
+    assert.deepEqual(idle.closed, { code: 4003, reason: 'AUTH_TIMEOUT' });
+    assert.equal(member.closed, null);
+  }));
+
+  test(`${label}: sockets that became overdue while evicted are closed on wake-up`, () => asleep(async h => {
+    const idle = h.connect();
+    const member = h.connect();
+    await h.join(member);
+    evict(AUTH_TIMEOUT_MS);
+    await h.rebuild();
+    assert.deepEqual(idle.closed, { code: 4003, reason: 'AUTH_TIMEOUT' });
+    assert.equal(member.closed, null);
+  }));
+
+  test(`${label}: an overdue socket cannot join even without a timer`, () => asleep(async h => {
+    const late = h.connect();
+    evict(AUTH_TIMEOUT_MS);
+    await h.join(late);
+    assert.deepEqual(late.closed, { code: 4003, reason: 'AUTH_TIMEOUT' });
+    assert.notEqual((late.state as { joined?: boolean }).joined, true);
+    assert.equal(late.sent.some(m => /"type":"(room-config|presence)"/.test(m)), false);
+  }));
+
+  test(`${label}: lost timers cannot keep the pending slots occupied`, () => asleep(async h => {
+    const idle = Array.from({ length: MAX_PENDING }, () => h.connect());
+    evict(AUTH_TIMEOUT_MS);
+    const next = h.connect();
+    assert.equal(next.closed, null);
+    assert.ok(idle.every(c => c.closed?.reason === 'AUTH_TIMEOUT'));
+  }));
 }
+
+test('chat: the cleanup alarm closes overdue pending sockets', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: START });
+  try {
+    const h = await harness(host => new ChatRoom(host));
+    const idle = h.connect();
+    mock.timers.reset();
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: START + AUTH_TIMEOUT_MS });
+    await (h.room as ChatRoom).onAlarm();
+    assert.deepEqual(idle.closed, { code: 4003, reason: 'AUTH_TIMEOUT' });
+  } finally {
+    mock.timers.reset();
+  }
+});
 
 test('chat: concurrent wake-ups pass the push cooldown once', async () => {
   const h = await harness(host => new ChatRoom(host), {

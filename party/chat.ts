@@ -3,7 +3,7 @@ import {
   normalizeChatMode,
   type ChatMode,
 } from "../src/lib/chatRoomSettings";
-import { isPushEndpoint, normalizePushTarget, readVapidKeys, sendPush, type PushTarget } from "../src/lib/webPush";
+import { isPushEndpoint, isPushTag, normalizePushTarget, readVapidKeys, sendPush, type PushTarget } from "../src/lib/webPush";
 import { RoomAccess, type RoomConnection, type RoomHost } from "./access";
 
 type RoomConfig = { mode: ChatMode; authMode: "password"; createdAt: number; v: 3 };
@@ -19,6 +19,7 @@ type ChatConnectionState = {
   locker?: boolean;
   tag?: string;
   push?: string;
+  pushEpoch?: number;
 };
 
 type ClientMessageEnvelope = {
@@ -59,6 +60,7 @@ export default class ChatRoom {
   }
 
   async onStart() {
+    this.access.enforceDeadlines();
     this.state.config = this.normalizeConfig(await this.host.storage.get<RoomConfig>(CONFIG_KEY));
   }
 
@@ -66,7 +68,7 @@ export default class ChatRoom {
     if (!this.access.admit(conn)) return;
     if (this.access.locked()) {
       conn.send(JSON.stringify({ type: "error", code: "ROOM_LOCKED" }));
-      conn.close(4001, "ROOM_LOCKED");
+      this.access.revoke(conn, 4001, "ROOM_LOCKED");
       return;
     }
 
@@ -99,12 +101,12 @@ export default class ChatRoom {
       return;
     }
 
-    if (!parsed || typeof parsed !== "object") return;
+    if (!parsed || typeof parsed !== "object" || this.access.closed(sender)) return;
     switch (parsed.type) {
       case "join": {
         const alreadyJoined = this.access.has(sender);
-        if (this.access.full(sender)) { sender.close(4008, "ROOM_FULL"); return; }
-        if (!await this.access.join(sender, parsed.token, () => this.access.locked())) { sender.close(4003, "FORBIDDEN"); return; }
+        if (this.access.full(sender)) { this.access.revoke(sender, 4008, "ROOM_FULL"); return; }
+        if (!await this.access.join(sender, parsed.token, () => this.access.locked())) { this.access.revoke(sender, 4003, "FORBIDDEN"); return; }
         const hadConfig = Boolean(this.state.config);
         if (!this.state.config) {
           await this.setRoomConfig(parsed.config);
@@ -142,20 +144,29 @@ export default class ChatRoom {
         if (!this.isJoined(sender) || !readVapidKeys(this.host.env) || !isPushEndpoint(parsed.endpoint)) return;
         const target = normalizePushTarget({ endpoint: parsed.endpoint, tag: parsed.tag, p256dh: parsed.keys?.p256dh, auth: parsed.keys?.auth });
         if (!target) return;
-        const targets = await this.pushTargets();
-        const next = [...targets.filter(item => item.endpoint !== target.endpoint), target].slice(-MAX_PUSH_ENDPOINTS);
-        await this.host.storage.put(PUSH_KEY, next);
-        sender.setState({ ...(sender.state as ChatConnectionState), push: parsed.endpoint });
+        const { push: own, pushEpoch = 0 } = sender.state as ChatConnectionState;
+        const epoch = this.safeEpoch(parsed.epoch);
+        // A subscribe that was still in flight when the member muted must not bring the registration back.
+        if (epoch !== undefined && epoch < pushEpoch) return;
+        const kept = (await this.pushTargets()).filter(item =>
+          item.endpoint !== target.endpoint && item.endpoint !== own && !(target.tag && item.tag === target.tag));
+        // A full list refuses newcomers, so nobody can push another device's registration out.
+        if (kept.length >= MAX_PUSH_ENDPOINTS) return;
+        await this.host.storage.put(PUSH_KEY, [...kept, target]);
+        sender.setState({ ...(sender.state as ChatConnectionState), push: target.endpoint, ...(epoch === undefined ? {} : { pushEpoch: epoch }) });
         break;
       }
 
       case "push-unsubscribe": {
         if (!this.isJoined(sender)) return;
-        const endpoint = (sender.state as ChatConnectionState).push;
-        if (!endpoint) return;
-        sender.setState({ ...(sender.state as ChatConnectionState), push: undefined });
-        const targets = await this.pushTargets();
-        await this.host.storage.put(PUSH_KEY, targets.filter(item => item.endpoint !== endpoint));
+        const state = sender.state as ChatConnectionState;
+        const epoch = this.safeEpoch(parsed.epoch);
+        if (epoch !== undefined) sender.setState({ ...state, pushEpoch: Math.max(epoch, state.pushEpoch ?? 0) });
+        // Knowing an endpoint or its tag proves ownership, so a reconnected device can still revoke it.
+        const tag = isPushTag(parsed.tag) ? parsed.tag : undefined;
+        const endpoint = isPushEndpoint(parsed.endpoint) ? parsed.endpoint : tag ? undefined : state.push;
+        if (endpoint || tag) await this.removePushTargets(endpoint, tag);
+        sender.send(JSON.stringify({ type: "push-unsubscribed", endpoint, tag }));
         break;
       }
 
@@ -198,7 +209,7 @@ export default class ChatRoom {
   }
 
   onClose(conn: RoomConnection) {
-    const wasJoined = this.isJoined(conn);
+    const wasJoined = this.access.wasMember(conn);
     const tag = this.tagOf(conn);
     const held = this.access.isLocker(conn);
     this.access.remove(conn);
@@ -220,6 +231,7 @@ export default class ChatRoom {
   }
 
   async onAlarm() {
+    this.access.enforceDeadlines();
     if (this.getConnectionCount() > 0) {
       this.pushBackCleanup(true);
       return;
@@ -231,6 +243,18 @@ export default class ChatRoom {
   private async pushTargets(): Promise<PushTarget[]> {
     const stored = (await this.host.storage.get<unknown[]>(PUSH_KEY)) ?? [];
     return (Array.isArray(stored) ? stored : []).map(normalizePushTarget).filter((item): item is PushTarget => item !== null);
+  }
+
+  private async removePushTargets(endpoint?: string, tag?: string) {
+    const targets = await this.pushTargets();
+    const matches = (item: PushTarget) => item.endpoint === endpoint || (tag !== undefined && item.tag === tag);
+    const removed = new Set(targets.filter(matches).map(item => item.endpoint));
+    if (removed.size) await this.host.storage.put(PUSH_KEY, targets.filter(item => !matches(item)));
+    if (endpoint) removed.add(endpoint);
+    for (const conn of this.host.getConnections()) {
+      const state = conn.state as ChatConnectionState | null;
+      if (state?.push && removed.has(state.push)) conn.setState({ ...state, push: undefined });
+    }
   }
 
   private async wakeSleepers() {
@@ -292,6 +316,10 @@ export default class ChatRoom {
       payload: parsed.payload,
       ...(createdAt ? { createdAt } : {}),
     };
+  }
+
+  private safeEpoch(value: unknown): number | undefined {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
   }
 
   private safeTimestamp(value: unknown): number | undefined {

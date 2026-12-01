@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { encryptPushPayload, generateVapidKeys, isPushEndpoint, normalizePushTarget, readVapidKeys, vapidAuthorization } from '../src/lib/webPush';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { encryptPushPayload, generateVapidKeys, isPushEndpoint, normalizePushTarget, readVapidKeys, sendPush, vapidAuthorization } from '../src/lib/webPush';
 
 function b64url(value: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(Buffer.from(value, 'base64url'));
@@ -104,4 +106,32 @@ test('push encryption matches the RFC 8291 appendix A vector', async () => {
     { local: { privateKey, publicKey }, salt: new Uint8Array(Buffer.from('DGv6ra1nlYgDCS1FRnbzlw', 'base64url')) },
   );
   assert.equal(b64u(body), 'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN');
+});
+
+test('push delivery never follows a redirect off the vendor host', async () => {
+  const keys = await generateVapidKeys();
+  const vapid = readVapidKeys({ VAPID_PUBLIC_KEY: keys.publicKey, VAPID_PRIVATE_KEY: keys.privateKey })!;
+  const endpoint = 'https://fcm.googleapis.com/fcm/send/abc';
+  let leaked = 0;
+  let status = 301;
+  const url = (server: Server) => `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  const target = createServer((_req, res) => { leaked++; res.writeHead(201).end(); });
+  const vendor = createServer((_req, res) => { res.writeHead(status, { Location: url(target) }).end(); });
+  for (const server of [target, vendor]) await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = (_input, init) => original(url(vendor), init);
+    for (status of [301, 302, 303, 307, 308]) assert.equal(await sendPush(endpoint, vapid), 'failed', String(status));
+    assert.equal(leaked, 0);
+    status = 410;
+    assert.equal(await sendPush(endpoint, vapid), 'gone');
+    globalThis.fetch = async (_input, init) => {
+      assert.equal(init?.redirect, 'manual');
+      return { type: 'opaqueredirect', status: 0, ok: false, body: null } as Response;
+    };
+    assert.equal(await sendPush(endpoint, vapid), 'failed');
+  } finally {
+    globalThis.fetch = original;
+    for (const server of [target, vendor]) { server.closeAllConnections(); server.close(); }
+  }
 });
