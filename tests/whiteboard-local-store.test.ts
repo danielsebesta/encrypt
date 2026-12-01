@@ -1,4 +1,4 @@
-import { test, beforeEach } from 'node:test';
+import { test, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   allowLocalBoards,
@@ -8,6 +8,7 @@ import {
   saveLocalBoard,
   suppressLocalBoards,
 } from '../src/lib/whiteboardLocalStore';
+import { PANIC_FLAG, beginWipeEpoch, endWipeEpoch, getWipeEpoch, wipeRoomStorage } from '../src/lib/appWipe';
 
 function installMemoryIdb() {
   const dbs = new Map<string, Map<string, unknown>>();
@@ -89,6 +90,7 @@ function installMemoryIdb() {
   };
 
   Object.defineProperty(globalThis, 'indexedDB', { value: indexedDB, configurable: true });
+  return indexedDB;
 }
 
 beforeEach(() => {
@@ -133,4 +135,66 @@ test('forgetLocalBoards drops the database', async () => {
   await forgetLocalBoards();
   allowLocalBoards();
   assert.equal(await loadLocalBoard('x'.repeat(64)), null);
+});
+
+const emptyStorage = () => ({ length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {}, clear: () => {} }) as Storage;
+
+test('a snapshot sealed before a wipe finished is not written back afterwards', async () => {
+  const channel = 'w'.repeat(64);
+  const beforeWipe = getWipeEpoch();
+  beginWipeEpoch();
+  suppressLocalBoards();
+  const duringWipe = getWipeEpoch();
+  await forgetLocalBoards();
+  endWipeEpoch();
+  allowLocalBoards();
+  await saveLocalBoard(channel, 'sealed-before', beforeWipe);
+  await saveLocalBoard(channel, 'sealed-during', duringWipe);
+  assert.equal(await loadLocalBoard(channel), null);
+  await saveLocalBoard(channel, 'sealed-after', getWipeEpoch());
+  assert.equal((await loadLocalBoard(channel))?.sealed, 'sealed-after');
+});
+
+test('sweeping room storage invalidates board saves that captured the earlier epoch', async () => {
+  const epoch = getWipeEpoch();
+  wipeRoomStorage(emptyStorage(), emptyStorage());
+  await saveLocalBoard('s'.repeat(64), 'stale', epoch);
+  assert.equal(await loadLocalBoard('s'.repeat(64)), null);
+});
+
+test('a wipe that starts while the database opens stops the write', async () => {
+  const idb = installMemoryIdb();
+  const open = idb.open;
+  idb.open = (name: string) => {
+    beginWipeEpoch();
+    return open(name);
+  };
+  await saveLocalBoard('o'.repeat(64), 'late');
+  idb.open = open;
+  endWipeEpoch();
+  assert.equal(await loadLocalBoard('o'.repeat(64)), null);
+});
+
+test('the panic flag blocks board saves', async () => {
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: { getItem: (key: string) => (key === PANIC_FLAG ? '1' : null), removeItem: () => {} },
+    configurable: true,
+  });
+  await saveLocalBoard('f'.repeat(64), 'flagged');
+  Reflect.deleteProperty(globalThis, 'localStorage');
+  assert.equal(await loadLocalBoard('f'.repeat(64)), null);
+});
+
+test('forgetLocalBoards reports a deletion the browser never confirms', async () => {
+  const idb = installMemoryIdb();
+  idb.deleteDatabase = () => ({}) as IDBOpenDBRequest;
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const pending = forgetLocalBoards();
+    await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(2500);
+    assert.deepEqual(await pending, { ok: false, blocked: false, timedOut: true });
+  } finally {
+    mock.timers.reset();
+  }
 });

@@ -1,3 +1,5 @@
+import { getWipeEpoch, wipedSince } from './appWipe';
+
 export const OUTBOX_STORAGE_PREFIX = 'encrypt.click:chat-outbox:v1:';
 export const OUTBOX_MAX_ENTRIES = 50;
 export const OUTBOX_MAX_AGE_MS = 24 * 60 * 60_000;
@@ -46,6 +48,7 @@ export async function writeSealedOutbox(
   channel: string,
   entries: OutboxEntry[],
   seal: (text: string) => Promise<string>,
+  expectedEpoch = getWipeEpoch(),
 ): Promise<void> {
   const key = outboxStorageKey(roomId, channel);
   try {
@@ -54,7 +57,10 @@ export async function writeSealedOutbox(
       storage.removeItem(key);
       return;
     }
-    storage.setItem(key, JSON.stringify({ v: 1, data: await seal(JSON.stringify(live)) }));
+    if (wipedSince(expectedEpoch, storage)) return;
+    const data = await seal(JSON.stringify(live));
+    if (wipedSince(expectedEpoch, storage)) return;
+    storage.setItem(key, JSON.stringify({ v: 1, data }));
   } catch {}
 }
 

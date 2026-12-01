@@ -1,5 +1,6 @@
 import { generateSigningIdentity, validPublicKey, validSignerId, type SigningIdentity } from './chatCrypto';
-import { deleteIdbDatabase } from './idbDelete';
+import { deleteIdbDatabase, type IdbDeleteResult } from './idbDelete';
+import { getWipeEpoch, isWipeInProgress, wipedSince } from './appWipe';
 
 const DB_NAME = 'encrypt.click:chat-identity';
 const STORE = 'rooms';
@@ -34,19 +35,26 @@ async function writeIdentity(db: IDBDatabase, room: string, identity: SigningIde
 }
 
 export async function loadRoomIdentity(room: string): Promise<SigningIdentity> {
+  const epoch = getWipeEpoch();
   let db: IDBDatabase | null = null;
+  let readable = false;
   try {
-    db = await openDb();
-    const existing = await readIdentity(db, room);
-    if (existing) return existing;
-  } catch {
-    db = null;
+    if (!isWipeInProgress()) {
+      try {
+        db = await openDb();
+        const existing = await readIdentity(db, room);
+        if (existing) return existing;
+        readable = true;
+      } catch {}
+    }
+    const fresh = await generateSigningIdentity();
+    if (db && readable && !wipedSince(epoch)) {
+      try { await writeIdentity(db, room, fresh); } catch {}
+    }
+    return fresh;
+  } finally {
+    db?.close();
   }
-  const fresh = await generateSigningIdentity();
-  if (db) {
-    try { await writeIdentity(db, room, fresh); } catch {}
-  }
-  return fresh;
 }
 
 export function loadTrustTable(room: string): TrustTable {
@@ -67,6 +75,6 @@ export function saveTrustTable(room: string, table: TrustTable) {
   try { localStorage.setItem(`${TRUST_PREFIX}${room}`, JSON.stringify(table)); } catch {}
 }
 
-export async function forgetChatIdentity(): Promise<void> {
-  await deleteIdbDatabase(DB_NAME);
+export function forgetChatIdentity(): Promise<IdbDeleteResult> {
+  return deleteIdbDatabase(DB_NAME);
 }

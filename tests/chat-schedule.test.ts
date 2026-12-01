@@ -12,6 +12,7 @@ import {
   writeSealedDrafts,
   readScheduledDrafts,
 } from '../src/lib/chatSchedule';
+import { PANIC_FLAG, beginWipeEpoch, endWipeEpoch, getWipeEpoch, wipeRoomStorage } from '../src/lib/appWipe';
 
 test('schedule presets stay within the allowed window', () => {
   const now = Date.UTC(2026, 0, 1, 12, 0, 0);
@@ -83,4 +84,40 @@ test('legacy plaintext drafts still read and are resealed on the next write', as
   assert.deepEqual(restored.map((d) => d.id), ['a']);
   await writeSealedDrafts(storage, 'room', 'channel', restored, async (text) => `s:${text.length}`);
   assert.equal(JSON.parse(store.get(scheduleStorageKey('room', 'channel'))!).v, 2);
+});
+
+test('sealed drafts are never written across a panic wipe', async () => {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value); },
+    removeItem: (key: string) => { store.delete(key); },
+    key: (i: number) => [...store.keys()][i] ?? null,
+    get length() { return store.size; },
+  } as Storage;
+  const drafts = [{ id: 'a', text: 'secret later', sendAt: Date.now() + 60_000, once: false }];
+  const key = scheduleStorageKey('room', 'channel');
+
+  for (const wipe of [() => wipeRoomStorage(storage, storage), () => { beginWipeEpoch(); }, () => storage.setItem(PANIC_FLAG, '1')]) {
+    const gate = Promise.withResolvers<string>();
+    const pending = writeSealedDrafts(storage, 'room', 'channel', drafts, () => gate.promise);
+    wipe();
+    gate.resolve('late');
+    await pending;
+    assert.equal(store.has(key), false);
+    storage.removeItem(PANIC_FLAG);
+    endWipeEpoch();
+  }
+
+  let sealed = 0;
+  const seal = async () => { sealed++; return 'x'; };
+  beginWipeEpoch();
+  await writeSealedDrafts(storage, 'room', 'channel', drafts, seal);
+  const captured = getWipeEpoch();
+  endWipeEpoch();
+  await writeSealedDrafts(storage, 'room', 'channel', drafts, seal, captured);
+  assert.equal(sealed, 0);
+  assert.equal(store.has(key), false);
+  await writeSealedDrafts(storage, 'room', 'channel', drafts, seal);
+  assert.equal(store.has(key), true);
 });

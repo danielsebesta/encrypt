@@ -28,9 +28,11 @@ const TAG_RE = /^[A-Za-z0-9_-]{16,43}$/;
 // and the tag maps back to a room only through what this device stored when notifications were turned on.
 async function showPush(data) {
   let text = { title: 'encrypt.click', body: 'New message' };
+  let erased = false;
   try {
     const hit = await (await caches.open('push-text')).match('/push-text');
     if (hit) text = await hit.json();
+    else erased = (await (await caches.open(PUSH_ROOMS)).keys()).length === 0;
   } catch {}
   let room = null;
   let tag = '';
@@ -50,6 +52,12 @@ async function showPush(data) {
     icon: '/web-app-manifest-192x192.png',
     data: room ? { roomId: room.roomId, kind: 'chat' } : null,
   });
+  // Nothing this device stored for notifications is left, so the subscription outlived a wipe.
+  if (erased) {
+    try {
+      await (await self.registration.pushManager.getSubscription())?.unsubscribe();
+    } catch {}
+  }
 }
 
 self.addEventListener('notificationclick', event => {

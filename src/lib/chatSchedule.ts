@@ -1,3 +1,5 @@
+import { getWipeEpoch, wipedSince } from './appWipe';
+
 export type SchedulePreset = {
   id: string;
   offsetMs: number;
@@ -97,6 +99,7 @@ export async function writeSealedDrafts(
   channel: string,
   drafts: ScheduledDraft[],
   seal: (text: string) => Promise<string>,
+  expectedEpoch = getWipeEpoch(),
 ): Promise<void> {
   const key = scheduleStorageKey(roomId, channel);
   try {
@@ -104,7 +107,10 @@ export async function writeSealedDrafts(
       storage.removeItem(key);
       return;
     }
-    storage.setItem(key, JSON.stringify({ v: SEALED_DRAFTS_V, data: await seal(JSON.stringify(drafts)) }));
+    if (wipedSince(expectedEpoch, storage)) return;
+    const data = await seal(JSON.stringify(drafts));
+    if (wipedSince(expectedEpoch, storage)) return;
+    storage.setItem(key, JSON.stringify({ v: SEALED_DRAFTS_V, data }));
   } catch {}
 }
 

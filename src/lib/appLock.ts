@@ -1,10 +1,13 @@
 import { createPasskey, lastPasskeyError, lockVaultSession, unlockVault, vaultState, type VaultState } from './roomVault';
+import { clearRoomPasswordHandoffs } from './appWipe';
 
 const STORAGE_KEY = 'encrypt-app-lock';
 const VAULT_MARK = 'vault';
 const ID_RE = /^[A-Za-z0-9_-]{16,1024}$/;
 
 export const LOCK_AFTER_MS = 30_000;
+
+let engaged = false;
 
 export function shouldLock(hiddenAt: number, now: number, afterMs = LOCK_AFTER_MS): boolean {
   if (hiddenAt <= 0) return false;
@@ -99,6 +102,12 @@ export type UnlockOptions = { signal?: AbortSignal };
  * drops transient activation and credentials.get() fails with NotAllowedError.
  */
 export async function unlock(options: UnlockOptions = {}): Promise<boolean> {
+  const ok = await verifyLock(options);
+  if (ok && !options.signal?.aborted) engaged = false;
+  return ok;
+}
+
+async function verifyLock(options: UnlockOptions): Promise<boolean> {
   const id = storedLock();
   if (!id) return true;
   if (id === VAULT_MARK) {
@@ -148,11 +157,19 @@ export async function confirmPresence(options: UnlockOptions = {}): Promise<bool
   }
 }
 
+export function isAppLocked(): boolean {
+  return engaged;
+}
+
+// The standalone room pages do not know about the lock, so no room password may stay behind it.
 export function prepareLockScreen(): void {
-  if (storedLock() === VAULT_MARK) lockVaultSession();
+  engaged = true;
+  lockVaultSession();
+  clearRoomPasswordHandoffs();
 }
 
 export function clearLock() {
+  engaged = false;
   try {
     localStorage.removeItem(STORAGE_KEY);
   } catch {}
