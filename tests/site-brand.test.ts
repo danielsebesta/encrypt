@@ -79,3 +79,18 @@ test('rejects unsafe SITE_NAME values', () => {
   setRuntimeEnv({ SITE_NAME: 'a'.repeat(80) });
   assert.equal(siteName(), PRODUCT_NAME);
 });
+
+test('`$` sequences in configured values are inserted literally', () => {
+  const hello = "o$'neil@example.com";
+  const contact = 'a$&b$`c$$d@example.com';
+  setRuntimeEnv({ SITE_NAME: 'Cash$$ Vault', PUBLIC_URL: 'https://vault.example.com', SITE_HELLO_EMAIL: hello, SITE_CONTACT_EMAIL: contact });
+  assert.equal(siteHello(), hello);
+  assert.equal(siteContact(), contact);
+  assert.equal(brandText('<a>hello@encrypt.click</a> tail'), `<a>${hello}</a> tail`);
+  assert.equal(brandText('head security@encrypt.click and mail@encrypt.click tail'), `head ${contact} and ${contact} tail`);
+  assert.equal(brandText("Encrypt.click, encrypt.click's, encrypt.click"), "Cash$$ Vault, Cash$$ Vault's, Cash$$ Vault");
+  assert.equal(
+    brandHtml('<footer><a href="mailto:hello@encrypt.click">Encrypt.click</a></footer>'),
+    `<footer><a href="mailto:${hello}">${PRODUCT_NAME}</a></footer>`,
+  );
+});

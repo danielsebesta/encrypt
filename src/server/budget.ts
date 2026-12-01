@@ -3,6 +3,18 @@ import type { BudgetCommand, SqlLike, UploadLimits } from '../platform/types';
 
 export type Reservation = 'ok' | 'full' | Exclude<Charge, 'ok'>;
 
+export type DirectUpload = { id: string; size: number; burn: boolean; expires: number };
+
+/** An open presigned upload. `charged` drops to 0 once refunded; its object must then not exist. */
+export type DirectEntry = DirectUpload & { charged: number };
+
+type Reserve = Extract<BudgetCommand, { op: 'reserve' }>;
+
+export type DirectCommand =
+  | (Omit<Reserve, 'op'> & DirectUpload & { op: 'direct-reserve'; due: number })
+  | { op: 'direct-due' }
+  | { op: 'direct-settle'; id: string; outcome: 'commit' | 'void' };
+
 export type UploadStatus = {
   available: boolean;
   maxFileSize: number;
@@ -11,6 +23,8 @@ export type UploadStatus = {
 };
 
 const HOUR_MS = 60 * 60 * 1000;
+const DIRECT_RECHECK_MS = 10 * 60 * 1000;
+const DIRECT_BATCH = 10;
 const periods = (now: number) => {
   const iso = new Date(now).toISOString();
   return { minute: Math.floor(now / 60_000), month: iso.slice(0, 7), day: iso.slice(0, 10), hour: Math.floor(now / HOUR_MS) };
@@ -25,6 +39,7 @@ function prepare(sql: SqlLike) {
   sql.exec('CREATE TABLE IF NOT EXISTS salts (day TEXT PRIMARY KEY, salt TEXT NOT NULL)');
   sql.exec('CREATE TABLE IF NOT EXISTS spent (nonce TEXT PRIMARY KEY, expires INTEGER NOT NULL)');
   sql.exec('CREATE TABLE IF NOT EXISTS challenges (hour INTEGER NOT NULL, client TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (hour, client))');
+  sql.exec('CREATE TABLE IF NOT EXISTS direct_pending (id TEXT PRIMARY KEY, client TEXT NOT NULL, charged INTEGER NOT NULL, size INTEGER NOT NULL, burn INTEGER NOT NULL, reserved INTEGER NOT NULL, due INTEGER NOT NULL, expires INTEGER NOT NULL)');
   prepared.add(sql);
 }
 
@@ -69,8 +84,24 @@ function salt(sql: SqlLike, now: number): string {
   return fresh;
 }
 
+function reserve(sql: SqlLike, command: Omit<Reserve, 'op'>, now: number): Reservation {
+  const used = usage(sql, now);
+  if (!hasRoom(used, command.bytes, command.limits)) return 'full';
+  const result = new ClientLedger(sql, 'clients', command.limits.dailyBytesPerClient)
+    .charge({ ...command, now, globalDayBytes: used.day.bytes, globalDayCap: command.limits.dailyBytes });
+  if (result === 'ok') addUsage(sql, now, command.bytes, 1);
+  return result;
+}
+
+// Takes a charge back from the day and month it was made in, never from later ones.
+function refund(sql: SqlLike, client: string, bytes: number, reserved: number) {
+  const { month, day } = periods(reserved);
+  sql.exec('UPDATE usage SET bytes = MAX(bytes - ?, 0), uploads = MAX(uploads - 1, 0) WHERE period IN (?, ?)', bytes, `m:${month}`, `d:${day}`);
+  new ClientLedger(sql, 'clients', 0).release(client, bytes, reserved);
+}
+
 /** Runs synchronously so a single SQLite connection or Durable Object never sees two commands interleave. */
-export function runBudgetCommand(sql: SqlLike, command: BudgetCommand, now = Date.now()): unknown {
+export function runBudgetCommand(sql: SqlLike, command: BudgetCommand | DirectCommand, now = Date.now()): unknown {
   prepare(sql);
   switch (command.op) {
     case 'rate':
@@ -79,13 +110,37 @@ export function runBudgetCommand(sql: SqlLike, command: BudgetCommand, now = Dat
       return new ClientLedger(sql, 'relay', command.dailyCap).charge({ ...command, now });
     case 'salt':
       return salt(sql, now);
-    case 'reserve': {
-      const used = usage(sql, now);
-      if (!hasRoom(used, command.bytes, command.limits)) return 'full' satisfies Reservation;
-      const result = new ClientLedger(sql, 'clients', command.limits.dailyBytesPerClient)
-        .charge({ ...command, now, globalDayBytes: used.day.bytes, globalDayCap: command.limits.dailyBytes });
-      if (result === 'ok') addUsage(sql, now, command.bytes, 1);
-      return result satisfies Reservation;
+    case 'reserve':
+      return reserve(sql, command, now);
+    case 'direct-reserve': {
+      const result = reserve(sql, command, now);
+      if (result === 'ok') {
+        sql.exec(
+          'INSERT INTO direct_pending (id, client, charged, size, burn, reserved, due, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          command.id, command.client, command.bytes, command.size, command.burn ? 1 : 0, now, command.due, command.expires,
+        );
+      }
+      return result;
+    }
+    case 'direct-due': {
+      // An expired object can no longer be looked up, so its charge stands.
+      sql.exec('DELETE FROM direct_pending WHERE expires <= ?', now);
+      const rows = sql.exec('SELECT id, charged, size, burn, expires FROM direct_pending WHERE due <= ? ORDER BY due LIMIT ?', now, DIRECT_BATCH).toArray();
+      for (const row of rows) sql.exec('UPDATE direct_pending SET due = ? WHERE id = ?', now + DIRECT_RECHECK_MS, row.id);
+      return rows.map((row): DirectEntry => ({ id: row.id, charged: row.charged, size: row.size, burn: row.burn === 1, expires: row.expires }));
+    }
+    case 'direct-settle': {
+      const row = sql.exec('SELECT client, charged, reserved FROM direct_pending WHERE id = ?', command.id).toArray()[0];
+      if (!row) return true;
+      if (command.outcome === 'commit') {
+        if (row.charged === 0) return false;
+        sql.exec('DELETE FROM direct_pending WHERE id = ?', command.id);
+      } else if (row.charged > 0) {
+        refund(sql, row.client, row.charged, row.reserved);
+        // The row stays: the presigned URL may still work, and an unpaid object must not be served.
+        sql.exec('UPDATE direct_pending SET charged = 0, due = ? WHERE id = ?', now + DIRECT_RECHECK_MS, command.id);
+      }
+      return true;
     }
     case 'release':
       addUsage(sql, now, -command.bytes, -1);

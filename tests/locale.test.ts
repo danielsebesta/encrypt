@@ -71,3 +71,15 @@ test('the choice endpoint sets the cookie and continues to a same-origin path on
   assert.equal(scheme?.headers.get('Location'), 'https://encrypt.click/');
   assert.equal(localeResponse(page('/_lang/xx?to=%2F'))?.status, 404);
 });
+
+test('neither redirect can be steered to another origin', () => {
+  for (const path of [
+    '/en//evil.tld/', '/cs//attacker.example/x', '/de//evil.example/a?b=1', '/en/\\evil.tld/', '/en///evil.tld/',
+    '/_lang/de?to=%2F..%2F%2Fevil.tld', '/_lang/de?to=%2F.%2F%2Fevil.tld', '/_lang/de?to=%2F%252e%252e%2F%2Fevil.tld',
+    '/en/chat/abc?x=1',
+  ]) {
+    const location = localeResponse(page(path))!.headers.get('Location')!;
+    assert.equal(new URL(location, 'https://encrypt.click').origin, 'https://encrypt.click', path);
+  }
+  assert.equal(localeResponse(page('/en//evil.tld/'))?.headers.get('Location'), 'https://encrypt.click/');
+});

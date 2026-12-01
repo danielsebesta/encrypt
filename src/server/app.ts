@@ -4,7 +4,7 @@ import { applySiteBrand } from '../lib/siteBrand';
 import { PASS_HEADER, RELAY_DAILY_BYTES_PER_CLIENT, browserFetch, verifyPass, type Charge } from '../lib/uploadPass';
 import type { Platform } from '../platform/types';
 import { handleStatus } from './status';
-import { challengeResponse, challengeSecret, handleUploadRoute } from './upload';
+import { UPLOAD_SCOPE, challengeResponse, challengeSecret, handleUploadRoute } from './upload';
 
 const LIMITS: Record<string, [number, number]> = {
   '/api/send/upload': [10, 60], '/api/send/fetch': [30, 120],
@@ -99,7 +99,8 @@ export function createApp(platform: Platform) {
       const prefix = clientPrefix(platform.clientIp(request) || 'local');
       const pass = await verifyPass(request.headers.get(PASS_HEADER), challengeSecret(env) || undefined, prefix);
       const client = await clientKey(request, `relay:${new Date().toISOString().slice(0, 10)}`);
-      const result = await platform.budget<Charge>('/api/send/upload:daily', {
+      // Charged in the upload scope, so a pass spends the same allowance here as on /upload.
+      const result = await platform.budget<Charge>(UPLOAD_SCOPE, {
         op: 'relay', client, bytes, browser: browserFetch(request.headers, ['same-origin']), pass, dailyCap: RELAY_DAILY_BYTES_PER_CLIENT,
       });
       if (result === 'ok') return null;

@@ -96,7 +96,8 @@ export class ClientLedger {
   constructor(private sql: SqlLike, private table: string, private dailyCap: number) {
     sql.exec(`CREATE TABLE IF NOT EXISTS ${table} (day TEXT NOT NULL, client TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (day, client))`);
     sql.exec(`CREATE TABLE IF NOT EXISTS ${table}_hours (hour INTEGER NOT NULL, client TEXT NOT NULL, uploads INTEGER NOT NULL, PRIMARY KEY (hour, client))`);
-    sql.exec(`CREATE TABLE IF NOT EXISTS ${table}_passes (nonce TEXT PRIMARY KEY, expires INTEGER NOT NULL, uploads INTEGER NOT NULL, bytes INTEGER NOT NULL)`);
+    // Ledgers in one database share this table, so a pass has a single allowance across every surface.
+    sql.exec('CREATE TABLE IF NOT EXISTS upload_passes (nonce TEXT PRIMARY KEY, expires INTEGER NOT NULL, uploads INTEGER NOT NULL, bytes INTEGER NOT NULL)');
   }
 
   check(request: ChargeRequest): Charge {
@@ -105,7 +106,7 @@ export class ClientLedger {
     const dayBytes = this.dayBytes(dayOf(now), client);
     if (dayBytes + bytes > this.dailyCap) return 'client';
     if (pass) {
-      const used = this.sql.exec(`SELECT uploads, bytes FROM ${this.table}_passes WHERE nonce = ?`, pass).toArray()[0] ?? { uploads: 0, bytes: 0 };
+      const used = this.sql.exec('SELECT uploads, bytes FROM upload_passes WHERE nonce = ?', pass).toArray()[0] ?? { uploads: 0, bytes: 0 };
       if (used.uploads < PASS_ALLOWANCE.uploads && used.bytes + bytes <= PASS_ALLOWANCE.bytes) return 'ok';
     }
     return suspicious({ browser, hourUploads: this.hourUploads(client, now), dayBytes, globalDayBytes, globalDayCap }, bytes) ? 'challenge' : 'ok';
@@ -123,7 +124,7 @@ export class ClientLedger {
     this.sql.exec(`INSERT INTO ${this.table}_hours (hour, client, uploads) VALUES (?, ?, 1) ON CONFLICT(hour, client) DO UPDATE SET uploads = uploads + 1`, hour, client);
     if (pass) {
       this.sql.exec(
-        `INSERT INTO ${this.table}_passes (nonce, expires, uploads, bytes) VALUES (?, ?, 1, ?) ON CONFLICT(nonce) DO UPDATE SET uploads = uploads + 1, bytes = bytes + ?`,
+        'INSERT INTO upload_passes (nonce, expires, uploads, bytes) VALUES (?, ?, 1, ?) ON CONFLICT(nonce) DO UPDATE SET uploads = uploads + 1, bytes = bytes + ?',
         pass, now + PASS_TTL_MS + 60_000, bytes, bytes,
       );
     }
@@ -147,6 +148,6 @@ export class ClientLedger {
   private prune(now: number) {
     this.sql.exec(`DELETE FROM ${this.table} WHERE day <> ?`, dayOf(now));
     this.sql.exec(`DELETE FROM ${this.table}_hours WHERE hour < ?`, Math.floor(now / HOUR_MS) - 1);
-    this.sql.exec(`DELETE FROM ${this.table}_passes WHERE expires < ?`, now);
+    this.sql.exec('DELETE FROM upload_passes WHERE expires < ?', now);
   }
 }

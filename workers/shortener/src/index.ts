@@ -1,3 +1,5 @@
+import { clientPrefix } from '../../../src/lib/httpLimits';
+
 export type ShortenerEnv = {
   URLS: Pick<KVNamespace, 'get' | 'put'>;
   LOOKUPS?: Pick<RateLimit, 'limit'>;
@@ -7,12 +9,13 @@ export type ShortenerEnv = {
 
 const CONSONANTS = 'bcdfghjkmnprstvz';
 const VOWELS = 'aeiou';
-const SLUG_PAIRS = 4;
-export const SLUG_RE = /^(?:[bcdfghjkmnprstvz][aeiou]){4}$/;
+const SLUG_PAIRS = 6;
+export const SLUG_RE = /^(?:[bcdfghjkmnprstvz][aeiou]){6}$/;
 export const MIN_TTL_SECONDS = 60;
 export const MAX_TTL_SECONDS = 366 * 24 * 60 * 60;
 const MAX_BODY_BYTES = 20_000;
 const ATTEMPTS = 5;
+const CONTROL_RE = /[\x00-\x1f\x7f]/;
 
 const HEADERS = {
   'Cache-Control': 'no-store',
@@ -55,6 +58,8 @@ async function tokenMatches(header: string | null, token: string): Promise<boole
 }
 
 export function isReceiveLink(value: string, targetOrigin: string): boolean {
+  // The URL parser silently drops tabs and newlines, so they are refused before it runs.
+  if (CONTROL_RE.test(value)) return false;
   let url: URL;
   try {
     url = new URL(value);
@@ -64,7 +69,10 @@ export function isReceiveLink(value: string, targetOrigin: string): boolean {
   if (url.origin !== targetOrigin || url.username || url.password || url.hash) return false;
   if (!/^\/u\/?$/.test(url.pathname)) return false;
   const keys = [...url.searchParams.keys()];
-  return keys.length === 1 && keys[0] === 'p' && Boolean(url.searchParams.get('p'));
+  const fragment = url.searchParams.get('p');
+  if (keys.length !== 1 || keys[0] !== 'p' || !fragment) return false;
+  // A `k` field is the share password. No share fragment needs `%`, so a doubly encoded one is refused too.
+  return !fragment.includes('%') && !fragment.split('&').some((field) => field.startsWith('k='));
 }
 
 async function shorten(request: Request, env: ShortenerEnv): Promise<Response> {
@@ -87,26 +95,24 @@ async function shorten(request: Request, env: ShortenerEnv): Promise<Response> {
   const ttl = Number(body.ttl);
   if (!Number.isSafeInteger(ttl)) return json({ error: 'Invalid ttl' }, 400);
   const expirationTtl = Math.min(MAX_TTL_SECONDS, Math.max(MIN_TTL_SECONDS, ttl));
+  const target = new URL(url).href;
 
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     const slug = generateSlug();
     if (await env.URLS.get(`s:${slug}`) !== null) continue;
-    await env.URLS.put(`s:${slug}`, url, { expirationTtl });
+    await env.URLS.put(`s:${slug}`, target, { expirationTtl });
     return json({ short_url: `${new URL(request.url).origin}/${slug}`, expires_in: expirationTtl }, 201);
   }
   return json({ error: 'No free slug' }, 503);
 }
 
 async function redirect(request: Request, env: ShortenerEnv, slug: string): Promise<Response> {
-  if (env.LOOKUPS) {
-    const ip = request.headers.get('CF-Connecting-IP') ?? '';
-    const client = ip.includes(':') ? ip.split(':').slice(0, 4).join(':') : ip;
-    const { success } = await env.LOOKUPS.limit({ key: client });
-    if (!success) return new Response('Too many requests\n', { status: 429, headers: { ...HEADERS, 'Retry-After': '60' } });
-  }
+  if (!env.LOOKUPS) return text('Short links are unavailable.\n', 503);
+  const { success } = await env.LOOKUPS.limit({ key: clientPrefix(request.headers.get('CF-Connecting-IP') ?? '') });
+  if (!success) return new Response('Too many requests\n', { status: 429, headers: { ...HEADERS, 'Retry-After': '60' } });
   const target = await env.URLS.get(`s:${slug}`);
   if (!target || !isReceiveLink(target, env.TARGET_ORIGIN)) return text('This short link does not exist or has expired.\n', 404);
-  return new Response(null, { status: 302, headers: { ...HEADERS, Location: target } });
+  return new Response(null, { status: 302, headers: { ...HEADERS, Location: new URL(target).href } });
 }
 
 export default {

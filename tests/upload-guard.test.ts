@@ -1,9 +1,11 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { ClientLedger, PASS_ALLOWANCE, PASS_TTL_MS, SUSPICION, browserFetch, issuePass, suspicious, verifyPass, type SqlLike } from '../src/lib/uploadPass';
 import { createApp } from '../src/server/app';
-import { runBudgetCommand } from '../src/server/budget';
+import { runBudgetCommand, type UploadStatus } from '../src/server/budget';
+import { uploadLimits } from '../src/server/upload';
+import { clientPrefix } from '../src/lib/httpLimits';
 import { createChallenge, verifySolution, powDifficulty, type PowChallenge } from '../src/server/pow';
 import type { BlobMeta, BlobStore, Platform } from '../src/platform/types';
 import { sealPassword } from '../src/lib/passwordEnvelope';
@@ -300,4 +302,174 @@ test('the browser solver finds what the server checks', async () => {
   const aborted = new AbortController();
   aborted.abort();
   assert.equal(await solvePow({ ...challenge, challenge: '0'.repeat(64) }, () => {}, aborted.signal), null);
+});
+
+test('one pass has a single allowance across the relay and the upload routes', async () => {
+  const { app, value } = platform();
+  const { pass } = await issuePass(SECRET, clientPrefix('2001:db8:0:1::5'));
+  const relay = (token: string, bytes: number) => app.fetch(new Request('https://example.test/api/send/upload', {
+    method: 'POST', headers: { 'Content-Length': String(bytes), 'X-Upload-Pass': token },
+  }), render);
+  const scripted = (token: string) => app.fetch(upload(envelope(2000), { 'X-Upload-Pass': token }), render);
+
+  assert.equal((await scripted(pass)).status, 200);
+  const nonce = pass.split('.')[2];
+  await value.budget('uploads', {
+    op: 'reserve', client: 'other', bytes: PASS_ALLOWANCE.bytes - 3000, browser: false, pass: nonce, limits: uploadLimits(value.env),
+  });
+  assert.equal((await relay(pass, 2000)).status, 428);
+  assert.equal((await relay(pass, 1000)).status, 200);
+  assert.equal((await relay(pass, 1)).status, 428);
+  assert.equal((await scripted(pass)).status, 428);
+
+  const fresh = await issuePass(SECRET, clientPrefix('2001:db8:0:1::5'));
+  assert.equal((await relay(fresh.pass, 2000)).status, 200);
+  assert.equal((await scripted(fresh.pass)).status, 200);
+});
+
+const today = (value: Platform) => value.budget<UploadStatus>('uploads', { op: 'status', limits: uploadLimits(value.env) });
+
+test('a body that fails before its first bytes arrive gives the reservation back', async () => {
+  const { app, value, blobs } = platform();
+  for (const chunks of [[], [new Uint8Array([69, 67, 76, 75])]]) {
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent < chunks.length) controller.enqueue(chunks[sent++]);
+        else controller.error(new Error('connection reset'));
+      },
+    });
+    const res = await app.fetch(new Request('https://example.test/upload', {
+      method: 'POST', body, duplex: 'half', headers: { 'Content-Length': '5000', ...browser },
+    } as RequestInit), render);
+    assert.equal(res.status, 400);
+    const status = await today(value);
+    assert.deepEqual([status.today, status.month], [{ bytes: 0, uploads: 0 }, { bytes: 0, uploads: 0 }]);
+  }
+  assert.equal(blobs.stored.size, 0);
+});
+
+const R2_ENV = {
+  UPLOAD_PASS_SECRET: SECRET, R2_ACCOUNT_ID: 'account', R2_ACCESS_KEY_ID: 'key', R2_SECRET_ACCESS_KEY: 'secret', R2_BUCKET_NAME: 'bucket',
+};
+const MINUTE = 60_000;
+
+type Presign = { id: string; uploadUrl: string; expires: number; burn: boolean };
+
+function directSetup(t: TestContext, start = Date.UTC(2026, 11, 1, 12)) {
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  const made = platform(R2_ENV);
+  const presign = async (size: number, headers: Record<string, string> = {}) => {
+    const res = await made.app.fetch(new Request('https://example.test/upload/direct', {
+      method: 'POST', body: JSON.stringify({ size }), headers: { 'Content-Type': 'application/json', ...browser, ...headers },
+    }), render);
+    assert.equal(res.status, 200);
+    return await res.json() as Presign;
+  };
+  const put = (grant: Presign, bytes: Uint8Array) => {
+    made.blobs.stored.set(grant.id, bytes);
+    made.blobs.meta.set(grant.id, { expires: grant.expires, burn: grant.burn });
+  };
+  const get = (id: string) => made.app.fetch(new Request(`https://example.test/dl/${id}`, { headers: browser }), render);
+  const reconcile = async () => {
+    assert.equal((await made.app.fetch(new Request('https://example.test/upload/status', { headers: browser }), render)).status, 200);
+    return today(made.value);
+  };
+  return { ...made, presign, put, get, reconcile, tick: (ms: number) => t.mock.timers.tick(ms) };
+}
+
+test('a presigned upload that never arrives is refunded once its URL has run out', async (t) => {
+  const { presign, reconcile, tick } = directSetup(t);
+  const grant = await presign(5000, { 'X-Upload-Retention': '7d' });
+  assert.equal(new URL(grant.uploadUrl).searchParams.get('X-Amz-Expires'), '3600');
+  assert.deepEqual((await reconcile()).today, { bytes: 35_000, uploads: 1 });
+  tick(89 * MINUTE);
+  assert.deepEqual((await reconcile()).today, { bytes: 35_000, uploads: 1 });
+  tick(2 * MINUTE);
+  const after = await reconcile();
+  assert.deepEqual([after.today, after.month], [{ bytes: 0, uploads: 0 }, { bytes: 0, uploads: 0 }]);
+});
+
+test('a one-hour upload is checked while its object can still be looked up', async (t) => {
+  const { presign, reconcile, tick } = directSetup(t);
+  const grant = await presign(5000, { 'X-Upload-Retention': '1h' });
+  assert.equal(new URL(grant.uploadUrl).searchParams.get('X-Amz-Expires'), '1800');
+  tick(46 * MINUTE);
+  assert.deepEqual((await reconcile()).month, { bytes: 0, uploads: 0 });
+});
+
+test('the next upload reconciles first, and each charge is refunded only once', async (t) => {
+  const { app, value, presign, tick } = directSetup(t);
+  await presign(5000);
+  await presign(7000);
+  tick(91 * MINUTE);
+  assert.equal((await app.fetch(upload(envelope(1000)), render)).status, 200);
+  assert.deepEqual((await today(value)).month, { bytes: 1000, uploads: 1 });
+  tick(11 * MINUTE);
+  assert.equal((await app.fetch(upload(envelope(1000)), render)).status, 200);
+  assert.deepEqual((await today(value)).month, { bytes: 2000, uploads: 2 });
+});
+
+test('a stored direct upload keeps its charge, a mismatched or foreign one is removed and refunded', async (t) => {
+  const { blobs, presign, put, reconcile, tick } = directSetup(t);
+  const good = await presign(500);
+  const short = await presign(600);
+  const garbage = await presign(700);
+  const flag = await presign(800, { 'X-Upload-Burn': '1' });
+  put(good, envelope(500));
+  put(short, envelope(599));
+  put(garbage, new Uint8Array(700));
+  put({ ...flag, burn: false }, envelope(800));
+  tick(91 * MINUTE);
+  assert.deepEqual((await reconcile()).month, { bytes: 500, uploads: 1 });
+  assert.deepEqual([...blobs.stored.keys()], [good.id]);
+});
+
+test('an upload that turns up after its refund is not served', async (t) => {
+  const { blobs, presign, put, get, reconcile, tick } = directSetup(t);
+  const grant = await presign(500);
+  tick(91 * MINUTE);
+  await reconcile();
+  put(grant, envelope(500));
+  assert.equal((await get(grant.id)).status, 404);
+  put(grant, envelope(500));
+  tick(11 * MINUTE);
+  assert.deepEqual((await reconcile()).month, { bytes: 0, uploads: 0 });
+  assert.equal(blobs.stored.size, 0);
+});
+
+test('purging a direct upload of the wrong format refunds it, and its URL cannot be used for free', async (t) => {
+  const { value, blobs, presign, put, get } = directSetup(t);
+  const grant = await presign(500);
+  put(grant, new Uint8Array(500));
+  assert.equal((await get(grant.id)).status, 404);
+  assert.equal((await get(grant.id)).status, 404);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual((await today(value)).month, { bytes: 0, uploads: 0 });
+  assert.equal(blobs.stored.size, 0);
+  put(grant, envelope(500));
+  assert.equal((await get(grant.id)).status, 404);
+});
+
+test('a downloaded one-time upload keeps its charge after it is gone', async (t) => {
+  const { blobs, presign, put, get, reconcile, tick } = directSetup(t);
+  const grant = await presign(500, { 'X-Upload-Burn': '1' });
+  put(grant, envelope(500));
+  const res = await get(grant.id);
+  assert.equal(res.status, 200);
+  await res.arrayBuffer();
+  await blobs.delete(grant.id);
+  tick(91 * MINUTE);
+  assert.deepEqual((await reconcile()).month, { bytes: 500, uploads: 1 });
+});
+
+test('a refund leaves the usage of later days alone', async (t) => {
+  const { app, value, presign, reconcile, tick } = directSetup(t, Date.UTC(2026, 11, 1, 23));
+  await presign(5000);
+  tick(70 * MINUTE);
+  assert.equal((await app.fetch(upload(envelope(1000)), render)).status, 200);
+  tick(30 * MINUTE);
+  await reconcile();
+  const status = await today(value);
+  assert.deepEqual([status.today, status.month], [{ bytes: 1000, uploads: 1 }, { bytes: 1000, uploads: 1 }]);
 });

@@ -58,7 +58,8 @@ export function sameOriginTarget(to: string | null, origin: string): string {
   if (!to || !to.startsWith('/')) return home;
   try {
     const target = new URL(to, origin);
-    return target.origin === origin ? new URL(target.pathname + target.search, origin).href : home;
+    // Dot segments can leave a path that starts with `//`, which would name a host when resolved again.
+    return target.origin === origin && !target.pathname.startsWith('//') ? new URL(target.pathname + target.search, origin).href : home;
   } catch {
     return home;
   }
@@ -82,7 +83,7 @@ export function localeResponse(request: Request): Response | null {
   const rest = path.slice(prefixed.length + 1) || '/';
   return new Response(null, {
     status: 301,
-    headers: { Location: new URL(rest + url.search, url.origin).href, 'Cache-Control': 'public, max-age=3600' },
+    headers: { Location: sameOriginTarget(rest + url.search, url.origin), 'Cache-Control': 'public, max-age=3600' },
   });
 }
 

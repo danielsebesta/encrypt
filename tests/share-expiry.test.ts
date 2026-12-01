@@ -179,7 +179,9 @@ test('a one-time upload is served once, refused after, and deleted once read out
   assert.equal(burn, true);
   assert.match(id, /^t1h-/);
 
-  assert.equal((await app.fetch(download(id, 'HEAD'), render)).status, 200);
+  const head = await app.fetch(download(id, 'HEAD'), render);
+  assert.equal(head.status, 405);
+  assert.equal(head.headers.get('Allow'), 'GET');
   const first = await app.fetch(download(id), render);
   const second = await app.fetch(download(id), render);
   assert.equal(first.status, 200);
@@ -189,6 +191,8 @@ test('a one-time upload is served once, refused after, and deleted once read out
   await Promise.all(background);
   assert.equal(stored.has(id), false);
   assert.equal((await app.fetch(download(id), render)).status, 404);
+  assert.equal((await app.fetch(download(id, 'HEAD'), render)).status, 405);
+  assert.equal((await app.fetch(download(blobId('1d', crypto.randomUUID()), 'HEAD'), render)).status, 405);
 });
 
 test('a one-time download cut short still burns the upload', async () => {
@@ -257,4 +261,32 @@ test('a room link carries its password after the hash and only parses back what 
   assert.match(link, /^https:\/\/x\.test\/chat\/room-1#pw=[A-Za-z0-9_-]+$/);
   assert.equal(parseRoomKey(new URL(link).hash), 'pässword with spaces ✓');
   for (const bad of ['', '#', '#pw=', '#pw=***', '#other=abc', '#pw=_w']) assert.equal(parseRoomKey(bad), null, bad);
+});
+
+test('a stored file whose metadata row is gone is never served', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'ec-blobs-'));
+  dirs.push(dir);
+  let now = Date.now();
+  const meta = new DatabaseSync(':memory:');
+  const store = new FileBlobStore(dir, () => now, meta);
+  await store.init();
+  const { platform } = setup();
+  const app = createApp({ ...platform, blobs: store });
+
+  const ids: string[] = [];
+  for (const [retention, burn] of [['1h', '1'], ['1d', '0'], ['7d', '1']]) {
+    const res = await app.fetch(upload(envelope(), { 'X-Upload-Retention': retention, 'X-Upload-Burn': burn }), render);
+    ids.push((await res.json() as { id: string }).id);
+  }
+  meta.exec('DELETE FROM blobs');
+  for (const id of ids) {
+    assert.equal(await store.get(id), null, id);
+    assert.equal((await app.fetch(download(id), render)).status, 404, id);
+    assert.ok(existsSync(path.join(dir, id)), id);
+  }
+
+  assert.equal(await store.sweep(), 0);
+  now += DAY + HOUR;
+  assert.equal(await store.sweep(), 3);
+  for (const id of ids) assert.equal(existsSync(path.join(dir, id)), false);
 });

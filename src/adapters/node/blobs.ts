@@ -133,13 +133,14 @@ export class FileBlobStore implements BlobStore {
     const handle = await open(file, 'r').catch(() => null);
     if (!handle) return null;
     const info = await handle.stat();
-    const { expires, burn } = this.metaOf(id, info.mtimeMs);
-    if (!info.isFile() || this.now() >= expires) {
+    const expires = row?.expires ?? info.mtimeMs + BLOB_TTL_MS;
+    // Without its row the expiry and the one-time flag are unknown, so the file is never served.
+    if (!row || !info.isFile() || this.now() >= expires) {
       await handle.close();
-      if (info.isFile()) await this.delete(id);
+      if (info.isFile() && this.now() >= expires) await this.delete(id);
       return null;
     }
-    return { body: Readable.toWeb(handle.createReadStream()) as ReadableStream<Uint8Array>, size: info.size, uploaded: info.mtimeMs, expires, burn };
+    return { body: Readable.toWeb(handle.createReadStream()) as ReadableStream<Uint8Array>, size: info.size, uploaded: info.mtimeMs, expires, burn: row.burn === 1 };
   }
 
   async delete(id: string): Promise<void> {
@@ -156,10 +157,8 @@ export class FileBlobStore implements BlobStore {
         if (entry.isDirectory() && entry.name.endsWith('.parts')) {
           const id = entry.name.slice(0, -'.parts'.length);
           if (!ID_RE.test(id)) continue;
-          const expires = this.metaOf(id, 0).expires || 0;
           const info = await stat(path.join(dir, entry.name)).catch(() => null);
-          const fallback = (info?.mtimeMs ?? 0) + BLOB_TTL_MS;
-          if (this.now() >= (expires || fallback)) {
+          if (this.now() >= (this.row(id)?.expires ?? (info?.mtimeMs ?? 0) + BLOB_TTL_MS)) {
             await rm(path.join(dir, entry.name), { recursive: true, force: true });
             this.forget(id);
             removed++;
@@ -170,7 +169,8 @@ export class FileBlobStore implements BlobStore {
         const file = path.join(dir, entry.name);
         const info = await stat(file).catch(() => null);
         if (!info) continue;
-        const expires = dir === this.dir && ID_RE.test(entry.name) ? this.metaOf(entry.name, info.mtimeMs).expires : info.mtimeMs + BLOB_TTL_MS;
+        const row = dir === this.dir && ID_RE.test(entry.name) ? this.row(entry.name) : undefined;
+        const expires = row?.expires ?? info.mtimeMs + BLOB_TTL_MS;
         if (this.now() >= expires) {
           await rm(file, { force: true });
           if (dir === this.dir) this.forget(entry.name);
@@ -209,11 +209,6 @@ export class FileBlobStore implements BlobStore {
         await reader?.cancel(reason).catch(() => {});
       },
     });
-  }
-
-  private metaOf(id: string, mtimeMs: number): BlobMeta {
-    const row = this.row(id);
-    return row ? { expires: row.expires, burn: row.burn === 1 } : { expires: mtimeMs + BLOB_TTL_MS, burn: false };
   }
 
   private row(id: string): Row | undefined {

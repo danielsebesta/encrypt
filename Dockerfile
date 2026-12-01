@@ -2,8 +2,12 @@
 FROM node:25-bookworm-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS build
 WORKDIR /src
 ENV ASTRO_TELEMETRY_DISABLED=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-# Node 25+ no longer ships Corepack in the image.
-RUN npm install -g --force corepack && corepack enable
+# Node 25+ no longer ships Corepack in the image. The release is pinned and its checksum checked before it runs.
+RUN npm pack corepack@0.34.7 --silent \
+  && echo "77938bb93361e337892bcfaef86d7429272aae71ca34d9ba36f4785cedbc159c8114c184eb448d0ab05eb492f2291f47d711821ba5362f2b30b323cd74eea4c7  corepack-0.34.7.tgz" | sha512sum -c - \
+  && npm install -g --force ./corepack-0.34.7.tgz \
+  && rm corepack-0.34.7.tgz \
+  && corepack enable
 COPY package.json pnpm-lock.yaml ./
 COPY patches ./patches
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile

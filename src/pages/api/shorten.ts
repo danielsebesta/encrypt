@@ -5,6 +5,8 @@ import { shortLinkTtl } from '../../server/shortLink';
 
 export const prerender = false;
 
+const CONTROL_RE = /[\x00-\x1f\x7f]/;
+
 function json(data: unknown, status: number): Response {
   return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 }
@@ -38,7 +40,9 @@ export const POST: APIRoute = async ({ request }) => {
     return json({ error: 'Invalid JSON' }, 400);
   }
 
-  const targetUrl = typeof body?.url === 'string' ? body.url.trim() : '';
+  const rawUrl = typeof body?.url === 'string' ? body.url : '';
+  if (CONTROL_RE.test(rawUrl)) return json({ error: 'Invalid URL' }, 400);
+  const targetUrl = rawUrl.trim();
   if (!targetUrl) return json({ error: 'Missing url' }, 400);
 
   let parsed: URL;
@@ -55,7 +59,7 @@ export const POST: APIRoute = async ({ request }) => {
     return json({ error: 'URL must be on this site' }, 400);
   }
   // Only receive links are shortened, so the short domain cannot wrap arbitrary uploads or pages.
-  if (!/^\/u\/?$/.test(parsed.pathname) || !parsed.searchParams.get('p')) {
+  if (!/^\/u\/?$/.test(parsed.pathname) || [...parsed.searchParams.keys()].join() !== 'p' || !parsed.searchParams.get('p')) {
     return json({ error: 'Only receive links can be shortened' }, 400);
   }
   const ttl = shortLinkTtl(parsed.searchParams.get('p') ?? '');
@@ -65,7 +69,7 @@ export const POST: APIRoute = async ({ request }) => {
   const timeout = setTimeout(() => controller.abort(), 8000);
   let shorturl: string | null;
   try {
-    shorturl = await shortenShrink(api, token, targetUrl, ttl, controller.signal);
+    shorturl = await shortenShrink(api, token, parsed.href, ttl, controller.signal);
   } catch {
     shorturl = null;
   }

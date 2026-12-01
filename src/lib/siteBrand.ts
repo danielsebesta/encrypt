@@ -86,17 +86,19 @@ export function brandText(input: string): string {
   const contact = siteContact();
   const hello = siteHello();
   const shortHost = shortenerHost() ?? host;
+  const origin = siteOrigin();
+  // Function replacers keep `$` in configured values literal.
   let out = input;
-  out = out.replaceAll('https://encrypt.click', siteOrigin());
-  out = out.replaceAll(SHORTENER_HOST_RE, shortHost);
-  out = out.replaceAll('security@encrypt.click', contact);
-  out = out.replaceAll('mail@encrypt.click', contact);
-  out = out.replaceAll('hello@encrypt.click', hello);
-  out = out.replaceAll('encrypt.click/u', `${host}/u`);
-  out = out.replaceAll("Encrypt.click's", `${name}'s`);
-  out = out.replaceAll("encrypt.click's", `${name}'s`);
-  out = out.replaceAll('Encrypt.click', name);
-  out = out.replaceAll('encrypt.click', name);
+  out = out.replaceAll('https://encrypt.click', () => origin);
+  out = out.replaceAll(SHORTENER_HOST_RE, () => shortHost);
+  out = out.replaceAll('security@encrypt.click', () => contact);
+  out = out.replaceAll('mail@encrypt.click', () => contact);
+  out = out.replaceAll('hello@encrypt.click', () => hello);
+  out = out.replaceAll('encrypt.click/u', () => `${host}/u`);
+  out = out.replaceAll("Encrypt.click's", () => `${name}'s`);
+  out = out.replaceAll("encrypt.click's", () => `${name}'s`);
+  out = out.replaceAll('Encrypt.click', () => name);
+  out = out.replaceAll('encrypt.click', () => name);
   return out;
 }
 
@@ -107,12 +109,13 @@ export function brandHtml(input: string): string {
   if (!isWhitelabeled()) return input;
   const host = siteHost();
   const shortHost = shortenerHost() ?? host;
+  const origin = siteOrigin();
   let out = input;
   out = out.replaceAll(`>${PRODUCT_NAME}<`, `>${PRODUCT_MARK}<`);
   out = out.replaceAll(`>${PRODUCT_HOST}<`, `>${PRODUCT_MARK}<`);
-  out = out.replaceAll(PRODUCT_ORIGIN, siteOrigin());
-  out = out.replaceAll('encrypt.click/u', `${host}/u`);
-  out = out.replaceAll(SHORTENER_HOST_RE, shortHost);
+  out = out.replaceAll(PRODUCT_ORIGIN, () => origin);
+  out = out.replaceAll('encrypt.click/u', () => `${host}/u`);
+  out = out.replaceAll(SHORTENER_HOST_RE, () => shortHost);
   // Leave crypto / storage labels intact (encrypt.click/chat/…, encrypt.click:alias:…).
   out = out.replaceAll(/encrypt\.click([/:])/g, `${PROTO_MARK}$1`);
   out = brandText(out);

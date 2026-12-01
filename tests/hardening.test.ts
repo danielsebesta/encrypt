@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { clientPrefix, routingPath } from '../src/lib/httpLimits';
 import { sameOriginTarget } from '../src/lib/locale';
 import { ReplayWindow } from '../src/lib/roomAccess';
@@ -158,8 +159,38 @@ test('link shortening is off unless configured and only wraps receive links on t
     assert.equal(res.status, 200);
     assert.equal((await res.json() as { shorturl: string }).shorturl, 'https://short.example/xyz');
     assert.deepEqual(sent, { auth: 'Bearer token', body: { url: 'https://self.example/u/?p=abc', ttl: 7 * 86400 } });
+
+    sent = null;
+    for (const refused of [
+      'https://self.example/u/?p=v%3D2%26k%3Dc2VjcmV0%26p%3Dabc',
+      'https://self.example/u/?p=v%253D2%2526k%253Dc2VjcmV0%2526p%253Dabc',
+      'https://self.example/u/?p=abc&p=v%3D2%26k%3Dc2VjcmV0%26p%3Dabc',
+      'https://self.example/u/?p=abc&k=c2VjcmV0',
+      'https://self.example/u/?p=v%3D2%26\nSet-Cookie: pwn=1%26p%3Dabc',
+      'https://self.example/u/?p=abc\r\n',
+      '\thttps://self.example/u/?p=abc',
+    ]) assert.equal((await call(refused)).status, 400, JSON.stringify(refused));
+    assert.equal(sent, null);
+
+    assert.equal((await call('  HTTPS://SELF.EXAMPLE:443/u/?p=abc ')).status, 200);
+    assert.equal(sent!.body.url, 'https://self.example/u/?p=abc');
   } finally {
     globalThis.fetch = original;
     setRuntimeEnv({});
   }
+});
+
+test('a redirect target cannot become another host through dot segments', () => {
+  const origin = 'https://encrypt.click';
+  for (const to of ['/..//evil.tld', '/.//evil.tld', '/%2e%2e//evil.tld', '/a/..//evil.tld/x?y=1', '/a/%2E%2E/\\evil.tld']) {
+    assert.equal(sameOriginTarget(to, origin), 'https://encrypt.click/', to);
+  }
+});
+
+test('the image build installs one pinned, checksummed Corepack', () => {
+  const dockerfile = readFileSync('Dockerfile', 'utf8').replace(/\s*\\\r?\n\s*/g, ' ');
+  assert.doesNotMatch(dockerfile, /npm (?:install|i)\b[^\n&]*\scorepack(?:@latest)?(?=\s|$)/m);
+  const [, version] = dockerfile.match(/npm pack corepack@(\d+\.\d+\.\d+)\s/)!;
+  const file = `corepack-${version}.tgz`.replaceAll('.', '\\.');
+  assert.match(dockerfile, new RegExp(`echo "[0-9a-f]{128}  ${file}" \\| sha512sum -c - && npm install -g --force \\./${file}`));
 });

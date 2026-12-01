@@ -20,8 +20,8 @@ import {
 } from '../lib/retention';
 import { siteName } from '../lib/siteBrand';
 import { PASS_HEADER, browserFetch, issuePass, verifyPass } from '../lib/uploadPass';
-import type { Platform, UploadLimits } from '../platform/types';
-import type { Reservation, UploadStatus } from './budget';
+import type { BudgetCommand, Platform, UploadLimits } from '../platform/types';
+import type { DirectCommand, DirectEntry, DirectUpload, Reservation, UploadStatus } from './budget';
 import { createChallenge, parseSolution, powDifficulty, verifySolution } from './pow';
 import { signR2PutUrl } from './r2Presign';
 
@@ -32,6 +32,7 @@ const MAGIC_BYTES = new Uint8Array([69, 67, 76, 75]);
 const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const FORMATS = [PASSWORD_ENVELOPE_MAGIC, KEY_ENVELOPE_MAGIC, PNG_SIGNATURE];
 const HEAD_BYTES = MAGIC_BYTES.length + Math.max(...FORMATS.map(format => format.length));
+const PRESIGN_MAX_SECONDS = 60 * 60;
 
 const enc = new TextEncoder();
 const hex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
@@ -72,6 +73,40 @@ async function clientId(platform: Platform, prefix: string): Promise<string> {
   const day = new Date().toISOString().slice(0, 10);
   if (saltCache?.day !== day) saltCache = { day, salt: await platform.budget<string>(UPLOAD_SCOPE, { op: 'salt' }) };
   return hex(await crypto.subtle.digest('SHA-256', enc.encode(`${saltCache.salt}:${prefix}`)));
+}
+
+function directStorage(env: Platform['env']) {
+  const accountId = env.R2_ACCOUNT_ID || env.CLOUDFLARE_ACCOUNT_ID || env.CF_ACCOUNT_ID;
+  const accessKeyId = env.R2_ACCESS_KEY_ID;
+  const secretAccessKey = env.R2_SECRET_ACCESS_KEY;
+  const bucketName = env.R2_BUCKET_NAME;
+  if (!accountId || !accessKeyId || !secretAccessKey || !bucketName) return null;
+  return { accountId, accessKeyId, secretAccessKey, bucketName, jurisdiction: env.R2_JURISDICTION || undefined };
+}
+
+function directBudget<T>(platform: Platform, command: DirectCommand): Promise<T> {
+  return platform.budget<T>(UPLOAD_SCOPE, command as unknown as BudgetCommand);
+}
+
+// A presigned PUT happens out of the server's sight, so after its URL has run out the object is looked up: a valid one
+// that matches what was reserved keeps its charge, anything else is removed and refunded.
+async function reconcileDirect(platform: Platform): Promise<void> {
+  if (!directStorage(platform.env)) return;
+  for (const entry of await directBudget<DirectEntry[]>(platform, { op: 'direct-due' })) {
+    try {
+      const blob = await platform.blobs.get(entry.id);
+      let kept = false;
+      if (blob) {
+        const reader = blob.body.getReader();
+        const head = await readHead(reader);
+        await reader.cancel().catch(() => {});
+        kept = entry.charged > 0 && knownFormat(head)
+          && blob.size === entry.size && blob.burn === entry.burn && blob.expires <= entry.expires;
+        if (!kept) await platform.blobs.delete(entry.id);
+      }
+      await directBudget(platform, { op: 'direct-settle', id: entry.id, outcome: kept ? 'commit' : 'void' });
+    } catch {}
+  }
 }
 
 export function challengeResponse(env: Platform['env']): Response {
@@ -130,14 +165,19 @@ async function reserveUpload(
   platform: Platform,
   bytes: number,
   retention: Retention,
+  direct?: DirectUpload & { due: number },
 ): Promise<{ ok: true; client: string; charged: number; limits: UploadLimits } | { ok: false; response: Response }> {
+  await reconcileDirect(platform).catch(() => {});
   const limits = uploadLimits(platform.env);
   const prefix = clientPrefix(platform.clientIp(request));
   const client = await clientId(platform, prefix);
   const pass = await verifyPass(request.headers.get(PASS_HEADER), challengeSecret(platform.env) || undefined, prefix);
   const browser = browserFetch(request.headers, ['same-origin']);
   const charged = bytes * retentionDays(retention);
-  const reservation = await platform.budget<Reservation>(UPLOAD_SCOPE, { op: 'reserve', client, bytes: charged, browser, pass, limits });
+  const charge = { client, bytes: charged, browser, pass, limits };
+  const reservation = direct
+    ? await directBudget<Reservation>(platform, { ...charge, ...direct, op: 'direct-reserve' })
+    : await platform.budget<Reservation>(UPLOAD_SCOPE, { ...charge, op: 'reserve' });
   if (reservation === 'full') return { ok: false, response: json({ error: 'Upload storage is full. Try again later.' }, 503) };
   if (reservation === 'client') return { ok: false, response: json({ error: 'Daily upload limit reached.' }, 429, { 'Retry-After': secondsUntilTomorrow() }) };
   if (reservation === 'challenge') return { ok: false, response: challengeResponse(platform.env) };
@@ -158,18 +198,8 @@ async function directUpload(request: Request, platform: Platform): Promise<Respo
   if (!Number.isSafeInteger(length) || length <= HEAD_BYTES) return json({ error: 'Invalid size' }, 400);
   if (length > MAX_FIRST_PARTY_BYTES) return json({ error: 'Payload too large' }, 413);
 
-  const accountId = platform.env.R2_ACCOUNT_ID || platform.env.CLOUDFLARE_ACCOUNT_ID || platform.env.CF_ACCOUNT_ID;
-  const accessKeyId = platform.env.R2_ACCESS_KEY_ID;
-  const secretAccessKey = platform.env.R2_SECRET_ACCESS_KEY;
-  const bucketName = platform.env.R2_BUCKET_NAME;
-  const jurisdiction = platform.env.R2_JURISDICTION || undefined;
-
-  if (!accountId || !accessKeyId || !secretAccessKey || !bucketName) {
-    return json({ success: true, mode: 'relay' });
-  }
-
-  const reserved = await reserveUpload(request, platform, length, options.retention);
-  if (!reserved.ok) return reserved.response;
+  const storage = directStorage(platform.env);
+  if (!storage) return json({ success: true, mode: 'relay' });
 
   const id = blobId(options.retention, crypto.randomUUID());
   const expires = Date.now() + RETENTION_MS[options.retention];
@@ -183,32 +213,32 @@ async function directUpload(request: Request, platform: Platform): Promise<Respo
     ...metaHeaders,
     'content-length': String(length),
   };
+  // Short-lived objects get a shorter URL, so they can still be looked up before they expire.
+  const presignSeconds = Math.min(PRESIGN_MAX_SECONDS, RETENTION_MS[options.retention] / 2000);
 
+  let uploadUrl: string;
   try {
-    const uploadUrl = await signR2PutUrl({
-      accountId,
-      bucketName,
-      jurisdiction,
-      key: objectKey,
-      accessKeyId,
-      secretAccessKey,
-      expiresInSeconds: 3600,
-      headers: signedHeaders,
-    });
-
-    return json({
-      success: true,
-      mode: 'r2-direct',
-      uploadUrl,
-      headers: metaHeaders,
-      id,
-      expires,
-      burn: options.burn,
-    });
+    uploadUrl = await signR2PutUrl({ ...storage, key: objectKey, expiresInSeconds: presignSeconds, headers: signedHeaders });
   } catch {
-    await platform.budget(UPLOAD_SCOPE, { op: 'release', client: reserved.client, bytes: reserved.charged, limits: reserved.limits });
     return json({ error: 'Storage presign error' }, 500);
   }
+
+  const reserved = await reserveUpload(request, platform, length, options.retention, {
+    id, size: length, burn: options.burn, expires,
+    // Half as long again as the URL lives, for a PUT that started just in time.
+    due: Date.now() + presignSeconds * 1500,
+  });
+  if (!reserved.ok) return reserved.response;
+
+  return json({
+    success: true,
+    mode: 'r2-direct',
+    uploadUrl,
+    headers: metaHeaders,
+    id,
+    expires,
+    burn: options.burn,
+  });
 }
 
 async function upload(request: Request, platform: Platform): Promise<Response> {
@@ -224,7 +254,13 @@ async function upload(request: Request, platform: Platform): Promise<Response> {
 
   const release = () => platform.budget(UPLOAD_SCOPE, { op: 'release', client: reserved.client, bytes: reserved.charged, limits: reserved.limits });
   const reader = request.body.getReader();
-  const head = await readHead(reader);
+  let head: Uint8Array;
+  try {
+    head = await readHead(reader);
+  } catch {
+    await release();
+    return json({ error: 'Invalid request body' }, 400);
+  }
   if (!knownFormat(head) || head.length > length) {
     await reader.cancel().catch(() => {});
     await release();
@@ -295,10 +331,9 @@ const DOWNLOAD_HEADERS = (size: number): HeadersInit => ({
 // Stored objects must be valid ECLK encrypted envelopes; downloads hand back the ciphertext alone.
 // Even with direct R2 uploads, format validation occurs before any bytes or burn tokens are spent.
 // An invalid or unencrypted file is rejected with 404 and purged immediately.
-async function download(request: Request, id: string, platform: Platform): Promise<Response> {
+async function download(id: string, platform: Platform): Promise<Response> {
   const blob = BLOB_ID_RE.test(id) ? await platform.blobs.get(id) : null;
   if (!blob) return notFound();
-  const isHead = request.method === 'HEAD';
   if (blob.size <= HEAD_BYTES || Date.now() >= blob.expires) {
     await blob.body.cancel().catch(() => {});
     return notFound();
@@ -308,13 +343,15 @@ async function download(request: Request, id: string, platform: Platform): Promi
   const head = await readHead(reader);
   if (!knownFormat(head)) {
     await reader.cancel().catch(() => {});
-    platform.waitUntil(platform.blobs.delete(id));
+    platform.waitUntil(Promise.all([platform.blobs.delete(id), directBudget(platform, { op: 'direct-settle', id, outcome: 'void' })]));
     return notFound();
   }
 
-  if (isHead) {
+  // Serving a direct upload settles its charge; one that was already refunded is gone.
+  if (directStorage(platform.env) && !(await directBudget<boolean>(platform, { op: 'direct-settle', id, outcome: 'commit' }))) {
     await reader.cancel().catch(() => {});
-    return new Response(null, { headers: DOWNLOAD_HEADERS(blob.size - MAGIC_BYTES.length) });
+    platform.waitUntil(platform.blobs.delete(id));
+    return notFound();
   }
 
   if (blob.burn && !(await platform.budget<boolean>(DOWNLOAD_SCOPE, { op: 'spend', nonce: `burn:${id}`, expires: blob.expires }))) {
@@ -356,14 +393,16 @@ export async function handleUploadRoute(request: Request, path: string, platform
   if (path === '/upload/direct') return method === 'POST' ? directUpload(request, platform) : json({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
   if (path === '/upload/status') {
     if (method !== 'GET') return json({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
+    await reconcileDirect(platform).catch(() => {});
     const { available, maxFileSize } = await platform.budget<UploadStatus>(UPLOAD_SCOPE, { op: 'status', limits: uploadLimits(platform.env) });
     return json({ available, maxFileSize });
   }
   if (path === '/upload/challenge') return method === 'GET' ? challenge(request, platform) : json({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
   if (path === '/upload/pass') return method === 'POST' ? redeem(request, platform) : json({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
   if (path.startsWith('/dl/')) {
-    if (method !== 'GET' && method !== 'HEAD') return json({ error: 'Method not allowed' }, 405, { Allow: 'GET, HEAD' });
-    return download(request, path.slice(4), platform);
+    // No HEAD: it would show whether a one-time upload has been taken without taking it.
+    if (method !== 'GET') return json({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
+    return download(path.slice(4), platform);
   }
   if (path === '/upload' || path.startsWith('/upload/')) return json({ error: 'Not found' }, 404);
   return null;
