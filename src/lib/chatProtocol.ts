@@ -1,4 +1,7 @@
 import { NICKNAME_RE } from './alias';
+import { verifyPayload } from './chatCrypto';
+import { MAX_SYNC_ITEMS, type FsMember } from './chatRatchet';
+import { MAX_SINGLE_UPLOAD_BYTES } from './httpLimits';
 import { validPad } from './padding';
 import { validMessageRef, validReactionEmoji } from './chatReactions';
 import { validVoiceDuration } from './voiceMessage';
@@ -6,6 +9,9 @@ import { validVoiceDuration } from './voiceMessage';
 const LIVE_TYPES = new Set(['typing', 'verify', 'verify-ack', 'chat-sync', 'call-signal', 'whiteboard-invite', 'rename', 'presence', 'fs-key']);
 const LIVE_MAX_AGE_MS = 60_000;
 const MESSAGE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const CLOCK_SKEW_MS = 30_000;
+export const MAX_OVERRIDE_TTL_SECONDS = 3600;
+export const MAX_FILE_NAME_CHARS = 1024;
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 const KEY_HASH_RE = /^[A-Za-z0-9_-]{43}$/;
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -26,6 +32,28 @@ export function relayedContentOk(value: any, forwardSecrecy: boolean, fromChain:
 export function stampPayload(text: string, room: string): string {
   const value = JSON.parse(text);
   return JSON.stringify({ ...value, _room: room, _sentAt: Date.now(), _id: crypto.randomUUID() });
+}
+
+/** The last moment a live payload still passes its age check, or null for payloads that may arrive much later. */
+export function liveExpiry(value: any): number | null {
+  return LIVE_TYPES.has(value?.type) ? value._sentAt + LIVE_MAX_AGE_MS : null;
+}
+
+export function validMessageTime(value: unknown, now = Date.now()): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= now + CLOCK_SKEW_MS;
+}
+
+/** The time expiry counts from, which a sender must never be able to push into the future. */
+export function messageTime(createdAt: unknown, now = Date.now()): number {
+  return validMessageTime(createdAt, now) && createdAt > 0 ? Math.min(createdAt, now) : now;
+}
+
+/** A sender may shorten or briefly lengthen one message's lifetime, never switch off the room's. */
+export function messageTtl(value: unknown, roomTtl: number): number {
+  const ttl = typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+  if (ttl && ttl <= MAX_OVERRIDE_TTL_SECONDS) return ttl;
+  if (roomTtl > 0) return roomTtl;
+  return ttl ? MAX_OVERRIDE_TTL_SECONDS : 0;
 }
 
 function validMemberEvent(value: any): boolean {
@@ -49,13 +77,25 @@ function validKeyFields(value: any): boolean {
   return true;
 }
 
+function validFile(file: any): boolean {
+  if (typeof file !== 'object') return false;
+  if (typeof file.name !== 'string' || file.name.length > MAX_FILE_NAME_CHARS) return false;
+  if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_SINGLE_UPLOAD_BYTES) return false;
+  if (!Array.isArray(file.urls) || file.urls.length > 8 || file.urls.some((u: unknown) => typeof u !== 'string' || u.length > 4096)) return false;
+  if (new Set(file.urls).size !== file.urls.length) return false;
+  if (!b64url(file.key, 43, true)) return false;
+  return file.voice === undefined || (file.voice === true && validVoiceDuration(file.duration));
+}
+
 export function validPayload(value: any, room: string, history = false): boolean {
   if (!value || typeof value !== 'object' || value._room !== room || typeof value._id !== 'string' ||
     value._id.length > 64 || typeof value._sentAt !== 'number' || !Number.isFinite(value._sentAt)) return false;
   const now = Date.now();
-  if (value._sentAt > now + 30000 || !validPad(value._pad)) return false;
+  if (value._sentAt > now + CLOCK_SKEW_MS || !validPad(value._pad)) return false;
   if (LIVE_TYPES.has(value.type) && (history || now - value._sentAt > LIVE_MAX_AGE_MS)) return false;
   if (!LIVE_TYPES.has(value.type) && !history && now - value._sentAt > MESSAGE_MAX_AGE_MS) return false;
+  if (value.id !== undefined && !validMessageRef(value.id)) return false;
+  if (value.createdAt !== undefined && !validMessageTime(value.createdAt, now)) return false;
   if (typeof value.text !== 'undefined' && (typeof value.text !== 'string' || value.text.length > 200000)) return false;
   if (typeof value.sender !== 'undefined' && (typeof value.sender !== 'string' || value.sender.length > 128)) return false;
   if (value.alias !== undefined && !(Array.isArray(value.alias) && value.alias.length === 3 && value.alias.every((n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < 360))) return false;
@@ -63,13 +103,437 @@ export function validPayload(value: any, room: string, history = false): boolean
   if (value.fromNick !== undefined && !(typeof value.fromNick === 'string' && NICKNAME_RE.test(value.fromNick))) return false;
   if (value.prev !== undefined && (typeof value.prev !== 'string' || value.prev.length > 64)) return false;
   if (value.ttl !== undefined && (!Number.isFinite(value.ttl) || value.ttl < 0 || value.ttl > 86400)) return false;
-  if (value.file && (!Array.isArray(value.file.urls) || value.file.urls.length > 8 || value.file.urls.some((u: unknown) => typeof u !== 'string' || u.length > 4096))) return false;
-  if (value.file && !b64url(value.file.key, 43, true)) return false;
-  if (value.file && value.file.voice !== undefined && !(value.file.voice === true && validVoiceDuration(value.file.duration))) return false;
+  if (value.file && !validFile(value.file)) return false;
   if (value.replyTo !== undefined && !validMessageRef(value.replyTo)) return false;
   if (value.once !== undefined && !(value.type === 'chat-message' && value.once === true)) return false;
   if (value.type === 'reaction' && !(validMessageRef(value.target) && validReactionEmoji(value.emoji) && (value.remove === undefined || value.remove === true))) return false;
   if (value.type === 'message-burn' && !validMessageRef(value.target)) return false;
   if (value.type === 'member-event' && !validMemberEvent(value)) return false;
   return validKeyFields(value);
+}
+
+/** The relay tags each connection, and one connection speaks for one client id. The same id may move to a new one. */
+export class ConnectionClients {
+  private byTag = new Map<string, string>();
+  private byClient = new Map<string, string>();
+
+  constructor(private readonly capacity = 256) {}
+
+  allows(tag: string, id: string): boolean {
+    const current = this.byTag.get(tag);
+    return current === undefined || current === id;
+  }
+
+  bind(tag: string, id: string): boolean {
+    if (!this.allows(tag, id)) return false;
+    const previous = this.byClient.get(id);
+    if (previous === tag) return true;
+    if (previous !== undefined) this.byTag.delete(previous);
+    if (this.byTag.size >= this.capacity) {
+      const [oldest, client] = this.byTag.entries().next().value as [string, string];
+      this.byTag.delete(oldest);
+      this.byClient.delete(client);
+    }
+    this.byTag.set(tag, id);
+    this.byClient.set(id, tag);
+    return true;
+  }
+
+  depart(tag: string): string | undefined {
+    const id = this.byTag.get(tag);
+    this.byTag.delete(tag);
+    if (id === undefined || this.byClient.get(id) !== tag) return undefined;
+    this.byClient.delete(id);
+    return id;
+  }
+
+  clear() {
+    this.byTag.clear();
+    this.byClient.clear();
+  }
+}
+
+export const CONTINUITY_WINDOW_MS = 60_000;
+
+/**
+ * The challenge a join sends. Echoing it confirms the password for as long as the session runs, but proves the echoing
+ * member was here all along only briefly and only while nobody has left since: after that anyone could be repeating it.
+ */
+export class JoinChallenge {
+  private value = '';
+  private freshUntil = 0;
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  issue(): string {
+    this.value = crypto.randomUUID();
+    this.freshUntil = this.now() + CONTINUITY_WINDOW_MS;
+    return this.value;
+  }
+
+  matches(answer: unknown): boolean {
+    return this.value !== '' && answer === this.value;
+  }
+
+  provesPresence(answer: unknown): boolean {
+    return this.matches(answer) && this.now() < this.freshUntil;
+  }
+
+  memberLeft() {
+    this.freshUntil = 0;
+  }
+}
+
+export const LIVE_SYNC_MESSAGES = 200;
+export const LIVE_SYNC_BATCH_CHARS = 300_000;
+export const LIVE_SYNC_MAX_ITEMS = 700;
+export const LIVE_SYNC_MAX_CHARS = 1_500_000;
+export const LIVE_SYNC_MIN_GAP_MS = 60_000;
+export const LIVE_SYNC_RETURN_GAP_MS = 5_000;
+export const MAX_SYNC_INVALID = 3;
+const SYNC_CHUNK = 25;
+// Sealing roughly doubles a batch on the wire, so this keeps a sync well inside the relay's per-connection budget.
+const SYNC_CHARS_PER_MS = 50;
+const MAX_SYNC_PEERS = 256;
+const MAX_SYNC_QUEUE = 64;
+const SYNC_TYPES = new Set(['chat-message', 'reaction', 'member-event']);
+
+export function syncPauseMs(batch: string[]): number {
+  return Math.ceil(batch.reduce((sum, item) => sum + item.length, 0) / SYNC_CHARS_PER_MS);
+}
+
+/** Splits what a member is sent into batches, keeping the newest items when everything would exceed the limits. */
+export function planSyncBatches(items: string[]): string[][] {
+  const kept: string[] = [];
+  let total = 0;
+  for (let i = items.length - 1; i >= 0 && kept.length < LIVE_SYNC_MAX_ITEMS; i--) {
+    const item = items[i];
+    if (item.length > LIVE_SYNC_BATCH_CHARS) continue;
+    if (total + item.length > LIVE_SYNC_MAX_CHARS) break;
+    total += item.length;
+    kept.push(item);
+  }
+  const batches: string[][] = [];
+  let batch: string[] = [];
+  let chars = 0;
+  for (const item of kept.reverse()) {
+    if (batch.length && (chars + item.length > LIVE_SYNC_BATCH_CHARS || batch.length >= MAX_SYNC_ITEMS)) {
+      batches.push(batch);
+      batch = [];
+      chars = 0;
+    }
+    batch.push(item);
+    chars += item.length;
+  }
+  if (batch.length) batches.push(batch);
+  return batches;
+}
+
+type Served = { at: number; clientId: string; returned: boolean };
+
+/**
+ * Sends history to one member at a time. A signing key gets it again only after leaving and returning, or under a new
+ * client id once the cadence allows, so repeated announcements cost nothing.
+ */
+export class LiveSyncScheduler {
+  private served = new Map<string, Served>();
+  private queue = new Map<string, FsMember>();
+  private running = false;
+
+  constructor(private readonly send: (member: FsMember) => Promise<void>, private readonly now: () => number = Date.now) {}
+
+  request(member: FsMember): boolean {
+    if (this.queue.has(member.pk)) {
+      this.queue.set(member.pk, member);
+      return false;
+    }
+    const last = this.served.get(member.pk);
+    if (last) {
+      const wait = last.returned ? LIVE_SYNC_RETURN_GAP_MS : LIVE_SYNC_MIN_GAP_MS;
+      if ((!last.returned && last.clientId === member.clientId) || this.now() - last.at < wait) return false;
+    }
+    if (this.queue.size >= MAX_SYNC_QUEUE) return false;
+    this.queue.set(member.pk, member);
+    void this.drain();
+    return true;
+  }
+
+  left(pk: string, clientId: string) {
+    if (this.queue.get(pk)?.clientId === clientId) this.queue.delete(pk);
+    const last = this.served.get(pk);
+    if (last) last.returned = true;
+  }
+
+  /** After this session rejoins, anyone may have missed something. */
+  rejoined() {
+    for (const last of this.served.values()) last.returned = true;
+  }
+
+  clear() {
+    this.queue.clear();
+    this.served.clear();
+  }
+
+  private async drain() {
+    if (this.running) return;
+    this.running = true;
+    try {
+      for (const [pk, member] of this.queue) {
+        this.queue.delete(pk);
+        this.served.delete(pk);
+        this.served.set(pk, { at: this.now(), clientId: member.clientId, returned: false });
+        if (this.served.size > MAX_SYNC_PEERS) this.served.delete(this.served.keys().next().value as string);
+        await this.send(member).catch(() => {});
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+}
+
+export const SYNC_EXPECT_MS = 10 * 60_000;
+const SYNC_BUDGET_WINDOW_MS = 60_000;
+type SyncBudget = { start: number; batches: number; items: number; chars: number };
+export type SyncLimits = { batches: number; items: number; chars: number };
+const SIGNER_LIMITS: SyncLimits = { batches: 16, items: 2 * LIVE_SYNC_MAX_ITEMS, chars: 6_000_000 };
+const TOTAL_LIMITS: SyncLimits = { batches: 160, items: 8_000, chars: 30_000_000 };
+
+/**
+ * History is accepted only from a member this session has just exchanged a join with, and within budgets of its own,
+ * since one relayed envelope can carry hundreds of signed items.
+ */
+export class LiveSyncInbox {
+  private expected = new Map<string, { until: number; budget: SyncBudget }>();
+  private total: SyncBudget = { start: 0, batches: 0, items: 0, chars: 0 };
+
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly perSigner: SyncLimits = SIGNER_LIMITS,
+    private readonly overall: SyncLimits = TOTAL_LIMITS,
+  ) {}
+
+  expect(pk: string) {
+    const entry = this.expected.get(pk);
+    if (entry) {
+      entry.until = this.now() + SYNC_EXPECT_MS;
+      return;
+    }
+    if (this.expected.size >= MAX_SYNC_PEERS) this.expected.delete(this.expected.keys().next().value as string);
+    this.expected.set(pk, { until: this.now() + SYNC_EXPECT_MS, budget: { start: this.now(), batches: 0, items: 0, chars: 0 } });
+  }
+
+  /** Called before a batch is decrypted. */
+  admit(pk: string, sealedChars: number): boolean {
+    return this.spend(pk, { batches: 1, items: 0, chars: sealedChars });
+  }
+
+  /** Called before the items of a decrypted batch are verified. */
+  take(pk: string, items: number): boolean {
+    return this.spend(pk, { batches: 0, items, chars: 0 });
+  }
+
+  /** Nothing more is taken from this member until another join exchange. */
+  reject(pk: string) {
+    const entry = this.expected.get(pk);
+    if (entry) entry.until = 0;
+  }
+
+  private spend(pk: string, cost: SyncLimits): boolean {
+    const now = this.now();
+    const entry = this.expected.get(pk);
+    if (!entry || now >= entry.until) return false;
+    for (const budget of [entry.budget, this.total]) {
+      if (now - budget.start >= SYNC_BUDGET_WINDOW_MS) Object.assign(budget, { start: now, batches: 0, items: 0, chars: 0 });
+    }
+    const fits = (used: SyncBudget, limit: SyncLimits) =>
+      used.batches + cost.batches <= limit.batches && used.items + cost.items <= limit.items && used.chars + cost.chars <= limit.chars;
+    if (!fits(entry.budget, this.perSigner) || !fits(this.total, this.overall)) return false;
+    for (const budget of [entry.budget, this.total]) {
+      budget.batches += cost.batches;
+      budget.items += cost.items;
+      budget.chars += cost.chars;
+    }
+    return true;
+  }
+}
+
+export type SyncItem = { value: any; signer: string; signed: string };
+
+/**
+ * Checks a whole history batch before any of it is applied, in chunks so the page stays responsive. A batch with more
+ * than a few malformed or unsigned items is refused as a whole.
+ */
+export async function screenSyncItems(
+  items: string[],
+  room: string,
+  known: (value: any) => boolean = () => false,
+  pause: () => Promise<void> = () => new Promise((resolve) => setTimeout(resolve, 0)),
+): Promise<SyncItem[] | null> {
+  const accepted: SyncItem[] = [];
+  let invalid = 0;
+  for (let i = 0; i < items.length; i++) {
+    if (invalid > MAX_SYNC_INVALID) return null;
+    if (i && i % SYNC_CHUNK === 0) await pause();
+    const signed = items[i];
+    let value: any = null;
+    try {
+      if (signed.length <= LIVE_SYNC_BATCH_CHARS) value = JSON.parse(signed);
+    } catch {}
+    if (!value || !SYNC_TYPES.has(value.type) || value.ttl || !validPayload(value, room, true)) {
+      invalid++;
+      continue;
+    }
+    if (known(value)) continue;
+    const signer = await verifyPayload(value);
+    if (signer) accepted.push({ value, signer, signed });
+    else invalid++;
+  }
+  return invalid > MAX_SYNC_INVALID ? null : accepted;
+}
+
+export const MAX_AUTO_PREVIEW_BYTES = 8 * 1024 * 1024;
+// Room for the file envelope and the Send layer around an attachment of the largest previewed size.
+export const AUTO_PREVIEW_DOWNLOAD_BYTES = MAX_AUTO_PREVIEW_BYTES + 256 * 1024;
+export const MAX_PREVIEW_SIDE = 16_384;
+export const MAX_PREVIEW_PIXELS = 50_000_000;
+export const MAX_PREVIEW_FRAMES = 1000;
+export const MAX_PREVIEW_ANIMATION_PIXELS = 200_000_000;
+
+/** Larger attachments wait for the download button, whatever their name says they are. */
+export function autoPreviewAllowed(size: unknown): boolean {
+  return Number.isSafeInteger(size) && (size as number) >= 0 && (size as number) <= MAX_AUTO_PREVIEW_BYTES;
+}
+
+type ImageShape = { width: number; height: number; frames: number };
+
+const ascii = (bytes: Uint8Array, at: number, text: string) =>
+  at + text.length <= bytes.length && [...text].every((char, i) => bytes[at + i] === char.charCodeAt(0));
+const PNG_MAGIC = '\x89PNG\r\n\x1a\n';
+
+function pngShape(view: DataView, bytes: Uint8Array, start: number): ImageShape | null {
+  if (!ascii(bytes, start + 12, 'IHDR') || start + 24 > bytes.length) return null;
+  let frames = 1;
+  for (let at = start + 8; at + 8 <= bytes.length; at += view.getUint32(at) + 12) {
+    if (ascii(bytes, at + 4, 'IDAT')) break;
+    if (ascii(bytes, at + 4, 'acTL') && at + 12 <= bytes.length) frames = Math.max(frames, view.getUint32(at + 8));
+  }
+  return { width: view.getUint32(start + 16), height: view.getUint32(start + 20), frames };
+}
+
+function gifShape(view: DataView, bytes: Uint8Array): ImageShape | null {
+  if (bytes.length < 13) return null;
+  const table = (flags: number) => (flags & 0x80 ? 3 * (2 << (flags & 7)) : 0);
+  let width = view.getUint16(6, true);
+  let height = view.getUint16(8, true);
+  let frames = 0;
+  let at = 13 + table(bytes[10]);
+  const skipBlocks = () => {
+    while (at < bytes.length && bytes[at]) at += bytes[at] + 1;
+    at++;
+  };
+  while (at < bytes.length) {
+    const block = bytes[at];
+    if (block === 0x21) {
+      at += 2;
+      skipBlocks();
+    } else if (block === 0x2c && at + 10 <= bytes.length) {
+      width = Math.max(width, view.getUint16(at + 1, true) + view.getUint16(at + 5, true));
+      height = Math.max(height, view.getUint16(at + 3, true) + view.getUint16(at + 7, true));
+      frames++;
+      at += 11 + table(bytes[at + 9]);
+      skipBlocks();
+    } else break;
+  }
+  return { width, height, frames: Math.max(1, frames) };
+}
+
+function jpegShape(view: DataView, bytes: Uint8Array): ImageShape | null {
+  let at = 2;
+  while (at + 4 <= bytes.length) {
+    if (bytes[at] !== 0xff) { at++; continue; }
+    const marker = bytes[at + 1];
+    if (marker === 0xff) { at++; continue; }
+    if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) { at += 2; continue; }
+    if (marker === 0xd9 || marker === 0xda) return null;
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      return at + 9 <= bytes.length ? { width: view.getUint16(at + 7), height: view.getUint16(at + 5), frames: 1 } : null;
+    }
+    at += 2 + view.getUint16(at + 2);
+  }
+  return null;
+}
+
+function webpShape(view: DataView, bytes: Uint8Array): ImageShape | null {
+  const uint24 = (at: number) => bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16);
+  let width = 0;
+  let height = 0;
+  let frames = 0;
+  const fit = (w: number, h: number) => {
+    width = Math.max(width, w);
+    height = Math.max(height, h);
+  };
+  for (let at = 12; at + 8 <= bytes.length;) {
+    const size = view.getUint32(at + 4, true);
+    const data = at + 8;
+    if (ascii(bytes, at, 'VP8X') && data + 10 <= bytes.length) fit(uint24(data + 4) + 1, uint24(data + 7) + 1);
+    else if (ascii(bytes, at, 'VP8 ') && data + 10 <= bytes.length) fit(view.getUint16(data + 6, true) & 0x3fff, view.getUint16(data + 8, true) & 0x3fff);
+    else if (ascii(bytes, at, 'VP8L') && data + 5 <= bytes.length) {
+      const bits = view.getUint32(data + 1, true);
+      fit((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
+    } else if (ascii(bytes, at, 'ANMF') && data + 12 <= bytes.length) {
+      fit(uint24(data + 6) + 1, uint24(data + 9) + 1);
+      frames++;
+    }
+    at = data + size + (size & 1);
+  }
+  return width && height ? { width, height, frames: Math.max(1, frames) } : null;
+}
+
+function bmpShape(view: DataView, bytes: Uint8Array): ImageShape | null {
+  if (bytes.length < 26) return null;
+  const core = view.getUint32(14, true) === 12;
+  return {
+    width: core ? view.getUint16(18, true) : Math.abs(view.getInt32(18, true)),
+    height: core ? view.getUint16(20, true) : Math.abs(view.getInt32(22, true)),
+    frames: 1,
+  };
+}
+
+// An icon file holds several images, and each may be far larger than its directory entry says.
+function icoShapes(view: DataView, bytes: Uint8Array): ImageShape[] | null {
+  const count = view.getUint16(4, true);
+  if (!count || count > 64 || 6 + count * 16 > bytes.length) return null;
+  const shapes: ImageShape[] = [];
+  for (let i = 0; i < count; i++) {
+    const at = view.getUint32(6 + i * 16 + 12, true);
+    if (at + 24 > bytes.length) return null;
+    const shape = ascii(bytes, at, PNG_MAGIC)
+      ? pngShape(view, bytes, at)
+      : { width: Math.abs(view.getInt32(at + 4, true)), height: Math.ceil(Math.abs(view.getInt32(at + 8, true)) / 2), frames: 1 };
+    if (!shape) return null;
+    shapes.push(shape);
+  }
+  return shapes;
+}
+
+/** Reads the dimensions and frame count from the file itself, before the browser is asked to decode it. */
+export function previewableImage(bytes: Uint8Array): boolean {
+  if (bytes.length < 10) return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let shapes: (ImageShape | null)[] | null = null;
+  if (ascii(bytes, 0, PNG_MAGIC)) shapes = [pngShape(view, bytes, 0)];
+  else if (ascii(bytes, 0, 'GIF87a') || ascii(bytes, 0, 'GIF89a')) shapes = [gifShape(view, bytes)];
+  else if (bytes[0] === 0xff && bytes[1] === 0xd8) shapes = [jpegShape(view, bytes)];
+  else if (ascii(bytes, 0, 'RIFF') && ascii(bytes, 8, 'WEBP')) shapes = [webpShape(view, bytes)];
+  else if (ascii(bytes, 0, 'BM')) shapes = [bmpShape(view, bytes)];
+  else if (view.getUint32(0, true) === 0x00010000) shapes = icoShapes(view, bytes);
+  if (!shapes) return false;
+  let total = 0;
+  for (const shape of shapes) {
+    if (!shape || !shape.width || !shape.height || shape.width > MAX_PREVIEW_SIDE || shape.height > MAX_PREVIEW_SIDE) return false;
+    const pixels = shape.width * shape.height;
+    if (pixels > MAX_PREVIEW_PIXELS || shape.frames > MAX_PREVIEW_FRAMES) return false;
+    total += pixels * shape.frames;
+  }
+  return total <= MAX_PREVIEW_ANIMATION_PIXELS;
 }

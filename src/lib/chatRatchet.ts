@@ -435,8 +435,8 @@ export class ForwardSecrecySession {
   private readonly pairs: PairKeys;
   private readonly receive: ReceiveChains;
   private readonly roster = new Map<string, RosterEntry>();
-  private readonly known = new Set<string>();
-  private readonly departed = new Set<string>();
+  private readonly known = new Map<string, string>();
+  private readonly departed = new Map<string, string>();
   private readonly pending = new Map<string, Pending[]>();
   private readonly lock = new Serial();
   private readonly now: () => number;
@@ -487,7 +487,7 @@ export class ForwardSecrecySession {
     }
     entry.confirmed = true;
     this.roster.set(member.clientId, entry);
-    this.known.add(member.clientId);
+    this.known.set(member.clientId, member.pk);
     if (this.departed.delete(member.clientId)) this.chain?.newcomers.add(member.clientId);
     return entry;
   }
@@ -495,7 +495,7 @@ export class ForwardSecrecySession {
   private async startChain(keepOrigin: boolean, distribute: boolean) {
     const previous = this.chain;
     const chain = new SenderChain(this.now(), keepOrigin);
-    for (const clientId of this.departed) chain.newcomers.add(clientId);
+    for (const clientId of this.departed.keys()) chain.newcomers.add(clientId);
     this.chain = chain;
     if (previous) void previous.wipe();
     if (keepOrigin) this.later(ORIGIN_WINDOW_MS, () => chain.dropOrigin());
@@ -541,10 +541,13 @@ export class ForwardSecrecySession {
   /**
    * Once this session has settled, anyone it first hears of arrived after it, whatever message they announced themselves
    * with, so they get no chain from before that. An unknown member can have been here all along only in the first moments,
-   * or by answering a challenge this session sent, which it could not have read without being here.
+   * or by answering a challenge this session sent, which it could not have read without being here. Neither holds for a
+   * new client id under the key of a member who left, who has by definition been away.
    */
   private upsertSeen(member: FsMember, wasHere = false): RosterEntry | null {
-    const arrived = !wasHere && !this.known.has(member.clientId) && this.now() - this.startedAt >= ORIGIN_WINDOW_MS;
+    const unknown = !this.known.has(member.clientId);
+    const returned = unknown && [...this.departed.values()].includes(member.pk);
+    const arrived = returned || (unknown && !wasHere && this.now() - this.startedAt >= ORIGIN_WINDOW_MS);
     const entry = this.upsert(member);
     if (entry && arrived) this.chain?.newcomers.add(entry.clientId);
     return entry;
@@ -571,11 +574,12 @@ export class ForwardSecrecySession {
   memberLeft(gone?: string): Promise<void> {
     return this.lock.run(async () => {
       if (gone !== undefined && gone !== this.options.self.clientId) {
+        const pk = this.known.get(gone) ?? this.departed.get(gone) ?? '';
         this.roster.delete(gone);
         this.known.delete(gone);
         this.departed.delete(gone);
-        this.departed.add(gone);
-        while (this.departed.size > MAX_DEPARTED) this.departed.delete(this.departed.values().next().value as string);
+        this.departed.set(gone, pk);
+        while (this.departed.size > MAX_DEPARTED) this.departed.delete(this.departed.keys().next().value as string);
         this.receive.dropStream(gone);
       }
       for (const [id, entry] of this.roster) {

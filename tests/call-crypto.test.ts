@@ -4,6 +4,7 @@ import {
   FRAME_TAG_BYTES, FRAME_TRAILER_BYTES, FrameKeyring, MediaKeySchedule, createCallKeyPair, createMediaKey, decryptFrame,
   deriveWrapKey, encryptFrame, frameIv, framePrefixLength, importFrameKey, isCallPublicKey, mediaKeyContext,
   hideVoiceActivity, readFrameHeader, safeVideoCodecs, unwrapMediaKey, wrapMediaKey,
+  MAX_CALL_CLIENTS, MAX_CALL_CLIENTS_PER_SIGNER, RateWindow, admitCallClient,
 } from '../src/lib/callCrypto';
 
 const frame = (length: number, seed = 1) => Uint8Array.from({ length }, (_, i) => (i * 31 + seed) & 0xff);
@@ -242,4 +243,34 @@ test('a member joining after the key went out gets only a rotated key and cannot
   } finally {
     mock.timers.reset();
   }
+});
+
+test('one signing key holds only a few places in a call, and the call only so many', () => {
+  const owners = new Map<string, string>();
+  const held = new Set<string>();
+  const join = (id: string, signer: string) => {
+    const admitted = admitCallClient(id, signer, held, (other) => owners.get(other));
+    if (admitted) { held.add(id); owners.set(id, signer); }
+    return admitted;
+  };
+  const taken = Array.from({ length: 20 }, (_, i) => join(`mallory-${i}`, 'mallory')).filter(Boolean).length;
+  assert.equal(taken, MAX_CALL_CLIENTS_PER_SIGNER);
+  assert.equal(join('mallory-0', 'mallory'), true, 'a place already held stays usable');
+  assert.equal(join('alice', 'alice'), true, 'others still get in');
+  for (let i = 0; held.size < MAX_CALL_CLIENTS; i++) join(`member-${i}`, `signer-${i}`);
+  assert.equal(join('late', 'late'), false);
+});
+
+test('a rate window counts each key separately and says how long to wait', () => {
+  let now = 1000;
+  const rate = new RateWindow(2, 100, () => now);
+  assert.equal(rate.take('a'), 0);
+  now += 40;
+  assert.equal(rate.take('a'), 0);
+  assert.equal(rate.take('a'), 60);
+  assert.equal(rate.take('b'), 0);
+  now += 60;
+  assert.equal(rate.take('a'), 0);
+  rate.forget('a');
+  assert.equal(rate.take('a'), 0);
 });
