@@ -2,8 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   VAULT_LABEL, buildEntry, cleanLabel, compareRooms, deriveVaultKey, entryId, openTarget, relativeTime, sealEntry, unwrapSecret,
-  validEntry, validSecret, vaultState, vaultStateFor, wrapSecret, type RoomEntry, type RoomSecret,
+  validEntry, validSecret, vaultState, vaultStateFor, wrapSecret, createPasskey, forgetEverything, forgetRoom, getRoom, importVaultRows,
+  lockVaultSession, revealSecret, type RoomEntry, type RoomSecret,
 } from '../src/lib/roomVault';
+import {
+  PUSH_ROOMS_CACHE, forgetPushSubscriptionForRoom, loadPushRevocationInfo, pushTagFor, rememberPushRoom, revokeAllPushSubscriptions,
+  storePushRevocationInfo,
+} from '../src/lib/pushClient';
+import { loadNotifyPref, saveNotifyPref } from '../src/lib/chatAttention';
+import { beginWipeEpoch, endWipeEpoch } from '../src/lib/appWipe';
 
 const KEY = 'A'.repeat(43);
 const prf = () => crypto.getRandomValues(new Uint8Array(32));
@@ -157,4 +164,206 @@ test('relative visit times pick the largest whole unit', () => {
   assert.deepEqual(relativeTime(0, 5 * 60_000), { value: -5, unit: 'minute' });
   assert.deepEqual(relativeTime(0, 3 * 86_400_000), { value: -3, unit: 'day' });
   assert.deepEqual(relativeTime(10, 0), { value: 0, unit: 'second' });
+});
+
+const installed: string[] = [];
+function install(name: string, value: unknown) {
+  installed.push(name);
+  Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+}
+function uninstall() {
+  lockVaultSession();
+  for (const name of installed.splice(0)) Reflect.deleteProperty(globalThis, name);
+}
+
+function installVaultIdb() {
+  const stores = new Map([['rooms', new Map<string, unknown>()], ['meta', new Map<string, unknown>()]]);
+  const open = () => {
+    const request = {} as { result: unknown; onsuccess?: () => void };
+    queueMicrotask(() => {
+      request.result = {
+        close() {},
+        transaction(name: string) {
+          const data = stores.get(name)!;
+          let pending = 0;
+          const run = (result: () => unknown) => {
+            const op = {} as { result: unknown; onsuccess?: () => void };
+            pending++;
+            queueMicrotask(() => {
+              op.result = result();
+              op.onsuccess?.();
+              if (--pending === 0) queueMicrotask(() => tx.oncomplete?.());
+            });
+            return op;
+          };
+          const store = {
+            get: (key: string) => run(() => structuredClone(data.get(key))),
+            getAll: () => run(() => structuredClone([...data.values()])),
+            put: (value: { id?: string }, key?: string) => run(() => void data.set(key ?? value.id!, structuredClone(value))),
+            delete: (key: string) => run(() => void data.delete(key)),
+          };
+          const tx = { oncomplete: null as null | (() => void), objectStore: () => store };
+          return tx;
+        },
+      };
+      request.onsuccess?.();
+    });
+    return request;
+  };
+  install('indexedDB', {
+    open,
+    databases: async () => [{ name: 'encrypt.click:room-vault' }],
+    deleteDatabase: () => {
+      const request = {} as { onsuccess?: () => void };
+      queueMicrotask(() => request.onsuccess?.());
+      return request;
+    },
+  });
+}
+
+function memoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    clear: () => store.clear(),
+    key: (i: number) => [...store.keys()][i] ?? null,
+    get length() {
+      return store.size;
+    },
+  };
+}
+
+function installPush() {
+  const state = { subscribed: true, unsubscribes: 0 };
+  const cached = new Map<string, string>();
+  const cache = {
+    put: async (url: string, response: Response) => void cached.set(url, await response.text()),
+    keys: async () => [...cached.keys()],
+    match: async (url: string) => (cached.has(url) ? new Response(cached.get(url)) : undefined),
+    delete: async (url: string) => cached.delete(url),
+  };
+  install('caches', {
+    open: async () => cache,
+    delete: async (name: string) => { if (name === PUSH_ROOMS_CACHE) cached.clear(); return true; },
+  });
+  const subscription = { unsubscribe: async () => { state.unsubscribes++; state.subscribed = false; return true; } };
+  install('navigator', {
+    serviceWorker: {
+      getRegistrations: async () => [{ pushManager: { getSubscription: async () => (state.subscribed ? subscription : null) } }],
+    },
+  });
+  const storage = memoryStorage();
+  install('localStorage', storage);
+  const enable = async (roomId: string) => {
+    const tag = pushTagFor(roomId, storage);
+    saveNotifyPref(storage, roomId, true);
+    storePushRevocationInfo(roomId, { endpoint: 'https://fcm.googleapis.com/x', tag }, storage);
+    await rememberPushRoom(tag, { roomId, label: roomId, kind: 'chat' });
+    return tag;
+  };
+  return { state, cached, storage, enable };
+}
+
+test('importing a backup never replaces a stored secret but fills a missing one', async () => {
+  try {
+    installVaultIdb();
+    install('location', { hostname: 'localhost' });
+    install('navigator', {
+      credentials: {
+        create: async () => ({
+          rawId: new ArrayBuffer(32),
+          getClientExtensionResults: () => ({ prf: { enabled: true, results: { first: new ArrayBuffer(32) } } }),
+        }),
+      },
+    });
+    assert.equal(await createPasskey('test'), 'ok');
+    const row = { kind: 'chat' as const, roomId: 'team-room', mode: 'live', label: 'Team', secret: 'original-password' };
+    assert.equal(await importVaultRows([row, { ...row, roomId: 'named', secret: null as unknown as string }]), 2);
+    const before = (await getRoom('chat', 'team-room'))!.secret!;
+
+    assert.equal(await importVaultRows([{ ...row, label: 'Renamed', secret: 'attacker-password' }]), 1);
+    const after = (await getRoom('chat', 'team-room'))!;
+    assert.deepEqual(after.secret, before);
+    assert.equal(after.label, 'Renamed');
+    assert.equal((await revealSecret(after))?.value, 'original-password');
+
+    await importVaultRows([{ ...row, secret: null as unknown as string }]);
+    assert.deepEqual((await getRoom('chat', 'team-room'))!.secret, before);
+    await importVaultRows([{ ...row, roomId: 'named', secret: 'added-password' }]);
+    assert.equal((await revealSecret((await getRoom('chat', 'named'))!))?.value, 'added-password');
+  } finally {
+    uninstall();
+  }
+});
+
+test('forgetting a room drops its push traces and keeps the subscription other rooms use', async () => {
+  try {
+    const push = installPush();
+    await push.enable('alpha');
+    const beta = await push.enable('beta');
+    const first = await forgetPushSubscriptionForRoom('alpha', push.storage);
+    assert.equal(first.info?.endpoint, 'https://fcm.googleapis.com/x');
+    assert.equal(first.unsubscribed, false);
+    assert.equal(push.state.unsubscribes, 0);
+    assert.deepEqual([...push.cached.keys()], [`/push-room/${beta}`]);
+    assert.equal(loadNotifyPref(push.storage, 'alpha'), false);
+    assert.equal(loadPushRevocationInfo('alpha', push.storage), null);
+    assert.equal(push.storage.getItem('encrypt.click:chat-push-tag:alpha'), null);
+
+    await push.enable('gamma');
+    push.cached.clear();
+    assert.equal((await forgetPushSubscriptionForRoom('gamma', push.storage)).unsubscribed, false);
+    assert.equal((await forgetPushSubscriptionForRoom('beta', push.storage)).unsubscribed, true);
+    assert.equal(push.state.unsubscribes, 1);
+  } finally {
+    uninstall();
+  }
+});
+
+test('removing a saved room or the whole vault revokes the push subscription', async () => {
+  try {
+    installVaultIdb();
+    const push = installPush();
+    await push.enable('alpha');
+    await forgetRoom(entry({ roomId: 'alpha', id: 'chat:alpha' }));
+    assert.equal(push.cached.size, 0);
+    assert.equal(push.state.unsubscribes, 1);
+
+    push.state.subscribed = true;
+    await push.enable('beta');
+    assert.equal((await forgetEverything()).ok, true);
+    assert.equal(push.cached.size, 0);
+    assert.equal(push.state.unsubscribes, 2);
+  } finally {
+    uninstall();
+  }
+});
+
+test('revoking push subscriptions reports failure instead of hanging', async () => {
+  try {
+    install('navigator', { serviceWorker: { getRegistrations: () => new Promise(() => {}) } });
+    assert.equal(await revokeAllPushSubscriptions(10), false);
+    install('navigator', { serviceWorker: { getRegistrations: async () => [{ pushManager: { getSubscription: async () => ({ unsubscribe: async () => false }) } }] } });
+    assert.equal(await revokeAllPushSubscriptions(), false);
+    install('navigator', {});
+    assert.equal(await revokeAllPushSubscriptions(), true);
+  } finally {
+    uninstall();
+  }
+});
+
+test('push room data is not written back during a wipe', async () => {
+  try {
+    const push = installPush();
+    beginWipeEpoch();
+    await rememberPushRoom('A'.repeat(22), { roomId: 'alpha', label: 'alpha', kind: 'chat' });
+    storePushRevocationInfo('alpha', { endpoint: 'https://fcm.googleapis.com/x', tag: 'A'.repeat(22) }, push.storage);
+    assert.equal(push.cached.size, 0);
+    assert.equal(push.storage.length, 0);
+  } finally {
+    endWipeEpoch();
+    uninstall();
+  }
 });

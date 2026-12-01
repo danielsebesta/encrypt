@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PANIC_FLAG, WIPE_LS_PREFIXES, WIPE_SS_KEYS, WIPE_SS_PREFIXES, wipeRoomStorage } from '../src/lib/appWipe';
+import {
+  PANIC_FLAG, WIPE_LS_PREFIXES, WIPE_SS_KEYS, WIPE_SS_PREFIXES, beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, getWipeEpoch,
+  isWipeInProgress, wipeRoomStorage, wipedSince,
+} from '../src/lib/appWipe';
+import { deleteIdbDatabase, unconfirmedIdbDeletions } from '../src/lib/idbDelete';
+import { forgetChatIdentity, loadRoomIdentity } from '../src/lib/chatIdentity';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
 
@@ -71,4 +76,144 @@ test('wipeRoomStorage removes room traces and keeps app preferences', () => {
   wipeRoomStorage(local, session);
   assert.deepEqual(keys(local), ['chat-blur-when-away', 'encrypt-app-platform', 'encrypt-app-seed', PANIC_FLAG].sort());
   assert.deepEqual(keys(session), ['encrypt-app-redirect']);
+});
+
+test('the wipe epoch only moves forward and marks earlier captures stale', () => {
+  const before = getWipeEpoch();
+  assert.equal(wipedSince(before), false);
+  const during = beginWipeEpoch();
+  assert.ok(during > before);
+  assert.equal(isWipeInProgress(), true);
+  assert.equal(wipedSince(during), true);
+  endWipeEpoch();
+  assert.equal(isWipeInProgress(), false);
+  assert.ok(getWipeEpoch() > during);
+  assert.equal(wipedSince(during), true);
+  const swept = getWipeEpoch();
+  wipeRoomStorage(memoryStorage({}), memoryStorage({}));
+  assert.equal(wipedSince(swept), true);
+});
+
+test('the panic flag in any storage counts as a wipe in progress', () => {
+  assert.equal(isWipeInProgress(memoryStorage({})), false);
+  assert.equal(isWipeInProgress(memoryStorage({ [PANIC_FLAG]: '1' })), true);
+  for (const name of ['localStorage', 'sessionStorage']) {
+    Object.defineProperty(globalThis, name, { value: memoryStorage({ [PANIC_FLAG]: '1' }), configurable: true });
+    assert.equal(isWipeInProgress(), true, name);
+    Reflect.deleteProperty(globalThis, name);
+  }
+  assert.equal(isWipeInProgress(null), false);
+});
+
+test('clearing password handoffs leaves sealed drafts and room config alone', () => {
+  const session = memoryStorage({
+    'chat-pw:alpha': 'x', 'wb-pw:board': 'x', 'chat-password': 'x', 'chat-share-password': 'x', 'whiteboard-password': 'x',
+    'whiteboard-share-password': 'x', 'chat-room-config': '{}', 'encrypt.click:chat-schedule:v1:alpha:main': 'sealed',
+  });
+  clearRoomPasswordHandoffs(session);
+  assert.deepEqual(keys(session), ['chat-room-config', 'encrypt.click:chat-schedule:v1:alpha:main']);
+  clearRoomPasswordHandoffs(null);
+  clearRoomPasswordHandoffs();
+});
+
+type Outcome = 'success' | 'error' | 'blocked' | 'hang' | 'blocked-then-success';
+
+function installDeleteOnly(outcome: Outcome) {
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    value: {
+      deleteDatabase() {
+        const request: Record<string, (() => void) | undefined> = {};
+        queueMicrotask(() => {
+          if (outcome.startsWith('blocked')) request.onblocked?.();
+          if (outcome.endsWith('success')) request.onsuccess?.();
+          if (outcome === 'error') request.onerror?.();
+        });
+        return request;
+      },
+    },
+  });
+}
+
+test('database deletion reports success only when the browser confirms it', async () => {
+  const cases: [Outcome, { ok: boolean; blocked: boolean; timedOut: boolean }][] = [
+    ['success', { ok: true, blocked: false, timedOut: false }],
+    ['error', { ok: false, blocked: false, timedOut: false }],
+    ['hang', { ok: false, blocked: false, timedOut: true }],
+    ['blocked', { ok: false, blocked: true, timedOut: true }],
+    ['blocked-then-success', { ok: true, blocked: true, timedOut: false }],
+  ];
+  try {
+    for (const [outcome, expected] of cases) {
+      installDeleteOnly(outcome);
+      assert.deepEqual(await deleteIdbDatabase(`db-${outcome}`, 20), expected, outcome);
+    }
+    assert.deepEqual(unconfirmedIdbDeletions(), ['db-error', 'db-hang', 'db-blocked']);
+    installDeleteOnly('success');
+    for (const name of unconfirmedIdbDeletions()) await deleteIdbDatabase(name, 20);
+    assert.deepEqual(unconfirmedIdbDeletions(), []);
+    installDeleteOnly('error');
+    assert.equal((await forgetChatIdentity()).ok, false);
+    assert.deepEqual(unconfirmedIdbDeletions(), ['encrypt.click:chat-identity']);
+  } finally {
+    Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
+
+function installIdentityIdb({ failRead = false } = {}) {
+  const log = { opened: 0, closed: 0, writes: 0 };
+  const data = new Map<string, unknown>();
+  const answer = (result: unknown, fail = false) => {
+    const request: { result: unknown; error: Error; onsuccess?: () => void; onerror?: () => void } = { result, error: new Error('read') };
+    queueMicrotask(() => (fail ? request.onerror?.() : request.onsuccess?.()));
+    return request;
+  };
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    value: {
+      open() {
+        log.opened++;
+        return answer({
+          close: () => { log.closed++; },
+          transaction: () => ({
+            objectStore: () => ({
+              get: (key: string) => answer(data.get(key), failRead),
+              put: (value: unknown, key: string) => { log.writes++; data.set(key, value); return answer(key); },
+            }),
+          }),
+        });
+      },
+    },
+  });
+  return log;
+}
+
+test('loading a room identity closes its database connection', async () => {
+  try {
+    const log = installIdentityIdb();
+    const created = await loadRoomIdentity('alpha');
+    assert.equal((await loadRoomIdentity('alpha')).publicKey, created.publicKey);
+    assert.deepEqual(log, { opened: 2, closed: 2, writes: 1 });
+    const broken = installIdentityIdb({ failRead: true });
+    await loadRoomIdentity('alpha');
+    assert.deepEqual(broken, { opened: 1, closed: 1, writes: 0 });
+  } finally {
+    Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
+
+test('a room identity is not stored across a wipe', async () => {
+  try {
+    const log = installIdentityIdb();
+    const pending = loadRoomIdentity('alpha');
+    wipeRoomStorage(memoryStorage({}), memoryStorage({}));
+    await pending;
+    assert.deepEqual(log, { opened: 1, closed: 1, writes: 0 });
+    beginWipeEpoch();
+    await loadRoomIdentity('beta');
+    assert.equal(log.opened, 1);
+  } finally {
+    endWipeEpoch();
+    Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
 });

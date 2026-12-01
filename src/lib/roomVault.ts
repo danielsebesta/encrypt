@@ -1,7 +1,8 @@
 import { hkdfAesKey, hkdfKey } from './kdf';
 import { normalizeChatMode } from './chatRoomSettings';
 import { sealPassword, openPassword } from './passwordEnvelope';
-import { deleteIdbDatabase } from './idbDelete';
+import { deleteIdbDatabase, type IdbDeleteResult } from './idbDelete';
+import { forgetPushRooms, forgetPushSubscriptionForRoom } from './pushClient';
 import { trimTrailing } from './trailing';
 
 export type RoomKind = 'chat' | 'whiteboard';
@@ -366,12 +367,14 @@ export async function setRoomPinned(entry: RoomEntry, pinned: boolean): Promise<
 
 export async function forgetRoom(entry: RoomEntry): Promise<void> {
   await withStore(ROOMS, 'readwrite', (s) => s.delete(entry.id));
+  if (entry.kind === 'chat') await forgetPushSubscriptionForRoom(entry.roomId).catch(() => {});
 }
 
-export async function forgetEverything(): Promise<void> {
+export async function forgetEverything(): Promise<IdbDeleteResult> {
   sessionKey = null;
   cachedRef = null;
-  await deleteIdbDatabase(DB_NAME);
+  const [result] = await Promise.all([deleteIdbDatabase(DB_NAME), forgetPushRooms().catch(() => false)]);
+  return result;
 }
 
 const random = (length: number) => crypto.getRandomValues(new Uint8Array(length));
@@ -612,8 +615,8 @@ export async function importVaultRows(rows: VaultBackupRow[]): Promise<number> {
       if (row.pinned) entry.pinned = true;
       const secret: RoomSecret | null = row.secret ? { type: 'password', value: row.secret } : null;
       const sealed = await sealEntry(entry, secret, key);
-      if (!sealed.secret && existing?.secret) sealed.secret = existing.secret;
-      await withStore(ROOMS, 'readwrite', (s) => s.put(sealed));
+      // A backup may add a secret but never replace one, checked in the same transaction as the write.
+      await mutateRoom(entry.id, (current) => (current.secret ? { ...sealed, secret: current.secret } : sealed), sealed);
       stored++;
     } catch {}
   }

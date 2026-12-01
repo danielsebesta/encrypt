@@ -1,9 +1,9 @@
-import { deleteIdbDatabase } from './idbDelete';
+import { deleteIdbDatabase, type IdbDeleteResult } from './idbDelete';
+import { PANIC_FLAG, getWipeEpoch, wipedSince } from './appWipe';
 
 const DB_NAME = 'encrypt.click:board-local';
 const STORE = 'docs';
 const RECORD_VERSION = 1;
-const PANIC_FLAG = 'encrypt.click:panic-wipe';
 
 export type LocalBoardRecord = { v: 1; sealed: string; at: number };
 
@@ -26,7 +26,7 @@ function panicActive(): boolean {
   }
 }
 
-function enqueue(task: () => Promise<void>): Promise<void> {
+function enqueue<T>(task: () => Promise<T>): Promise<T> {
   const next = writeChain.then(task, task);
   writeChain = next.then(() => undefined, () => undefined);
   return next;
@@ -70,17 +70,19 @@ export async function loadLocalBoard(channelId: string): Promise<LocalBoardRecor
   }
 }
 
-export async function saveLocalBoard(channelId: string, sealed: string): Promise<void> {
-  if (panicActive()) suppressed = true;
-  if (suppressed || !channelId || !sealed || typeof indexedDB === 'undefined') return;
+/** Pass the `getWipeEpoch()` read before sealing, so a snapshot that predates a wipe is dropped. */
+export async function saveLocalBoard(channelId: string, sealed: string, expectedEpoch = getWipeEpoch()): Promise<void> {
+  const blocked = () => {
+    if (panicActive()) suppressed = true;
+    return suppressed || wipedSince(expectedEpoch);
+  };
+  if (blocked() || !channelId || !sealed || typeof indexedDB === 'undefined') return;
   await enqueue(async () => {
-    if (suppressed || panicActive()) {
-      suppressed = true;
-      return;
-    }
+    if (blocked()) return;
     try {
       const db = await openDb();
       try {
+        if (blocked()) return;
         const record: LocalBoardRecord = { v: RECORD_VERSION, sealed, at: Date.now() };
         await requestResult(db.transaction(STORE, 'readwrite').objectStore(STORE).put(record, channelId));
       } finally {
@@ -104,9 +106,7 @@ export async function clearLocalBoard(channelId: string): Promise<void> {
   });
 }
 
-export async function forgetLocalBoards(): Promise<void> {
+export function forgetLocalBoards(): Promise<IdbDeleteResult> {
   suppressed = true;
-  await enqueue(async () => {
-    await deleteIdbDatabase(DB_NAME);
-  });
+  return enqueue(() => deleteIdbDatabase(DB_NAME));
 }

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { PANIC_FLAG, beginWipeEpoch, endWipeEpoch, getWipeEpoch, wipeRoomStorage } from '../src/lib/appWipe';
 import { liveOutboxEntries, outboxStorageKey, readSealedOutbox, writeSealedOutbox, OUTBOX_MAX_ENTRIES, type OutboxEntry } from '../src/lib/chatOutbox';
 
 class MemoryStorage {
@@ -57,4 +58,49 @@ test('entries are sealed at rest and read back, an empty list removes the key', 
   assert.deepEqual(await readSealedOutbox(storage, 'room', 'chan', async () => null), []);
   await writeSealedOutbox(storage, 'room', 'chan', [], seal);
   assert.equal(storage.getItem(outboxStorageKey('room', 'chan')), null);
+});
+
+const deferredSeal = () => {
+  const gate = Promise.withResolvers<string>();
+  let calls = 0;
+  return { seal: () => { calls++; return gate.promise; }, release: () => gate.resolve('sealed:late'), calls: () => calls };
+};
+
+test('a seal that finishes after the panic sweep does not recreate the outbox', async () => {
+  const storage = new MemoryStorage() as unknown as Storage;
+  const slow = deferredSeal();
+  const pending = writeSealedOutbox(storage, 'room', 'chan', [entry({ createdAt: Date.now() })], slow.seal);
+  wipeRoomStorage(new MemoryStorage() as unknown as Storage, storage);
+  slow.release();
+  await pending;
+  assert.equal(storage.length, 0);
+});
+
+test('no outbox is sealed or written while a wipe runs', async () => {
+  const storage = new MemoryStorage() as unknown as Storage;
+  const fresh = [entry({ createdAt: Date.now() })];
+  const slow = deferredSeal();
+  beginWipeEpoch();
+  await writeSealedOutbox(storage, 'room', 'chan', fresh, slow.seal);
+  const captured = getWipeEpoch();
+  endWipeEpoch();
+  await writeSealedOutbox(storage, 'room', 'chan', fresh, slow.seal, captured);
+  storage.setItem(PANIC_FLAG, '1');
+  await writeSealedOutbox(storage, 'room', 'chan', fresh, slow.seal);
+  assert.equal(slow.calls(), 0);
+  assert.equal(storage.getItem(outboxStorageKey('room', 'chan')), null);
+  storage.removeItem(PANIC_FLAG);
+  await writeSealedOutbox(storage, 'room', 'chan', fresh, seal);
+  assert.ok(storage.getItem(outboxStorageKey('room', 'chan')));
+});
+
+test('a wipe that starts during sealing drops the outbox write', async () => {
+  const storage = new MemoryStorage() as unknown as Storage;
+  const slow = deferredSeal();
+  const pending = writeSealedOutbox(storage, 'room', 'chan', [entry({ createdAt: Date.now() })], slow.seal);
+  beginWipeEpoch();
+  slow.release();
+  await pending;
+  endWipeEpoch();
+  assert.equal(storage.length, 0);
 });
