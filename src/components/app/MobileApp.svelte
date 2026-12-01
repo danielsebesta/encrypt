@@ -61,18 +61,21 @@
   } from '../../lib/roomVault';
   import { forgetChatIdentity } from '../../lib/chatIdentity';
   import { loadNotifyPref, saveNotifyPref } from '../../lib/chatAttention';
-  import { forgetPushRooms } from '../../lib/pushClient';
+  import PartySocket from 'partysocket';
+  import { forgetPushRooms, forgetPushSubscriptionForRoom, type PushRevocationInfo } from '../../lib/pushClient';
+  import { roomSecret } from '../../lib/roomAccess';
+  import { unconfirmedIdbDeletions } from '../../lib/idbDelete';
   import { forgetLocalBoards, suppressLocalBoards, allowLocalBoards } from '../../lib/whiteboardLocalStore';
   import { forgetSharePasswords } from '../../lib/sharePasswordVault';
   import { forgetIdentity } from '../../lib/identityVault';
   import { forgetContacts } from '../../lib/contacts';
   import KeysPanel from '../keys/KeysPanel.svelte';
-  import { PANIC_FLAG, wipeRoomStorage } from '../../lib/appWipe';
+  import { PANIC_FLAG, beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, wipeRoomStorage } from '../../lib/appWipe';
   import { takeRoomKeyFromHash } from '../../lib/roomLinkKey';
   import { asButton, asFieldError, asMenu, asSlider, asSwitch } from '../../lib/konstaA11y';
   import { identiconBackground } from '../../lib/identicon';
   import { copyText } from '../../lib/clipboard';
-  import { checkRoomPassword, passwordLongEnough, RETENTION_CHOICES, formatDuration, type ChatMode } from '../../lib/chatRoomSettings';
+  import { checkRoomPassword, roomPasswordOk, RETENTION_CHOICES, formatDuration, type ChatMode } from '../../lib/chatRoomSettings';
   import PasswordChecklist, { type PasswordRule } from '../PasswordChecklist.svelte';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
   import { genRoomPassphrase } from '../../lib/roomPassphrase';
@@ -131,6 +134,7 @@
 
   type ViewState = 'hub' | 'room' | 'board';
   type TabId = 'chats' | 'files' | 'boards' | 'settings';
+  type RoomTarget = { kind: 'chat' | 'whiteboard'; roomId: string; label: string; viaPush: boolean };
 
   let activeView = $state<ViewState>('hub');
   let activeRoomId = $state('');
@@ -170,6 +174,8 @@
   let langSheetOpen = $state(false);
   let prefSheetOpen = $derived(prefSheet !== null);
   let panicDialogOpen = $state(false);
+  let wipeIssueOpen = $state(false);
+  let wipeIssue = $state({ data: false, push: false });
   let vaultExportOpen = $state(false);
   let keysSheetOpen = $state(false);
   let vaultExportPw = $state('');
@@ -216,13 +222,13 @@
   let newRoomKind = $state<'chat' | 'whiteboard'>('chat');
   let newRoomAttempted = $state(false);
   const newRoomNameError = $derived(newRoomAttempted && !normalizeRoomId(newRoomName));
-  const newPwInvalid = $derived(newRoomAttempted && !passwordLongEnough(newRoomPassword.trim()));
+  const newPwInvalid = $derived(newRoomAttempted && !roomPasswordOk(newRoomPassword.trim(), normalizeRoomId(newRoomName)));
   const newPwChecks = $derived(checkRoomPassword(newRoomPassword, normalizeRoomId(newRoomName)));
   const newPwRules = $derived<PasswordRule[]>([
     { ok: newPwChecks.length, label: t(dict, 'common.passwordRuleLength') },
-    { ok: newPwChecks.variety, label: t(dict, 'common.passwordRuleVariety'), recommended: true },
-    { ok: newPwChecks.strength, label: t(dict, 'common.passwordRuleStrength'), recommended: true },
-    { ok: newPwChecks.distinct, label: t(dict, 'common.passwordRuleDistinct'), recommended: true },
+    { ok: newPwChecks.variety, label: t(dict, 'common.passwordRuleVariety') },
+    { ok: newPwChecks.strength, label: t(dict, 'common.passwordRuleStrength') },
+    { ok: newPwChecks.distinct, label: t(dict, 'common.passwordRuleDistinct') },
   ]);
   const fieldColors = { errorText: 'app-danger-text', errorBorder: 'border-[var(--app-error)]' };
   let newRoomMode = $state<'live' | 'ttl'>('live');
@@ -312,6 +318,7 @@
       lang: langSheetOpen,
       pref: prefSheetOpen,
       panic: panicDialogOpen,
+      wipeIssue: wipeIssueOpen,
       clearBoard: clearBoardDialogOpen,
       vaultExport: vaultExportOpen,
       vaultImport: vaultImportOpen,
@@ -334,6 +341,7 @@
     if (keep !== 'lang') langSheetOpen = false;
     if (keep !== 'pref') prefSheet = null;
     if (keep !== 'panic') panicDialogOpen = false;
+    if (keep !== 'wipeIssue') wipeIssueOpen = false;
     if (keep !== 'clearBoard') clearBoardDialogOpen = false;
     if (keep !== 'vaultExport') vaultExportOpen = false;
     if (keep !== 'vaultImport') vaultImportOpen = false;
@@ -353,6 +361,7 @@
       : langSheetOpen ? 'lang'
       : prefSheetOpen ? 'pref'
       : panicDialogOpen ? 'panic'
+      : wipeIssueOpen ? 'wipeIssue'
       : vaultExportOpen ? 'vaultExport'
       : vaultImportOpen ? 'vaultImport'
       : keysSheetOpen ? 'keys'
@@ -506,10 +515,22 @@
 
   function boardSessionPassword(id: string): string {
     try {
-      return sessionStorage.getItem(`wb-pw:${id}`) || sessionStorage.getItem('whiteboard-password') || '';
+      // An unscoped key holds whichever room's password was written last, so no board may pick it up.
+      sessionStorage.removeItem('whiteboard-password');
+      sessionStorage.removeItem('whiteboard-share-password');
+      return sessionStorage.getItem(`wb-pw:${id}`) || '';
     } catch {
       return '';
     }
+  }
+
+  // The lock clears every handoff, so a saved board gets its own back from the already unlocked vault.
+  async function handOffSavedBoard(roomId: string) {
+    try {
+      const room = await getRoom('whiteboard', roomId);
+      const secret = room?.secret ? await revealSecret(room) : null;
+      if (secret && !locked && !wiping) sessionStorage.setItem(`wb-pw:${roomId}`, secret.value);
+    } catch {}
   }
 
   $effect(() => {
@@ -533,6 +554,15 @@
   const mountedRoomId = $derived(activeView === 'room' ? activeRoomId : (callRoom?.id ?? ''));
 
   function enterRoom(id: string, kind: 'chat' | 'whiteboard' = 'chat', label = '', bump = true) {
+    if (wiping) return;
+    if (locked) {
+      const here = window.history.state;
+      // Locked over this very room: reopen its history entry instead of pushing a second one.
+      deferredOpen = here?.roomId === id && here.view === (kind === 'whiteboard' ? 'board' : 'room')
+        ? () => void reopenRoom({ kind, roomId: id, label, viaPush: true })
+        : () => enterRoom(id, kind, label, bump);
+      return;
+    }
     if (scroller) tabScroll[activeTab] = scroller.scrollTop;
     const keepCall = callRoom?.id === id && kind === 'chat';
     if (callRoom && !keepCall) {
@@ -554,37 +584,34 @@
   }
 
   async function openSavedRoom(room: RoomEntry) {
-    if (room.kind !== 'whiteboard') {
-      try { sessionStorage.setItem('chat-room-config', JSON.stringify({ mode: room.mode, authMode: 'password', createdAt: Date.now(), v: 3 })); } catch {}
-    }
+    if (locked) return;
+    let secret: Awaited<ReturnType<typeof revealSecret>> = null;
     if (room.secret && (await unlockVault())) {
       void flushPendingSecrets();
-      const secret = await revealSecret(room);
-      if (secret) {
-        try {
-          if (room.kind === 'whiteboard') {
-            sessionStorage.setItem('whiteboard-password', secret.value);
-            sessionStorage.setItem(`wb-pw:${room.roomId}`, secret.value);
-          } else {
-            sessionStorage.setItem('chat-password', secret.value);
-            sessionStorage.setItem(`chat-pw:${room.roomId}`, secret.value);
-          }
-        } catch {}
-      }
+      secret = await revealSecret(room);
     }
+    if (locked || wiping) return;
+    try {
+      if (room.kind !== 'whiteboard') {
+        sessionStorage.setItem('chat-room-config', JSON.stringify({ mode: room.mode, authMode: 'password', createdAt: Date.now(), v: 3 }));
+      }
+      if (secret) sessionStorage.setItem(`${room.kind === 'whiteboard' ? 'wb-pw' : 'chat-pw'}:${room.roomId}`, secret.value);
+    } catch {}
     enterRoom(room.roomId, room.kind, room.label);
   }
 
   async function savedRoomPassword(): Promise<string | null> {
-    if (!savedSecretIds.has(`chat:${activeRoomId}`)) return null;
+    const roomId = activeRoomId;
+    if (locked || !savedSecretIds.has(`chat:${roomId}`)) return null;
     if (!vaultSessionKey() && !(await unlockVault())) return null;
     void flushPendingSecrets();
-    const room = await getRoom('chat', activeRoomId).catch(() => null);
-    if (!room?.secret) return null;
+    const room = await getRoom('chat', roomId).catch(() => null);
+    if (locked || !room?.secret) return null;
     return (await revealSecret(room))?.value ?? null;
   }
 
   function openBoardInvite(roomId: string, password: string) {
+    if (locked || wiping) return;
     boardReturnRoom = activeView === 'room' ? activeRoomId : null;
     roomConn = 'loading';
     roomReconnect = null;
@@ -594,7 +621,6 @@
     roomEnteredViaPush = true;
     if (password) {
       try {
-        sessionStorage.setItem('whiteboard-password', password);
         sessionStorage.setItem(`wb-pw:${roomId}`, password);
       } catch {}
     }
@@ -856,6 +882,7 @@
     if (langSheetOpen) { langSheetOpen = false; consumeOverlayGuard(); return; }
     if (prefSheet) { closePrefSheet(); return; }
     if (panicDialogOpen) { panicDialogOpen = false; consumeOverlayGuard(); return; }
+    if (wipeIssueOpen) { wipeIssueOpen = false; consumeOverlayGuard(); return; }
     if (vaultExportOpen) { vaultExportOpen = false; vaultExportPw = ''; consumeOverlayGuard(); return; }
     if (vaultImportOpen) { vaultImportOpen = false; vaultImportPw = ''; vaultImportError = ''; consumeOverlayGuard(); return; }
     if (keysSheetOpen) { keysSheetOpen = false; consumeOverlayGuard(); return; }
@@ -1050,12 +1077,71 @@
     if (!target) return;
     triggerHaptic('warning');
     try {
+      const withdraw = target.kind === 'chat' ? await releaseRoomPush(target) : null;
+      pendingSecrets.delete(target.id);
       await forgetRoom(target);
       showToast(t(dict, 'app.row.removed'), false);
+      void withdraw?.().then((gone) => {
+        if (!gone && !wiping) showToast(t(dict, 'app.row.removedPushLeft'));
+      });
     } catch {
       showToast(t(dict, 'app.error'));
     }
     await loadRooms();
+  }
+
+  /** Drops this device's side of a room's notifications and returns what is left to tell its relay, if anything. */
+  async function releaseRoomPush(room: RoomEntry): Promise<(() => Promise<boolean>) | null> {
+    // A mounted room would register for notifications again on its next reconnect.
+    if (callRoom?.id === room.roomId) endActiveCall();
+    const passwords = new Set<string>();
+    const saved = await revealSecret(room).catch(() => null);
+    if (saved) passwords.add(saved.value);
+    try {
+      const joined = sessionStorage.getItem(`chat-pw:${room.roomId}`);
+      if (joined) passwords.add(joined);
+    } catch {}
+    const { info, unsubscribed } = await forgetPushSubscriptionForRoom(room.roomId);
+    if (!info) return null;
+    return async () => {
+      const told = await Promise.all([...passwords].map((password) => revokeAtRelay(room.roomId, password, info).catch(() => false)));
+      return unsubscribed || told.includes(true);
+    };
+  }
+
+  const RELAY_REVOKE_TIMEOUT_MS = 10_000;
+
+  // The relay drops a wake registration only for a joined connection, so this joins just long enough to withdraw it.
+  async function revokeAtRelay(roomId: string, password: string, info: PushRevocationInfo): Promise<boolean> {
+    const { token, channel } = await roomSecret(password, roomId, 'chat');
+    if (wiping) return false;
+    return new Promise((resolve) => {
+      const socket = new PartySocket({ host: window.location.host, party: 'main', room: channel, maxRetries: 2, connectionTimeout: 5000 });
+      const finish = (gone: boolean) => {
+        clearTimeout(timer);
+        socket.close();
+        resolve(gone);
+      };
+      const timer = setTimeout(() => finish(false), RELAY_REVOKE_TIMEOUT_MS);
+      socket.addEventListener('message', (event: MessageEvent) => {
+        let data: { type?: string; config?: unknown; tag?: string };
+        try {
+          data = JSON.parse(String(event.data));
+        } catch {
+          return;
+        }
+        if (data.type === 'init') {
+          // A room without a stored config holds nothing for this password, and joining would set one up.
+          if (!data.config) return finish(false);
+          socket.send(JSON.stringify({ type: 'join', token }));
+          socket.send(JSON.stringify({ type: 'push-unsubscribe', endpoint: info.endpoint, tag: info.tag }));
+        } else if (data.type === 'push-unsubscribed' && data.tag === info.tag) {
+          finish(true);
+        } else if (data.type === 'error') {
+          finish(false);
+        }
+      });
+    });
   }
 
   function guardLinks(e: MouseEvent) {
@@ -1108,11 +1194,11 @@
 
   let creatingRoom = false;
   async function handleCreateRoom() {
-    if (creatingRoom) return;
+    if (creatingRoom || locked || wiping) return;
     const id = normalizeRoomId(newRoomName);
     const password = newRoomPassword.trim();
     newRoomAttempted = true;
-    if (!id || !passwordLongEnough(password)) {
+    if (!id || !roomPasswordOk(password, id)) {
       triggerHaptic('warning');
       void focusFirstInvalid(document.querySelector('[data-app-overlay="newRoom"]'));
       return;
@@ -1123,11 +1209,8 @@
     const mode: ChatMode = newRoomKind === 'chat' && newRoomMode === 'ttl' ? `ttl-${retentionSeconds}` : 'live';
     try {
       if (newRoomKind === 'whiteboard') {
-        sessionStorage.setItem('whiteboard-password', password);
-        sessionStorage.setItem('whiteboard-share-password', password);
         sessionStorage.setItem(`wb-pw:${id}`, password);
       } else {
-        sessionStorage.setItem('chat-password', password);
         sessionStorage.setItem('chat-room-config', JSON.stringify({ mode, authMode: 'password', createdAt: Date.now(), v: 3 }));
         sessionStorage.setItem('chat-share-password', password);
         sessionStorage.setItem(`chat-pw:${id}`, password);
@@ -1160,13 +1243,13 @@
   const reportedModes = new Map<string, ChatMode>();
 
   function syncRoomMode(roomId: string, mode: ChatMode) {
-    if (wiping) return;
+    if (wiping || locked) return;
     reportedModes.set(roomId, mode);
     const epoch = wipeEpoch;
     void (async () => {
       try {
         const known = await getRoom('chat', roomId);
-        if (!known || known.mode === mode || wiping || wipeEpoch !== epoch) return;
+        if (!known || known.mode === mode || locked || wiping || wipeEpoch !== epoch) return;
         await setRoomMode(known, mode);
         if (!wiping && wipeEpoch === epoch) await loadRooms();
       } catch {}
@@ -1174,14 +1257,15 @@
   }
 
   function persistRoom(kind: 'chat' | 'whiteboard', roomId: string, label: string, rename = false, mode: ChatMode = 'live') {
-    if (wiping || !validRoomId(roomId)) return;
+    if (wiping || locked || !validRoomId(roomId)) return;
     const epoch = wipeEpoch;
     void (async () => {
       try {
         const known = await getRoom(kind, roomId);
-        if (wiping || wipeEpoch !== epoch) return;
+        if (locked || wiping || wipeEpoch !== epoch) return;
         if (known) {
           if (rename && label) await renameRoom(known, label);
+          if (locked) return;
           await touchRoom(kind, roomId);
         } else {
           await saveRoom({ kind, roomId, mode: (kind === 'chat' && reportedModes.get(roomId)) || mode, label }, null, { withSecret: false, passkeyName: '' });
@@ -1201,7 +1285,7 @@
   let savedSecretIds = $derived(new Set(rooms.filter((room) => room.secret).map((room) => room.id)));
 
   function noteRoomPassword(kind: 'chat' | 'whiteboard', roomId: string, password: string) {
-    if (wiping || shotsMode || !password || !validRoomId(roomId) || rememberPasswords === false) return;
+    if (wiping || locked || shotsMode || !password || !validRoomId(roomId) || rememberPasswords === false) return;
     if (savedSecretIds.has(`${kind}:${roomId}`)) return;
     pendingSecrets.set(`${kind}:${roomId}`, { kind, roomId, password });
     if (rememberPasswords && vaultSessionKey()) void flushPendingSecrets();
@@ -1209,13 +1293,15 @@
   }
 
   async function flushPendingSecrets() {
-    if (!rememberPasswords || !vaultSessionKey() || wiping || !pendingSecrets.size) return;
+    if (!rememberPasswords || !vaultSessionKey() || locked || wiping || !pendingSecrets.size) return;
     const epoch = wipeEpoch;
     for (const [id, item] of [...pendingSecrets]) {
+      if (locked) return;
       pendingSecrets.delete(id);
       try {
         const known = await getRoom(item.kind, item.roomId);
         if (wiping || wipeEpoch !== epoch) return;
+        if (locked) { pendingSecrets.set(id, item); return; }
         if (known?.secret) continue;
         const mode = (item.kind === 'chat' && reportedModes.get(item.roomId)) || known?.mode || 'live';
         const label = known?.label ?? labelForRoom(item.roomId, item.roomId, item.kind);
@@ -1311,7 +1397,7 @@
 
   let joiningRoom = false;
   function handleJoinRoom() {
-    if (joiningRoom) return;
+    if (joiningRoom || locked) return;
     const id = normalizeRoomId(joinRoomId);
     joinAttempted = true;
     if (!id) {
@@ -1412,7 +1498,7 @@
   }
 
   function saveLastView() {
-    if (!ready || wiping) return;
+    if (!ready || locked || wiping) return;
     const entry = activeView === 'hub' ? { tab: activeTab } : { room: activeRoomId, kind: activeView === 'board' ? 'whiteboard' : 'chat' };
     try { localStorage.setItem(LAST_VIEW_KEY, JSON.stringify({ ...entry, at: Date.now() })); } catch {}
   }
@@ -1428,6 +1514,10 @@
   let lockToggleKey = $state(0);
   let lockError = $state('');
   let unlockAbort: AbortController | null = null;
+  // Where navigation wanted to go while locked; only the latest request is opened after unlocking.
+  let deferredOpen: (() => void) | null = null;
+  let skipNextPop = false;
+  let shareKept = $state(false);
   let lockEl = $state<HTMLElement | null>(null);
 
   $effect(() => {
@@ -1446,10 +1536,104 @@
     }
   });
 
+  function showHub() {
+    activeView = 'hub';
+    activeRoomId = '';
+    activeRoomLabel = '';
+    roomEnteredViaPush = false;
+    boardReturnRoom = null;
+    roomConn = 'connected';
+    roomReconnect = null;
+  }
+
+  function endActiveCall() {
+    if (callRoom || roomCallState.active) roomHangup?.();
+    callRoom = null;
+    roomCallState = { ready: false, joining: false, active: false };
+  }
+
+  function showRoom(target: RoomTarget) {
+    activeRoomId = target.roomId;
+    activeRoomLabel = labelForRoom(target.roomId, target.label, target.kind);
+    activeView = target.kind === 'whiteboard' ? 'board' : 'room';
+    activeTab = tabForKind(target.kind);
+    roomEnteredViaPush = target.viaPush;
+  }
+
+  async function reopenRoom(target: RoomTarget) {
+    if (target.kind === 'whiteboard' && vaultSessionKey()) await handOffSavedBoard(target.roomId);
+    if (locked) { deferredOpen = () => void reopenRoom(target); return; }
+    if (wiping || activeView !== 'hub') return;
+    roomConn = 'loading';
+    roomReconnect = null;
+    showRoom(target);
+  }
+
+  async function openLinkedRoom(kind: 'chat' | 'whiteboard', roomId: string, linkKey: string | null) {
+    if (kind === 'whiteboard' && !linkKey && vaultSessionKey()) await handOffSavedBoard(roomId);
+    if (locked) { deferredOpen = () => void openLinkedRoom(kind, roomId, linkKey); return; }
+    if (wiping) return;
+    if (linkKey) {
+      try { sessionStorage.setItem(`${kind === 'whiteboard' ? 'wb-pw' : 'chat-pw'}:${roomId}`, linkKey); } catch {}
+    }
+    window.history.replaceState({ view: 'hub', tab: tabForKind(kind) }, '', withShots(`?tab=${tabForKind(kind)}`));
+    enterRoom(roomId, kind, labelForRoom(roomId, roomId, kind), false);
+    if (!shotsMode) persistRoom(kind, roomId, roomId);
+  }
+
+  function dismissOverlays() {
+    newRoomSheetOpen = false;
+    joinRoomSheetOpen = false;
+    langSheetOpen = false;
+    prefSheet = null;
+    panicDialogOpen = false;
+    wipeIssueOpen = false;
+    clearBoardDialogOpen = false;
+    vaultExportOpen = false;
+    vaultExportPw = '';
+    vaultImportOpen = false;
+    vaultImportPw = '';
+    vaultImportError = '';
+    keysSheetOpen = false;
+    actionsRoom = null;
+    endRowInteraction();
+    renameDialogOpen = false;
+    deleteDialogOpen = false;
+    clearTimeout(childGuardTimer);
+    if (childOverlay) closeChildOverlay();
+    childOverlay = false;
+    openOverlays = {};
+  }
+
+  /** The lock closes everything that holds a room open or a secret typed in; unlocking brings the room back. */
   function engageLock() {
+    const open: RoomTarget | null = activeView === 'hub'
+      ? null
+      : { kind: activeView === 'board' ? 'whiteboard' : 'chat', roomId: activeRoomId, label: activeRoomLabel, viaPush: roomEnteredViaPush };
     prepareLockScreen();
+    try { sessionStorage.removeItem('chat-room-config'); } catch {}
     locked = true;
     lockError = '';
+    // An upload form already on screen stays, so locking cannot lose a transfer; none is mounted while locked.
+    shareKept = ready && activeView === 'hub' && activeTab === 'files';
+    if (rememberOfferOpen) {
+      rememberOfferOpen = false;
+      rememberOfferDue = true;
+    }
+    closeNewRoomSheet(false);
+    closeJoinRoomSheet(false);
+    dismissOverlays();
+    pendingClearBoard = null;
+    if (overlayGuard) {
+      overlayGuard = false;
+      skipNextPop = true;
+      window.history.back();
+    }
+    endActiveCall();
+    if (open) {
+      deferredOpen = () => void reopenRoom(open);
+      showHub();
+    }
     void warmPasskeyRef();
   }
 
@@ -1463,8 +1647,13 @@
       const ok = await unlock({ signal: ac.signal });
       if (ac.signal.aborted) return;
       if (ok) {
+        // A room still deriving its key when the lock engaged may have written its password since.
+        clearRoomPasswordHandoffs();
         locked = false;
         triggerHaptic('success');
+        const open = deferredOpen;
+        deferredOpen = null;
+        open?.();
         void flushPendingSecrets();
       } else {
         lockError = t(dict, 'app.lock.failed');
@@ -1524,6 +1713,7 @@
     resetRememberPasswords();
     unlockAbort?.abort();
     unlockAbort = null;
+    deferredOpen = null;
     clearLock();
     lockEnabled = false;
     locked = false;
@@ -1536,40 +1726,40 @@
     if (wiping) return;
     wiping = true;
     wipeEpoch++;
+    beginWipeEpoch();
     panicDialogOpen = false;
-    consumeOverlayGuard();
     triggerHaptic('warning');
-    if (callRoom || roomCallState.active) roomHangup?.();
-    callRoom = null;
-    roomCallState = { ready: false, joining: false, active: false };
-    if (activeView !== 'hub') {
-      activeView = 'hub';
-      activeRoomId = '';
-      activeRoomLabel = '';
-      roomEnteredViaPush = false;
-      boardReturnRoom = null;
-      roomConn = 'connected';
-      roomReconnect = null;
-    }
-    let ok = true;
+    endActiveCall();
+    showHub();
+    let erased = false;
+    let revoked = false;
     try {
       suppressLocalBoards();
       // Broadcast first so sibling tabs and in-flight board saves see the flag
       // before IndexedDB deletes finish.
       try { localStorage.setItem(PANIC_FLAG, String(Date.now())); } catch {}
       keysSheetOpen = false;
-      await Promise.all([forgetEverything(), forgetChatIdentity(), forgetSharePasswords(), forgetLocalBoards(), forgetPushRooms(), forgetIdentity(), forgetContacts(), clearUserContentCaches()]);
+      const [push, ...data] = await Promise.allSettled([forgetPushRooms(), forgetEverything(), forgetChatIdentity(), forgetSharePasswords(), forgetLocalBoards(), forgetIdentity(), forgetContacts(), clearUserContentCaches()]);
+      revoked = push.status === 'fulfilled' && push.value === true;
+      erased = data.every((result) => result.status === 'fulfilled') && unconfirmedIdbDeletions().length === 0;
+    } catch {
+    } finally {
       wipeLocalSecrets();
       // Drop the flag so later board saves are not permanently suppressed in this tab.
       try { localStorage.removeItem(PANIC_FLAG); } catch {}
       allowLocalBoards();
-    } catch {
-      ok = false;
-    } finally {
+      endWipeEpoch();
       wiping = false;
     }
     rooms = [];
-    showToast(t(dict, ok ? 'app.settings.wipeDone' : 'app.settings.wipeError'), false);
+    if (erased && revoked) {
+      consumeOverlayGuard();
+      showToast(t(dict, 'app.settings.wipeDone'), false);
+      return;
+    }
+    // The panic dialog's history entry stays for this one, so Back closes it.
+    wipeIssue = { data: !erased, push: !revoked };
+    wipeIssueOpen = true;
   }
 
   async function handleVaultExport() {
@@ -1577,6 +1767,7 @@
     vaultExportBusy = true;
     try {
       const text = await encodeVaultBackup(vaultExportPw.trim());
+      if (locked || wiping) return;
       const blob = new Blob([text], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1602,6 +1793,7 @@
     vaultImportError = '';
     try {
       const rows = await decodeVaultBackup(await file.text(), vaultImportPw.trim());
+      if (locked || wiping) return;
       const count = await importVaultRows(rows);
       await loadRooms();
       vaultImportOpen = false;
@@ -1651,10 +1843,16 @@
     lockTimeoutMs = loadLockTimeoutMs();
     rememberPasswords = loadRememberPasswords();
     refreshNotifPermission();
-    ready = true;
+
+    // A handoff left over from a standalone chat page names no room, so no room opened here may pick it up.
+    try {
+      sessionStorage.removeItem('chat-password');
+      sessionStorage.removeItem('chat-share-password');
+    } catch {}
 
     lockEnabled = storedLock() !== null;
     if (lockEnabled) engageLock();
+    ready = true;
     void lockSupported().then((ok) => { lockAvailable = ok; });
     void vaultState().then((v) => {
       vaultKnown = v;
@@ -1687,7 +1885,12 @@
 
     const onStorage = (e: StorageEvent) => {
       if (e.key === PANIC_FLAG && e.newValue) {
+        // Stays in progress until the reload, so rooms closing now cannot write anything back.
+        wiping = true;
+        beginWipeEpoch();
         suppressLocalBoards();
+        endActiveCall();
+        showHub();
         wipeLocalSecrets();
         void forgetLocalBoards().finally(() => {
           try { localStorage.removeItem(PANIC_FLAG); } catch {}
@@ -1718,9 +1921,6 @@
     let roomParam = params.get('room');
     let kindParam = params.get('kind');
     const linkKey = takeRoomKeyFromHash();
-    if (linkKey && roomParam) {
-      try { sessionStorage.setItem(`${kindParam === 'whiteboard' ? 'wb-pw' : 'chat-pw'}:${roomParam}`, linkKey); } catch {}
-    }
     let tabParam = params.get('tab');
     shotsMode = appShotsEnabled(window.location.search);
     if (shotsMode) {
@@ -1741,14 +1941,9 @@
 
     if (roomParam && validRoomId(roomParam)) {
       const kind = kindParam === 'whiteboard' ? 'whiteboard' : 'chat';
-      activeRoomId = roomParam;
-      activeRoomLabel = labelForRoom(roomParam, roomParam, kind);
-      activeView = kind === 'whiteboard' ? 'board' : 'room';
       activeTab = tabForKind(kind);
-      window.history.replaceState({ view: 'hub', tab: activeTab }, '', withShots(`?tab=${activeTab}`));
-      window.history.pushState({ view: activeView, roomId: roomParam, kind, label: activeRoomLabel }, '', withShots(`?room=${encodeURIComponent(roomParam)}&kind=${kind}`));
-      roomEnteredViaPush = true;
-      if (!shotsMode) persistRoom(kind, roomParam, roomParam);
+      // A link password belongs to the room named in the same link, never to a room restored from the last view.
+      void openLinkedRoom(kind, roomParam, params.get('room') ? linkKey : null);
     } else if (tabParam === 'files' || tabParam === 'boards' || tabParam === 'settings' || tabParam === 'chats') {
       activeTab = tabParam;
       if (roomParam) window.history.replaceState({ view: 'hub', tab: activeTab }, '', `?tab=${activeTab}`);
@@ -1756,68 +1951,47 @@
       window.history.replaceState({ view: 'hub', tab: 'chats' }, '', '?tab=chats');
     }
     if (!roomParam && params.get('action') === 'new') {
-      openNewRoom(activeTab === 'boards' ? 'whiteboard' : 'chat');
+      const kind = activeTab === 'boards' ? 'whiteboard' : 'chat';
+      if (locked) deferredOpen = () => openNewRoom(kind);
+      else openNewRoom(kind);
       window.history.replaceState({ view: 'hub', tab: activeTab }, '', `?tab=${activeTab}`);
     }
 
     const handlePopState = (e: PopStateEvent) => {
+      if (skipNextPop) {
+        skipNextPop = false;
+        return;
+      }
       overlayGuard = false;
-      newRoomSheetOpen = false;
-      joinRoomSheetOpen = false;
-      langSheetOpen = false;
-      prefSheet = null;
-      panicDialogOpen = false;
-      clearBoardDialogOpen = false;
-      vaultExportOpen = false;
-      vaultExportPw = '';
-      vaultImportOpen = false;
-      vaultImportPw = '';
-      vaultImportError = '';
-      keysSheetOpen = false;
-      actionsRoom = null;
-      endRowInteraction();
-      renameDialogOpen = false;
-      deleteDialogOpen = false;
-      clearTimeout(childGuardTimer);
-      if (childOverlay) closeChildOverlay();
-      childOverlay = false;
-      openOverlays = {};
+      dismissOverlays();
       const state = e.state as { view?: ViewState; roomId?: string; kind?: string; label?: string; tab?: TabId; overlay?: boolean } | null;
       if (state?.overlay) {
         window.history.replaceState({ ...state, overlay: false }, '', window.location.href);
       }
+      let target: RoomTarget | null = null;
+      let tab: string | null | undefined;
       if (state?.view === 'room' || state?.view === 'board') {
-        activeView = state.view;
-        activeRoomId = state.roomId || '';
-        activeRoomLabel = labelForRoom(activeRoomId, state.label || '', state.kind === 'whiteboard' ? 'whiteboard' : 'chat');
-        activeTab = tabForKind(state.kind === 'whiteboard' ? 'whiteboard' : 'chat');
-        roomEnteredViaPush = true;
+        target = { kind: state.kind === 'whiteboard' ? 'whiteboard' : 'chat', roomId: state.roomId || '', label: state.label || '', viaPush: true };
       } else if (state?.view === 'hub') {
-        activeView = 'hub';
-        activeRoomId = '';
-        activeRoomLabel = '';
-        if (state.tab === 'files' || state.tab === 'boards' || state.tab === 'settings' || state.tab === 'chats') {
-          if (state.tab !== activeTab) { searchQuery = ''; chatFilter = 'all'; }
-          activeTab = state.tab;
-        }
-        roomEnteredViaPush = false;
+        tab = state.tab;
       } else {
         const p = new URLSearchParams(window.location.search);
         const r = p.get('room');
-        if (r && validRoomId(r)) {
-          activeRoomId = r;
-          activeView = p.get('kind') === 'whiteboard' ? 'board' : 'room';
-          activeRoomLabel = labelForRoom(r, '', p.get('kind') === 'whiteboard' ? 'whiteboard' : 'chat');
-          activeTab = tabForKind(p.get('kind') === 'whiteboard' ? 'whiteboard' : 'chat');
-        } else {
-          activeView = 'hub';
-          activeRoomId = '';
-          activeRoomLabel = '';
-          const tb = p.get('tab');
-          if (tb === 'files' || tb === 'boards' || tb === 'settings' || tb === 'chats') {
-            if (tb !== activeTab) { searchQuery = ''; chatFilter = 'all'; }
-            activeTab = tb;
-          }
+        if (r && validRoomId(r)) target = { kind: p.get('kind') === 'whiteboard' ? 'whiteboard' : 'chat', roomId: r, label: '', viaPush: false };
+        else tab = p.get('tab');
+      }
+      if (locked) {
+        deferredOpen = target ? () => void reopenRoom(target) : null;
+      }
+      if (target && !locked) {
+        showRoom(target);
+      } else if (!target) {
+        activeView = 'hub';
+        activeRoomId = '';
+        activeRoomLabel = '';
+        if (tab === 'files' || tab === 'boards' || tab === 'settings' || tab === 'chats') {
+          if (tab !== activeTab) { searchQuery = ''; chatFilter = 'all'; shareKept = false; }
+          activeTab = tab;
         }
         roomEnteredViaPush = false;
       }
@@ -1830,6 +2004,9 @@
     };
     window.addEventListener('keydown', onKeydown);
     window.addEventListener('popstate', handlePopState);
+    // Leaving for a standalone room page while locked must not carry a room password along.
+    const onPageHide = () => { if (locked) clearRoomPasswordHandoffs(); };
+    window.addEventListener('pagehide', onPageHide);
     document.addEventListener('click', guardLinks, true);
     const onSwMessage = (e: MessageEvent) => {
       const data = e.data as { type?: string; roomId?: unknown } | null;
@@ -1848,6 +2025,7 @@
       removeViewportSync();
       window.removeEventListener('keydown', onKeydown);
       window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('pagehide', onPageHide);
       navigator.serviceWorker?.removeEventListener('message', onSwMessage);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('offline', onOffline);
@@ -1929,7 +2107,7 @@
 {#snippet joinPwLabel()}<label for="app-join-pw">{t(dict, 'app.join.password')}</label>{/snippet}
 {#snippet newNameError()}<span id="app-new-name-error">{t(dict, 'chat.roomNameRequired')}</span>{/snippet}
 {#snippet joinIdErrorText()}<span id="app-join-id-error">{t(dict, 'app.join.idRequired')}</span>{/snippet}
-{#snippet newPwError()}<span id="app-new-pw-error">{t(dict, 'app.new.passwordShort')}</span>{/snippet}
+{#snippet newPwError()}<span id="app-new-pw-error">{t(dict, newPwChecks.length ? 'app.new.passwordWeak' : 'app.new.passwordShort')}</span>{/snippet}
 
 {#snippet toastDismiss()}
   <button type="button" class="app-toast__close" tabindex={toastOpen ? 0 : -1} onclick={() => (toastOpen = false)} aria-label={t(dict, 'app.close')}>
@@ -2151,26 +2329,28 @@
       {@render roomBar()}
     {:else if activeView === 'board'}
       {@render roomBar()}
-      <div class="app-wb-wrapper">
-        <Whiteboard
-          roomId={activeRoomId}
-          {locale}
-          {dict}
-          appMode={true}
-          initialPassword={boardSessionPassword(activeRoomId)}
-          onPasswordAccepted={(password) => noteRoomPassword('whiteboard', activeRoomId, password)}
-          onExitApp={leaveRoom}
-          onConnStatus={(s) => (roomConn = s)}
-          onHaptic={triggerHaptic}
-          bind:requestReconnect={roomReconnect}
-          onOverlayChange={onChildOverlay}
-          bind:closeOverlay={closeChildOverlay}
-          onClearRequest={(doClear) => {
-            pendingClearBoard = doClear;
-            clearBoardDialogOpen = true;
-          }}
-        />
-      </div>
+      {#if !locked}
+        <div class="app-wb-wrapper">
+          <Whiteboard
+            roomId={activeRoomId}
+            {locale}
+            {dict}
+            appMode={true}
+            initialPassword={boardSessionPassword(activeRoomId)}
+            onPasswordAccepted={(password) => noteRoomPassword('whiteboard', activeRoomId, password)}
+            onExitApp={leaveRoom}
+            onConnStatus={(s) => (roomConn = s)}
+            onHaptic={triggerHaptic}
+            bind:requestReconnect={roomReconnect}
+            onOverlayChange={onChildOverlay}
+            bind:closeOverlay={closeChildOverlay}
+            onClearRequest={(doClear) => {
+              pendingClearBoard = doClear;
+              clearBoardDialogOpen = true;
+            }}
+          />
+        </div>
+      {/if}
     {:else}
       {@const showPlus = platform === 'ios' && (activeTab === 'chats' || activeTab === 'boards')}
       <main class="flex-1 overflow-y-auto min-h-0 app-scroll" class:app-scroll--scrolled={hubScrolled} bind:this={scroller} onscroll={() => { hubScrolled = (scroller?.scrollTop ?? 0) > 2; }}>
@@ -2288,9 +2468,11 @@
           {/if}
         </div>
       {:else if activeTab === 'files'}
-        <div class="app-upload-wrapper app-content">
-          <ShareForm {locale} {dict} appMode />
-        </div>
+        {#if !locked || shareKept}
+          <div class="app-upload-wrapper app-content">
+            <ShareForm {locale} {dict} appMode />
+          </div>
+        {/if}
       {:else if activeTab === 'settings'}
         {@const ios = platform === 'ios'}
         <div class="app-content app-settings">
@@ -2668,7 +2850,7 @@
       </Tabbar>
     {/if}
 
-    {#if ready && mountedRoomId}
+    {#if ready && !locked && mountedRoomId}
       {#key mountedRoomId}
         <div class="app-room-wrapper" class:app-room-wrapper--hidden={activeView !== 'room'} role={activeView === 'room' ? 'main' : undefined} inert={activeView !== 'room' || undefined}>
           <ChatRoom
@@ -2902,7 +3084,7 @@
       <div class="app-sheet__handle"></div>
       <div class="app-sheet-body app-keys">
         {@render sheetHeader(t(dict, 'app.settings.keys'), () => { keysSheetOpen = false; consumeOverlayGuard(); }, undefined, 'app-keys-title')}
-        {#if keysSheetOpen}
+        {#if keysSheetOpen && !locked}
           <KeysPanel {dict} />
         {/if}
       </div>
@@ -3088,6 +3270,17 @@
       <SlideToConfirm label={t(dict, 'app.settings.wipeSlide')} hint={t(dict, 'app.settings.wipeSlideHint')} active={panicDialogOpen} onconfirm={() => void handlePanic()} />
       {#snippet buttons()}
         <DialogButton class="app-dialog-cancel" onClick={() => { panicDialogOpen = false; consumeOverlayGuard(); }}>{t(dict, 'app.cancel')}</DialogButton>
+      {/snippet}
+    </Dialog>
+
+    <Dialog opened={wipeIssueOpen} inert={!wipeIssueOpen} onBackdropClick={() => { wipeIssueOpen = false; consumeOverlayGuard(); }} data-app-overlay="wipeIssue" role="alertdialog" aria-modal="true" aria-labelledby="app-wipe-issue-title" aria-describedby="app-wipe-issue-body" tabindex="-1">
+      {#snippet title()}<span id="app-wipe-issue-title">{t(dict, 'app.settings.wipeError')}</span>{/snippet}
+      <span id="app-wipe-issue-body">
+        {#if wipeIssue.data}<span class="block">{t(dict, 'app.settings.wipeUnconfirmed')}</span>{/if}
+        {#if wipeIssue.push}<span class="block" class:mt-3={wipeIssue.data}>{t(dict, 'app.settings.wipePushLeft')}</span>{/if}
+      </span>
+      {#snippet buttons()}
+        <DialogButton class="app-dialog-cancel" onClick={() => { wipeIssueOpen = false; consumeOverlayGuard(); }}>{t(dict, 'app.close')}</DialogButton>
       {/snippet}
     </Dialog>
 
