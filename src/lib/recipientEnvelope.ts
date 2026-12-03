@@ -3,11 +3,11 @@ import { equalBytes, hkdfAesKey, hkdfBytes, hkdfKey } from './kdf';
 import { padme } from './padding';
 import { randomIndex } from './random';
 import {
-  CARD_MAX_BYTES, KEM_CIPHERTEXT_BYTES, KEM_PUBLIC_BYTES, SIGNATURE_BYTES, parseCard, sha256, signMessage, verifySignature,
+  CARD_MAX_BYTES, KEM_CIPHERTEXT_BYTES, KEM_PUBLIC_BYTES, PQ_PUBLIC_BYTES, SIGNATURE_BYTES, parseCard, sha256, signMessage, verifySignature,
   type Card, type Identity,
 } from './identity';
 
-const ECR1_MAGIC = new Uint8Array([0x45, 0x43, 0x52, 0x31, 1]);
+const ECR1_MAGIC = new Uint8Array([0x45, 0x43, 0x52, 0x31, 2]);
 export const RECIPIENT_SLOTS = 8;
 const FILE_KEY_BYTES = 32;
 const TAG_BYTES = 16;
@@ -17,8 +17,8 @@ const COMMITMENT_OFFSET = ECR1_MAGIC.length + RECIPIENT_SLOTS * SLOT_BYTES;
 const HEADER_BYTES = COMMITMENT_OFFSET + 32;
 const LENGTH_BYTES = 4;
 const FLAG_SIGNED = 1;
-const SIGNED_EXTRA_MAX = 2 + CARD_MAX_BYTES + SIGNATURE_BYTES;
-const SIG_CONTEXT = new TextEncoder().encode('encrypt.click/recipient/v1/sig');
+const SIGNED_EXTRA_MAX = 2 + CARD_MAX_BYTES + PQ_PUBLIC_BYTES + SIGNATURE_BYTES;
+const SIG_CONTEXT = new TextEncoder().encode('encrypt.click/recipient/v2/sig');
 
 export const RECIPIENT_HEADER_BYTES = HEADER_BYTES;
 
@@ -114,7 +114,8 @@ export type SealRecipientOptions = { signer?: Identity | null; maxLength?: numbe
  * ECR1: magic and version, eight slots of an X-Wing ciphertext and the file key wrapped under its shared secret,
  * a commitment to the file key, then AES-256-GCM over the length-prefixed, Padmé-padded body with the whole header
  * as AAD. Unused slots go to throwaway keys and the slot order is shuffled, so the file shows neither who can open
- * it nor how many. A signature covers the hash of the header, slots included, and of the content.
+ * it nor how many. A hybrid Ed25519 and ML-DSA-65 signature covers the hash of the header, slots included, and of the
+ * content; the sender's ML-DSA public key travels next to the card, which commits to its hash.
  */
 export async function sealForRecipients(content: Uint8Array | Uint8Array[], recipients: Uint8Array[], options: SealRecipientOptions = {}): Promise<Uint8Array> {
   const unique: Uint8Array[] = [];
@@ -153,10 +154,11 @@ export async function sealForRecipients(content: Uint8Array | Uint8Array[], reci
     if (options.signer) {
       const card = options.signer.card.bytes;
       const signature = await signMessage(options.signer, new Uint8Array([...SIG_CONTEXT, ...(await sha256(header)), ...(await sha256(joined))]));
-      signedExtra = new Uint8Array(2 + card.length + SIGNATURE_BYTES);
+      signedExtra = new Uint8Array(2 + card.length + PQ_PUBLIC_BYTES + SIGNATURE_BYTES);
       new DataView(signedExtra.buffer).setUint16(0, card.length);
       signedExtra.set(card, 2);
-      signedExtra.set(signature, 2 + card.length);
+      signedExtra.set(options.signer.pqPub, 2 + card.length);
+      signedExtra.set(signature, 2 + card.length + PQ_PUBLIC_BYTES);
     }
 
     const inner = LENGTH_BYTES + 1 + signedExtra.length + length;
@@ -216,23 +218,26 @@ export async function openRecipientEnvelope(data: Uint8Array, kemSecret: Uint8Ar
   let offset = LENGTH_BYTES + 1;
   let sender: Card | null = null;
   let signature: Uint8Array | null = null;
+  let pqPub: Uint8Array | null = null;
   if (flags & FLAG_SIGNED) {
     if (offset + 2 > body.length) throw new Error('Invalid encrypted data');
     const cardLength = view.getUint16(offset);
     offset += 2;
-    if (cardLength > CARD_MAX_BYTES || offset + cardLength + SIGNATURE_BYTES > body.length) throw new Error('Invalid encrypted data');
+    if (cardLength > CARD_MAX_BYTES || offset + cardLength + PQ_PUBLIC_BYTES + SIGNATURE_BYTES > body.length) throw new Error('Invalid encrypted data');
     sender = await parseCard(body.slice(offset, offset + cardLength));
     if (!sender) throw new Error('Invalid sender card');
     offset += cardLength;
+    pqPub = body.slice(offset, offset + PQ_PUBLIC_BYTES);
+    offset += PQ_PUBLIC_BYTES;
     signature = body.slice(offset, offset + SIGNATURE_BYTES);
     offset += SIGNATURE_BYTES;
   }
   if (offset + length > body.length) throw new Error('Invalid encrypted data');
   if (body.subarray(offset + length).some((byte) => byte !== 0)) throw new Error('Invalid encrypted data');
   const content = body.slice(offset, offset + length);
-  if (sender && signature) {
+  if (sender && signature && pqPub) {
     const message = new Uint8Array([...SIG_CONTEXT, ...(await sha256(header)), ...(await sha256(content))]);
-    if (!(await verifySignature(sender.signPub, signature, message))) throw new Error('Invalid sender signature');
+    if (!(await verifySignature(sender, pqPub, signature, message))) throw new Error('Invalid sender signature');
   }
   return { content, sender };
 }

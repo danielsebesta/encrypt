@@ -1,4 +1,4 @@
-import { generateSigningIdentity, validPublicKey, validSignerId, type SigningIdentity } from './chatCrypto';
+import { generateSigningIdentity, validPqSeed, validSignerId, type SigningIdentity } from './roomSignature';
 import { deleteIdbDatabase, type IdbDeleteResult } from './idbDelete';
 import { getWipeEpoch, isWipeInProgress, wipedSince } from './appWipe';
 
@@ -27,7 +27,10 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
 
 async function readIdentity(db: IDBDatabase, room: string): Promise<SigningIdentity | null> {
   const value = await requestResult(db.transaction(STORE, 'readonly').objectStore(STORE).get(room)) as Partial<SigningIdentity> | undefined;
-  return value && validPublicKey(value.publicKey) && value.privateKey instanceof CryptoKey ? { publicKey: value.publicKey, privateKey: value.privateKey } : null;
+  // An identity stored before signatures became hybrid has no ML-DSA seed and is replaced by a fresh one.
+  return value && validSignerId(value.publicKey) && value.privateKey instanceof CryptoKey && validPqSeed(value.pqSeed)
+    ? { publicKey: value.publicKey, privateKey: value.privateKey, pqSeed: value.pqSeed }
+    : null;
 }
 
 async function writeIdentity(db: IDBDatabase, room: string, identity: SigningIdentity): Promise<void> {

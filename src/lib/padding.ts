@@ -7,10 +7,11 @@ export function padme(length: number): number {
   return Math.ceil(length / step) * step;
 }
 
-export const PAD_MIN_BYTES = 512;
 export const PAD_MAX_CHARS = 65536;
-// signPayload appends ,"_pk":"<43 chars>" and ,"_sig":"<86 chars>" after the padding is in place.
-export const SIGNATURE_BYTES = 52 + 96;
+// signPayload appends these after the padding is in place: ,"_pk":"<43.43 chars>" ,"_pq":"<1750>" ,"_sig":"<86>" ,"_pqsig":"<3227>"
+export const SIGNATURE_BYTES = (8 + 87 + 1) + (8 + 1750 + 1) + (9 + 86 + 1) + (11 + 3227 + 1);
+// The hybrid signature fields alone are 5190 bytes, so the floor sits above them and still hides payloads up to 954 bytes.
+export const PAD_MIN_BYTES = 6144;
 
 const utf8Length = (text: string) => new TextEncoder().encode(text).length;
 

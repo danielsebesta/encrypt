@@ -38,9 +38,10 @@
   import {
     roomMessageKey,
     encryptMessage as sealMessage, decryptMessage, arrayToB64url,
-    signPayload, verifyPayload, safetyNumber, keyCode,
-    roomForwardSecret, forwardLocalKey, sealLocal, openLocal, type SigningIdentity,
+    safetyNumber, keyCode,
+    roomForwardSecret, forwardLocalKey, sealLocal, openLocal,
   } from '../../lib/chatCrypto';
+  import { signPayload, verifyPayload, type SigningIdentity } from '../../lib/roomSignature';
   import { encryptDataWithKey, decryptData } from '../../lib/fileCrypto';
   import { uploadFirstParty, sendWithUploadPass } from '../../lib/firstPartyUpload';
   import { decryptSendBlob, downloadFirstSource, downloadSources, isSendUrl, prepareSendUpload } from '../../lib/sendClient';

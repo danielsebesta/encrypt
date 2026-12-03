@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CARD_MAX_BYTES, KEM_PUBLIC_BYTES, cardFromInput, cardLink, cardToText, cleanName, contactId, deriveIdentity, fingerprint, parseCard,
-  renameIdentity, sameKeys,
+  CARD_MAX_BYTES, KEM_PUBLIC_BYTES, PQ_PUBLIC_BYTES, SIGNATURE_BYTES, cardFromInput, cardLink, cardToText, cleanName, contactId, deriveIdentity,
+  fingerprint, parseCard, renameIdentity, sameKeys, signMessage, verifySignature,
 } from '../src/lib/identity';
 import {
   NotForThisKey, RECIPIENT_HEADER_BYTES, RECIPIENT_SLOTS, isRecipientEnvelope, openRecipientEnvelope, recipientOverhead, sealForRecipients,
@@ -78,7 +78,7 @@ test('every recipient opens the file, nobody else does', async () => {
   const content = text('hello recipients');
   const sealed = await sealForRecipients(content, [...people.map((p) => p.card.kemPub), sender.card.kemPub], { signer: sender });
   assert.ok(isRecipientEnvelope(sealed));
-  assert.equal(sealed.length, RECIPIENT_HEADER_BYTES + padme(4 + 1 + 2 + sender.card.bytes.length + 64 + content.length) + 16);
+  assert.equal(sealed.length, RECIPIENT_HEADER_BYTES + padme(4 + 1 + 2 + sender.card.bytes.length + PQ_PUBLIC_BYTES + SIGNATURE_BYTES + content.length) + 16);
   for (const person of [...people, sender]) {
     const opened = await openRecipientEnvelope(sealed, person.kemSecret);
     assert.deepEqual(opened.content, content);
@@ -143,6 +143,24 @@ test('a recipient cannot re-address a signed file to someone else under the send
   const forgedOpen = await openRecipientEnvelope(forged, third.kemSecret);
   assert.ok(forgedOpen.sender && sameKeys(forgedOpen.sender, reader.card));
   assert.equal((await openRecipientEnvelope(resealed, third.kemSecret)).sender, null);
+});
+
+test('a signature holds only with both halves and the ML-DSA key the card commits to', async () => {
+  const signer = await deriveIdentity(seed(), 'Signer');
+  const other = await deriveIdentity(seed(), 'Other');
+  const message = text('signed message');
+  const signature = await signMessage(signer, message);
+  assert.equal(signature.length, SIGNATURE_BYTES);
+  assert.equal(await verifySignature(signer.card, signer.pqPub, signature, message), true);
+  assert.equal(await verifySignature(signer.card, signer.pqPub, signature, text('other message')), false);
+  assert.equal(await verifySignature(signer.card, other.pqPub, signature, message), false);
+  const swapped = { signPub: signer.card.signPub, pqHash: other.card.pqHash, kemPub: signer.card.kemPub };
+  assert.notEqual(await fingerprint(swapped), await fingerprint(signer.card));
+  for (const [start, end] of [[0, 64], [64, SIGNATURE_BYTES]]) {
+    const broken = signature.slice();
+    broken.fill(0, start, end);
+    assert.equal(await verifySignature(signer.card, signer.pqPub, broken, message), false);
+  }
 });
 
 test('a signature is bound to its own header', async () => {

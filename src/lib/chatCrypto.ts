@@ -1,11 +1,6 @@
 import { hkdfAesKey, hkdfBytes } from './kdf';
 import { trimTrailing } from './trailing';
 
-const ED25519 = { name: 'Ed25519' };
-const SIGNATURE_RE = /^[A-Za-z0-9_-]{86}$/;
-const PUBLIC_KEY_RE = /^[A-Za-z0-9_-]{43}$/;
-const SIGNER_ID_RE = /^[A-Za-z0-9_-]{43}(\.[A-Za-z0-9_-]{43})?$/;
-
 function bytesToArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
@@ -48,57 +43,6 @@ export async function openLocal(key: CryptoKey, id: string, sealed: string): Pro
   }
 }
 
-export type SigningIdentity = { publicKey: string; privateKey: CryptoKey };
-
-// The private half is created non-extractable so it can be stored in IndexedDB but never read back as bytes.
-export async function generateSigningIdentity(): Promise<SigningIdentity> {
-  const pair = await crypto.subtle.generateKey(ED25519, false, ['sign', 'verify']) as CryptoKeyPair;
-  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
-  return { publicKey: arrayToB64url(raw), privateKey: pair.privateKey };
-}
-
-export function validPublicKey(value: unknown): value is string {
-  return typeof value === 'string' && PUBLIC_KEY_RE.test(value);
-}
-
-export function validSignerId(value: unknown): value is string {
-  return typeof value === 'string' && SIGNER_ID_RE.test(value);
-}
-
-// The signature covers the stable JSON of every field but itself, including the room and stamp fields.
-export async function signPayload(identity: SigningIdentity, json: string): Promise<string> {
-  const value = JSON.parse(json) as Record<string, unknown>;
-  const { _sig, ...rest } = value;
-  const unsigned: Record<string, unknown> = { ...rest, _pk: identity.publicKey };
-  const bytes = new TextEncoder().encode(stableStringify(unsigned));
-  const sig = await crypto.subtle.sign(ED25519, identity.privateKey, bytesToArrayBuffer(bytes));
-  return JSON.stringify({ ...unsigned, _sig: arrayToB64url(new Uint8Array(sig)) });
-}
-
-const verifyKeys = new Map<string, Promise<CryptoKey>>();
-
-function verifyKey(publicKey: string): Promise<CryptoKey> {
-  let key = verifyKeys.get(publicKey);
-  if (!key) {
-    key = crypto.subtle.importKey('raw', bytesToArrayBuffer(b64urlToArray(publicKey)), ED25519, false, ['verify']);
-    verifyKeys.set(publicKey, key);
-  }
-  return key;
-}
-
-export async function verifyPayload(value: unknown): Promise<string | null> {
-  if (!value || typeof value !== 'object') return null;
-  const { _sig, ...unsigned } = value as Record<string, unknown>;
-  if (!validPublicKey(unsigned._pk) || typeof _sig !== 'string' || !SIGNATURE_RE.test(_sig)) return null;
-  try {
-    const bytes = new TextEncoder().encode(stableStringify(unsigned));
-    const ok = await crypto.subtle.verify(ED25519, await verifyKey(unsigned._pk), bytesToArrayBuffer(b64urlToArray(_sig)), bytesToArrayBuffer(bytes));
-    return ok ? unsigned._pk : null;
-  } catch {
-    return null;
-  }
-}
-
 const SAFETY_EMOJI = [
   '🐶', '🐱', '🦁', '🦊', '🐸', '🐵', '🦄', '🐼',
   '🐨', '🐯', '🐷', '🐮', '🐔', '🐧', '🐦', '🐤',
@@ -119,12 +63,12 @@ function emojiGroups(bytes: Uint8Array, count: number): string {
 }
 
 export async function safetyNumber(a: string, b: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-512', new TextEncoder().encode(`encrypt.click:safety-v3:${[a, b].sort().join(':')}`)));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-512', new TextEncoder().encode(`encrypt.click:safety-v4:${[a, b].sort().join(':')}`)));
   return emojiGroups(digest, 7);
 }
 
 export async function keyCode(publicKey: string): Promise<string> {
-  return emojiGroups(await sha256Bytes(`encrypt.click:chat-key-v2:${publicKey}`), 4);
+  return emojiGroups(await sha256Bytes(`encrypt.click:chat-key-v3:${publicKey}`), 4);
 }
 
 export async function importRoomKey(b64Key: string): Promise<CryptoKey> {

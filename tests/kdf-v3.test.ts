@@ -8,10 +8,8 @@ import { encrypt, decrypt, to14BitChunks } from '../src/lib/aesGcm';
 import { encryptData, decryptData } from '../src/lib/fileCrypto';
 import { SEND_ENVELOPE_LIMIT, FIRST_PARTY_ENVELOPE_LIMIT } from '../src/lib/httpLimits';
 import { accessChannel, roomSecret } from '../src/lib/roomAccess';
-import {
-  roomMessageKey, encryptMessage, decryptMessage, importRoomKey,
-  generateSigningIdentity, signPayload, safetyNumber, keyCode,
-} from '../src/lib/chatCrypto';
+import { roomMessageKey, encryptMessage, decryptMessage, importRoomKey, safetyNumber, keyCode } from '../src/lib/chatCrypto';
+import { generateSigningIdentity, signPayload } from '../src/lib/roomSignature';
 import { roomLookup, configStamp } from '../src/lib/chatRoomSettings';
 import { stampPayload, validPayload } from '../src/lib/chatProtocol';
 import { deriveBoardAccess, boardMessageBase, sealBoardMessage, openBoardMessage } from '../src/lib/whiteboardCrypto';
@@ -238,7 +236,7 @@ test('whiteboard messages each get their own HKDF subkey, and the old format is 
   assert.equal(await openEnvelope(base, oldFormat, 'cursor', 'c'.repeat(64)), null);
 });
 
-test('signed payloads land on Padmé buckets with a 512-byte floor, and the pad is bounded', async () => {
+test('signed payloads land on Padmé buckets with a 6 KiB floor, and the pad is bounded', async () => {
   const me = await generateSigningIdentity();
   const room = 'a'.repeat(64);
   const alias = [12, 200, 33];
@@ -246,20 +244,25 @@ test('signed payloads land on Padmé buckets with a 512-byte floor, and the pad 
     { type: 'typing', alias },
     { type: 'verify', challenge: crypto.randomUUID(), alias, clientId: crypto.randomUUID() },
     { type: 'chat-message', id: 'abcdef0123456789', text: 'hi', alias, ttl: 0, createdAt: Date.now() },
+    { type: 'chat-message', id: 'abcdef0123456789', text: 'x'.repeat(600), alias, ttl: 0, createdAt: Date.now() },
   ];
   for (const sample of samples) {
     const signed = await signPayload(me, padPayload(stampPayload(JSON.stringify(sample), room)));
     assert.equal(utf8(signed), PAD_MIN_BYTES);
     assert.equal(validPayload(JSON.parse(signed), room), true);
   }
-  for (const text of ['x'.repeat(700), 'ž'.repeat(1500), '🔒'.repeat(3000)]) {
+  for (const text of ['x'.repeat(1200), 'ž'.repeat(1500), '🔒'.repeat(3000)]) {
     const signed = await signPayload(me, padPayload(stampPayload(JSON.stringify({ type: 'chat-message', text, alias }), room)));
     const size = utf8(signed);
     assert.ok(size > PAD_MIN_BYTES && size === padme(size), String(size));
   }
   const unsigned = padPayload(stampPayload(JSON.stringify({ type: 'typing' }), room), 0);
   assert.equal(utf8(unsigned), PAD_MIN_BYTES);
-  assert.equal(SIGNATURE_BYTES, 148);
+  assert.equal(SIGNATURE_BYTES, 5190);
+  const signedShort = JSON.parse(await signPayload(me, JSON.stringify({ a: 1 })));
+  const { _pk, _pq, _sig, _pqsig, ...rest } = signedShort;
+  assert.equal(utf8(JSON.stringify(signedShort)) - utf8(JSON.stringify(rest)), SIGNATURE_BYTES);
+  assert.deepEqual([_pk.length, _pq.length, _sig.length, _pqsig.length], [87, 1750, 86, 3227]);
 
   const ok = JSON.parse(stampPayload(JSON.stringify({ type: 'typing' }), room));
   assert.equal(validPayload({ ...ok, _pad: '' }, room), true);
@@ -284,8 +287,9 @@ test('safety emojis come from SHA-512 over the sorted keys and match on both sid
   assert.equal(ab, await safetyNumber(bob, alice));
   assert.equal(ab.split(' ').length, 7);
   assert.notEqual(ab, await safetyNumber(alice, (await generateSigningIdentity()).publicKey));
-  const digest = nodeCrypto.createHash('sha512').update(`encrypt.click:safety-v3:${[alice, bob].sort().join(':')}`).digest();
+  const digest = nodeCrypto.createHash('sha512').update(`encrypt.click:safety-v4:${[alice, bob].sort().join(':')}`).digest();
   const expected = Array.from(digest.subarray(0, 7), (b) => emoji[b % emoji.length]).join(' ');
   assert.equal(ab, expected);
   assert.equal((await keyCode(alice)).split(' ').length, 4);
+  assert.match(alice, /^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/);
 });

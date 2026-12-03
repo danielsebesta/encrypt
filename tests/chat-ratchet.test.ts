@@ -6,7 +6,7 @@ import {
   LIVE_SYNC_MIN_GAP_MS, LIVE_SYNC_RETURN_GAP_MS, LiveSyncInbox, LiveSyncScheduler, SYNC_EXPECT_MS, planSyncBatches,
   screenSyncItems, stampPayload,
 } from '../src/lib/chatProtocol';
-import { generateSigningIdentity, signPayload } from '../src/lib/chatCrypto';
+import { generateSigningIdentity, signPayload } from '../src/lib/roomSignature';
 
 const hex = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 const pk = (name: string) => name.padEnd(43, 'x');

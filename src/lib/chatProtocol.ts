@@ -1,5 +1,5 @@
 import { NICKNAME_RE } from './alias';
-import { verifyPayload } from './chatCrypto';
+import { verifyPayload } from './roomSignature';
 import { MAX_SYNC_ITEMS, type FsMember } from './chatRatchet';
 import { MAX_SINGLE_UPLOAD_BYTES } from './httpLimits';
 import { validPad } from './padding';
@@ -187,13 +187,14 @@ export class JoinChallenge {
 export const LIVE_SYNC_MESSAGES = 200;
 export const LIVE_SYNC_BATCH_CHARS = 300_000;
 export const LIVE_SYNC_MAX_ITEMS = 700;
-export const LIVE_SYNC_MAX_CHARS = 1_500_000;
+// Every signed item carries about 5 KB of hybrid signatures, so 700 short items take about 4.5 MB.
+export const LIVE_SYNC_MAX_CHARS = 4_500_000;
 export const LIVE_SYNC_MIN_GAP_MS = 60_000;
 export const LIVE_SYNC_RETURN_GAP_MS = 5_000;
 export const MAX_SYNC_INVALID = 3;
 const SYNC_CHUNK = 25;
 // Sealing roughly doubles a batch on the wire, so this keeps a sync well inside the relay's per-connection budget.
-const SYNC_CHARS_PER_MS = 50;
+const SYNC_CHARS_PER_MS = 100;
 const MAX_SYNC_PEERS = 256;
 const MAX_SYNC_QUEUE = 64;
 const SYNC_TYPES = new Set(['chat-message', 'reaction', 'member-event']);
@@ -295,8 +296,8 @@ export const SYNC_EXPECT_MS = 10 * 60_000;
 const SYNC_BUDGET_WINDOW_MS = 60_000;
 type SyncBudget = { start: number; batches: number; items: number; chars: number };
 export type SyncLimits = { batches: number; items: number; chars: number };
-const SIGNER_LIMITS: SyncLimits = { batches: 16, items: 2 * LIVE_SYNC_MAX_ITEMS, chars: 6_000_000 };
-const TOTAL_LIMITS: SyncLimits = { batches: 160, items: 8_000, chars: 30_000_000 };
+const SIGNER_LIMITS: SyncLimits = { batches: 32, items: 2 * LIVE_SYNC_MAX_ITEMS, chars: 18_000_000 };
+const TOTAL_LIMITS: SyncLimits = { batches: 320, items: 8_000, chars: 90_000_000 };
 
 /**
  * History is accepted only from a member this session has just exchanged a join with, and within budgets of its own,

@@ -4,10 +4,10 @@
   import LinkWithQr from '../share/LinkWithQr.svelte';
   import NewPassword from './NewPassword.svelte';
   import { t } from '../../lib/t';
-  import { cardLink, cleanName, fingerprint, renameIdentity, type Card } from '../../lib/identity';
+  import { cardLink, cleanName, fingerprint, forgetIdentityKeys, renameIdentity, type Card } from '../../lib/identity';
   import {
     createPasskeyIdentity, createPasswordIdentity, exportBackup, finishPasskeyIdentity, forgetIdentity, identityState, importBackup,
-    passkeyMaybe, renameStoredIdentity, restorePasskeyIdentity, unlockIdentity, warmIdentity, type IdentityState,
+    passkeyMaybe, renameStoredIdentity, restorePasskeyIdentity, unlockIdentity, updateIdentity, warmIdentity, type IdentityState,
   } from '../../lib/identityVault';
   import { keyErrorText, saveBytes, strongPassword } from './keysUi';
 
@@ -178,12 +178,30 @@
         return;
       }
       const renamed = await renameIdentity(unlocked.identity, renameValue);
-      unlocked.identity.kemSecret.fill(0);
+      forgetIdentityKeys(unlocked.identity);
       await renameStoredIdentity(renamed.card.bytes);
       renaming = false;
       unlockPassword = '';
       await refresh();
       notice = t(dict, 'keys.saved');
+    } catch {
+      error = keyErrorText(dict, 'failed');
+    } finally {
+      busy = '';
+    }
+  }
+
+  async function updateKey() {
+    if (busy || current?.state !== 'outdated') return;
+    begin('update');
+    try {
+      const result = await updateIdentity(current.kind === 'password' ? unlockPassword : undefined);
+      if ('error' in result) {
+        error = keyErrorText(dict, result.error);
+        return;
+      }
+      unlockPassword = '';
+      await refresh();
     } catch {
       error = keyErrorText(dict, 'failed');
     } finally {
@@ -310,6 +328,34 @@
       <button type="button" class="btn" aria-busy={busy === 'finish'} disabled={!!busy} on:click={finishSetup}><Icon name="fingerprint-pattern" />{t(dict, 'keys.me.finish')}</button>
       <button type="button" class="btn-ghost" disabled={!!busy} on:click={deleteKey}>{t(dict, 'keys.me.startOver')}</button>
     </div>
+  {:else if current.state === 'outdated'}
+    <p class="status status--warn">{t(dict, 'keys.me.outdated')}</p>
+    <form class="stack" novalidate on:submit|preventDefault={updateKey}>
+      {#if current.kind === 'password'}
+        <div class="field">
+          <label class="label" for="mk-update-password">{t(dict, 'keys.me.passwordLabel')}</label>
+          <input id="mk-update-password" class="input" type="password" autocomplete="off" bind:value={unlockPassword} />
+        </div>
+      {/if}
+      {#if !confirmDelete}
+        <div class="actions max-sm:flex-col max-sm:items-stretch">
+          <button type="submit" class="btn" aria-busy={busy === 'update'} disabled={!!busy}><Icon name={current.kind === 'passkey' ? 'fingerprint-pattern' : 'key'} />{t(dict, 'keys.me.update')}</button>
+          <button type="button" class="btn-ghost" disabled={!!busy} on:click={() => { confirmDelete = true; error = ''; }}><Icon name="trash" />{t(dict, 'keys.me.delete')}</button>
+        </div>
+      {/if}
+    </form>
+    {#if confirmDelete}
+      <div class="status status--warn">
+        <div>
+          <p class="status__title">{t(dict, 'keys.me.deleteConfirm')}</p>
+          {#if current.kind === 'passkey'}<p>{t(dict, 'keys.me.deletePasskeyNote')}</p>{/if}
+        </div>
+      </div>
+      <div class="actions max-sm:flex-col max-sm:items-stretch">
+        <button type="button" class="btn-danger" aria-busy={busy === 'delete'} disabled={!!busy} on:click={deleteKey}><Icon name="trash" />{t(dict, 'keys.me.deleteYes')}</button>
+        <button type="button" class="btn-ghost" on:click={() => { confirmDelete = false; }}>{t(dict, 'common.back')}</button>
+      </div>
+    {/if}
   {:else if ready}
     <dl class="review">
       <div class="review__row">

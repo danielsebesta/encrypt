@@ -4,9 +4,8 @@ import {
   ForwardSecrecySession, ReceiveChains, SenderChain, PairKeys, createEphemeralKeyPair, wrapChainKey, unwrapChainKey,
   ORIGIN_WINDOW_MS, ROTATE_AFTER_MS, PENDING, type FsSealed,
 } from '../src/lib/chatRatchet';
-import {
-  forwardLocalKey, sealLocal, openLocal, roomForwardSecret, generateSigningIdentity, signPayload, verifyPayload,
-} from '../src/lib/chatCrypto';
+import { forwardLocalKey, sealLocal, openLocal, roomForwardSecret } from '../src/lib/chatCrypto';
+import { generateSigningIdentity, signPayload, verifyPayload } from '../src/lib/roomSignature';
 import { hkdfKey } from '../src/lib/kdf';
 import { createKemKeyPair, kemOpen, kemSeal, validKemCiphertext, validKemKey } from '../src/lib/hybridKem';
 import { isContent, relayedContentOk, stampPayload, validPayload } from '../src/lib/chatProtocol';

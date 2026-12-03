@@ -1,5 +1,6 @@
 import { parseAlias } from './alias';
-import { signPayload, stableStringify, verifyPayload, type SigningIdentity } from './chatCrypto';
+import { stableStringify } from './chatCrypto';
+import { signPayload, verifyPayload, type SignatureFields, type SigningIdentity } from './roomSignature';
 import { padPayload, validPad } from './padding';
 import { openBoardMessage, sealBoardMessage } from './whiteboardCrypto';
 import type { TrustTable } from './chatIdentity';
@@ -59,7 +60,7 @@ export function freshEnvelope(replay: ReplayWindow, kind: unknown, body: Record<
     : replay.accept(id);
 }
 
-export async function signBoardItem<T extends Record<string, unknown>>(identity: SigningIdentity, item: T, room: string): Promise<T & { _pk: string; _sig: string }> {
+export async function signBoardItem<T extends Record<string, unknown>>(identity: SigningIdentity, item: T, room: string): Promise<T & SignatureFields> {
   const signed = JSON.parse(await signPayload(identity, JSON.stringify({ ...item, _room: room })));
   delete signed._room;
   return signed;
@@ -86,6 +87,22 @@ export class BoardItemSigners {
       this.verdicts.set(signed, signer);
     }
     return signer;
+  }
+}
+
+/** Remembers the newest queued frame per sender, so older ones still in the queue can be skipped. */
+export class LatestFrames {
+  private latest = new Map<string, unknown>();
+
+  queue(from: string, frame: unknown) {
+    this.latest.set(from, frame);
+  }
+
+  /** True when this is still the newest frame from that sender; it is then no longer remembered. */
+  take(from: string, frame: unknown): boolean {
+    if (this.latest.get(from) !== frame) return false;
+    this.latest.delete(from);
+    return true;
   }
 }
 

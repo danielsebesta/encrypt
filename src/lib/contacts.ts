@@ -95,7 +95,7 @@ export async function getContact(id: string): Promise<Contact | null> {
   }
 }
 
-export async function findContact(card: Pick<Card, 'signPub' | 'kemPub'>): Promise<Contact | null> {
+export async function findContact(card: Pick<Card, 'signPub' | 'pqHash' | 'kemPub'>): Promise<Contact | null> {
   return getContact(await contactId(card));
 }
 

@@ -9,10 +9,11 @@ import {
 } from '../src/lib/appWipe';
 import { deleteIdbDatabase, unconfirmedIdbDeletions } from '../src/lib/idbDelete';
 import { forgetChatIdentity, loadRoomIdentity } from '../src/lib/chatIdentity';
+import { generateSigningIdentity } from '../src/lib/roomSignature';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
 
-const NOT_STORAGE = new Set(['encrypt.click:', 'encrypt.click:safety-v3:']);
+const NOT_STORAGE = new Set(['encrypt.click:', 'encrypt.click:safety-v4:']);
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -160,9 +161,9 @@ test('database deletion reports success only when the browser confirms it', asyn
   }
 });
 
-function installIdentityIdb({ failRead = false } = {}) {
+function installIdentityIdb({ failRead = false, stored = {} as Record<string, unknown> } = {}) {
   const log = { opened: 0, closed: 0, writes: 0 };
-  const data = new Map<string, unknown>();
+  const data = new Map<string, unknown>(Object.entries(stored));
   const answer = (result: unknown, fail = false) => {
     const request: { result: unknown; error: Error; onsuccess?: () => void; onerror?: () => void } = { result, error: new Error('read') };
     queueMicrotask(() => (fail ? request.onerror?.() : request.onsuccess?.()));
@@ -197,6 +198,21 @@ test('loading a room identity closes its database connection', async () => {
     const broken = installIdentityIdb({ failRead: true });
     await loadRoomIdentity('alpha');
     assert.deepEqual(broken, { opened: 1, closed: 1, writes: 0 });
+  } finally {
+    Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
+
+test('a stored identity without an ML-DSA seed is replaced by a fresh hybrid one', async () => {
+  try {
+    const old = await generateSigningIdentity();
+    const log = installIdentityIdb({ stored: { alpha: { publicKey: old.publicKey.split('.')[0], privateKey: old.privateKey } } });
+    const fresh = await loadRoomIdentity('alpha');
+    assert.notEqual(fresh.publicKey, old.publicKey);
+    assert.match(fresh.publicKey, /^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/);
+    assert.equal(fresh.pqSeed.length, 32);
+    assert.equal(log.writes, 1);
+    assert.equal((await loadRoomIdentity('alpha')).publicKey, fresh.publicKey);
   } finally {
     Reflect.deleteProperty(globalThis, 'indexedDB');
   }

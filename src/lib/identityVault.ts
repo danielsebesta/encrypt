@@ -1,5 +1,5 @@
 import { deleteIdbDatabase } from './idbDelete';
-import { cleanName, deriveIdentity, parseCard, sameKeys, SEED_BYTES, type Card, type Identity } from './identity';
+import { cleanName, deriveIdentity, forgetIdentityKeys, parseCard, sameKeys, SEED_BYTES, type Card, type Identity } from './identity';
 import { hkdfBytes, hkdfKey } from './kdf';
 import { openPassword, sealPassword, PASSWORD_ENVELOPE_MAGIC } from './passwordEnvelope';
 
@@ -21,7 +21,8 @@ type StoredRecord = PasskeyRecord | PasswordRecord | PendingRecord;
 export type IdentityState =
   | { state: 'none' }
   | { state: 'pending'; name: string }
-  | { state: 'ready'; kind: IdentityKind; card: Card };
+  | { state: 'ready'; kind: IdentityKind; card: Card }
+  | { state: 'outdated'; kind: IdentityKind };
 
 export type PasskeyResult = 'ok' | 'pending' | 'no-prf' | 'wrong-passkey' | 'cancelled' | 'failed';
 
@@ -202,7 +203,7 @@ export async function identityState(): Promise<IdentityState> {
   if (!current) return { state: 'none' };
   if (current.kind === 'pending') return { state: 'pending', name: current.name };
   const card = await parseCard(current.card);
-  if (!card) return { state: 'none' };
+  if (!card) return { state: 'outdated', kind: current.kind };
   return { state: 'ready', kind: current.kind, card };
 }
 
@@ -277,7 +278,7 @@ async function storePasskeyIdentity(credentialId: Uint8Array, prf: Uint8Array, n
   try {
     await writeRecord({ kind: 'passkey', credentialId, card: identity.card.bytes, createdAt: Date.now() });
   } finally {
-    identity.kemSecret.fill(0);
+    forgetIdentityKeys(identity);
   }
 }
 
@@ -342,7 +343,7 @@ export async function createPasswordIdentity(name: string, password: string): Pr
   const seed = random(SEED_BYTES);
   try {
     const identity = await deriveIdentity(seed, name);
-    identity.kemSecret.fill(0);
+    forgetIdentityKeys(identity);
     const sealed = await sealBackup(seed, identity.card.name, password);
     await writeRecord({ kind: 'password', sealed, card: identity.card.bytes, createdAt: Date.now() });
     return identity.card;
@@ -357,7 +358,7 @@ export async function importBackup(file: Uint8Array, password: string): Promise<
   if (!opened) return null;
   try {
     const identity = await deriveIdentity(opened.seed, opened.name);
-    identity.kemSecret.fill(0);
+    forgetIdentityKeys(identity);
     await writeRecord({ kind: 'password', sealed: file.slice(), card: identity.card.bytes, createdAt: Date.now() });
     return identity.card;
   } finally {
@@ -379,7 +380,7 @@ async function unlockSeed(password?: string): Promise<{ seed: Uint8Array; name: 
   if (typeof result === 'string') return { error: result };
   const seed = await seedFromPrf(result.prf);
   result.prf.fill(0);
-  return { seed, name: (await cardOf(current))?.name ?? '' };
+  return { seed, name: (await cardOf(current))?.name ?? (result.handle && nameFromHandle(result.handle)) ?? '' };
 }
 
 function cardOf(current: PasskeyRecord | PasswordRecord): Promise<Card | null> {
@@ -398,7 +399,7 @@ export async function unlockIdentity(password?: string): Promise<UnlockResult> {
     const stored = current && current.kind !== 'pending' ? await cardOf(current) : null;
     const identity = await deriveIdentity(opened.seed, stored?.name ?? opened.name);
     if (stored && !sameKeys(identity.card, stored)) {
-      identity.kemSecret.fill(0);
+      forgetIdentityKeys(identity);
       return { error: 'wrong-passkey' };
     }
     return { identity };
@@ -418,6 +419,22 @@ export async function exportBackup(password?: string): Promise<Uint8Array | { er
   try {
     const stored = await cardOf(current);
     return await sealBackup(opened.seed, stored?.name ?? opened.name, password);
+  } finally {
+    opened.seed.fill(0);
+  }
+}
+
+/** A stored card the current format no longer reads is rebuilt from the key itself, which does not change. */
+export async function updateIdentity(password?: string): Promise<{ card: Card } | { error: Exclude<UnlockResult, { identity: Identity }>['error'] }> {
+  const current = cachedLoaded ? cached : await record();
+  if (!current || current.kind === 'pending') return { error: 'none' };
+  const opened = await unlockSeed(password);
+  if ('error' in opened) return opened;
+  try {
+    const identity = await deriveIdentity(opened.seed, opened.name);
+    forgetIdentityKeys(identity);
+    await writeRecord({ ...current, card: identity.card.bytes });
+    return { card: identity.card };
   } finally {
     opened.seed.fill(0);
   }

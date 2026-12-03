@@ -14,7 +14,7 @@ const sentences = (key: string) => t(dict, key).split(/(?<=[.!?])\s+/).map((line
 const tagline = sentences('home.tagline.1');
 const lead = sentences('landing.hero.subtitle');
 const heroPoints = [[1, 'shield-keyhole', null], [2, 'key', null], [3, 'file-lock', null]] as const;
-const stack = ['AES-256-GCM', 'ECDH P-256', 'ML-KEM-768', 'Ed25519', 'Argon2id', 'HKDF', 'drand'];
+const stack = ['AES-256-GCM', 'ECDH P-256', 'ML-KEM-768', 'Ed25519', 'ML-DSA', 'Argon2id', 'HKDF', 'drand'];
 const uses = [
   [1, 'upload', '/share'],
   [2, 'message-circle', '/chat'],

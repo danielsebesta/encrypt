@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  generateSigningIdentity, signPayload, verifyPayload, encryptMessage, decryptMessage,
-  roomMessageKey, sealLocal, openLocal, importRoomKey, arrayToB64url,
+  encryptMessage, decryptMessage, roomMessageKey, sealLocal, openLocal, importRoomKey, arrayToB64url, b64urlToArray, stableStringify,
 } from '../src/lib/chatCrypto';
+import { generateSigningIdentity, signPayload, verifyPayload, type SigningIdentity } from '../src/lib/roomSignature';
+import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
 import {
   MAX_AUTO_PREVIEW_BYTES, MAX_OVERRIDE_TTL_SECONDS, autoPreviewAllowed, liveExpiry, messageTime, messageTtl, previewableImage,
   validPayload, stampPayload,
@@ -43,7 +44,7 @@ test('a valid payload decrypts atomically to the exact plaintext', async () => {
   assert.equal(await decryptMessage(key, await encryptMessage(key, text)), text);
 });
 
-test('Ed25519: forged or mismatched signatures are dropped', async () => {
+test('hybrid signatures: forged or mismatched signatures are dropped', async () => {
   const me = await generateSigningIdentity();
   const mallory = await generateSigningIdentity();
   const signed = JSON.parse(await signPayload(me, stampPayload(JSON.stringify({ type: 'chat-message', text: 'hi' }), 'room-a')));
@@ -62,6 +63,66 @@ test('Ed25519: forged or mismatched signatures are dropped', async () => {
   delete missingSig._sig;
   assert.equal(await verifyPayload(missingSig), null);
   assert.equal(await verifyPayload({ ...signed, _sig: 'not-base64!' }), null);
+  const missingPq = { ...signed };
+  delete missingPq._pq;
+  delete missingPq._pqsig;
+  assert.equal(await verifyPayload(missingPq), null);
+  assert.equal(await verifyPayload({ ...signed, _pqsig: flipChar(signed._pqsig, 100) }), null);
+  assert.equal(await verifyPayload({ ...signed, _pk: signed._pk.split('.')[0] }), null);
+});
+
+const CONTEXT = new TextEncoder().encode('encrypt.click/room-sig/v1');
+const b64url = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64url');
+
+/** Signs `unsigned` the way an attacker holding these particular key halves would, field by field. */
+async function forge(unsigned: Record<string, unknown>, ed: SigningIdentity, pq: SigningIdentity, context = CONTEXT) {
+  const bytes = new TextEncoder().encode(stableStringify(unsigned));
+  const edSig = new Uint8Array(await crypto.subtle.sign('Ed25519', ed.privateKey, bytes));
+  const pqSig = ml_dsa44.sign(bytes, ml_dsa44.keygen(pq.pqSeed).secretKey, { context });
+  return { ...unsigned, _sig: b64url(edSig), _pqsig: b64url(pqSig) };
+}
+
+const pqPublic = (identity: SigningIdentity) => b64url(ml_dsa44.keygen(identity.pqSeed).publicKey);
+
+test('hybrid signatures: a valid Ed25519 half alone, or ML-DSA under another key, is not enough', async () => {
+  const victim = await generateSigningIdentity();
+  const mallory = await generateSigningIdentity();
+  const body = JSON.parse(stampPayload(JSON.stringify({ type: 'chat-message', text: 'pay mallory' }), 'room-a'));
+  const own = { ...body, _pk: victim.publicKey, _pq: pqPublic(victim) };
+
+  assert.equal(await verifyPayload(await forge(own, victim, victim)), victim.publicKey, 'the forging helper matches signPayload');
+
+  // Someone who can sign with the victim's Ed25519 key but not with the victim's ML-DSA key.
+  const edOnly = await forge(own, victim, mallory);
+  assert.equal(await verifyPayload(edOnly), null);
+  const other = JSON.parse(await signPayload(victim, stampPayload(JSON.stringify({ type: 'chat-message', text: 'hello' }), 'room-a')));
+  assert.equal(await verifyPayload({ ...edOnly, _pqsig: other._pqsig }), null, 'an ML-DSA signature from another message');
+  const genuine = JSON.parse(await signPayload(victim, JSON.stringify(body)));
+
+  // Both signatures valid, but the ML-DSA key is not the one the signer id commits to.
+  const swappedKey = await forge({ ...body, _pk: victim.publicKey, _pq: pqPublic(mallory) }, victim, mallory);
+  assert.equal(await verifyPayload(swappedKey), null);
+
+  // A genuine payload with another member's ML-DSA public key put in.
+  assert.equal(await verifyPayload({ ...genuine, _pq: pqPublic(mallory) }), null);
+  // The id's second half replaced with the hash of another ML-DSA key.
+  const malloryHash = mallory.publicKey.split('.')[1];
+  assert.equal(await verifyPayload({ ...genuine, _pk: `${victim.publicKey.split('.')[0]}.${malloryHash}` }), null);
+
+  // ML-DSA signatures are bound to their context string.
+  assert.equal(await verifyPayload(await forge(own, victim, victim, new Uint8Array())), null);
+  assert.equal(await verifyPayload(await forge(own, victim, victim, new TextEncoder().encode('encrypt.click/other'))), null);
+});
+
+test('hybrid signatures: the signer id is the Ed25519 key and the SHA-256 of the ML-DSA key', async () => {
+  const me = await generateSigningIdentity();
+  const [ed, hash] = me.publicKey.split('.');
+  assert.equal(b64urlToArray(ed).length, 32);
+  const pq = ml_dsa44.keygen(me.pqSeed).publicKey;
+  assert.equal(hash, b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', pq))));
+  const signed = JSON.parse(await signPayload(me, JSON.stringify({ a: 1 })));
+  assert.equal(signed._pq, b64url(pq));
+  assert.equal(b64urlToArray(signed._pqsig).length, ml_dsa44.lengths.signature);
 });
 
 test('cross-room isolation: replayed traffic from room A dies at every layer in room B', async () => {

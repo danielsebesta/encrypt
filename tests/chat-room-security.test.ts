@@ -6,7 +6,7 @@ import {
   AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, ConnectionClients, JoinChallenge, LiveSyncInbox, autoPreviewAllowed, isContent,
   liveExpiry, messageTime, messageTtl, relayedContentOk, previewableImage, screenSyncItems, stampPayload, validPayload,
 } from '../src/lib/chatProtocol';
-import { generateSigningIdentity, signPayload } from '../src/lib/chatCrypto';
+import { generateSigningIdentity, signPayload } from '../src/lib/roomSignature';
 import { MAX_OFFERS_PER_WINDOW, OFFER_WINDOW_MS, RateWindow, admitCallClient } from '../src/lib/callCrypto';
 import { newPresenceState, presenceDeparture } from '../src/lib/chatPresence';
 import { ReplayWindow } from '../src/lib/roomAccess';

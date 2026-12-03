@@ -12,8 +12,9 @@
   import { deriveBoardAccess, boardLocalKey, bytesToB64, b64ToBytes } from '../../lib/whiteboardCrypto';
   import { assetBytes, sanitizeScribbles, validBoardChatItem, BOARD_CHAT_MAX_TEXT, BOARD_CHAT_KEEP, BOARD_ASSET_BYTES, type BoardAsset, type BoardChatItem, type UnsignedBoardChatItem } from '../../lib/whiteboardRecords';
   import { encodeBoardImage } from '../../lib/whiteboardImages';
-  import { sealEnvelope, openEnvelope, freshEnvelope, signBoardItem, verifyBoardItem, BoardItemSigners, ConnectionKeys, PeerSession, BoardTrust, type WhiteboardKind, type BoardMember } from '../../lib/whiteboardProtocol';
-  import { safetyNumber, keyCode, type SigningIdentity } from '../../lib/chatCrypto';
+  import { sealEnvelope, openEnvelope, freshEnvelope, signBoardItem, verifyBoardItem, BoardItemSigners, ConnectionKeys, LatestFrames, PeerSession, BoardTrust, type WhiteboardKind, type BoardMember } from '../../lib/whiteboardProtocol';
+  import { safetyNumber, keyCode } from '../../lib/chatCrypto';
+  import type { SigningIdentity } from '../../lib/roomSignature';
   import { loadRoomIdentity, loadTrustTable, saveTrustTable } from '../../lib/chatIdentity';
   import { parseMarkdown, revealSpoilers } from '../../lib/chatMarkdown';
   import { parseBurnSuffix, roomPasswordOk } from '../../lib/chatRoomSettings';
@@ -628,6 +629,7 @@
   let syncProgress: { received: number; total: number } | null = null;
   let peers = new PeerSession();
   let inbound: Promise<void> = Promise.resolve();
+  const cursorBacklog = new LatestFrames();
   const boardSync = new BoardSyncQueue(
     (task) => { docQueue = docQueue.then(task).catch(() => {}); },
     async (to) => {
@@ -740,9 +742,14 @@
     ws.addEventListener('error', () => {});
 
     // Frames are handled one at a time, so a departure cannot overtake what that peer sent before it.
+    // A cursor frame still waiting behind a newer one from the same peer is skipped, so signature checks cannot fall behind.
     ws.addEventListener('message', (event) => {
       const session = peers;
-      inbound = inbound.then(() => handleServerMessage(event, session)).catch(() => {});
+      let data: any;
+      try { data = JSON.parse(event.data); } catch { return; }
+      const cursorFrom = data?.type === 'envelope' && data.kind === 'cursor' && typeof data.from === 'string' ? data.from : '';
+      if (cursorFrom) cursorBacklog.queue(cursorFrom, data);
+      inbound = inbound.then(() => (cursorFrom && !cursorBacklog.take(cursorFrom, data) ? undefined : handleServerMessage(data, session))).catch(() => {});
     });
 
     if (heartbeatInterval) clearInterval(heartbeatInterval);
@@ -752,10 +759,8 @@
     }, HEARTBEAT_INTERVAL_MS);
   }
 
-  async function handleServerMessage(event: MessageEvent, session: PeerSession) {
-    if (destroyed) return;
-    let data: any;
-    try { data = JSON.parse(event.data); } catch { return; }
+  async function handleServerMessage(data: any, session: PeerSession) {
+    if (destroyed || !data || typeof data !== 'object') return;
     // After a reconnect, an earlier connection's frames may still carry board content but say nothing about presence.
     if (data.type !== 'envelope' && session !== peers) return;
 
@@ -931,8 +936,17 @@
     return verified && !!cryptoKey && connected && serverPresence > 1 && !pageHidden;
   }
 
+  // Signing takes a few milliseconds with ML-DSA, so a cursor update waits for the previous one instead of piling up.
+  let cursorSending = false;
+  let laserBehind = false;
+
   async function sendCursor(x: number, y: number, laser?: ScribbleStroke[]) {
     if (!ws) return;
+    if (cursorSending) {
+      if (laser) laserBehind = true;
+      return;
+    }
+    cursorSending = true;
     try {
       const body: Record<string, unknown> = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, alias: aliasWire(alias) };
       if (laser) body.laser = laser;
@@ -941,7 +955,13 @@
       lastCursorSent = Date.now();
       lastCursorX = x;
       lastCursorY = y;
-    } catch {}
+    } catch {} finally {
+      cursorSending = false;
+      if (laserBehind) {
+        laserBehind = false;
+        onScribbles();
+      }
+    }
   }
 
   function onBoardPointerMove(e: PointerEvent) {

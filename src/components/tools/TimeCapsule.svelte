@@ -52,7 +52,7 @@
   function encryptProblems(text: string, pass: string, local: string, manualOn: boolean, manualRaw: unknown) {
     const out = { message: '', password: '', date: '', unix: '', timeMs: NaN };
     if (!text.trim()) out.message = t(dict, 'tools.timeCapsule.errorMessage');
-    if (pass && !passwordLongEnough(pass)) out.password = t(dict, 'common.passwordTooShort');
+    if (!passwordLongEnough(pass)) out.password = t(dict, 'common.passwordTooShort');
     const manual = String(manualRaw ?? '').trim();
     const usesUnix = manualOn && !!manual;
     if (usesUnix) {
@@ -231,16 +231,6 @@
     return false;
   }
 
-  async function sealWithTimeSecret(bytes: Uint8Array, secret: Uint8Array): Promise<Uint8Array> {
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const key = await hkdfAesKey(await hkdfKey(secret), 'encrypt.click/time-capsule/v2/secret');
-    const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, bytes as BufferSource));
-    const out = new Uint8Array(12 + cipher.length);
-    out.set(iv);
-    out.set(cipher, 12);
-    return out;
-  }
-
   async function openWithTimeSecret(blob: Uint8Array, secret: Uint8Array): Promise<Uint8Array> {
     if (blob.length < 12 + 16) throw new Error('Invalid capsule envelope');
     const key = await hkdfAesKey(await hkdfKey(secret), 'encrypt.click/time-capsule/v2/secret');
@@ -300,9 +290,7 @@
 
       const { secret, lock } = await lockTimeSecret(timeMs);
       const messageBytes = new TextEncoder().encode(message);
-      const envelopeBytes = password
-        ? await sealEnvelope(messageBytes, password, { timeSecret: secret })
-        : await sealWithTimeSecret(messageBytes, secret);
+      const envelopeBytes = await sealEnvelope(messageBytes, password, { timeSecret: secret });
 
       const unix = Math.floor(timeMs / 1000);
       const packed = {
@@ -412,7 +400,7 @@
             <textarea {...control} class="input" bind:value={message} placeholder={t(dict, 'tools.timeCapsule.messagePlaceholder')} spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
           {/snippet}
         </Field>
-        <Field label={t(dict, 'tools.timeCapsule.passwordLabel')} hint={t(dict, 'tools.timeCapsule.passwordHint')} error={passwordError}>
+        <Field label={t(dict, 'tools.timeCapsule.passwordLabel')} hint={t(dict, 'tools.timeCapsule.passwordHint')} error={passwordError} required>
           {#snippet children(control)}
             <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.timeCapsule.passwordPlaceholder')} describedby={[control['aria-describedby'], password && 'tc-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} generate={generatePassphrase} />
           {/snippet}

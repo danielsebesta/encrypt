@@ -157,7 +157,7 @@ export function refusedAssets(assets: Y.Map<unknown>, changed: Iterable<string>)
   return refused;
 }
 
-const SAVED_CHAT_FIELDS = ['id', 'text', 'alias', 'at', '_pk', '_sig'];
+const SAVED_CHAT_FIELDS = ['id', 'text', 'alias', 'at', '_pk', '_pq', '_sig', '_pqsig'];
 
 /** Saved messages never burn and carry nothing beyond what their author signs for display. */
 export function validSavedChatItem(value: unknown): value is BoardChatItem {

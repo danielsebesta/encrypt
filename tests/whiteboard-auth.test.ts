@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateSigningIdentity, signPayload } from '../src/lib/chatCrypto';
+import { generateSigningIdentity, signPayload } from '../src/lib/roomSignature';
 import { hkdfKey } from '../src/lib/kdf';
 import type { TrustTable } from '../src/lib/chatIdentity';
 import {
   stampEnvelope, validEnvelope, sealEnvelope, openEnvelope, signBoardItem, verifyBoardItem,
-  ConnectionKeys, BoardTrust, lookalike, LIVE_MAX_AGE_MS, FUTURE_SKEW_MS,
+  ConnectionKeys, BoardTrust, LatestFrames, lookalike, LIVE_MAX_AGE_MS, FUTURE_SKEW_MS,
 } from '../src/lib/whiteboardProtocol';
 import { validBoardChatItem } from '../src/lib/whiteboardRecords';
 import { DOC_PART_BYTES } from '../src/lib/whiteboardSync';
@@ -164,4 +164,16 @@ test('boards opened from a chat invite get a password that may create them', () 
   }
   assert.ok(firstTry >= 490, `only ${firstTry} of 500 passed on the first draw`);
   assert.equal(roomPasswordOk('hunter2', 'board'), false);
+});
+
+test('queued cursor frames behind a newer one from the same peer are skipped', () => {
+  const frames = new LatestFrames();
+  const a1 = {}, a2 = {}, b1 = {};
+  frames.queue('a', a1);
+  frames.queue('b', b1);
+  frames.queue('a', a2);
+  assert.equal(frames.take('a', a1), false);
+  assert.equal(frames.take('b', b1), true);
+  assert.equal(frames.take('a', a2), true);
+  assert.equal(frames.take('a', a2), false);
 });

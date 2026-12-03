@@ -2,7 +2,7 @@ import { test, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as Y from 'yjs';
-import { generateSigningIdentity } from '../src/lib/chatCrypto';
+import { generateSigningIdentity } from '../src/lib/roomSignature';
 import { aliasName, parseAlias } from '../src/lib/alias';
 import type { TrustTable } from '../src/lib/chatIdentity';
 import { ReplayWindow } from '../src/lib/roomAccess';
@@ -59,7 +59,7 @@ async function savedItem(identity: Awaited<ReturnType<typeof generateSigningIden
 }
 
 const fakeItem = (id: string): BoardChatItem =>
-  ({ id, text: 'junk', alias, at: 1_760_000_000_000, _pk: 'k'.repeat(43), _sig: 's'.repeat(86) });
+  ({ id, text: 'junk', alias, at: 1_760_000_000_000, _pk: `${'k'.repeat(43)}.${'h'.repeat(43)}`, _pq: 'q'.repeat(1750), _sig: 's'.repeat(86), _pqsig: 'p'.repeat(3227) });
 
 /** Applies what `write` does on another client to `target`, the way a relayed envelope arrives. */
 function receive(target: Y.Doc, write: (doc: Y.Doc) => void) {
@@ -429,7 +429,7 @@ const component = readFileSync(new URL('../src/components/tools/Whiteboard.svelt
 test('the board component routes untrusted input through the guarded paths', () => {
   assert.match(component, /takeBoardPassword\(sessionStorage, roomId, \{[\s\S]*?locked: !appMode && isAppLocked\(\),/);
   assert.doesNotMatch(component, /sessionStorage\.getItem\(/);
-  assert.match(component, /inbound = inbound\.then\(\(\) => handleServerMessage\(event, session\)\)/);
+  assert.match(component, /inbound = inbound\.then\(\(\) => \(cursorFrom && !cursorBacklog\.take\(cursorFrom, data\) \? undefined : handleServerMessage\(data, session\)\)\)/);
   assert.match(component, /ws\.addEventListener\('open', async \(\) => \{\s+resetMembership\(\);/);
   assert.match(component, /!freshEnvelope\(replay, data\.kind, opened\.body\)/);
   assert.match(component, /if \(session !== peers \|\| !session\.greet\(from\)\) return;/);
