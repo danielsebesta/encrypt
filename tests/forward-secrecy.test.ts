@@ -451,7 +451,7 @@ test('a member dropped by two quick departures and answering late still reads th
   assert.deepEqual(bob.read, ['hello', 'sent before the answer']);
 });
 
-test('a member answering this session\'s own challenge late was here all along and reads the new chain from its start', async () => {
+test('a member first seen after the first moments gets the chain as it stands, whatever it echoes', async () => {
   let now = Date.now();
   const relay = new Relay();
   const secret = random();
@@ -461,9 +461,10 @@ test('a member answering this session\'s own challenge late was here all along a
   now += ORIGIN_WINDOW_MS + 1;
   const first = await say(relay, alice, 'first');
   relay.queue = [];
-  await alice.session.memberSeen(memberOf(bob), true);
+  await alice.session.memberSeen(memberOf(bob));
   await relay.flush();
-  assert.equal(await bob.session.open(alice.pk, first), 'first');
+  assert.equal(await bob.session.open(alice.pk, first), null);
+  assert.equal(await bob.session.open(alice.pk, await say(relay, alice, 'later')), 'later');
 });
 
 test('in its first moments a session still gives an unknown member the whole new chain', async () => {

@@ -37,7 +37,7 @@ test('Argon2id matches an independent implementation and refuses unsafe settings
   }
   assert.deepEqual({ ...ARGON2_V3 }, { memory: 65536, iterations: 3, parallelism: 1 });
   assert.equal(argon2ParamsOk(ARGON2_V3), true);
-  for (const bad of [{ memory: 4096 }, { memory: 1 << 20 }, { iterations: 0 }, { iterations: 11 }, { parallelism: 0 }, { parallelism: 5 }, { iterations: 2.5 }]) {
+  for (const bad of [{ memory: 4096 }, { memory: 1 << 20 }, { iterations: 0 }, { iterations: 4 }, { memory: 65537 }, { parallelism: 0 }, { parallelism: 5 }, { iterations: 2.5 }]) {
     assert.equal(argon2ParamsOk({ ...ARGON2_V3, ...bad }), false, JSON.stringify(bad));
     await assert.rejects(argon2id('x', salt, { ...ARGON2_V3, ...bad }), /Unsupported/);
   }
@@ -279,17 +279,18 @@ test('signed payloads land on Padmé buckets with a 6 KiB floor, and the pad is 
   assert.equal((await openEnvelope(base, sealed, 'cursor', room))?.signer, me.publicKey);
 });
 
-test('safety emojis come from SHA-512 over the sorted keys and match on both sides', async () => {
+test("safety emojis are the two keys' own 84-bit fingerprints in sorted order and match on both sides", async () => {
   const emoji = ['🐶','🐱','🦁','🦊','🐸','🐵','🦄','🐼','🐨','🐯','🐷','🐮','🐔','🐧','🐦','🐤','🦆','🦅','🦉','🦇','🐺','🐗','🐴','🐰','🐝','🐛','🦋','🐌','🐞','🐜','🦗','🕷','🐢','🐍','🦎','🦖','🐙','🦑','🦐','🦞','🦀','🐡','🐠','🐟','🐬','🐳','🦈','🐊','🌹','🌻','🌈','⭐','🌙','☀️','⚡','🔥','🍎','🍋','🍇','⚽','🎸','🎯','🚀','🔑'];
   const alice = (await generateSigningIdentity()).publicKey;
   const bob = (await generateSigningIdentity()).publicKey;
   const ab = await safetyNumber(alice, bob);
   assert.equal(ab, await safetyNumber(bob, alice));
-  assert.equal(ab.split(' ').length, 7);
   assert.notEqual(ab, await safetyNumber(alice, (await generateSigningIdentity()).publicKey));
-  const digest = nodeCrypto.createHash('sha512').update(`encrypt.click:safety-v4:${[alice, bob].sort().join(':')}`).digest();
-  const expected = Array.from(digest.subarray(0, 7), (b) => emoji[b % emoji.length]).join(' ');
-  assert.equal(ab, expected);
-  assert.equal((await keyCode(alice)).split(' ').length, 4);
+  const own = (key: string) => Array.from(nodeCrypto.createHash('sha512').update(`encrypt.click:safety-v5:${key}`).digest().subarray(0, 14), (b) => emoji[b % emoji.length]);
+  const halves = (list: string[]) => [list.slice(0, 7).join(''), list.slice(7).join('')];
+  assert.equal(ab, [alice, bob].sort().flatMap((key) => halves(own(key))).join(' '));
+  assert.equal(ab.split(' ').length, 4);
+  assert.equal(await keyCode(alice), halves(own(alice))[0]);
+  assert.ok(ab.split(' ').includes(await keyCode(alice)));
   assert.match(alice, /^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/);
 });

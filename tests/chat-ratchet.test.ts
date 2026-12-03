@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ForwardSecrecySession, MAX_SYNC_ITEMS, ORIGIN_WINDOW_MS, type FsGrantPayload, type FsMember } from '../src/lib/chatRatchet';
 import {
-  CONTINUITY_WINDOW_MS, ConnectionClients, JoinChallenge, LIVE_SYNC_BATCH_CHARS, LIVE_SYNC_MAX_CHARS, LIVE_SYNC_MAX_ITEMS,
+  ConnectionClients, JoinChallenge, LIVE_SYNC_BATCH_CHARS, LIVE_SYNC_MAX_CHARS, LIVE_SYNC_MAX_ITEMS,
   LIVE_SYNC_MIN_GAP_MS, LIVE_SYNC_RETURN_GAP_MS, LiveSyncInbox, LiveSyncScheduler, SYNC_EXPECT_MS, planSyncBatches,
   screenSyncItems, stampPayload,
 } from '../src/lib/chatProtocol';
@@ -37,7 +37,7 @@ test('a returning signing key under a new client id never reads what was sent wh
   const missed = await alice.self.seal('while bob was away');
 
   const again = await session('bob', secret, () => now);
-  await alice.self.memberSeen(again.member, true);
+  await alice.self.memberSeen(again.member);
   const grant = alice.grants.at(-1)!;
   assert.deepEqual(grant.keys.map((key) => key.to), [again.member.clientId]);
   await again.self.acceptGrant(alice.member.pk, grant);
@@ -45,29 +45,20 @@ test('a returning signing key under a new client id never reads what was sent wh
   assert.equal(await again.self.open(alice.member.pk, await alice.self.seal('after the return')), 'after the return');
 
   const carol = await session('carol', secret, () => now);
-  await alice.self.memberSeen(carol.member, true);
+  await alice.self.memberSeen(carol.member);
   await carol.self.acceptGrant(alice.member.pk, alice.grants.at(-1)!);
-  assert.equal(await carol.self.open(alice.member.pk, missed), 'while bob was away', 'a member never seen to leave keeps the old rule');
+  assert.equal(await carol.self.open(alice.member.pk, missed), null, 'a member first seen after the first moments is a newcomer');
   for (const peer of [alice, bob, again, carol]) peer.self.destroy();
 });
 
-test('a join challenge confirms the password for the session but proves continuity only briefly', () => {
-  let now = 1_000_000;
-  const challenge = new JoinChallenge(() => now);
+test('a join challenge confirms the password for the session and only the latest one counts', () => {
+  const challenge = new JoinChallenge();
   assert.equal(challenge.matches(''), false);
   const value = challenge.issue();
   assert.equal(challenge.matches(value), true);
-  assert.equal(challenge.provesPresence(value), true);
-  assert.equal(challenge.provesPresence('other'), false);
-
-  challenge.memberLeft();
-  assert.equal(challenge.provesPresence(value), false, 'a member who left may be the one echoing it');
-  assert.equal(challenge.matches(value), true);
-
+  assert.equal(challenge.matches('other'), false);
   const next = challenge.issue();
   assert.equal(challenge.matches(value), false);
-  now += CONTINUITY_WINDOW_MS;
-  assert.equal(challenge.provesPresence(next), false);
   assert.equal(challenge.matches(next), true);
 });
 

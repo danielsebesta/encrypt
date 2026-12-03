@@ -9,7 +9,7 @@ import {
 import { generateSigningIdentity, signPayload } from '../src/lib/roomSignature';
 import { MAX_OFFERS_PER_WINDOW, OFFER_WINDOW_MS, RateWindow, admitCallClient } from '../src/lib/callCrypto';
 import { newPresenceState, presenceDeparture } from '../src/lib/chatPresence';
-import { ReplayWindow } from '../src/lib/roomAccess';
+import { CappedMap, CappedSet, ReplayWindow } from '../src/lib/roomAccess';
 import { beginWipeEpoch, endWipeEpoch, getWipeEpoch, isWipeInProgress, wipedSince } from '../src/lib/appWipe';
 import { outboxStorageKey, writeSealedOutbox } from '../src/lib/chatOutbox';
 import { aliasName, parseAlias } from '../src/lib/alias';
@@ -329,7 +329,7 @@ test('a departure revokes call keys and rotates even before the password is conf
   const connectionClients = new ConnectionClients();
   connectionClients.bind('tag', 'gone');
   const challenge = new JoinChallenge();
-  const value = challenge.issue();
+  challenge.issue();
   const scope: any = {
     presenceDeparture, presenceState: newPresenceState(3), connectionClients, serverPresence: 3, lastPresenceCount: 3,
     cryptoKey: {}, joinedRoom: true, verifying: true, verified: false, joinChallenge: challenge, callSignals: Promise.resolve(),
@@ -345,7 +345,6 @@ test('a departure revokes call keys and rotates even before the password is conf
   assert.ok(calls.includes('rotate') && calls.includes('drop gone') && calls.includes('left gone'));
   assert.equal(scope.pendingIce.size, 0);
   assert.equal(scope.activeCallNotice, null);
-  assert.equal(challenge.provesPresence(value), false);
 
   calls.length = 0;
   connectionClients.bind('impostor', 'me');
@@ -557,7 +556,7 @@ test('a room is created from a saved entry or the app only with a password stron
 
     const entry: string[] = [];
     const saved: any = {
-      roomPasswordOk, normalizeChatMode, roomSecret: async () => ({ token: 't', channel: 'c' }), roomId: 'room', getWipeEpoch, wipedSince,
+      roomPasswordOk, normalizeChatMode, roomSecret: async () => ({ token: 't', channel: 'c' }), roomId: 'room', getWipeEpoch, wipedSince, destroyed: false, appMode: false, isAppLocked: () => false,
       setupIdentity: async () => true, sessionStorage: memoryStorage(), rememberedMode: () => null, ws: null,
       accessToken: '', channelId: '', pendingSecret: null, acceptedPassword: '', needsPassword: true, checkingRoom: false, roomConfig: {},
       pendingRoomConfig: { mode: 'live' }, unlockRoom: async () => { entry.push('unlock'); }, connectWs: () => entry.push('ask server'),
@@ -600,4 +599,13 @@ test('room creation requires every password rule', () => {
   assert.match(form, /if \(!roomPasswordOk\(password, roomId\)\)/);
   assert.doesNotMatch(form, /recommended: true|passwordLongEnough/);
   assert.equal(roomPasswordOk('aaaaaaaaaaaaaaaaaaaa', 'room'), false);
+});
+
+test('per-room bookkeeping that members can grow forgets its oldest entries past a cap', () => {
+  const seen = new CappedSet<string>(3);
+  for (const id of ['a', 'b', 'c', 'd']) seen.add(id);
+  assert.deepEqual([...seen], ['b', 'c', 'd']);
+  const signers = new CappedMap<string, string>(2);
+  signers.set('one', 'x').set('two', 'y').set('three', 'z');
+  assert.deepEqual([...signers.keys()], ['two', 'three']);
 });

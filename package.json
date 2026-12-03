@@ -36,7 +36,6 @@
     "drand-client": "^1.4.2",
     "hash-wasm": "^4.13.0",
     "konsta": "^5.5.0",
-    "lz-string": "^1.5.0",
     "partyserver": "0.5.10",
     "partysocket": "^1.3.0",
     "qr": "0.7.2",

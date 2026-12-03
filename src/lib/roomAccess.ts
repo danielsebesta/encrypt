@@ -50,3 +50,29 @@ export class ReplayWindow {
     return true;
   }
 }
+
+/** A set that forgets its oldest entries past `capacity`, for per-room bookkeeping that other members can make grow. */
+export class CappedSet<T> extends Set<T> {
+  constructor(private readonly capacity: number) {
+    super();
+  }
+
+  override add(value: T): this {
+    super.add(value);
+    if (this.size > this.capacity) this.delete(this.values().next().value as T);
+    return this;
+  }
+}
+
+/** A map that forgets its oldest entries past `capacity`. */
+export class CappedMap<K, V> extends Map<K, V> {
+  constructor(private readonly capacity: number) {
+    super();
+  }
+
+  override set(key: K, value: V): this {
+    super.set(key, value);
+    if (this.size > this.capacity) this.delete(this.keys().next().value as K);
+    return this;
+  }
+}

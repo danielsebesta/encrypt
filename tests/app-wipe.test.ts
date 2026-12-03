@@ -13,7 +13,7 @@ import { generateSigningIdentity } from '../src/lib/roomSignature';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
 
-const NOT_STORAGE = new Set(['encrypt.click:', 'encrypt.click:safety-v4:']);
+const NOT_STORAGE = new Set(['encrypt.click:', 'encrypt.click:safety-v5:']);
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

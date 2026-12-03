@@ -2,10 +2,13 @@ import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
 import { arrayToB64url, b64urlToArray, stableStringify } from './chatCrypto';
 
 const ED25519 = { name: 'Ed25519' };
-const SIGNATURE_RE = /^[A-Za-z0-9_-]{86}$/;
-const SIGNER_ID_RE = /^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/;
-const PQ_PUBLIC_KEY_RE = /^[A-Za-z0-9_-]{1750}$/;
-const PQ_SIGNATURE_RE = /^[A-Za-z0-9_-]{3227}$/;
+// Only the canonical base64url spelling is accepted: the unused low bits of the last character must be zero, so one
+// key or signature has exactly one string and cannot show up under several signer ids.
+const B32 = '[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]';
+const SIGNATURE_RE = /^[A-Za-z0-9_-]{85}[AQgw]$/;
+const SIGNER_ID_RE = new RegExp(`^${B32}[.]${B32}$`);
+const PQ_PUBLIC_KEY_RE = /^[A-Za-z0-9_-]{1749}[AQgw]$/;
+const PQ_SIGNATURE_RE = /^[A-Za-z0-9_-]{3226}[AEIMQUYcgkosw048]$/;
 const PQ_SEED_BYTES = 32;
 const PQ_CONTEXT = new TextEncoder().encode('encrypt.click/room-sig/v1');
 

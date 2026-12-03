@@ -4,15 +4,13 @@
   import Field from '../ui/Field.svelte';
   import Tabs from '../ui/Tabs.svelte';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
-  import LZString from 'lz-string';
   import { readLimited } from '../../lib/httpLimits';
   import { checkRoomPassword, passwordLongEnough } from '../../lib/chatRoomSettings';
-  import { hkdfAesKey, hkdfKey } from '../../lib/kdf';
   import { generatePassphrase } from '../../lib/passphrase';
   import { openPassword as openEnvelope, sealPassword as sealEnvelope, PASSWORD_ENVELOPE_MAGIC } from '../../lib/passwordEnvelope';
   import { t } from '../../lib/t';
   import { trimTrailing } from '../../lib/trailing';
-  import { DRAND_CHAIN, lockTimeSecret, roundAt, tlock as getTlock, unlockTimeSecret } from '../../lib/timelock';
+  import { DRAND_CHAIN, lockTimeSecret, roundAt, unlockTimeSecret } from '../../lib/timelock';
   import LinkWithQr from '../share/LinkWithQr.svelte';
   import PassphraseField from '../PassphraseField.svelte';
   import PasswordChecklist from '../PasswordChecklist.svelte';
@@ -190,70 +188,10 @@
     return readLimited(new Response(stream), MAX_CAPSULE_BYTES);
   }
 
-  // LZString cannot be told to stop, so the code stream is walked first, counting lengths without building strings.
-  function lzOutputFits(base64: string, limit: number): boolean {
-    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
-    let at = 0;
-    const read = (count: number) => {
-      let value = 0;
-      for (let i = 0; i < count; i++, at++) {
-        if (alphabet.indexOf(base64.charAt(Math.floor(at / 6))) & (32 >> (at % 6))) value |= 1 << i;
-      }
-      return value;
-    };
-    const first = read(2);
-    if (first > 1) return first === 2;
-    read(first ? 16 : 8);
-    const lengths = [0, 0, 0, 1];
-    let previous = 1;
-    let total = 1;
-    let width = 3;
-    let untilWider = 4;
-    const widen = () => {
-      if (--untilWider === 0) untilWider = 2 ** width++;
-    };
-    while (Math.floor(at / 6) < base64.length) {
-      let code = read(width);
-      if (code === 2) return true;
-      if (code < 2) {
-        read(code ? 16 : 8);
-        code = lengths.push(1) - 1;
-        widen();
-      }
-      if (code > lengths.length) return false;
-      const length = code === lengths.length ? previous + 1 : lengths[code];
-      total += length;
-      if (total > limit) return false;
-      lengths.push(previous + 1);
-      widen();
-      previous = length;
-    }
-    return false;
-  }
-
-  async function openWithTimeSecret(blob: Uint8Array, secret: Uint8Array): Promise<Uint8Array> {
-    if (blob.length < 12 + 16) throw new Error('Invalid capsule envelope');
-    const key = await hkdfAesKey(await hkdfKey(secret), 'encrypt.click/time-capsule/v2/secret');
-    return new Uint8Array(await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: blob.subarray(0, 12) as BufferSource },
-      key,
-      blob.subarray(12) as BufferSource,
-    ));
-  }
-
-  async function tryDecodeCapsule(input: string): Promise<{ v: 1; r?: number; t?: number; c: string } | { v: 2; r: number; t?: number; c: string; e: string } | null> {
-    // A quarter of every v1 token ever made is a quarter-byte long — the LZString encoder left lengths that
-    // no padding rule calls for — so nothing is rejected on shape beyond the alphabet. Standard base64 is
-    // normalised too: those tokens were legal input once, and they still open.
+  async function tryDecodeCapsule(input: string): Promise<{ v: 2; r: number; t?: number; c: string; e: string } | null> {
     if (input.length > MAX_TOKEN_CHARS) return null;
-    const raw = trimTrailing(input.trim().replace(/\+/g, '-').replace(/\//g, '_'), '=');
-    if (!raw || raw.includes('\n') || !B64URL_RE.test(raw)) return null;
-    try {
-      const b64 = raw.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(raw.length / 4) * 4, '=');
-      const json = lzOutputFits(b64, MAX_CAPSULE_BYTES) ? LZString.decompressFromBase64(b64) : null;
-      const obj = json ? JSON.parse(json) as { v: number; r?: number; t?: number; c: string } : null;
-      if (obj?.v === 1 && typeof obj.c === 'string' && obj.c) return { v: 1, r: obj.r, t: obj.t, c: obj.c };
-    } catch {}
+    const raw = trimTrailing(input.trim(), '=');
+    if (!raw || !B64URL_RE.test(raw)) return null;
     try {
       const bytes = fromB64Url(raw);
       if (!bytes) return null;
@@ -334,17 +272,11 @@
     let payloadBytes: Uint8Array;
     try {
       if (!capsule) throw new Error('Invalid capsule');
-      if (capsule.v === 2) {
-        const lockBytes = fromB64Url(capsule.c);
-        const envelopeBytes = fromB64Url(capsule.e);
-        if (!lockBytes || !envelopeBytes) throw new Error('Invalid capsule');
-        secret = await unlockTimeSecret({ round: capsule.r, ciphertext: lockBytes });
-        payloadBytes = envelopeBytes;
-      } else {
-        const { timelockDecrypt, client } = await getTlock();
-        payloadBytes = new Uint8Array(await timelockDecrypt(capsule.c, client));
-        secret = new Uint8Array(0);
-      }
+      const lockBytes = fromB64Url(capsule.c);
+      const envelopeBytes = fromB64Url(capsule.e);
+      if (!lockBytes || !envelopeBytes) throw new Error('Invalid capsule');
+      secret = await unlockTimeSecret({ round: capsule.r, ciphertext: lockBytes });
+      payloadBytes = envelopeBytes;
     } catch {
       if (unlock && unlock > Math.floor(Date.now() / 1000)) {
         startCountdown(unlock);
@@ -355,34 +287,14 @@
       decryptLoading = false;
       return;
     }
+    // Every capsule is sealed under the time secret and a password together; one without a password is not accepted.
     try {
-      const looksPasswordSealed = PASSWORD_ENVELOPE_MAGIC.every((byte, i) => payloadBytes[i] === byte);
-      if (capsule?.v === 2) {
-        // The magic cannot tell a password seal from the one secret seal in 2^40 whose random IV happens to
-        // begin with it, so every failure falls through to the other envelope before it gives up.
-        if (looksPasswordSealed && openPassword) {
-          try {
-            decrypted = new TextDecoder().decode(await openEnvelope(payloadBytes, openPassword, secret));
-          } catch {
-            decrypted = new TextDecoder().decode(await openWithTimeSecret(payloadBytes, secret));
-          }
-        } else if (looksPasswordSealed) {
-          try {
-            decrypted = new TextDecoder().decode(await openWithTimeSecret(payloadBytes, secret));
-          } catch {
-            openPasswordError = t(dict, 'tools.timeCapsule.errorPasswordNeeded');
-            if (fromLink) setTimeout(() => document.getElementById('tc-open-password')?.focus(), 0);
-          }
-        } else {
-          decrypted = new TextDecoder().decode(await openWithTimeSecret(payloadBytes, secret));
-        }
-      } else if (!looksPasswordSealed) {
-        decrypted = new TextDecoder().decode(payloadBytes);
-      } else if (!openPassword) {
+      if (!PASSWORD_ENVELOPE_MAGIC.every((byte, i) => payloadBytes[i] === byte)) throw new Error('Invalid capsule');
+      if (!openPassword) {
         openPasswordError = t(dict, 'tools.timeCapsule.errorPasswordNeeded');
         if (fromLink) setTimeout(() => document.getElementById('tc-open-password')?.focus(), 0);
       } else {
-        decrypted = new TextDecoder().decode(await openEnvelope(payloadBytes, openPassword));
+        decrypted = new TextDecoder().decode(await openEnvelope(payloadBytes, openPassword, secret));
       }
     } catch {
       openPasswordError = t(dict, 'tools.timeCapsule.errorWrongPassword');

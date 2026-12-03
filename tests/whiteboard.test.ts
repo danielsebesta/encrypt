@@ -106,7 +106,7 @@ test('part assembly is kept per sender, bounded and expires', () => {
 test('board chat items are bounded and well-formed', () => {
   const ok = {
     id: 'abc123', text: 'hi **there**', alias: [1, 2, 3], at: 1_760_000_000_000,
-    _pk: `${'k'.repeat(43)}.${'h'.repeat(43)}`, _pq: 'q'.repeat(1750), _sig: 's'.repeat(86), _pqsig: 'p'.repeat(3227),
+    _pk: `${'k'.repeat(42)}A.${'h'.repeat(42)}A`, _pq: `${'q'.repeat(1749)}A`, _sig: `${'s'.repeat(85)}A`, _pqsig: `${'p'.repeat(3226)}A`,
   };
   assert.equal(validBoardChatItem(ok), true);
   assert.equal(validBoardChatItem({ ...ok, _sig: undefined }), false);
@@ -116,6 +116,10 @@ test('board chat items are bounded and well-formed', () => {
   assert.equal(validBoardChatItem({ ...ok, _pk: 'k'.repeat(43) }), false);
   assert.equal(validBoardChatItem({ ...ok, _pq: 'q'.repeat(1749) }), false);
   assert.equal(validBoardChatItem({ ...ok, _pqsig: 'p'.repeat(3228) }), false);
+  assert.equal(validBoardChatItem({ ...ok, _pk: `${'k'.repeat(42)}B.${'h'.repeat(42)}A` }), false, 'only the canonical spelling of a key');
+  assert.equal(validBoardChatItem({ ...ok, _sig: `${'s'.repeat(85)}B` }), false);
+  assert.equal(validBoardChatItem({ ...ok, _pq: `${'q'.repeat(1749)}B` }), false);
+  assert.equal(validBoardChatItem({ ...ok, _pqsig: `${'p'.repeat(3226)}B` }), false);
   assert.equal(validBoardChatItem({ ...ok, ttl: 5 }), true);
   assert.equal(validBoardChatItem({ ...ok, ttl: 0 }), false);
   assert.equal(validBoardChatItem({ ...ok, text: '   ' }), false);

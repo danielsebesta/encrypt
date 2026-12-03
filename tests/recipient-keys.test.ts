@@ -25,7 +25,7 @@ test('one seed always gives the same identity and different seeds different ones
   assert.ok(!sameKeys(a.card, c.card));
   assert.equal(await fingerprint(a.card), await fingerprint(b.card));
   assert.notEqual(await fingerprint(a.card), await fingerprint(c.card));
-  assert.match(await fingerprint(a.card), /^\d{5} \d{5} \d{5} \d{5} \d{5}$/);
+  assert.match(await fingerprint(a.card), /^\d{5}( \d{5}){7}$/);
   assert.equal((await contactId(a.card)).length, 22);
   assert.equal(a.signKey.extractable, false);
   await assert.rejects(deriveIdentity(new Uint8Array(31), 'x'));

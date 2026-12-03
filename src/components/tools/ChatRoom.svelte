@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button, Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Progressbar, Sheet } from 'konsta/svelte';
   import {
-    AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, LIVE_SYNC_MESSAGES, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler,
+    AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_MESSAGES, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler,
     autoPreviewAllowed, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, previewableImage, relayedContentOk,
     screenSyncItems, stampPayload, syncPauseMs, validPayload,
   } from '../../lib/chatProtocol';
@@ -26,7 +26,7 @@
   // Padding hides how long a payload is before it is sealed under the room key.
   const encryptMessage = async (key: CryptoKey, text: string) => sealMessage(key, await signForRoom(JSON.parse(text), true));
   import { randomIndex } from "../../lib/random";
-  import { roomSecret, safeColor, ReplayWindow, type RoomSecret } from "../../lib/roomAccess";
+  import { roomSecret, safeColor, ReplayWindow, CappedSet, CappedMap, type RoomSecret } from "../../lib/roomAccess";
   import { loadAlias, newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, parseNickname, nicknameKey, loadNickname, saveNickname, saveAlias, NICKNAME_RE, type Alias } from "../../lib/alias";
   let accessToken = "";
   let channelId = "";
@@ -518,7 +518,8 @@
   let pendingRoomConfig: RoomConfig | null = null;
   let localHistoryKey = '';
   let localHistoryLoaded = false;
-  const seenMessageIds = new Set<string>();
+  const seenMessageIds = new CappedSet<string>(50_000);
+  let destroyed = false;
   let onlineUsers: { key: string; name: string; initials: string; color: string; alias?: Alias }[] = [];
   let uploading = false;
   let uploadSnap: TransferSnapshot | null = null;
@@ -2653,14 +2654,22 @@
 
   async function enterWithPassword(pwd: string) {
     try {
-      const secret = await roomSecret(pwd, roomId, 'chat');
-      accessToken = secret.token; channelId = secret.channel;
       const epoch = getWipeEpoch();
+      const secret = await roomSecret(pwd, roomId, 'chat');
+      // Left, wiped or locked while the key was derived: nothing may be stored for this room any more.
+      if (destroyed || wipedSince(epoch)) return;
+      if (!appMode && isAppLocked()) {
+        checkingRoom = false;
+        needsPassword = true;
+        return;
+      }
+      accessToken = secret.token; channelId = secret.channel;
       if (!(await setupIdentity(`chat:${channelId}`))) return;
+      if (destroyed || wipedSince(epoch)) return;
       pendingSecret = secret;
       acceptedPassword = pwd;
       needsPassword = false;
-      if (!wipedSince(epoch)) try { sessionStorage.setItem(`chat-pw:${roomId}`, pwd); } catch {}
+      try { sessionStorage.setItem(`chat-pw:${roomId}`, pwd); } catch {}
       checkingRoom = true;
       // The mode this device last saw for the room keys its local history, so it outranks a saved entry that says otherwise.
       const remembered = rememberedMode()?.split(':')[1];
@@ -2778,6 +2787,7 @@
     trustRoom = room;
     trustTable = loadTrustTable(trustRoom);
     verifiedPks = loadVerified(trustRoom);
+    loadBurnedOnce(trustRoom);
     const mine = myLabelKey();
     if (!trustTable[mine]?.includes(mySignerId)) {
       trustTable[mine] = [...(trustTable[mine] || []), mySignerId];
@@ -2923,7 +2933,6 @@
       if (cryptoKey && joinedRoom && verifying && !verified && serverPresence <= 1) {
         markVerified();
       }
-      if (left) joinChallenge.memberLeft();
       if (gone) {
         revokeCallMember(gone);
         // A signal still waiting in the queue could bring the departed member back.
@@ -3076,7 +3085,7 @@
       if (!bindClient(parsed.clientId, signer)) return true;
       const acker = senderInfo(parsed);
       const member = fsMember(parsed, signer);
-      if (fsSession && member) await fsSession.memberSeen(member, joinChallenge.provesPresence(parsed.challenge));
+      if (fsSession && member) await fsSession.memberSeen(member);
       if (!joinChallenge.matches(parsed.challenge)) return true;
       passwordConfirmed = true;
       if (verifying) markVerified();
@@ -3147,6 +3156,10 @@
       forgetLocalMessage(localId);
       return true;
     }
+    // Expiry counts from the signed send time, so a message delivered again later does not start its timer over.
+    const time = messageTime(parsed.createdAt ?? parsed._sentAt);
+    const remaining = ttl ? ttl - (Date.now() - time) / 1000 : 0;
+    if (ttl && remaining <= 0) return true;
     const msg: Message = {
       id: localId,
       ...(localId === id ? {} : { ref: id }),
@@ -3157,9 +3170,9 @@
       nick: who.nick,
       color: who.color,
       mine,
-      time: messageTime(parsed.createdAt),
+      time,
       ttl,
-      remaining: ttl,
+      remaining: Math.min(ttl, remaining),
       file: parsed.file ? {
         name: parsed.file.name, size: parsed.file.size, urls: parsed.file.urls, key: parsed.file.key,
         ...(parsed.file.voice === true && validVoiceDuration(parsed.file.duration) ? { voice: true as const, duration: parsed.file.duration } : {}),
@@ -3408,6 +3421,32 @@
     while (burnedIds.size > MAX_BURNED) burnedIds.delete(burnedIds.values().next().value!);
   }
 
+  // A relay may deliver a view-once message again after a reload, so opened ones are remembered for as long as one is accepted.
+  const BURNED_ONCE_PREFIX = 'encrypt.click:chat-burned:';
+  const MAX_BURNED_ONCE = 500;
+
+  function readBurnedOnce(room: string): [string, number][] {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(`${BURNED_ONCE_PREFIX}${room}`) || '[]');
+      const now = Date.now();
+      return Array.isArray(parsed)
+        ? parsed.filter((entry): entry is [string, number] => Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'number' && entry[1] > now)
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function loadBurnedOnce(room: string) {
+    noteBurned(...readBurnedOnce(room).map(([key]) => key));
+  }
+
+  function rememberBurnedOnce(key: string) {
+    if (!trustRoom) return;
+    const entries = [...readBurnedOnce(trustRoom).filter(([k]) => k !== key), [key, Date.now() + MESSAGE_MAX_AGE_MS + CLOCK_SKEW_MS] as [string, number]].slice(-MAX_BURNED_ONCE);
+    try { localStorage.setItem(`${BURNED_ONCE_PREFIX}${trustRoom}`, JSON.stringify(entries)); } catch {}
+  }
+
   // Ids are chosen by senders. Whoever used one first keeps it, and a later message under it gets one derived from its author.
   function freeMessageId(id: string, signer: string): string {
     let local = id;
@@ -3449,6 +3488,7 @@
     clearOnceTimer(id);
     const target = messages.find((msg) => msg.id === id);
     noteBurned(id, ...(target?.pk ? [burnKey(target.pk, target.ref ?? id)] : []));
+    if (target?.once && target.pk && !target.mine) rememberBurnedOnce(burnKey(target.pk, target.ref ?? id));
     forgetLocalMessage(id);
     previewAborts.get(id)?.abort();
     if (burnConfirmMsg?.id === id) burnConfirmMsg = null;
@@ -5568,7 +5608,7 @@
   }
 
   // The first key a name shows up with is trusted on sight; later keys under the same name are flagged until accepted.
-  const clientSigners = new Map<string, string>();
+  const clientSigners = new CappedMap<string, string>(4096);
 
   const connectionClients = new ConnectionClients();
 
@@ -5913,6 +5953,7 @@
   });
 
   onDestroy(() => {
+    destroyed = true;
     closeCallPip();
     setupCallMediaSession(false);
     clearTimeout(callErrorTimer);

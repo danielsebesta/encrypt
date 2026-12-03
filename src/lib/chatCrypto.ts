@@ -54,21 +54,26 @@ const SAFETY_EMOJI = [
   '🍎', '🍋', '🍇', '⚽', '🎸', '🎯', '🚀', '🔑',
 ] as const;
 
-function emojiGroups(bytes: Uint8Array, count: number): string {
-  const out: string[] = [];
-  for (let i = 0; out.length < count && i < bytes.length; i++) {
-    out.push(SAFETY_EMOJI[bytes[i]! % SAFETY_EMOJI.length]!);
-  }
-  return out.join(' ');
+const KEY_EMOJI = 14;
+const GROUP_EMOJI = 7;
+
+// Each key gets its own 84-bit emoji fingerprint, so matching a safety number means finding a second preimage of both.
+async function keyEmoji(publicKey: string): Promise<string[]> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-512', new TextEncoder().encode(`encrypt.click:safety-v5:${publicKey}`)));
+  return Array.from(digest.subarray(0, KEY_EMOJI), (byte) => SAFETY_EMOJI[byte % SAFETY_EMOJI.length]!);
 }
 
+const groups = (emoji: string[]) => [emoji.slice(0, GROUP_EMOJI).join(''), emoji.slice(GROUP_EMOJI).join('')];
+
+/** Both keys' fingerprints in sorted key order, so the two screens show the same four groups. */
 export async function safetyNumber(a: string, b: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-512', new TextEncoder().encode(`encrypt.click:safety-v4:${[a, b].sort().join(':')}`)));
-  return emojiGroups(digest, 7);
+  const codes = await Promise.all([a, b].sort().map(keyEmoji));
+  return codes.flatMap(groups).join(' ');
 }
 
+/** The first group of a key's own fingerprint: a label that tells members apart, not a check of who they are. */
 export async function keyCode(publicKey: string): Promise<string> {
-  return emojiGroups(await sha256Bytes(`encrypt.click:chat-key-v3:${publicKey}`), 4);
+  return (await keyEmoji(publicKey)).slice(0, GROUP_EMOJI).join('');
 }
 
 export async function importRoomKey(b64Key: string): Promise<CryptoKey> {
@@ -104,12 +109,6 @@ export async function decryptMessage(key: CryptoKey, payload: string): Promise<s
     bytesToArrayBuffer(ciphertext)
   );
   return new TextDecoder().decode(plaintext);
-}
-
-async function sha256Bytes(input: string): Promise<Uint8Array> {
-  const enc = new TextEncoder();
-  const digest = await crypto.subtle.digest('SHA-256', bytesToArrayBuffer(enc.encode(input)));
-  return new Uint8Array(digest);
 }
 
 export function stableStringify(value: unknown): string {

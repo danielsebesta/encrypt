@@ -1,4 +1,4 @@
-import { createPasskey, lastPasskeyError, lockVaultSession, unlockVault, vaultState, type VaultState } from './roomVault';
+import { cachedPasskeyId, createPasskey, lastPasskeyError, lockVaultSession, unlockVault, vaultState, type VaultState } from './roomVault';
 import { clearRoomPasswordHandoffs } from './appWipe';
 
 const STORAGE_KEY = 'encrypt-app-lock';
@@ -113,21 +113,26 @@ async function verifyLock(options: UnlockOptions): Promise<boolean> {
   if (id === VAULT_MARK) {
     const ok = await unlockVault({ signal: options.signal, force: true });
     if (ok) return true;
+    // A vault that is gone, or reads as gone, never lifts the lock by itself: the user still has to pass a passkey check.
     try {
       const state = await vaultState();
-      if (state === 'new' || state === 'names') {
+      if ((state === 'new' || state === 'names') && await assertPasskey(null, options)) {
         clearLock();
         return true;
       }
     } catch {}
     return false;
   }
+  return assertPasskey(fromBase64Url(id), options);
+}
+
+async function assertPasskey(credentialId: Uint8Array | null, options: UnlockOptions): Promise<boolean> {
   try {
     const assertion = await navigator.credentials.get({
       publicKey: {
         challenge: crypto.getRandomValues(new Uint8Array(32)),
         rpId: location.hostname,
-        allowCredentials: [{ type: 'public-key', id: fromBase64Url(id) as BufferSource }],
+        ...(credentialId ? { allowCredentials: [{ type: 'public-key' as const, id: credentialId as BufferSource }] } : {}),
         userVerification: 'required',
         timeout: 60_000,
       },
@@ -139,22 +144,10 @@ async function verifyLock(options: UnlockOptions): Promise<boolean> {
   }
 }
 
+/** With the vault lock, only the vault's own passkey counts once its id is known. */
 export async function confirmPresence(options: UnlockOptions = {}): Promise<boolean> {
   if (storedLock() !== VAULT_MARK) return unlock(options);
-  try {
-    const assertion = await navigator.credentials.get({
-      publicKey: {
-        challenge: crypto.getRandomValues(new Uint8Array(32)),
-        rpId: location.hostname,
-        userVerification: 'required',
-        timeout: 60_000,
-      },
-      signal: options.signal,
-    });
-    return Boolean(assertion);
-  } catch {
-    return false;
-  }
+  return assertPasskey(cachedPasskeyId(), options);
 }
 
 export function isAppLocked(): boolean {

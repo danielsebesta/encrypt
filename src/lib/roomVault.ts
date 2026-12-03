@@ -192,6 +192,11 @@ export function lockVaultSession(): void {
   sessionKey = null;
 }
 
+/** The vault passkey's id as last read, without touching IndexedDB, so a caller can still prompt from a user gesture. */
+export function cachedPasskeyId(): Uint8Array | null {
+  return cachedRef?.credentialId ?? null;
+}
+
 export async function warmPasskeyRef(): Promise<PasskeyRef | null> {
   cachedRef = await readRef().catch(() => null);
   return cachedRef;

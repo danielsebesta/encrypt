@@ -208,13 +208,13 @@ export async function fingerprintBytes(card: CardKeys): Promise<Uint8Array> {
   return sha256(encoder.encode(FINGERPRINT_CONTEXT), card.signPub, card.pqHash, card.kemPub);
 }
 
-/** 25 digits in five groups: each group is five hash bytes taken modulo 100000, as in Signal's safety numbers. */
+/** 40 digits in eight groups, about 133 bits: each group is four hash bytes taken modulo 100000. */
 export async function fingerprint(card: CardKeys): Promise<string> {
   const hash = await fingerprintBytes(card);
   const groups: string[] = [];
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 8; i++) {
     let value = 0;
-    for (let j = 0; j < 5; j++) value = value * 256 + hash[i * 5 + j];
+    for (let j = 0; j < 4; j++) value = value * 256 + hash[i * 4 + j];
     groups.push(String(value % 100000).padStart(5, '0'));
   }
   return groups.join(' ');

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import LZString from 'lz-string';
+import { gzipSync } from 'node:zlib';
 import ts from 'typescript';
 import { WIPE_SS_PREFIXES } from '../src/lib/appWipe';
 import { createFileKey, openChunkedFile, sealChunkManifest, sealFileChunk } from '../src/lib/chunkedFile';
@@ -413,37 +413,22 @@ test('a chunked file is measured before its plaintext is allocated', async () =>
 });
 
 const capsules = () => componentScope('TimeCapsule', [
-  'MAX_TOKEN_CHARS', 'MAX_CAPSULE_BYTES', 'B64URL_RE', 'fromB64Url', 'gunzipBytes', 'lzOutputFits', 'tryDecodeCapsule',
-], { LZString, readLimited, trimTrailing });
+  'MAX_TOKEN_CHARS', 'MAX_CAPSULE_BYTES', 'B64URL_RE', 'fromB64Url', 'gunzipBytes', 'tryDecodeCapsule',
+], { readLimited, trimTrailing });
 
-test('legacy capsule data is measured exactly before it is expanded', () => {
-  const { lzOutputFits } = capsules();
-  const noise = Array.from(crypto.getRandomValues(new Uint16Array(3000)), (code) => String.fromCharCode(code)).join('');
-  const samples = [
-    'ab', 'aaaaaaaaaaaaaaaa', 'abababababab', 'příliš žluťoučký kůň 🐎 '.repeat(40), noise, `ascii then ${noise.slice(0, 200)} and ascii`,
-    JSON.stringify({ v: 1, r: 5, t: 6, c: Buffer.from(crypto.getRandomValues(new Uint8Array(900))).toString('base64') }), 'x'.repeat(100_000),
-  ];
-  for (const sample of samples) {
-    const packed = LZString.compressToBase64(sample);
-    assert.equal(lzOutputFits(packed, sample.length), true, sample.slice(0, 20));
-    assert.equal(lzOutputFits(packed, sample.length - 1), false, sample.slice(0, 20));
-  }
-});
+const capsuleToken = (value: unknown) => Buffer.from(gzipSync(JSON.stringify(value))).toString('base64url');
 
-test('capsule tokens are bounded before and after decompression', async () => {
+test('only v2 capsule tokens decode, and they are bounded before and after decompression', async () => {
   const { tryDecodeCapsule, MAX_TOKEN_CHARS, MAX_CAPSULE_BYTES } = capsules();
-  const small = LZString.compressToBase64(JSON.stringify({ v: 1, r: 5, t: 6, c: 'locked' }));
-  assert.deepEqual(await tryDecodeCapsule(small), { v: 1, r: 5, t: 6, c: 'locked' });
+  const v2 = { v: 2, r: 5, t: 6, c: 'bG9jaw', e: 'c2VhbGVk' };
+  assert.deepEqual(await tryDecodeCapsule(capsuleToken(v2)), v2);
+  assert.equal(await tryDecodeCapsule(capsuleToken({ v: 1, r: 5, t: 6, c: 'locked' })), null);
+  assert.equal(await tryDecodeCapsule(capsuleToken({ ...v2, e: '' })), null);
+  assert.equal(await tryDecodeCapsule('N4IgLgTg9g'), null);
 
-  const bomb = LZString.compressToBase64(JSON.stringify({ v: 1, c: 'a'.repeat(MAX_CAPSULE_BYTES) }));
+  const bomb = capsuleToken({ ...v2, e: 'a'.repeat(MAX_CAPSULE_BYTES) });
   assert.ok(bomb.length < 20_000);
-  let expanded = false;
-  const original = LZString.decompressFromBase64;
-  LZString.decompressFromBase64 = (input: string) => { expanded = true; return original(input); };
-  try {
-    assert.equal(await tryDecodeCapsule(bomb), null);
-    assert.equal(expanded, false);
-  } finally { LZString.decompressFromBase64 = original; }
+  assert.equal(await tryDecodeCapsule(bomb), null);
 
   assert.equal(await tryDecodeCapsule('A'.repeat(MAX_TOKEN_CHARS + 1)), null);
   const padded = `${'='.repeat(1_000_000)}A`;

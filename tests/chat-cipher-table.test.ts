@@ -142,7 +142,7 @@ test('every short message size opens despite the surplus', async () => {
 });
 
 test('stripFixedHeader refuses anything but the default settings', async () => {
-  const other = await sealPassword(new Uint8Array(4), 'pw', { params: { ...ARGON2_V3, iterations: ARGON2_V3.iterations + 1 } });
+  const other = await sealPassword(new Uint8Array(4), 'pw', { params: { ...ARGON2_V3, iterations: ARGON2_V3.iterations - 1 } });
   assert.throws(() => stripFixedHeader(other), /Unsupported/);
 });
 

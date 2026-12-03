@@ -540,22 +540,22 @@ export class ForwardSecrecySession {
 
   /**
    * Once this session has settled, anyone it first hears of arrived after it, whatever message they announced themselves
-   * with, so they get no chain from before that. An unknown member can have been here all along only in the first moments,
-   * or by answering a challenge this session sent, which it could not have read without being here. Neither holds for a
-   * new client id under the key of a member who left, who has by definition been away.
+   * with, so they get no chain from before that. An unknown member can have been here all along only in the first moments.
+   * An echoed join challenge proves nothing here: a relay can hand an old one to someone who joined later. A new client id
+   * under the key of a member who left has by definition been away.
    */
-  private upsertSeen(member: FsMember, wasHere = false): RosterEntry | null {
+  private upsertSeen(member: FsMember): RosterEntry | null {
     const unknown = !this.known.has(member.clientId);
     const returned = unknown && [...this.departed.values()].includes(member.pk);
-    const arrived = returned || (unknown && !wasHere && this.now() - this.startedAt >= ORIGIN_WINDOW_MS);
+    const arrived = returned || (unknown && this.now() - this.startedAt >= ORIGIN_WINDOW_MS);
     const entry = this.upsert(member);
     if (entry && arrived) this.chain?.newcomers.add(entry.clientId);
     return entry;
   }
 
-  memberSeen(member: FsMember, wasHere = false): Promise<void> {
+  memberSeen(member: FsMember): Promise<void> {
     return this.lock.run(async () => {
-      const entry = this.upsertSeen(member, wasHere);
+      const entry = this.upsertSeen(member);
       if (!entry || !this.chain || this.chain.given.has(entry.clientId)) return;
       await this.distribute([entry]);
     });

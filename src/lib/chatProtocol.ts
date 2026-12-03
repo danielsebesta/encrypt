@@ -8,7 +8,7 @@ import { validVoiceDuration } from './voiceMessage';
 
 const LIVE_TYPES = new Set(['typing', 'verify', 'verify-ack', 'chat-sync', 'call-signal', 'whiteboard-invite', 'rename', 'presence', 'fs-key']);
 const LIVE_MAX_AGE_MS = 60_000;
-const MESSAGE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const MESSAGE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export const CLOCK_SKEW_MS = 30_000;
 export const MAX_OVERRIDE_TTL_SECONDS = 3600;
 export const MAX_FILE_NAME_CHARS = 1024;
@@ -153,34 +153,17 @@ export class ConnectionClients {
   }
 }
 
-export const CONTINUITY_WINDOW_MS = 60_000;
-
-/**
- * The challenge a join sends. Echoing it confirms the password for as long as the session runs, but proves the echoing
- * member was here all along only briefly and only while nobody has left since: after that anyone could be repeating it.
- */
+/** The challenge a join sends. Echoing it confirms the password; it says nothing about when the echoing member arrived. */
 export class JoinChallenge {
   private value = '';
-  private freshUntil = 0;
-
-  constructor(private readonly now: () => number = Date.now) {}
 
   issue(): string {
     this.value = crypto.randomUUID();
-    this.freshUntil = this.now() + CONTINUITY_WINDOW_MS;
     return this.value;
   }
 
   matches(answer: unknown): boolean {
     return this.value !== '' && answer === this.value;
-  }
-
-  provesPresence(answer: unknown): boolean {
-    return this.matches(answer) && this.now() < this.freshUntil;
-  }
-
-  memberLeft() {
-    this.freshUntil = 0;
   }
 }
 

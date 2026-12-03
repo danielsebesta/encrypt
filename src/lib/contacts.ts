@@ -96,7 +96,8 @@ export async function getContact(id: string): Promise<Contact | null> {
 }
 
 export async function findContact(card: Pick<Card, 'signPub' | 'pqHash' | 'kemPub'>): Promise<Contact | null> {
-  return getContact(await contactId(card));
+  const contact = await getContact(await contactId(card));
+  return contact && sameKeys(contact.card, card) ? contact : null;
 }
 
 /**
@@ -187,7 +188,10 @@ export async function exportContacts(password: string): Promise<Uint8Array> {
 
 export type ImportResult = { added: number; skipped: number } | null;
 
-/** Keeps every contact already stored; imported keys only ever add entries, same names included. */
+/**
+ * Keeps every contact already stored. Imported keys only ever add entries, never under a name already taken by other
+ * keys, and always unverified: a file from someone else must not vouch for the keys in it.
+ */
 export async function importContacts(file: Uint8Array, password: string): Promise<ImportResult> {
   if (!looksLikeContactsFile(file)) return null;
   let payload: Uint8Array;
@@ -198,12 +202,17 @@ export async function importContacts(file: Uint8Array, password: string): Promis
   }
   const contacts = await decodeContacts(payload);
   if (!contacts) return null;
-  const known = new Set((await listContacts()).map((c) => c.id));
+  const current = await listContacts();
+  const known = new Set(current.map((c) => c.id));
+  const named = [...current];
   const fresh: Contact[] = [];
   for (const contact of contacts) {
     if (known.has(contact.id) || known.size >= MAX_CONTACTS) continue;
+    if (named.some((c) => sameName(c.name, contact.name) && !sameKeys(c.card, contact.card))) continue;
     known.add(contact.id);
-    fresh.push(contact);
+    const entry = { ...contact, verified: false };
+    named.push(entry);
+    fresh.push(entry);
   }
   if (fresh.length) {
     const db = await openDb();

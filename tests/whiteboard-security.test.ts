@@ -59,7 +59,7 @@ async function savedItem(identity: Awaited<ReturnType<typeof generateSigningIden
 }
 
 const fakeItem = (id: string): BoardChatItem =>
-  ({ id, text: 'junk', alias, at: 1_760_000_000_000, _pk: `${'k'.repeat(43)}.${'h'.repeat(43)}`, _pq: 'q'.repeat(1750), _sig: 's'.repeat(86), _pqsig: 'p'.repeat(3227) });
+  ({ id, text: 'junk', alias, at: 1_760_000_000_000, _pk: `${'k'.repeat(42)}A.${'h'.repeat(42)}A`, _pq: `${'q'.repeat(1749)}A`, _sig: `${'s'.repeat(85)}A`, _pqsig: `${'p'.repeat(3226)}A` });
 
 /** Applies what `write` does on another client to `target`, the way a relayed envelope arrives. */
 function receive(target: Y.Doc, write: (doc: Y.Doc) => void) {

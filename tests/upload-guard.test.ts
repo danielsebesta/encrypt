@@ -9,6 +9,7 @@ import { clientPrefix } from '../src/lib/httpLimits';
 import { createChallenge, verifySolution, powDifficulty, type PowChallenge } from '../src/server/pow';
 import type { BlobMeta, BlobStore, Platform } from '../src/platform/types';
 import { sealPassword } from '../src/lib/passwordEnvelope';
+import { RECIPIENT_ENVELOPE_MAGIC } from '../src/lib/recipientMagic';
 import { sealWithKey } from '../src/lib/keyEnvelope';
 import { prependEclkMagic } from '../src/lib/fileCrypto';
 
@@ -217,7 +218,10 @@ test('only encrypted envelopes and stego PNGs are stored', async () => {
   assert.equal((await app.fetch(upload(png), render)).status, 200);
   const keyBlob = prependEclkMagic(await sealWithKey(new Uint8Array(120), crypto.getRandomValues(new Uint8Array(32))));
   assert.equal((await app.fetch(upload(keyBlob), render)).status, 200);
-  assert.equal(blobs.stored.size, 2);
+  const recipients = new Uint8Array(64);
+  recipients.set([69, 67, 76, 75, ...RECIPIENT_ENVELOPE_MAGIC]);
+  assert.equal((await app.fetch(upload(recipients), render)).status, 200);
+  assert.equal(blobs.stored.size, 3);
 });
 
 test('version 3 envelopes are accepted, version 2 and unknown envelope layouts are not', async () => {

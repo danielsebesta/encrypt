@@ -60,15 +60,19 @@ export function freshEnvelope(replay: ReplayWindow, kind: unknown, body: Record<
     : replay.accept(id);
 }
 
+// A board chat item is signed with its room and a kind of its own, so no other signed payload can pass for one.
+const ITEM_KIND = 'chat-item';
+
 export async function signBoardItem<T extends Record<string, unknown>>(identity: SigningIdentity, item: T, room: string): Promise<T & SignatureFields> {
-  const signed = JSON.parse(await signPayload(identity, JSON.stringify({ ...item, _room: room })));
+  const signed = JSON.parse(await signPayload(identity, JSON.stringify({ ...item, _room: room, _kind: ITEM_KIND })));
   delete signed._room;
+  delete signed._kind;
   return signed;
 }
 
 export async function verifyBoardItem(item: unknown, room: string): Promise<string | null> {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-  const signer = await verifyPayload({ ...item, _room: room });
+  const signer = await verifyPayload({ ...item, _room: room, _kind: ITEM_KIND });
   return signer && signer === (item as Record<string, unknown>)._pk ? signer : null;
 }
 

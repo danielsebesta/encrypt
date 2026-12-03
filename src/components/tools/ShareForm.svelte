@@ -523,6 +523,7 @@
     try {
       return await encryptForRecipients(buffer, pendingRecipients, pendingSigner, filename);
     } finally {
+      forgetIdentityKeys(pendingSigner);
       pendingSigner = null;
     }
   }

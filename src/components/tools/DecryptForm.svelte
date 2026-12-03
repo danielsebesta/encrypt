@@ -931,6 +931,10 @@
     pushDebug(`Decrypt requested: hasHash=${hasHash}, hashLength=${hashPayload.length}, stegoFile=${stegoFile ? `${stegoFile.name} (${stegoFile.size} bytes)` : 'none'}`);
     senderChecked = false;
     openedSender = null;
+    if (hasHash && unlockTime !== undefined && unlockTime > Date.now()) {
+      error = lockedMessage(unlockTime);
+      return;
+    }
     if (needsKey) {
       if (!keyReady) {
         error = t(dict, 'tools.decryptForm.key.noKey');
@@ -941,14 +945,11 @@
         error = keyErrorText(dict, unlocked.error);
         return;
       }
+      unlocked.identity.pqSecret.fill(0);
       activeKemSecret = unlocked.identity.kemSecret;
     } else if (!password) {
       error = t(dict, 'tools.decryptForm.errorPasswordRequired');
       pushDebug('Validation failed: missing password');
-      return;
-    }
-    if (hasHash && unlockTime !== undefined && unlockTime > Date.now()) {
-      error = lockedMessage(unlockTime);
       return;
     }
 

@@ -6,8 +6,9 @@ import {
   CARD_MAX_BYTES, KEM_CIPHERTEXT_BYTES, KEM_PUBLIC_BYTES, PQ_PUBLIC_BYTES, SIGNATURE_BYTES, parseCard, sha256, signMessage, verifySignature,
   type Card, type Identity,
 } from './identity';
+import { RECIPIENT_ENVELOPE_MAGIC } from './recipientMagic';
 
-const ECR1_MAGIC = new Uint8Array([0x45, 0x43, 0x52, 0x31, 2]);
+const ECR1_MAGIC = RECIPIENT_ENVELOPE_MAGIC;
 export const RECIPIENT_SLOTS = 8;
 const FILE_KEY_BYTES = 32;
 const TAG_BYTES = 16;
@@ -21,6 +22,11 @@ const SIGNED_EXTRA_MAX = 2 + CARD_MAX_BYTES + PQ_PUBLIC_BYTES + SIGNATURE_BYTES;
 const SIG_CONTEXT = new TextEncoder().encode('encrypt.click/recipient/v2/sig');
 
 export const RECIPIENT_HEADER_BYTES = HEADER_BYTES;
+
+// The signature covers the sender's card too, so a recipient cannot swap in another card for the same keys, such as one with an older name.
+async function signedMessage(card: Uint8Array, header: Uint8Array, content: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array([...SIG_CONTEXT, ...(await sha256(card)), ...(await sha256(header)), ...(await sha256(content))]);
+}
 
 export class NotForThisKey extends Error {
   constructor() {
@@ -153,7 +159,7 @@ export async function sealForRecipients(content: Uint8Array | Uint8Array[], reci
     let signedExtra = new Uint8Array(0);
     if (options.signer) {
       const card = options.signer.card.bytes;
-      const signature = await signMessage(options.signer, new Uint8Array([...SIG_CONTEXT, ...(await sha256(header)), ...(await sha256(joined))]));
+      const signature = await signMessage(options.signer, await signedMessage(card, header, joined));
       signedExtra = new Uint8Array(2 + card.length + PQ_PUBLIC_BYTES + SIGNATURE_BYTES);
       new DataView(signedExtra.buffer).setUint16(0, card.length);
       signedExtra.set(card, 2);
@@ -236,8 +242,7 @@ export async function openRecipientEnvelope(data: Uint8Array, kemSecret: Uint8Ar
   if (body.subarray(offset + length).some((byte) => byte !== 0)) throw new Error('Invalid encrypted data');
   const content = body.slice(offset, offset + length);
   if (sender && signature && pqPub) {
-    const message = new Uint8Array([...SIG_CONTEXT, ...(await sha256(header)), ...(await sha256(content))]);
-    if (!(await verifySignature(sender, pqPub, signature, message))) throw new Error('Invalid sender signature');
+    if (!(await verifySignature(sender, pqPub, signature, await signedMessage(sender.bytes, header, content)))) throw new Error('Invalid sender signature');
   }
   return { content, sender };
 }
