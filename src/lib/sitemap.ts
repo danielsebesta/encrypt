@@ -28,9 +28,14 @@ function escapeXml(value: string): string {
     .replaceAll("'", '&apos;');
 }
 
-export function buildSitemapXml(origin = siteOrigin()): string {
+function defaultLastmod(): string | undefined {
+  return typeof __APP_DATE__ === 'string' && __APP_DATE__ ? __APP_DATE__ : undefined;
+}
+
+export function buildSitemapXml(origin = siteOrigin(), lastmod = defaultLastmod()): string {
   const base = origin.replace(/\/$/, '');
-  const urls = SITEMAP_PATHS.map((path) => `  <url>\n    <loc>${escapeXml(absolute(base, path))}</loc>\n  </url>`);
+  const lastmodTag = lastmod ? `\n    <lastmod>${escapeXml(lastmod)}</lastmod>` : '';
+  const urls = SITEMAP_PATHS.map((path) => `  <url>\n    <loc>${escapeXml(absolute(base, path))}</loc>${lastmodTag}\n  </url>`);
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',

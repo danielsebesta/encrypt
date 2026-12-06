@@ -5,10 +5,43 @@ import Icon from '../components/Icon.astro';
 import HomeQuickStart from '../components/home/HomeQuickStart.svelte';
 import { tools } from '../lib/tools';
 import { getTranslations, t, pickDict, type Locale } from '../lib/i18n';
+import { siteOrigin } from '../lib/siteBrand';
 
 const locale = (Astro.currentLocale ?? 'en') as Locale;
 const dict = getTranslations(locale);
-const tryDict = pickDict(dict, ['tools.shareForm', 'shareLink', 'common', 'chat', 'whiteboard', 'rooms', 'nav', 'landing', 'keys.error', 'keys.contact', 'keys.fingerprint'], ['keys.me.passwordLabel']);
+const origin = siteOrigin().replace(/\/$/, '');
+const tryDict = pickDict(
+  dict,
+  ['tools.shareForm', 'shareLink', 'common', 'rooms', 'keys.error', 'keys.contact', 'keys.fingerprint'],
+  [
+    'keys.me.passwordLabel',
+    'landing.try.label',
+    'landing.try.tab.send',
+    'landing.try.tab.chat',
+    'landing.try.tab.whiteboard',
+    'landing.paths.share.text',
+    'landing.paths.chat.text',
+    'landing.paths.whiteboard.text',
+    'chat.retention',
+    'chat.modeLiveTitle',
+    'chat.modeLiveHint',
+    'chat.modeTtlTitle',
+    'chat.modeTtlHint',
+    'chat.customRoomId',
+    'chat.customRoomIdHint',
+    'chat.customRoomIdPlaceholder',
+    'chat.roomNameRequired',
+    'chat.password',
+    'chat.createDescription',
+    'chat.createRoom',
+    'whiteboard.customRoomId',
+    'whiteboard.customRoomIdHint',
+    'whiteboard.customRoomIdPlaceholder',
+    'whiteboard.password',
+    'whiteboard.createDescription',
+    'whiteboard.createRoom',
+  ],
+);
 
 const sentences = (key: string) => t(dict, key).split(/(?<=[.!?])\s+/).map((line) => (line.split(/\s+/).length > 3 ? line.replace(/\s+(\S+)$/, '\u00a0$1') : line));
 const tagline = sentences('home.tagline.1');
@@ -26,9 +59,31 @@ const toolLinks = tools.map((tool) => ({
   href: `/tools/${tool.slug}`,
   icon: tool.icon,
 }));
+const jsonLdExtra = [
+  {
+    '@type': 'ItemList',
+    name: t(dict, 'home.uses.lead'),
+    itemListElement: uses.map(([n, , href], index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      name: t(dict, `home.uses.${n}`),
+      url: `${origin}${href}`,
+    })),
+  },
+  {
+    '@type': 'ItemList',
+    name: t(dict, 'home.tools.title'),
+    itemListElement: toolLinks.map((tool, index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      name: tool.label,
+      url: `${origin}${tool.href}`,
+    })),
+  },
+];
 ---
 
-<Layout title={t(dict, 'meta.defaultTitle')} description={t(dict, 'meta.defaultDescription')} background="classic">
+<Layout title={t(dict, 'meta.defaultTitle')} description={t(dict, 'meta.defaultDescription')} background="classic" {jsonLdExtra}>
   <div class="page home">
     <section class="home-hero" aria-labelledby="home-hero-title">
       <div class="home-hero__copy">

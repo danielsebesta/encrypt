@@ -18,7 +18,7 @@ redact_query_string = true
 run_worker_first = [
   "/", "/share", "/share/", "/u", "/u/", "/chat", "/chat/", "/whiteboard", "/whiteboard/",
   "/security", "/security/", "/tools/*",
-  "/install", "/install/", "/licenses", "/licenses/", "/app", "/app/",
+  "/install", "/install/", "/keys", "/keys/", "/licenses", "/licenses/", "/app", "/app/",
   "/_lang/*",
   "/cs", "/cs/*", "/de", "/de/*", "/es", "/es/*", "/fr", "/fr/*", "/sk", "/sk/*", "/pl", "/pl/*",
 ]

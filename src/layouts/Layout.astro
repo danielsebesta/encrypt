@@ -8,7 +8,7 @@ import { getNavCategories, chatIcon, sendIcon, decryptIcon, whiteboardIcon } fro
 import Icon from '../components/Icon.astro';
 import { DEPLOY_URL, REPO_SLUG, REPO_URL } from '../lib/repo';
 import { getGithubStars } from '../lib/githubStars';
-import { PRODUCT_NAME, siteName, siteOrigin } from '../lib/siteBrand';
+import { PRODUCT_NAME, isWhitelabeled, siteContact, siteHello, siteName, siteOrigin } from '../lib/siteBrand';
 
 type Props = {
   title?: string;
@@ -18,6 +18,7 @@ type Props = {
   mainClass?: string;
   background?: boolean | 'classic';
   robots?: string;
+  jsonLdExtra?: Record<string, unknown>[];
 };
 
 const isHome = /^\/(?:(?:cs|de|es|fr|sk|pl)\/?)?$/.test(Astro.url.pathname);
@@ -35,11 +36,14 @@ const {
   mainClass = '',
   background = true,
   robots = 'index, follow',
+  jsonLdExtra = [],
 } = Astro.props;
 
 const path = Astro.url.pathname;
 const cleanPath = getLocalePath(path, 'en');
 const canonicalUrl = canonical || new URL(cleanPath, site).href;
+const markdownHref = cleanPath === '/' ? '/index.md' : `${cleanPath.replace(/\/$/, '')}.md`;
+const indexable = !robots.toLowerCase().includes('noindex');
 const homeHref = '/';
 const navCategories = getNavCategories(t, dict);
 const enableIntegrityCheck = import.meta.env.PROD;
@@ -55,26 +59,61 @@ const brandUrl = (() => {
 		return canonicalUrl;
 	}
 })();
+const baseOrigin = site.replace(/\/$/, '');
+const sameAsLinks = isWhitelabeled() ? undefined : [repoUrl];
 const siteJsonLd = {
 	'@context': 'https://schema.org',
 	'@graph': [
 		{
 			'@type': 'WebSite',
-			'@id': `${site.replace(/\/$/, '')}/#website`,
+			'@id': `${baseOrigin}/#website`,
 			name: brand,
 			...(brand === PRODUCT_NAME ? { alternateName: ['encrypt.click', 'Encrypt'] } : {}),
-			url: site.replace(/\/$/, '') + '/',
+			url: `${baseOrigin}/`,
 			description,
 			inLanguage: locale,
 		},
 		{
-			'@type': 'WebApplication',
-			'@id': `${site.replace(/\/$/, '')}/#webapp`,
+			'@type': 'Organization',
+			'@id': `${baseOrigin}/#organization`,
 			name: brand,
-			url: site.replace(/\/$/, '') + '/',
+			url: `${baseOrigin}/`,
+			...(sameAsLinks ? { sameAs: sameAsLinks } : {}),
+			contactPoint: [
+				{
+					'@type': 'ContactPoint',
+					email: siteHello(),
+					contactType: 'customer support',
+				},
+				{
+					'@type': 'ContactPoint',
+					email: siteContact(),
+					contactType: 'security',
+				},
+			],
+		},
+		{
+			'@type': 'WebApplication',
+			'@id': `${baseOrigin}/#webapp`,
+			name: brand,
+			url: `${baseOrigin}/`,
 			applicationCategory: 'SecurityApplication',
 			operatingSystem: 'Any',
 			browserRequirements: 'Requires JavaScript. Requires Web Crypto API.',
+			isAccessibleForFree: true,
+			keywords: [
+				'end-to-end encryption',
+				'encrypted file sharing',
+				'encrypted chat',
+				'encrypted whiteboard',
+				'browser cryptography',
+				'zero-knowledge',
+			],
+			...(sameAsLinks ? { sameAs: sameAsLinks } : {}),
+			softwareHelp: {
+				'@type': 'CreativeWork',
+				url: `${baseOrigin}/security`,
+			},
 			offers: {
 				'@type': 'Offer',
 				price: '0',
@@ -86,6 +125,7 @@ const siteJsonLd = {
 				url: 'https://sebesta.dev',
 			},
 		},
+		...jsonLdExtra,
 	],
 };
 
@@ -138,6 +178,7 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 		<meta name="theme-color" content="#11140e" media="(prefers-color-scheme: dark)" />
 		<meta name="color-scheme" content="light dark" />
 		<meta name="robots" content={robots} />
+		<meta name="is-agentic-site-type" content="app" />
 		<link rel="icon" type="image/png" href="/favicon-96x96.png?v=2" sizes="96x96" />
 		<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" sizes="any" />
 		<link rel="shortcut icon" href="/favicon.ico?v=2" />
@@ -145,6 +186,7 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 		<meta name="apple-mobile-web-app-title" content={brand} />
 		<link rel="manifest" href="/site.webmanifest" />
 		<link rel="describedby" href="/llms.txt" />
+		{indexable && <link rel="alternate" type="text/markdown" href={markdownHref} />}
 		<script type="application/ld+json" set:html={JSON.stringify(siteJsonLd)} />
 		<link rel="preload" href="/fonts/allo-latin.woff2" as="font" type="font/woff2" crossorigin />
 		{enableIntegrityCheck && <script is:inline src="/integrity-check.js" defer></script>}

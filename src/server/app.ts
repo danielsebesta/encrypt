@@ -1,8 +1,9 @@
-import { localeInPath, localeResponse, localizedRequest, varyByLanguage } from '../lib/locale';
+import { localeFromCookie, localeInPath, localeResponse, localizedRequest, pickLocale, varyByLanguage } from '../lib/locale';
 import { MAX_TRANSFER_BYTES, clientPrefix, routingPath } from '../lib/httpLimits';
 import { applySiteBrand } from '../lib/siteBrand';
 import { PASS_HEADER, RELAY_DAILY_BYTES_PER_CLIENT, browserFetch, verifyPass, type Charge } from '../lib/uploadPass';
 import type { Platform } from '../platform/types';
+import { pageLinkHeader, renderMarkdownNotFound, renderMarkdownPage, resolveMarkdownPath, wantsMarkdown } from './markdown';
 import { handleStatus } from './status';
 import { UPLOAD_SCOPE, challengeResponse, challengeSecret, handleUploadRoute } from './upload';
 
@@ -140,6 +141,48 @@ export function createApp(platform: Platform) {
       }
       const redirected = localeResponse(request);
       if (redirected) return redirected;
+
+      if ((request.method === 'GET' || request.method === 'HEAD') && (path === '/privacy' || path === '/privacy/')) {
+        return hardened(new Response(null, {
+          status: 301,
+          headers: { Location: new URL('/security', url).href, 'Cache-Control': 'public, max-age=3600' },
+        }));
+      }
+
+      const mdTarget = (request.method === 'GET' || request.method === 'HEAD') ? resolveMarkdownPath(path) : null;
+      const preferMarkdown = mdTarget !== null || (!/\.[a-z0-9]+$/i.test(path) && wantsMarkdown(request));
+      if (preferMarkdown) {
+        const locale = localeFromCookie(request.headers.get('Cookie')) ?? pickLocale(request.headers.get('Accept-Language'));
+        const markdown = renderMarkdownPage(mdTarget ?? path, url.origin, locale);
+        if (markdown !== null) {
+          return hardened(new Response(request.method === 'HEAD' ? null : markdown, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/markdown; charset=utf-8',
+              Vary: 'Accept-Language, Cookie, Accept',
+              'Cache-Control': 'private, no-store',
+              Link: pageLinkHeader(mdTarget ?? path),
+            },
+          }));
+        }
+        if (mdTarget === null) {
+          const localized = localizedRequest(request);
+          const response = await render(localized ?? request);
+          if (response.status !== 404) {
+            return ensureHtmlCharset(await applySiteBrand(response));
+          }
+        }
+        return hardened(new Response(request.method === 'HEAD' ? null : renderMarkdownNotFound(url.origin, locale, path), {
+          status: 404,
+          headers: {
+            'Content-Type': 'text/markdown; charset=utf-8',
+            Vary: 'Accept-Language, Cookie, Accept',
+            'Cache-Control': 'no-store',
+            Link: '</sitemap.xml>; rel="sitemap", </llms.txt>; rel="describedby"',
+          },
+        }));
+      }
+
       const localized = localizedRequest(request);
       const response = await render(localized ?? request);
       if (varyByLanguage(request)) {
@@ -153,8 +196,11 @@ export function createApp(platform: Platform) {
             headers.set('Location', target.href);
           }
         }
-        headers.set('Vary', 'Accept-Language, Cookie');
+        headers.set('Vary', 'Accept-Language, Cookie, Accept');
         headers.set('Cache-Control', 'private, no-store');
+        if (response.status === 200 && (headers.get('Content-Type') ?? '').includes('text/html') && !headers.has('Link')) {
+          headers.set('Link', pageLinkHeader(path));
+        }
         return ensureHtmlCharset(await applySiteBrand(new Response(response.body, { status: response.status, statusText: response.statusText, headers })));
       }
       return ensureHtmlCharset(await applySiteBrand(response));
