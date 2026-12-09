@@ -9,6 +9,9 @@ import svelte from '@astrojs/svelte';
 import cloudflare from '@astrojs/cloudflare';
 import { getAdapter as nodeAdapter } from '@astrojs/node';
 
+const root = fileURLToPath(new URL('.', import.meta.url)).replace(/\\/g, '/');
+const localOnly = ['.claude', '.agents', '.dev-up', '.partykit', '.wrangler', 'data', 'dist'].map(dir => `${root}${dir}/**`);
+
 const git = (/** @type {string} */ args) => {
   try { return execSync(`git ${args}`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return ''; }
 };
@@ -60,6 +63,12 @@ export default defineConfig({
     ],
     server: {
       allowedHosts: [],
+      fs: {
+        deny: [
+          '.env', '.env.*', '.dev.vars', '.dev.vars.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**',
+          '**/*.log', ...localOnly,
+        ],
+      },
     },
     ...(target === 'node' ? { environments: { ssr: { resolve: { noExternal: true } }, prerender: { resolve: { noExternal: true } } } } : {}),
     optimizeDeps: {
