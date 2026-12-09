@@ -116,6 +116,8 @@ The bundled coturn denies private, loopback and other reserved peer ranges (see 
   }
   ```
 
+Offer a hybrid post-quantum key exchange (`X25519MLKEM768`) on the TLS terminator. Messages and files are end-to-end encrypted either way, but a room's join token travels inside TLS and lets whoever records it test password guesses offline, so a recording of classical TLS that is broken later would expose weak room passwords. Current Caddy offers it by default; nginx needs OpenSSL 3.5 or newer and `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;`. Check with `openssl s_client -connect your.host:443 -groups X25519MLKEM768` (OpenSSL 3.5 or newer).
+
 The pages send `Strict-Transport-Security` with `includeSubDomains` like encrypt.click does, which covers subdomains of the host you serve it on. The Node server answers its non-page routes (`/healthz`, `/status`, `/upload/*`, API errors) with `X-Content-Type-Options`, `Referrer-Policy`, `Cross-Origin-Resource-Policy` and `Cache-Control: no-store`, but never adds `Strict-Transport-Security` to them: HSTS belongs to the TLS terminator, so set it in Caddy or your own proxy if you want it on those routes.
 
 ## Status

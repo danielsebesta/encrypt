@@ -197,4 +197,5 @@ server.listen(port, host, () => {
   const shown = typeof address === 'object' && address ? `${address.address.includes(':') ? `[${address.address}]` : address.address}:${address.port}` : String(address);
   const label = isWhitelabeled() ? `${siteName()} (encrypt.click)` : 'encrypt.click';
   console.log(`${label} listening on ${shown}${publicUrl ? ` as ${publicUrl.origin}` : ''}`);
+  if (!publicUrl) console.warn('PUBLIC_URL is not set, so links and redirects follow the Host header of each request. Set it for any public deployment.');
 });
