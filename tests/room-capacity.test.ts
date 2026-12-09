@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import ChatRoom from '../party/chat';
 import WhiteboardRoom from '../party/whiteboard';
-import { AUTH_TIMEOUT_MS, MAX_JOINED, MAX_PENDING, type RoomConnection, type RoomHost, type RoomStorage } from '../party/access';
+import { AUTH_TIMEOUT_MS, MAX_JOINED, MAX_PENDING, MAX_PENDING_PER_CLIENT, type RoomConnection, type RoomHost, type RoomStorage } from '../party/access';
 import { ReplayWindow, accessChannel } from '../src/lib/roomAccess';
 import { FileBlobStore } from '../src/adapters/node/blobs';
 
@@ -40,10 +40,10 @@ async function harness(make: (host: RoomHost) => ChatRoom | WhiteboardRoom, env:
   let room = make(host);
   await (room as { onStart?(): unknown }).onStart?.();
   let n = 0;
-  const connect = () => {
+  const connect = (client?: string) => {
     const conn = new Conn(`c${n++}`);
     conns.push(conn);
-    room.onConnect(conn);
+    room.onConnect(conn, client);
     return conn;
   };
   const join = async (conn: Conn) => {
@@ -86,6 +86,36 @@ for (const [label, make] of [
       await h.join(extra);
       assert.deepEqual(extra.closed, { code: 4008, reason: 'ROOM_FULL' });
       assert.ok(members.every(c => !c.closed));
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test(`${label}: a full waiting pool closes its oldest socket so a newcomer can still join`, async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const h = await harness(make);
+      const squatters = Array.from({ length: MAX_PENDING }, (_, i) => h.connect(`10.0.0.${i % 8}`));
+      const guest = h.connect('192.0.2.1');
+      assert.equal(guest.closed, null);
+      assert.deepEqual(squatters[0].closed, { code: 4008, reason: 'BUSY' });
+      assert.ok(squatters.slice(1).every(c => !c.closed));
+      await h.join(guest);
+      assert.equal(guest.closed, null);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test(`${label}: one address holds only a few waiting sockets`, async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const h = await harness(make);
+      const held = Array.from({ length: MAX_PENDING_PER_CLIENT }, () => h.connect('198.51.100.7'));
+      const extra = h.connect('198.51.100.7');
+      assert.deepEqual(extra.closed, { code: 4008, reason: 'BUSY' });
+      assert.ok(held.every(c => !c.closed));
+      assert.equal(h.connect('203.0.113.9').closed, null);
     } finally {
       mock.timers.reset();
     }
@@ -161,6 +191,25 @@ for (const [label, make] of [
     assert.ok(idle.every(c => c.closed?.reason === 'AUTH_TIMEOUT'));
   }));
 }
+
+test('chat: waiting sockets are not told which member left', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const h = await harness(host => new ChatRoom(host));
+    const [a, b] = [h.connect(), h.connect()];
+    await h.join(a);
+    await h.join(b);
+    const waiting = h.connect();
+    b.close(1000);
+    h.room.onClose(b);
+    const last = (c: Conn) => JSON.parse(c.sent.filter(m => m.includes('"presence"')).at(-1)!);
+    assert.equal(last(waiting).left, undefined);
+    assert.equal(last(waiting).count, 1);
+    assert.equal(typeof last(a).left, 'string');
+  } finally {
+    mock.timers.reset();
+  }
+});
 
 test('chat: the cleanup alarm closes overdue pending sockets', async () => {
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: START });

@@ -5,6 +5,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import ChatRoom from '../../../party/chat';
 import WhiteboardRoom from '../../../party/whiteboard';
 import { ROOM_ROUTE_RE, type Room, type RoomConnection, type RoomHost, type RoomStorage } from '../../../party/access';
+import { clientPrefix } from '../../lib/httpLimits';
 import type { RoomDatabase } from './sqlite';
 
 export { ROOM_ROUTE_RE };
@@ -111,7 +112,7 @@ export class RealtimeRooms {
     return this.instances.size;
   }
 
-  connect(party: string, name: string, socket: RoomSocket): Peer {
+  connect(party: string, name: string, socket: RoomSocket, client?: string): Peer {
     const instance = this.closing ? null : this.instance(party, name);
     const conn = new Connection(randomUUID(), socket);
     if (!instance) {
@@ -122,7 +123,7 @@ export class RealtimeRooms {
     instance.run(() => {
       if (!conn.open) return;
       conn.connected = true;
-      instance.room.onConnect(conn);
+      instance.room.onConnect(conn, client);
     });
     let gone = false;
     conn.release = () => {
@@ -144,13 +145,13 @@ export class RealtimeRooms {
     };
   }
 
-  attach(party: string, name: string, ws: WebSocket) {
+  attach(party: string, name: string, ws: WebSocket, client?: string) {
     const peer = this.connect(party, name, {
       send: data => ws.send(data),
       close: (code, reason) => {
         try { ws.close(code, reason); } catch { ws.terminate(); }
       },
-    });
+    }, client);
     let alive = true;
     const heartbeat = setInterval(() => {
       if (!alive) { ws.terminate(); return; }
@@ -181,7 +182,8 @@ export class RealtimeRooms {
         const match = ROOM_ROUTE_RE.exec(new URL(request.url).pathname);
         if (!match) return refuse(socket, 404);
         if (this.closing) return refuse(socket, 503);
-        wss.handleUpgrade(req, socket, head, ws => this.attach(match[1], match[2], ws));
+        const ip = request.headers.get('CF-Connecting-IP');
+        wss.handleUpgrade(req, socket, head, ws => this.attach(match[1], match[2], ws, ip ? clientPrefix(ip) : undefined));
       })();
     });
     return wss;

@@ -14,8 +14,8 @@ export default class WhiteboardRoom {
     this.access.enforceDeadlines();
   }
 
-  onConnect(conn: RoomConnection) {
-    if (!this.access.admit(conn)) return;
+  onConnect(conn: RoomConnection, client?: string) {
+    if (!this.access.admit(conn, client)) return;
     if (this.access.locked()) {
       conn.send(JSON.stringify({ type: "error", code: "ROOM_LOCKED" }));
       this.access.revoke(conn, 4001, "ROOM_LOCKED");

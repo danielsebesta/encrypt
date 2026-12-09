@@ -64,8 +64,8 @@ export default class ChatRoom {
     this.state.config = this.normalizeConfig(await this.host.storage.get<RoomConfig>(CONFIG_KEY));
   }
 
-  onConnect(conn: RoomConnection) {
-    if (!this.access.admit(conn)) return;
+  onConnect(conn: RoomConnection, client?: string) {
+    if (!this.access.admit(conn, client)) return;
     if (this.access.locked()) {
       conn.send(JSON.stringify({ type: "error", code: "ROOM_LOCKED" }));
       this.access.revoke(conn, 4001, "ROOM_LOCKED");
@@ -350,13 +350,15 @@ export default class ChatRoom {
     return typeof tag === "string" ? tag : undefined;
   }
 
+  // Sockets still waiting to prove the password learn the count, never which member left.
   private broadcastPresence(left?: string, exclude?: string[]) {
-    const msg = JSON.stringify({
-      type: "presence",
-      count: this.getJoinedConnectionCount(),
-      ...(left ? { left } : {}),
-    });
-    this.broadcast(msg, exclude, true);
+    const count = this.getJoinedConnectionCount();
+    const waiting = JSON.stringify({ type: "presence", count });
+    const joined = left ? JSON.stringify({ type: "presence", count, left }) : waiting;
+    for (const conn of this.host.getConnections()) {
+      if (exclude && exclude.includes(conn.id)) continue;
+      conn.send(this.isJoined(conn) ? joined : waiting);
+    }
   }
 
   private broadcast(message: string, exclude?: string[], includeWaiting = false) {

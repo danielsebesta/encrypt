@@ -1,4 +1,5 @@
-import { Server, getServerByName, type Connection } from 'partyserver';
+import { Server, getServerByName, type Connection, type ConnectionContext } from 'partyserver';
+import { clientPrefix } from '../src/lib/httpLimits';
 import ChatRoom from './chat';
 import WhiteboardRoom from './whiteboard';
 import { ROOM_ROUTE_RE, connectionRequest, type Room, type RoomHost } from './access';
@@ -30,7 +31,10 @@ export abstract class RoomServer extends Server<RealtimeEnv> {
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
     return this.room.onStart?.();
   }
-  onConnect(conn: Connection): void { this.room.onConnect(conn); }
+  onConnect(conn: Connection, ctx: ConnectionContext): void {
+    const ip = ctx.request.headers.get('CF-Connecting-IP');
+    this.room.onConnect(conn, ip ? clientPrefix(ip) : undefined);
+  }
   onMessage(conn: Connection, message: string | ArrayBuffer | ArrayBufferView): Promise<void> | void {
     if (typeof message === 'string') return this.room.onMessage(message, conn);
   }
