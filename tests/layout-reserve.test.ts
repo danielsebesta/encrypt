@@ -20,13 +20,12 @@ test('HomeQuickStart reserves a pending shell while chat/whiteboard chunks load'
   assert.match(globalCss, /\.home-hero__form\s*\{[^}]*min-height:\s*28rem/);
 });
 
-test('landing page keeps the hero, how it works, features, safety, limits, lean app teaser and tools', () => {
+test('landing page keeps the hero, how it works, features, safety, limits, lean app teaser', () => {
   assert.match(indexPage, /home-hero/);
   assert.match(indexPage, /HomeQuickStart/);
-  for (const section of ['home-how', 'home-features', 'home-safe', 'home-limits']) assert.match(indexPage, new RegExp(section));
+  for (const section of ['home-grid', 'home-how', 'home-features', 'home-safe', 'home-limits']) assert.match(indexPage, new RegExp(section));
   assert.match(indexPage, /AppShowcase/);
   assert.match(indexPage, /home-app__showcase/);
-  assert.match(indexPage, /home-tools/);
   assert.doesNotMatch(indexPage, /HomeBento|HomeTools|AppQr|home-trust|home-app__card/);
 });
 

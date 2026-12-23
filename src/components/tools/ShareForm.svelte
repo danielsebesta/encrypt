@@ -34,6 +34,7 @@
   import ShareOptions from '../share/ShareOptions.svelte';
   import ShareLinkFacts from '../share/ShareLinkFacts.svelte';
   import { DEFAULT_RETENTION, retentionForUnlock, type Retention } from '../../lib/retention';
+  import TwoStepCopy from '../share/TwoStepCopy.svelte';
   import { formatShareFragment, withShareKey } from '../../lib/shareLink';
   import { encodeShareDrop, shareDropFilename } from '../../lib/shareDrop';
   import { lockTimeSecret, roundTime, type TimeLock } from '../../lib/timelock';
@@ -421,8 +422,8 @@
   let sealText = '';
   let cancelSeal = () => {};
 
-  const SEAL_HOLD_MS = 180;
-  const SEAL_MS = 500;
+  const SEAL_HOLD_MS = 60;
+  const SEAL_MS = 350;
   const SEAL_CHARS = 64;
 
   function playSeal(link: string) {
@@ -446,7 +447,7 @@
     }
     if (step === 'processing' && !prefersReducedMotion()) {
       orbDone = true;
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await new Promise((resolve) => setTimeout(resolve, 250));
       orbDone = false;
     }
     step = 'result';
@@ -1154,9 +1155,9 @@
       {#if shareUrl}
         {#if !resultRecipients.length}
           <Tabs
-            items={[{ id: 'one', label: t(dict, 'tools.shareForm.result.one'), icon: 'link' }, { id: 'separate', label: t(dict, 'tools.shareForm.result.separate'), icon: 'key' }]}
+            items={[{ id: 'one', label: t(dict, 'common.send.one'), icon: 'link' }, { id: 'separate', label: t(dict, 'common.send.separate'), icon: 'key' }]}
             bind:value={sendMode}
-            label={t(dict, 'tools.shareForm.result.how')}
+            label={t(dict, 'common.send.how')}
             idBase="share-send"
             variant="segmented"
           >
@@ -1171,7 +1172,11 @@
             {#if sealText}<span class="share-seal__text" aria-hidden="true">{sealText}</span>{/if}
           </div>
         </div>
+        {#if !oneLink && !resultRecipients.length}
+          <TwoStepCopy {dict} link={shareUrl} password={resultPass} />
+        {/if}
         <div class="actions max-sm:flex-col max-sm:items-stretch">
+          {#if oneLink || resultRecipients.length}
           <CopyButton
             text={shareUrl}
             label={t(dict, 'tools.shareForm.result.copyLink')}
@@ -1179,6 +1184,7 @@
             errorLabel={t(dict, 'common.uploadChallenge.retry')}
             variant="primary"
           />
+          {/if}
           <ShareLinkButton url={shareUrl} label={t(dict, 'common.shareLink')} doneLabel={t(dict, 'common.shared')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
           {#if qrSvg}
             <button type="button" class="btn-secondary" aria-expanded={qrOpen} aria-controls="share-qr" on:click={() => (qrOpen = !qrOpen)}>
@@ -1215,9 +1221,6 @@
               >
                 <Icon name={resultPasswordVisible ? 'eye-off' : 'eye'} />
               </button>
-            </div>
-            <div class="actions max-sm:flex-col max-sm:items-stretch">
-              <CopyButton text={resultPass} label={t(dict, 'tools.shareForm.result.copyPassword')} copiedLabel={t(dict, 'common.copied')} errorLabel={t(dict, 'common.uploadChallenge.retry')} variant="secondary" />
             </div>
           </div>
         {/if}

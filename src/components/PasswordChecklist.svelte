@@ -18,12 +18,13 @@
     invalid?: boolean;
     filled?: boolean;
     weakOk?: boolean;
+    room?: boolean;
   }
 
-  let { id, label, rules, dict, invalid = false, filled = false, weakOk = $bindable(false) }: Props = $props();
+  let { id, label, rules, dict, invalid = false, filled = false, weakOk = $bindable(false), room = false }: Props = $props();
 
   const unmet = $derived(rules.some((rule) => !rule.ok && !rule.recommended));
-  const offerWeak = $derived(filled && unmet && (invalid || weakOk));
+  const offerWeak = $derived(filled && unmet);
 </script>
 
 <ul {id} class="password-rules" aria-label={label}>
@@ -42,16 +43,25 @@
   {/each}
 </ul>
 {#if offerWeak}
-  <label class="check">
-    <input type="checkbox" bind:checked={weakOk} aria-describedby={weakOk ? `${id}-weak` : undefined} />
-    {t(dict, 'common.weakOk.label')}
-  </label>
-  {#if weakOk}
-    <p id="{id}-weak" class="status status--warn">{t(dict, 'common.weakOk.warning')}</p>
-  {/if}
+  <div class="weak-ok">
+    <p id="{id}-weak">{t(dict, room ? 'common.weakOk.room' : 'common.weakOk.warning')}</p>
+    <button type="button" class="btn-secondary btn-sm" aria-pressed={weakOk} aria-describedby="{id}-weak" onclick={() => { weakOk = !weakOk; }}>
+      {#if weakOk}<Icon name="check" />{/if}
+      {t(dict, weakOk ? 'common.weakOk.accepted' : 'common.weakOk.label')}
+    </button>
+  </div>
 {/if}
 
 <style>
+  .weak-ok {
+    display: grid;
+    justify-items: start;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    font-size: 0.875rem;
+    line-height: 1.4;
+    color: var(--muted);
+  }
   .password-rules {
     display: grid;
     gap: 0.25rem;

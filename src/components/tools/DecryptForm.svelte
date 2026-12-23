@@ -568,7 +568,7 @@
   let cancelBurn = () => {};
   $: playBurn(burnedNotice);
 
-  const BURN_MS = 900;
+  const BURN_MS = 350;
   const BURN_CHARS = 48;
 
   function playBurn(notice: string) {

@@ -45,14 +45,14 @@ const tryDict = pickDict(
 
 const sentences = (key: string) => t(dict, key).split(/(?<=[.!?])\s+/).map((line) => (line.split(/\s+/).length > 3 ? line.replace(/\s+(\S+)$/, '\u00a0$1') : line));
 const headline = sentences('home.hero.title');
-const heroPoints = [[1, 'circle-check-big'], [2, 'user-x'], [3, 'github']] as const;
+const heroPoints = [[1, 'lock'], [2, 'circle-check-big'], [3, 'shield-keyhole']] as const;
 const stack = ['AES-256-GCM', 'ECDH P-256', 'ML-KEM-768', 'Ed25519', 'ML-DSA', 'Argon2id', 'HKDF', 'drand'];
 const features = [
   { id: 'share', icon: 'upload', href: '/share' },
   { id: 'chat', icon: 'message-circle', href: '/chat' },
   { id: 'board', icon: 'presentation', href: '/whiteboard' },
 ] as const;
-const limits = [[1, 'circle-check-big'], [2, 'key'], [3, 'clock'], [4, 'message-circle'], [5, 'link'], [6, 'smartphone']] as const;
+const limits = [[1, 'circle-check-big'], [2, 'upload'], [3, 'message-circle'], [4, 'apps'], [5, 'smartphone'], [6, 'key']] as const;
 const toolText: Record<string, string> = { steganography: '1', 'photo-cipher': '2', 'time-capsule': '3', 'image-in-sound': '4', 'chat-cipher': '5' };
 const appPerks = [['fingerprint-pattern', 1], ['bookmark', 2], ['share', 3]] as const;
 const toolLinks = tools.map((tool) => ({
@@ -61,6 +61,10 @@ const toolLinks = tools.map((tool) => ({
   icon: tool.icon,
   text: t(dict, `home.tools.tasks.${toolText[tool.slug]}`),
 }));
+const grid = [
+  ...features.map(({ id, icon, href }) => ({ label: t(dict, `home.features.${id}.title`), href, icon, text: t(dict, `landing.paths.${id === 'board' ? 'whiteboard' : id}.text`), tag: id === 'share' ? 'size' : 'people' })),
+  ...toolLinks.map((tool) => ({ ...tool, tag: tool.href.endsWith('/time-capsule') ? 'date' : 'local' })),
+];
 const jsonLdExtra = [
   {
     '@type': 'ItemList',
@@ -74,7 +78,7 @@ const jsonLdExtra = [
   },
   {
     '@type': 'ItemList',
-    name: t(dict, 'home.tools.title'),
+    name: t(dict, 'nav.tools'),
     itemListElement: toolLinks.map((tool, index) => ({
       '@type': 'ListItem',
       position: index + 1,
@@ -105,6 +109,22 @@ const jsonLdExtra = [
       </div>
     </section>
 
+    <section class="home-grid" aria-labelledby="home-grid-title">
+      <h2 id="home-grid-title" class="home-title">{t(dict, 'home.features.title')}</h2>
+      <ul class="home-grid__list">
+        {grid.map(({ label, href, icon, text, tag }) => (
+          <li>
+            <a href={href} class="home-grid__card">
+              <Icon name={icon} size={20} />
+              <strong>{label}</strong>
+              <span>{text}</span>
+              <span class="badge">{t(dict, `home.grid.${tag}`)}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+
     <section class="home-how" aria-labelledby="home-how-title">
       <h2 id="home-how-title" class="home-title">{t(dict, 'landing.how.title')}</h2>
       <ol class="home-how__steps">
@@ -118,7 +138,7 @@ const jsonLdExtra = [
     </section>
 
     <section class="home-features" aria-labelledby="home-features-title">
-      <h2 id="home-features-title" class="home-title">{t(dict, 'home.features.title')}</h2>
+      <h2 id="home-features-title" class="home-title">{t(dict, 'home.closer.title')}</h2>
       {features.map(({ id, icon, href }) => (
         <article class="home-feature">
           <div class="home-feature__copy">
@@ -153,13 +173,10 @@ const jsonLdExtra = [
           <ul>{[1, 2, 3].map((n) => <li>{t(dict, `home.trust.server.${n}`)}</li>)}</ul>
         </div>
       </div>
-      <div class="home-hero__stack">
-        <p class="home-hero__stack-label">{t(dict, 'home.safe.tech')}</p>
-        <ul class="home-hero__stack-list">
-          {stack.map((name) => <li>{name}</li>)}
-        </ul>
-      </div>
-      <a class="btn-link justify-self-start" href="/security">{t(dict, 'home.safe.more')}<Icon name="arrow-right" /></a>
+      <a class="home-stack" href="/security">
+        <span>{t(dict, 'home.safe.more')}<Icon name="arrow-right" /></span>
+        <code>{stack.join(' · ')}</code>
+      </a>
     </section>
 
     <section class="home-limits" aria-labelledby="home-limits-title">
@@ -172,24 +189,6 @@ const jsonLdExtra = [
           </div>
         ))}
       </dl>
-    </section>
-
-    <section class="home-tools" aria-labelledby="home-tools-title">
-      <div class="home-tools__copy">
-        <h2 id="home-tools-title" class="home-title">{t(dict, 'home.tools.title')}</h2>
-        <p class="hint">{t(dict, 'home.tools.subtitle')}</p>
-      </div>
-      <ul class="home-tools__list">
-        {toolLinks.map((tool) => (
-          <li>
-            <a href={tool.href} class="home-tools__link">
-              <Icon name={tool.icon} size={20} />
-              <span class="home-tools__text"><strong>{tool.label}</strong><span>{tool.text}</span></span>
-              <Icon name="arrow-right" class="home-tools__arrow" />
-            </a>
-          </li>
-        ))}
-      </ul>
     </section>
 
     <section class="home-app" aria-labelledby="home-app-title">

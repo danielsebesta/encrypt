@@ -3,7 +3,10 @@
   import { onMount, onDestroy } from 'svelte';
   import { t } from '../../lib/t';
   import Icon from '../Icon.svelte';
+  import { copyText } from '../../lib/clipboard';
   import { withRoomKey } from '../../lib/roomLinkKey';
+  import Tabs from '../ui/Tabs.svelte';
+  import TwoStepCopy from '../share/TwoStepCopy.svelte';
 
   export let dict: Record<string, string>;
   export let title = '';
@@ -15,16 +18,13 @@
 
   let qrSvg = '';
   let qrFor = '';
-  let showPassword = false;
   let canShare = false;
   let qrOpen = false;
-  type Copied = 'invite' | 'link' | 'pass';
   let copiedInvite = false;
-  let copiedLink = false;
-  let copiedPass = false;
   let copyTimers: ReturnType<typeof setTimeout>[] = [];
 
-  $: inviteUrl = url && password ? withRoomKey(url, password) : url;
+  let mode: 'one' | 'separate' = 'one';
+  $: inviteUrl = url && password && mode === 'one' ? withRoomKey(url, password) : url;
 
   function sharePayload(): ShareData {
     return { url: inviteUrl || url, text: t(dict, 'chat.inviteCard.shareText') };
@@ -70,24 +70,10 @@
     copyTimers = [];
   });
 
-  function flash(which: Copied) {
-    if (which === 'invite') copiedInvite = true;
-    if (which === 'link') copiedLink = true;
-    if (which === 'pass') copiedPass = true;
-    const timer = setTimeout(() => {
-      if (which === 'invite') copiedInvite = false;
-      if (which === 'link') copiedLink = false;
-      if (which === 'pass') copiedPass = false;
-    }, 1500);
-    copyTimers.push(timer);
-  }
-
-  async function copy(text: string, which: Copied) {
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      flash(which);
-    } catch {}
+  async function copyInvite() {
+    if (!inviteUrl || !(await copyText(inviteUrl))) return;
+    copiedInvite = true;
+    copyTimers.push(setTimeout(() => { copiedInvite = false; }, 1500));
   }
 
   async function share() {
@@ -128,54 +114,39 @@
     <div id="invite-card-qr" class="share-qr invite-card__qr" class:invite-card__qr--folded={!appMode && !qrOpen} role="img" aria-label={t(dict, 'chat.inviteCard.qrAlt')}>{@html qrSvg}</div>
   {/if}
 
-  <p class="invite-card__note">{t(dict, password ? 'chat.inviteCard.oneLink' : 'chat.inviteNoPassword')}</p>
-
-  <div class="invite-card__share">
-    {#if canShare}
-      <button type="button" class={appMode ? 'app-sheet-btn w-full' : 'btn btn-block'} on:click={share} disabled={!url}>
-        <Icon name="share-2" />
-        <span class="invite-card__share-label">{t(dict, 'chat.inviteCard.share')}</span>
-      </button>
+  <div class="invite-card__body">
+    {#if password}
+      <Tabs
+        items={[{ id: 'one', label: t(dict, 'common.send.one'), icon: 'link' }, { id: 'separate', label: t(dict, 'common.send.separate'), icon: 'key' }]}
+        bind:value={mode}
+        label={t(dict, 'common.send.how')}
+        variant="segmented"
+        panelClass="invite-card__panel"
+      >
+        <p class="invite-card__note">{t(dict, mode === 'one' ? 'chat.inviteCard.oneLink' : 'chat.inviteCard.separateHint')}</p>
+      </Tabs>
+    {:else}
+      <p class="invite-card__note">{t(dict, 'chat.inviteNoPassword')}</p>
     {/if}
-    <button type="button" class={appMode ? (canShare ? 'app-sheet-btn app-sheet-btn--tonal w-full' : 'app-sheet-btn w-full') : canShare ? 'btn-secondary btn-block' : 'btn btn-block'} on:click={() => copy(inviteUrl, 'invite')} disabled={!url}>
-      <Icon name={copiedInvite ? 'check' : 'copy'} />
-      <span class="invite-card__share-label">{copiedInvite ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyInvite')}</span>
-    </button>
-  </div>
-  <span class="sr-only" role="status">{copiedInvite || copiedLink || copiedPass ? t(dict, 'common.copied') : ''}</span>
 
-  {#if password}
-    <details class="more invite-card__separate">
-      <summary>{t(dict, 'chat.inviteCard.separate')}</summary>
-      <div class="more__body">
-      <p class="invite-card__note">{t(dict, 'chat.inviteCard.separateHint')}</p>
-      <div class="invite-card__row">
-        <span class="invite-card__label">{t(dict, 'chat.inviteCard.link')}</span>
-        <code class="invite-card__value">{url}</code>
-        <button type="button" class={appMode ? 'invite-card__copy' : 'btn-ghost btn-sm btn-icon'} on:click={() => copy(url, 'link')} aria-label={t(dict, 'chat.inviteCard.copyLink')} title={copiedLink ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyLink')}>
-          <Icon name={copiedLink ? 'check' : 'copy'} class={copiedLink ? 'text-accent' : ''} />
+    {#if password && mode === 'separate'}
+      <TwoStepCopy {dict} {appMode} link={url} {password} />
+    {:else}
+      <div class="invite-card__share">
+        {#if canShare}
+          <button type="button" class={appMode ? 'app-sheet-btn w-full' : 'btn btn-block'} on:click={share} disabled={!url}>
+            <Icon name="share-2" />
+            <span class="invite-card__share-label">{t(dict, 'chat.inviteCard.share')}</span>
+          </button>
+        {/if}
+        <button type="button" class={appMode ? (canShare ? 'app-sheet-btn app-sheet-btn--tonal w-full' : 'app-sheet-btn w-full') : canShare ? 'btn-secondary btn-block' : 'btn btn-block'} on:click={() => copyInvite()} disabled={!url}>
+          <Icon name={copiedInvite ? 'check' : 'copy'} />
+          <span class="invite-card__share-label">{copiedInvite ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyInvite')}</span>
         </button>
       </div>
-      <div class="invite-card__row">
-        <span class="invite-card__label">{t(dict, 'chat.inviteCard.password')}</span>
-        <code class="invite-card__value">{showPassword ? password : '•'.repeat(Math.min(password.length, 16))}</code>
-        <button
-          type="button"
-          class={appMode ? 'invite-card__copy' : 'btn-ghost btn-sm btn-icon'}
-          on:click={() => { showPassword = !showPassword; }}
-          aria-label={t(dict, 'common.showPassword')}
-          aria-pressed={showPassword}
-          title={t(dict, showPassword ? 'common.hidePassword' : 'common.showPassword')}
-        >
-          <Icon name={showPassword ? 'eye-off' : 'eye'} />
-        </button>
-        <button type="button" class={appMode ? 'invite-card__copy' : 'btn-ghost btn-sm btn-icon'} on:click={() => copy(password, 'pass')} aria-label={t(dict, 'chat.inviteCard.copyPassword')} title={copiedPass ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyPassword')}>
-          <Icon name={copiedPass ? 'check' : 'copy'} class={copiedPass ? 'text-accent' : ''} />
-        </button>
-      </div>
-      </div>
-    </details>
-  {/if}
+    {/if}
+    <span class="sr-only" role="status">{copiedInvite ? t(dict, 'common.copied') : ''}</span>
+  </div>
 </div>
 
 <style>
@@ -206,8 +177,10 @@
     color: var(--muted);
     text-wrap: pretty;
   }
-  .invite-card__separate {
-    margin-top: 0.75rem;
+  .invite-card__body {
+    display: grid;
+    gap: 0.75rem;
+    min-width: 0;
   }
   .invite-card__actions {
     display: flex;
@@ -216,64 +189,14 @@
     flex-shrink: 0;
   }
   .invite-card__qr {
+    align-self: start;
     margin-bottom: 0.75rem;
-  }
-  .invite-card__row {
-    display: flex;
-    align-items: center;
-    gap: 0.375rem;
-    margin-bottom: 0.375rem;
-  }
-  .invite-card--web .invite-card__row {
-    gap: 0.25rem;
-    margin-bottom: 0.25rem;
-  }
-  .invite-card--web .invite-card__label {
-    min-width: 4.5rem;
-  }
-  .invite-card__label {
-    flex-shrink: 0;
-    white-space: nowrap;
-    font-size: 0.875rem;
-    color: var(--muted);
-  }
-  .invite-card__value {
-    flex: 1;
-    min-width: 0;
-    font-size: 0.75rem;
-    font-family: var(--font-mono);
-    color: var(--muted);
-    background: var(--surface-2);
-    padding: 0.25rem 0.5rem;
-    border-radius: 6px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  :global(.dark) .invite-card__value {
-    color: var(--text);
-  }
-  .invite-card__copy {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.75rem;
-    height: 2.75rem;
-    margin: -0.625rem -0.5rem -0.625rem 0;
-    padding: 0;
-    color: var(--muted);
-    transition: color var(--duration-fast) var(--ease-out);
-  }
-  .invite-card__copy:hover {
-    color: var(--accent);
   }
   .invite-card__share {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 0.5rem;
     min-width: 0;
-    margin-top: 0.75rem;
   }
   .invite-card--web .invite-card__share-label {
     min-width: 0;
@@ -324,9 +247,6 @@
     }
     .invite-card--web .invite-card__qr--folded {
       display: none;
-    }
-    .invite-card--web .invite-card__separate {
-      order: 2;
     }
   }
 </style>

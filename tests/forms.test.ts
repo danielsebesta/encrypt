@@ -58,10 +58,11 @@ test('rules a form does not enforce are marked recommended, enforced ones are no
   }
 });
 
-test('every form that creates a password offers the same way past the rules, only after refusing', () => {
+test('every form that creates a password offers the same way past the rules, once a weak one is typed', () => {
   const list = read('src/components/PasswordChecklist.svelte');
-  assert.match(list, /offerWeak = \$derived\(filled && unmet && \(invalid \|\| weakOk\)\)/);
+  assert.match(list, /offerWeak = \$derived\(filled && unmet\)/);
   assert.match(list, /common\.weakOk\.warning/);
+  for (const path of ['tools/ChatCreate', 'tools/WhiteboardCreate', 'app/MobileApp']) assert.match(read(`src/components/${path}.svelte`), /<PasswordChecklist[^>]* room \/>/, `${path} says that name and password are the key`);
   for (const file of components) {
     if (file.path.endsWith('Whiteboard.svelte')) continue;
     for (const tag of file.text.match(/<PasswordChecklist\b[^>]*\/>/g) ?? []) assert.match(tag, /filled=\{!!.*bind:weakOk/, file.path);

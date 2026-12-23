@@ -12,7 +12,9 @@ import { PRODUCT_NAME, isWhitelabeled, siteContact, siteHello, siteName, siteOri
 
 type Props = {
   /** What a link preview shows when someone receives this address; the page keeps its own title. */
-  invite?: 'share' | 'chat' | 'board';
+  invite?: 'share' | 'chat' | 'board' | 'capsule';
+  /** The tool this page is, described to search engines as a free application of its own. */
+  app?: string;
   title?: string;
   description?: string;
   ogImage?: string;
@@ -34,6 +36,7 @@ const {
   title = t(dict, 'meta.defaultTitle'),
   description = t(dict, 'meta.defaultDescription'),
   invite,
+  app,
   ogImage = new URL(invite ? `/og-${invite}.png?v=1` : '/og.png?v=11', site).href,
   canonical,
   mainClass = '',
@@ -131,6 +134,18 @@ const siteJsonLd = {
 				url: 'https://sebesta.dev',
 			},
 		},
+		...(app ? [{
+			'@type': 'SoftwareApplication',
+			'@id': `${canonicalUrl}#app`,
+			name: app,
+			url: canonicalUrl,
+			description,
+			applicationCategory: 'SecurityApplication',
+			operatingSystem: 'Any',
+			isAccessibleForFree: true,
+			offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+			isPartOf: { '@id': `${baseOrigin}/#webapp` },
+		}] : []),
 		...jsonLdExtra,
 	],
 };

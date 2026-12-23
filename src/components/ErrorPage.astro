@@ -55,7 +55,7 @@ const sealed = Array.from(secret, (char, i) => ALPHABET[(char.codePointAt(0)! * 
       status.textContent = secret;
       button.remove();
       if (prefersReducedMotion()) open();
-      else playFrames(500, (progress) => { text.textContent = sealFrame(sealed, secret, progress); }, open);
+      else playFrames(350, (progress) => { text.textContent = sealFrame(sealed, secret, progress); }, open);
     }, { once: true });
   }
 </script>

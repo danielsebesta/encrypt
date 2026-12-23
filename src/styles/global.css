@@ -1945,18 +1945,6 @@ html.dark {
         @apply underline;
     }
 
-    .home-hero__stack {
-        @apply grid gap-2;
-    }
-
-    .home-hero__stack-label {
-        @apply text-xs font-medium text-muted;
-    }
-
-    .home-hero__stack-list {
-        @apply flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs text-text;
-    }
-
     .home-title {
         @apply m-0 font-semibold text-text;
         font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem);
@@ -2085,16 +2073,53 @@ html.dark {
         letter-spacing: -0.025em;
     }
 
-    .home-tools__text {
-        @apply grid min-w-0 flex-1 gap-0.5;
+    .home-grid {
+        @apply grid gap-6;
     }
 
-    .home-tools__text strong {
-        @apply font-medium;
+    .home-grid__list {
+        @apply m-0 grid list-none gap-3 p-0 sm:grid-cols-2 lg:grid-cols-4;
     }
 
-    .home-tools__text span {
-        @apply text-sm text-muted;
+    .home-grid__card {
+        @apply flex h-full flex-col items-start gap-2 rounded-lg border border-line bg-surface p-4 text-sm leading-snug text-muted no-underline;
+        transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+    }
+
+    .home-grid__card:hover,
+    .home-grid__card:focus-visible {
+        @apply border-accent-line bg-surface-2;
+    }
+
+    .home-grid__card > .icon {
+        @apply text-accent;
+    }
+
+    .home-grid__card strong {
+        @apply text-base font-semibold text-text;
+    }
+
+    .home-grid__card .badge {
+        @apply mt-auto;
+    }
+
+    .home-stack {
+        @apply grid gap-1.5 justify-self-start rounded-lg border border-line bg-surface px-4 py-3 text-text no-underline;
+        transition: border-color var(--duration-fast) var(--ease-out);
+    }
+
+    .home-stack:hover,
+    .home-stack:focus-visible {
+        @apply border-accent-line;
+    }
+
+    .home-stack span {
+        @apply flex items-center gap-2 text-sm font-medium;
+    }
+
+    .home-stack code {
+        @apply text-xs text-muted;
+        overflow-wrap: anywhere;
     }
 
     .demo-video {
@@ -2153,46 +2178,6 @@ html.dark {
 
     .share-form {
         min-height: 26rem;
-    }
-
-    .home-tools {
-        @apply grid gap-6 border-t border-line-soft pt-10 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] md:items-start md:gap-12 md:pt-14;
-    }
-
-    .home-tools__copy {
-        @apply grid max-w-xl gap-2;
-    }
-
-    .home-tools__list {
-        @apply m-0 grid list-none overflow-hidden rounded-lg border border-line bg-surface p-0;
-    }
-
-    .home-tools__list > li + li {
-        @apply border-t border-line;
-    }
-
-    .home-tools__link {
-        @apply flex min-h-11 items-center gap-3 px-4 py-3 text-sm font-medium text-text no-underline;
-        transition: background-color var(--duration-fast) var(--ease-out);
-    }
-
-    .home-tools__link:hover,
-    .home-tools__link:focus-visible {
-        @apply bg-surface-2;
-    }
-
-    .home-tools__link .icon:first-child {
-        @apply shrink-0 text-muted;
-    }
-
-    .home-tools__arrow {
-        @apply ml-auto shrink-0 text-muted;
-        transition: transform var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
-    }
-
-    .home-tools__link:hover .home-tools__arrow,
-    .home-tools__link:focus-visible .home-tools__arrow {
-        @apply translate-x-0.5 text-text;
     }
 
     .home-app {
