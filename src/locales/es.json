@@ -1573,7 +1573,7 @@
   "changelog.h1": "Novedades",
   "changelog.lead": "Los cambios que de verdad se notan, del más nuevo al más antiguo.",
   "changelog.friendlier.title": "Un Encrypt.click más amable",
-  "changelog.friendlier.text": "Empieza un chat con un clic y envía un enlace que lo abre. Con los archivos funciona igual. La página de inicio explica ahora qué puedes hacer, por qué es privado y qué límites tiene.",
+  "changelog.friendlier.text": "Empieza un chat con un clic y envía un enlace que lo abre. Con los archivos funciona igual. Puedes cerrar una sala, elegir tu propio nombre en ella y dibujar en una pizarra más grande.",
   "changelog.signatures.title": "Firmas listas para la computación cuántica",
   "changelog.signatures.text": "Los mensajes del chat se firman ahora con dos algoritmos a la vez, Ed25519 y ML-DSA. Para falsificar uno hay que romper los dos.",
   "changelog.contacts.title": "Compartir sin contraseña",

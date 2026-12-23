@@ -1573,7 +1573,7 @@
   "changelog.h1": "Co je nového",
   "changelog.lead": "Změny, kterých si opravdu všimneš, od nejnovějších.",
   "changelog.friendlier.title": "Přátelštější Encrypt.click",
-  "changelog.friendlier.text": "Chat založíš jedním kliknutím a pošleš jeden odkaz, který ho otevře. Stejně fungují i soubory. Úvodní stránka teď jasně říká, co tu jde dělat, proč je to soukromé a jaké to má limity.",
+  "changelog.friendlier.text": "Chat založíš jedním kliknutím a pošleš jeden odkaz, který ho otevře. Stejně fungují i soubory. Místnost jde zamknout, můžeš si v ní zvolit vlastní jméno a tabule je větší.",
   "changelog.signatures.title": "Podpisy připravené na kvantové počítače",
   "changelog.signatures.text": "Zprávy v chatu teď podepisují dva algoritmy najednou, Ed25519 a ML-DSA. Kdo chce podpis zfalšovat, musí prolomit oba.",
   "changelog.contacts.title": "Sdílení bez hesla",

@@ -1573,7 +1573,7 @@
   "changelog.h1": "What’s new",
   "changelog.lead": "The changes you can actually notice, newest first.",
   "changelog.friendlier.title": "A friendlier Encrypt.click",
-  "changelog.friendlier.text": "Start a chat with one click and send one link that opens it. Files work the same way. The home page now says plainly what you can do here, how it stays private and where the limits are.",
+  "changelog.friendlier.text": "Start a chat with one click and send one link that opens it. Files work the same way. You can lock a room, pick your own name in it and draw on a bigger whiteboard.",
   "changelog.signatures.title": "Signatures ready for quantum computers",
   "changelog.signatures.text": "Chat messages are now signed with two algorithms at once, Ed25519 and ML-DSA. Forging one means breaking both.",
   "changelog.contacts.title": "Share without a password",

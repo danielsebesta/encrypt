@@ -1573,7 +1573,7 @@
   "changelog.h1": "Neuigkeiten",
   "changelog.lead": "Änderungen, die du wirklich bemerkst, die neuesten zuerst.",
   "changelog.friendlier.title": "Ein freundlicheres Encrypt.click",
-  "changelog.friendlier.text": "Starte einen Chat mit einem Klick und sende einen Link, der ihn öffnet. Mit Dateien geht es genauso. Die Startseite sagt jetzt klar, was du hier tun kannst, warum es privat bleibt und wo die Grenzen sind.",
+  "changelog.friendlier.text": "Starte einen Chat mit einem Klick und sende einen Link, der ihn öffnet. Mit Dateien geht es genauso. Räume lassen sich abschließen, du kannst dir darin einen eigenen Namen geben, und das Whiteboard ist größer.",
   "changelog.signatures.title": "Signaturen, bereit für Quantencomputer",
   "changelog.signatures.text": "Chatnachrichten werden jetzt mit zwei Verfahren zugleich signiert, Ed25519 und ML-DSA. Wer fälschen will, muss beide brechen.",
   "changelog.contacts.title": "Teilen ohne Passwort",

@@ -1573,7 +1573,7 @@
   "changelog.h1": "Co nowego",
   "changelog.lead": "Zmiany, które naprawdę zauważysz, od najnowszych.",
   "changelog.friendlier.title": "Bardziej przyjazny Encrypt.click",
-  "changelog.friendlier.text": "Rozpoczynasz czat jednym kliknięciem i wysyłasz jeden link, który go otwiera. Tak samo działają pliki. Strona główna mówi teraz jasno, co można tu zrobić, dlaczego to jest prywatne i jakie są ograniczenia.",
+  "changelog.friendlier.text": "Rozpoczynasz czat jednym kliknięciem i wysyłasz jeden link, który go otwiera. Tak samo działają pliki. Pokój można zamknąć, wybrać w nim własne imię, a tablica jest większa.",
   "changelog.signatures.title": "Podpisy gotowe na komputery kwantowe",
   "changelog.signatures.text": "Wiadomości na czacie podpisują teraz dwa algorytmy naraz, Ed25519 i ML-DSA. Żeby sfałszować podpis, trzeba złamać oba.",
   "changelog.contacts.title": "Udostępnianie bez hasła",

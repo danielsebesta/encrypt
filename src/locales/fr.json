@@ -1573,7 +1573,7 @@
   "changelog.h1": "Nouveautés",
   "changelog.lead": "Les changements que vous remarquerez vraiment, du plus récent au plus ancien.",
   "changelog.friendlier.title": "Un Encrypt.click plus accueillant",
-  "changelog.friendlier.text": "Démarrez un chat en un clic et envoyez un lien qui l’ouvre. Pour les fichiers, c’est pareil. La page d’accueil dit maintenant clairement ce que vous pouvez faire, pourquoi cela reste privé et quelles sont les limites.",
+  "changelog.friendlier.text": "Démarrez un chat en un clic et envoyez un lien qui l’ouvre. Pour les fichiers, c’est pareil. Vous pouvez verrouiller un salon, y choisir votre nom et dessiner sur un tableau plus grand.",
   "changelog.signatures.title": "Des signatures prêtes pour le quantique",
   "changelog.signatures.text": "Les messages du chat sont désormais signés par deux algorithmes à la fois, Ed25519 et ML-DSA. Pour en falsifier un, il faut casser les deux.",
   "changelog.contacts.title": "Partager sans mot de passe",
