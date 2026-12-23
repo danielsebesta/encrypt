@@ -15,6 +15,7 @@
   import { newAlias, saveAlias } from '../../lib/alias';
   import { copyText } from '../../lib/clipboard';
   import { withRoomKey } from '../../lib/roomLinkKey';
+  import { inviteText } from '../../lib/inviteText';
 
   export let locale = 'en';
   export let dict: Record<string, string>;
@@ -119,7 +120,7 @@
   async function createAndCopy() {
     customRoomId = roomName || genRoomId();
     saveAlias(customRoomId, alias);
-    await copyText(withRoomKey(`${location.origin}/whiteboard/${customRoomId}`, password.trim()));
+    await copyText(inviteText(dict, 'board', withRoomKey(`${location.origin}/whiteboard/${customRoomId}`, password.trim())));
     openBoard();
   }
 

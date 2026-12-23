@@ -3,6 +3,7 @@
   import Icon from '../Icon.svelte';
   import HandOff from '../share/HandOff.svelte';
   import { withRoomKey } from '../../lib/roomLinkKey';
+  import { inviteIntro, type InviteKind } from '../../lib/inviteText';
 
   export let dict: Record<string, string>;
   export let title = '';
@@ -11,6 +12,7 @@
   export let onDismiss: (() => void) | null = null;
   export let appMode = false;
   export let plain = false;
+  export let kind: InviteKind = 'chat';
 </script>
 
 <div class="invite-card" class:panel={!appMode && !plain} class:invite-card--plain={plain} class:invite-card--app={appMode}>
@@ -33,7 +35,7 @@
     plain={url}
     copyLabel={t(dict, 'chat.inviteCard.copyInvite')}
     note={t(dict, password ? 'chat.inviteCard.oneLink' : 'chat.inviteNoPassword')}
-    shareText={t(dict, 'chat.inviteCard.shareText')}
+    intro={(passwordFollows) => inviteIntro(dict, kind, passwordFollows)}
   />
 </div>
 

@@ -61,6 +61,7 @@
   import ProgressPulse from '../ProgressPulse.svelte';
   import SaveRoomButton from './SaveRoomButton.svelte';
   import RoomInviteCard from './RoomInviteCard.svelte';
+  import { inviteText } from '../../lib/inviteText';
   import CopyButton from '../CopyButton.svelte';
   import { takeRoomKeyFromHash, withRoomKey } from '../../lib/roomLinkKey';
   import { normalizeChatMode, chatModeTtlSeconds, chatModeKeepsHistory, formatDuration, parseBurnSuffix, roomPasswordOk, configStamp, roomLookup, type ChatMode } from '../../lib/chatRoomSettings';
@@ -2533,11 +2534,12 @@
     ? `${location.origin}${getLocalePrefix()}/app?room=${encodeURIComponent(roomId)}`
     : `${location.origin}${location.pathname}`;
 
-  $: inviteUrl = shareUrl && invitePassword ? withRoomKey(shareUrl, invitePassword) : shareUrl;
+  $: inviteKind = callActive || activeCallNotice ? ('call' as const) : ('chat' as const);
+  $: inviteMessage = shareUrl ? inviteText(dict, inviteKind, invitePassword ? withRoomKey(shareUrl, invitePassword) : shareUrl, !invitePassword) : '';
 
   async function copyShareLink() {
     try {
-      await navigator.clipboard.writeText(inviteUrl);
+      await navigator.clipboard.writeText(inviteMessage);
       shareCopiedLink = true;
       setTimeout(() => { shareCopiedLink = false; }, 1500);
     } catch {}
@@ -6452,6 +6454,7 @@
         <div class="app-invite-sheet">
           <RoomInviteCard
             {dict}
+            kind={inviteKind}
             {appMode}
             title={roomId}
             url={shareUrl}
@@ -6466,9 +6469,10 @@
         {dict}
         icon="share-2"
         title={t(dict, 'chat.invite')}
+        initialFocus="[data-handoff-copy]"
         onclose={() => { inviteOpen = false; }}
       >
-        <RoomInviteCard {dict} plain url={shareUrl} password={invitePassword} />
+        <RoomInviteCard {dict} plain kind={inviteKind} url={shareUrl} password={invitePassword} />
       </Modal>
     {/if}
 
@@ -6604,7 +6608,7 @@
               {#if appMode}
                 <Button rounded class="app-hit-btn px-5 w-auto! whitespace-nowrap" onClick={openInvite}><span class="app-btn-label"><Icon name="users" />{t(dict, 'chat.invite')}</span></Button>
               {:else}
-                <CopyButton text={inviteUrl} label={t(dict, 'chat.inviteCard.copyInvite')} copiedLabel={t(dict, 'chat.inviteCard.copiedInvite')} errorLabel={t(dict, 'common.uploadChallenge.retry')} variant="primary" />
+                <CopyButton text={inviteMessage} label={t(dict, 'chat.inviteCard.copyInvite')} copiedLabel={t(dict, 'chat.inviteCard.copiedInvite')} errorLabel={t(dict, 'common.uploadChallenge.retry')} variant="primary" />
                 <button type="button" class="btn-secondary" on:click={openInvite}><Icon name="qr-code" />{t(dict, 'chat.inviteCard.more')}</button>
               {/if}
             {/if}

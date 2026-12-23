@@ -19,13 +19,14 @@
     separate?: boolean;
     copyLabel: string;
     note?: string;
-    shareText?: string;
+    /** Words that go above the link when it is copied or shared. */
+    intro?: (passwordFollows: boolean) => string;
     /** What the link was made from; it turns into the link once, on arrival. */
     sealFrom?: string;
     appMode?: boolean;
   }
 
-  let { dict, id, one, plain, password = '', separate = $bindable(false), copyLabel, note = '', shareText = '', sealFrom = '', appMode = false }: Props = $props();
+  let { dict, id, one, plain, password = '', separate = $bindable(false), copyLabel, note = '', intro, sealFrom = '', appMode = false }: Props = $props();
 
   const SEAL_MS = 350;
   const SEAL_HOLD = 0.17;
@@ -42,6 +43,9 @@
   let cancelSeal = () => {};
 
   const url = $derived(separate ? plain : one);
+  const words = $derived(intro?.(separate && !!password) ?? '');
+  const withWords = $derived(words && url ? `${words}\n\n${url}` : url);
+  let linkCopied = $state(false);
 
   onMount(() => {
     try {
@@ -80,15 +84,26 @@
   }
 
   async function copy() {
+    if (!url || !(await copyText(withWords))) return;
+    flash(() => { copied = true; });
+  }
+
+  async function copyLinkOnly() {
     if (!url || !(await copyText(url))) return;
-    copied = true;
+    flash(() => { linkCopied = true; });
+  }
+
+  function flash(show: () => void) {
     clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => { copied = false; }, 1500);
+    copied = false;
+    linkCopied = false;
+    show();
+    copyTimer = setTimeout(() => { copied = false; linkCopied = false; }, 1500);
   }
 
   async function share() {
     try {
-      await navigator.share(shareText ? { url, text: shareText } : { url });
+      await navigator.share(words ? { url, text: words } : { url });
     } catch {}
   }
 </script>
@@ -98,19 +113,22 @@
     <div class="share-qr handoff__qr" role="img" aria-label={t(dict, 'common.send.qrAlt')}>{@html qrSvg}</div>
     <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal w-full' : 'btn-secondary btn-block'} bind:this={qrBack} onclick={() => toggleQr(false)}><Icon name="chevron-left" />{t(dict, 'common.send.backToLink')}</button>
   {:else}
-  <div class="share-seal">
+  <div class="share-seal" class:handoff__link={!!words}>
     <input {id} class="input input--mono" class:share-seal__input--busy={!!sealText} type="text" readonly value={url} aria-label={t(dict, 'common.send.link')} />
     {#if sealText}<span class="share-seal__text" aria-hidden="true">{sealText}</span>{/if}
+    {#if words}
+      <button type="button" class="btn-ghost btn-icon" aria-label={t(dict, 'common.invite.linkOnly')} title={t(dict, 'common.invite.linkOnly')} disabled={!url} onclick={copyLinkOnly}><Icon name={linkCopied ? 'check' : 'link'} /></button>
+    {/if}
   </div>
 
   {#if separate && password}
-    <TwoStepCopy {dict} {appMode} link={plain} {password} />
+    <TwoStepCopy {dict} {appMode} link={withWords} {password} />
   {:else}
     <button type="button" class={appMode ? 'app-sheet-btn w-full' : 'btn btn-block'} data-handoff-copy disabled={!url} onclick={copy}>
       <Icon name={copied ? 'check' : 'copy'} />{copied ? t(dict, 'common.copied') : copyLabel}
     </button>
   {/if}
-  <span class="sr-only" role="status">{copied ? t(dict, 'common.copied') : ''}</span>
+  <span class="sr-only" role="status">{copied || linkCopied ? t(dict, 'common.copied') : ''}</span>
 
   <div class="handoff__row">
     {#if canShare}

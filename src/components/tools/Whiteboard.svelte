@@ -165,7 +165,7 @@
     reportConn();
   };
   let verified = false;
-  let verifying = false;
+  let verifying = true;
   let needsPassword = false;
   let passwordInput = '';
   let passwordError = '';
@@ -1627,6 +1627,7 @@
           <RoomInviteCard
             {dict}
             title={roomId}
+            kind="board"
             url={roomLink()}
             password={sharePassword}
             onDismiss={() => { shareDismissed = true; }}

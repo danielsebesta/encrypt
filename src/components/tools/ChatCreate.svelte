@@ -14,6 +14,7 @@
   import { newAlias, saveAlias } from '../../lib/alias';
   import { copyText } from '../../lib/clipboard';
   import { withRoomKey } from '../../lib/roomLinkKey';
+  import { inviteText } from '../../lib/inviteText';
   import Field from '../ui/Field.svelte';
   import { roving } from '../ui/roving';
 
@@ -101,7 +102,7 @@
 
   async function createAndCopy() {
     saveAlias(roomId, alias);
-    await copyText(withRoomKey(`${location.origin}/chat/${roomId}`, password.trim()));
+    await copyText(inviteText(dict, 'chat', withRoomKey(`${location.origin}/chat/${roomId}`, password.trim())));
     startChat();
   }
 

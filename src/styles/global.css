@@ -967,6 +967,11 @@ html.dark {
         @apply grid gap-3;
     }
 
+    .handoff__link {
+        @apply grid items-center gap-1;
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
     .handoff__row {
         @apply grid auto-cols-fr grid-flow-col gap-2;
     }

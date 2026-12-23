@@ -71,6 +71,7 @@
   import { forgetContacts } from '../../lib/contacts';
   import KeysPanel from '../keys/KeysPanel.svelte';
   import { PANIC_FLAG, beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, wipeRoomStorage } from '../../lib/appWipe';
+  import { inviteIntro, inviteText } from '../../lib/inviteText';
   import { takeRoomKeyFromHash } from '../../lib/roomLinkKey';
   import { asButton, asFieldError, asMenu, asSlider, asSwitch } from '../../lib/konstaA11y';
   import { identiconBackground } from '../../lib/identicon';
@@ -980,16 +981,17 @@
   async function shareRoom() {
     const url = window.location.href;
     const title = activeRoomLabel || activeRoomId;
+    const kind = activeView === 'board' ? 'board' : roomCallState.active ? 'call' : 'chat';
     if (typeof navigator !== 'undefined' && 'share' in navigator) {
       try {
-        await navigator.share({ title, url });
+        await navigator.share({ title, text: inviteIntro(dict, kind, true), url });
         return;
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
       }
     }
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(inviteText(dict, kind, url, true));
       showToast(`${t(dict, 'common.shareLink')} – ${t(dict, 'common.copied')}`, 'success');
     } catch {
       showToast(t(dict, 'app.error'));
