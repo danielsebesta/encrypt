@@ -1487,6 +1487,7 @@
     const draft: UnsignedBoardChatItem = { id: genId(), text: burn ? burn.text : raw, ...me, at: Date.now() };
     if (burn) draft.ttl = burn.ttl;
     chatInput = '';
+    chatInputEl?.focus();
     let item: BoardChatItem;
     try { item = await signBoardItem(boardKey, draft, channelId); } catch { return; }
     if (burn) {
@@ -1924,29 +1925,29 @@
       </div>
 
       {#if chatOpen}
-        <section id="wb-chat" class="wb-chat popover" aria-labelledby="wb-chat-title">
-          <header class="wb-chat__head">
-            <h2 id="wb-chat-title" class="wb-chat__title">{t(dict, 'whiteboard.chat')}</h2>
-            <button type="button" class="btn-ghost btn-icon btn-sm wb-btn" on:click={toggleChat} aria-label={t(dict, 'whiteboard.chatClose')} title={t(dict, 'whiteboard.chatClose')}>
-              <Icon name="x" size={16} />
-            </button>
-          </header>
-          <ol class="wb-chat__list" bind:this={chatListEl} use:revealSpoilers aria-live="polite" aria-labelledby="wb-chat-title" tabindex="0">
-            {#each chatView as m (m.id)}
-              <li class="wb-chat__msg" class:wb-chat__msg--mine={m.mine}>
-                <span class="wb-chat__name">
-                  <span class="wb-chat__swatch" style="background: {m.color}" aria-hidden="true"></span>
-                  {m.name}
-                  {#if m.warn}<button type="button" class="btn-ghost btn-sm text-warn wb-key-btn" title={t(dict, 'whiteboard.keyNewHint')} aria-describedby="wb-key-hint-{m.id}" on:click={togglePeople}><Icon name="triangle-exclamation-point" />{t(dict, 'whiteboard.keyNew')}</button><span id="wb-key-hint-{m.id}" class="sr-only">{t(dict, 'whiteboard.keyNewHint')}</span>{/if}
-                </span>
-                <div class="wb-chat__text chat-md">{@html m.html}</div>
-                {#if m.expiresAt}
-                  <span class="sr-only">{t(dict, 'whiteboard.chatDisappears')}</span>
-                  <span class="wb-chat__timer" title={t(dict, 'whiteboard.chatDisappears')} aria-hidden="true">{seconds.format(Math.max(0, Math.ceil((m.expiresAt - chatNow) / 1000)))}</span>
+        <section id="wb-chat" class="wb-chat popover" aria-label={t(dict, 'whiteboard.chat')}>
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <ol class="wb-chat__list wb-chat__log" class:wb-chat__log--empty={!chatView.length} bind:this={chatListEl} use:revealSpoilers aria-live="polite" aria-label={t(dict, 'whiteboard.chat')} tabindex={chatView.length ? 0 : undefined}>
+            {#each chatView as m, i (m.id)}
+              {@const first = chatView[i - 1]?.pk !== m.pk}
+              <li class="wb-chat__msg" class:wb-chat__msg--mine={m.mine} class:wb-chat__msg--first={first}>
+                {#if m.mine}
+                  <span class="sr-only">{t(dict, 'whiteboard.you')}:</span>
+                {:else if first}
+                  <span class="wb-chat__name">
+                    <span class="wb-chat__swatch" style="background: {m.color}" aria-hidden="true"></span>
+                    {m.name}
+                    {#if m.warn}<button type="button" class="btn-ghost btn-sm text-warn wb-key-btn" title={t(dict, 'whiteboard.keyNewHint')} aria-describedby="wb-key-hint-{m.id}" on:click={togglePeople}><Icon name="triangle-exclamation-point" />{t(dict, 'whiteboard.keyNew')}</button><span id="wb-key-hint-{m.id}" class="sr-only">{t(dict, 'whiteboard.keyNewHint')}</span>{/if}
+                  </span>
                 {/if}
+                <div class="wb-chat__text">
+                  <div class="chat-md">{@html m.html}</div>
+                  {#if m.expiresAt}
+                    <span class="sr-only">{t(dict, 'whiteboard.chatDisappears')}</span>
+                    <span class="wb-chat__timer" title={t(dict, 'whiteboard.chatDisappears')} aria-hidden="true">{seconds.format(Math.max(0, Math.ceil((m.expiresAt - chatNow) / 1000)))}</span>
+                  {/if}
+                </div>
               </li>
-            {:else}
-              <li class="empty wb-chat__empty">{t(dict, 'whiteboard.chatEmpty')}</li>
             {/each}
           </ol>
           <form class="wb-chat__form" on:submit|preventDefault={sendChat}>
@@ -1960,12 +1961,15 @@
               aria-label={t(dict, 'whiteboard.chatPlaceholder')}
               autocomplete="off"
               spellcheck="false"
+              enterkeyhint="send"
               data-lpignore="true"
               data-1p-ignore
             />
-            <button type="submit" class="btn-ghost btn-icon wb-btn" disabled={!chatInput.trim() || !connected} aria-label={t(dict, 'whiteboard.chatSend')} title={t(dict, 'whiteboard.chatSend')}>
-              <Icon name="send" size={20} />
-            </button>
+            {#if chatInput.trim()}
+              <button type="submit" class="btn-ghost btn-icon btn-sm wb-chat__send" disabled={!connected} aria-label={t(dict, 'whiteboard.chatSend')} title={t(dict, 'whiteboard.chatSend')}>
+                <Icon name="send" size={20} />
+              </button>
+            {/if}
           </form>
         </section>
       {/if}
@@ -2440,8 +2444,8 @@
     position: absolute;
     top: 3.75rem;
     right: 0.5rem;
-    bottom: 4.5rem;
-    width: min(20rem, calc(100% - 1rem));
+    width: min(18rem, calc(100% - 1rem));
+    max-height: min(20rem, calc(100% - 8.5rem));
     display: flex;
     flex-direction: column;
     z-index: 4;
@@ -2469,21 +2473,40 @@
     gap: 0.5rem;
     padding: 0.75rem;
   }
-  .wb-chat__msg {
-    max-width: 90%;
-    align-self: flex-start;
-    display: grid;
+  .wb-chat__log {
     gap: 0.125rem;
-    padding: 0.375rem 0.625rem;
-    border-radius: 8px;
-    background: var(--surface-2);
-    font-size: 0.875rem;
-    line-height: 1.45;
-    color: var(--text);
-    word-break: break-word;
+    padding: 0.5rem 0.5rem 0;
+  }
+  .wb-chat__log--empty {
+    padding: 0;
+  }
+  .wb-chat__msg {
+    display: grid;
+    justify-items: start;
+    gap: 0.125rem;
+    max-width: 88%;
+    align-self: flex-start;
+  }
+  .wb-chat__msg--first:not(:first-child) {
+    margin-top: 0.375rem;
   }
   .wb-chat__msg--mine {
     align-self: flex-end;
+  }
+  .wb-chat__text {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.25rem 0.625rem;
+    border-radius: 8px;
+    background: var(--line-soft);
+    font-size: 0.875rem;
+    line-height: 1.45;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .wb-chat__msg--mine .wb-chat__text {
     background: var(--accent-weak);
   }
   .wb-chat__name {
@@ -2491,9 +2514,10 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.25rem;
+    padding-inline: 0.125rem;
     font-size: 0.75rem;
-    font-weight: 600;
-    color: var(--text);
+    font-weight: 500;
+    color: var(--muted);
   }
   .wb-chat__name .wb-key-btn { padding-inline: 0.5rem; }
   .wb-chat__swatch {
@@ -2505,7 +2529,7 @@
     border: 1px solid var(--line);
   }
   .wb-chat__timer {
-    justify-self: end;
+    flex: none;
     font-size: 0.75rem;
     font-weight: 500;
     color: var(--muted);
@@ -2571,20 +2595,23 @@
     gap: 0.5rem;
   }
   .wb-chat__form {
-    display: flex;
+    display: grid;
     align-items: center;
-    gap: 0.25rem;
     padding: 0.5rem;
-    border-top: 1px solid var(--line-soft);
   }
   .wb-chat__input {
-    flex: 1;
-    min-width: 0;
+    grid-area: 1 / 1;
+    padding-right: 2.75rem;
+  }
+  .wb-chat__send {
+    --btn-fg: var(--accent);
+    grid-area: 1 / 1;
+    justify-self: end;
+    margin-right: 0.25rem;
   }
 
   @container (max-width: 560px) {
     .wb-pill.wb-zoom { display: none; }
-    .wb-chat { bottom: 7rem; }
   }
 
   @container (max-width: 374px) {
