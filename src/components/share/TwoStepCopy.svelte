@@ -11,13 +11,14 @@
     appMode?: boolean;
     firstLabel?: string;
     doneNote?: string;
+    /** Shows the password from the start instead of waiting for the eye. */
+    shown?: boolean;
   }
 
-  let { dict, link, password, appMode = false, firstLabel = '', doneNote = '' }: Props = $props();
+  let { dict, link, password, appMode = false, firstLabel = '', doneNote = '', shown = false }: Props = $props();
 
   let linkDone = $state(false);
   let passwordDone = $state(false);
-  let shown = $state(false);
   let passwordButton = $state<HTMLButtonElement>();
 
   $effect(() => {

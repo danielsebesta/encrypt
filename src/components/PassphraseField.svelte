@@ -13,7 +13,9 @@
   export let required = false;
   export let generate: () => string;
 
-  export let revealed = false;
+  /** Stays readable, also while someone types their own. The eye still hides it. */
+  export let plain = false;
+  export let revealed = plain;
 
   let shownByUser = false;
   let copied = false;
@@ -68,7 +70,7 @@
   function hideWhileEditing() {
     typed = true;
     stopDecode();
-    if (!shownByUser) revealed = false;
+    if (!shownByUser && !plain) revealed = false;
   }
 
   onMount(() => {

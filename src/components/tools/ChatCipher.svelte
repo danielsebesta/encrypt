@@ -44,7 +44,6 @@
   let detectedLang: CoverLang | null = null;
   let inputText = '';
   let step = 0;
-  let detailsOpen = false;
   let sample = '';
   let sampling = false;
   let password = '';
@@ -80,7 +79,6 @@
       return !!inputText;
     }
     const ok = !!password && (weakOk || passwordLongEnough(password));
-    if (!ok) detailsOpen = true;
     return ok;
   }
 
@@ -304,16 +302,14 @@
               <p class="output cover-sample">{sample}</p>
             {/if}
             <Button variant="secondary" size="sm" icon="eye" busy={sampling} onclick={showSample}>{t(dict, sample ? 'tools.chatCipher.sampleAgain' : 'tools.chatCipher.sample')}</Button>
-            <Disclosure title={t(dict, 'tools.chatCipher.password')} bind:open={detailsOpen}>
-              <Field label={t(dict, 'tools.chatCipher.password')} error={passwordError} hideLabel required>
-                {#snippet children(control)}
-                    <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.chatCipher.passwordPlaceholder')} describedby={[control['aria-describedby'], 'chat-cipher-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
-                {/snippet}
-                {#snippet below()}
-                    <PasswordChecklist id="chat-cipher-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
-                {/snippet}
-              </Field>
-            </Disclosure>
+            <Field label={t(dict, 'tools.chatCipher.password')} error={passwordError} required>
+              {#snippet children(control)}
+                  <PassphraseField {dict} plain id={control.id} bind:value={password} placeholder={t(dict, 'tools.chatCipher.passwordPlaceholder')} describedby={[control['aria-describedby'], 'chat-cipher-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
+              {/snippet}
+              {#snippet below()}
+                  <PasswordChecklist id="chat-cipher-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
+              {/snippet}
+            </Field>
             {#if busy}
               <ProgressPulse title={progressTitle} detail={progressDetail} ratio={coverRatio} />
             {/if}
@@ -323,7 +319,7 @@
           <CoverStream target={result} waiting={streamWaiting && !result} labelledby="chat-cipher-out-label" on:done={onStreamDone} />
         {/snippet}
       </ToolResult>
-            <TwoStepCopy {dict} link={result} {password} firstLabel={t(dict, 'tools.chatCipher.copyChat')} doneNote={t(dict, 'tools.chatCipher.copiedBoth')} />
+            <TwoStepCopy {dict} shown link={result} {password} firstLabel={t(dict, 'tools.chatCipher.copyChat')} doneNote={t(dict, 'tools.chatCipher.copiedBoth')} />
             <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" on:click={again}><Icon name="plus" />{t(dict, 'tools.chatCipher.again')}</button>
           {/if}
         {/snippet}
