@@ -1282,6 +1282,16 @@ html.dark {
         @apply flex min-h-9 items-center justify-between gap-2;
     }
 
+    /* Privacy, not decoration: whoever walks past the screen must not be able to read or recognise anything. */
+    .chat-away :is(.chat-messages, .chat-reply-bar, .chat-schedule-item__text, textarea:not(:placeholder-shown)) {
+        filter: blur(10px);
+    }
+
+    .chat-away :is(img, video),
+    video.chat-away {
+        filter: blur(28px);
+    }
+
     .btn-feedback__layer {
         transition: opacity var(--duration-fast) var(--ease-out);
     }
