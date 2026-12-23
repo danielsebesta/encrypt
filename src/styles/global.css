@@ -332,6 +332,13 @@ html.dark {
         background: var(--surface-2);
     }
 
+    /* Nothing to work with yet, but pressing it leads to the field, so it is not grey. */
+    .btn[data-waiting]:is(*, :hover) {
+        --btn-fg: var(--accent);
+        border-color: var(--accent-line);
+        background: var(--accent-weak);
+    }
+
     .btn-secondary:is(:disabled, [aria-disabled="true"]) {
         --btn-fg: var(--muted);
         border-color: var(--line-soft);
@@ -950,8 +957,29 @@ html.dark {
         @apply min-h-36 w-full resize-y rounded-md bg-transparent px-3 pt-2 pb-14 text-base leading-relaxed text-text outline-none placeholder:text-muted;
     }
 
+    .composer__foot {
+        @apply pointer-events-none absolute inset-x-3 bottom-3 flex items-center gap-3;
+        container-type: inline-size;
+    }
+
     .composer__attach {
-        @apply absolute bottom-3 left-3;
+        @apply pointer-events-auto shrink-0;
+    }
+
+    .composer__attach .icon {
+        @apply text-accent;
+    }
+
+    .composer__drop {
+        @apply hidden min-w-0 text-sm leading-tight text-muted;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        @container (min-width: 26rem) {
+            .composer__drop {
+                @apply block;
+            }
+        }
     }
 
     .composer__file {
@@ -2315,7 +2343,30 @@ html.dark {
     }
 
     .home-hero {
-        @apply grid items-start gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-16 lg:pt-4;
+        @apply grid gap-x-14 gap-y-8;
+    }
+
+    /* The first screen belongs to the tool: what follows starts below the fold. */
+    @media (min-width: 1024px) {
+        .home-hero {
+            @apply content-center;
+            grid-template: "copy form" "facts form" / minmax(0, 1fr) minmax(0, 1fr);
+            min-height: min(76svh, 52rem);
+        }
+
+        .home-hero__copy {
+            @apply self-end;
+            grid-area: copy;
+        }
+
+        .home-hero__form {
+            @apply self-center;
+            grid-area: form;
+        }
+
+        .home-hero__facts {
+            grid-area: facts;
+        }
     }
 
     .flow-bg {
@@ -2362,7 +2413,7 @@ html.dark {
     }
 
     .home-hero__copy {
-        @apply grid content-start gap-5 lg:pt-6;
+        @apply grid content-start gap-5;
     }
 
     .home-hero .page-title {
@@ -2372,25 +2423,31 @@ html.dark {
         letter-spacing: -0.025em;
     }
 
+    @media (min-width: 1024px) {
+        .home-hero .page-title {
+            font-size: clamp(2.125rem, 0.4rem + 2.75vw, 2.875rem);
+        }
+    }
+
     .home-hero .page-lead {
         @apply mt-0 text-lg;
         text-wrap: balance;
     }
 
-    .home-hero__points {
-        @apply grid gap-2.5 border-t border-line-soft pt-5 text-text;
+    .home-hero__facts {
+        @apply grid content-start justify-items-start gap-5 border-t border-line pt-6;
     }
 
-    .home-hero__points li {
-        @apply flex items-center gap-2.5;
+    .home-hero__facts dl {
+        @apply m-0 grid w-full grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4 lg:grid-cols-2;
     }
 
-    .home-hero__points .icon {
-        @apply shrink-0 text-accent;
+    .home-hero__facts dt {
+        @apply font-mono text-xl font-medium text-text;
     }
 
-    .home-hero__points a {
-        @apply underline;
+    .home-hero__facts dd {
+        @apply ml-0 text-sm text-muted;
     }
 
     .home-title {
@@ -2421,117 +2478,41 @@ html.dark {
         @apply mt-1 ml-0 text-base leading-relaxed text-muted;
     }
 
-    .home-features {
-        @apply grid gap-6;
+    .home-tools {
+        @apply grid gap-5;
     }
 
-    .feature {
-        @apply grid items-center gap-6 pt-2 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:gap-12;
+    .home-tools ul {
+        @apply m-0 grid list-none gap-3 p-0 lg:grid-cols-5;
     }
 
-    .feature__copy {
-        @apply grid content-start justify-items-start gap-5;
-    }
-
-    .feature__copy h3 {
-        @apply m-0 text-2xl font-semibold text-text;
-        letter-spacing: -0.02em;
-    }
-
-    .feature__copy ul {
-        @apply m-0 grid list-none gap-2.5 p-0 text-text;
-    }
-
-    .feature__copy li {
-        @apply flex items-start gap-2.5;
-    }
-
-    .feature__copy li .icon {
-        @apply mt-1 shrink-0 text-accent;
-    }
-
-    .feature__shot {
-        @apply overflow-hidden rounded-lg border border-line bg-surface;
-        aspect-ratio: 1120 / 760;
-    }
-
-    .feature-more {
-        @apply m-0 grid list-none gap-3 p-0 pt-2 sm:grid-cols-2;
-    }
-
-    .feature-more a {
-        @apply flex h-full items-start gap-3 rounded-lg border border-line bg-surface p-4 text-text no-underline;
+    .home-tools a {
+        @apply flex h-full items-start gap-3 rounded-lg border border-line bg-surface p-4 text-text no-underline lg:flex-col;
         transition: border-color var(--duration-fast) var(--ease-out);
     }
 
-    .feature-more a:hover,
-    .feature-more a:focus-visible {
+    .home-tools a:is(:hover, :focus-visible) {
         @apply border-accent-line;
     }
 
-    .feature-more .icon {
+    .home-tools .icon {
         @apply mt-0.5 shrink-0 text-accent;
     }
 
-    .feature-more a > span {
-        @apply grid gap-0.5;
+    .home-tools a > span {
+        @apply grid min-w-0 gap-1;
     }
 
-    .feature-more strong {
+    .home-tools strong {
         @apply font-semibold;
     }
 
-    .feature-more strong + span {
+    .home-tools strong + span {
         @apply text-sm text-muted;
     }
 
-    @media (max-width: 639px) {
-        .feature-tabs .tab .icon {
-            @apply hidden;
-        }
-
-        .feature-tabs {
-            @apply overflow-x-auto;
-        }
-
-        .feature-tabs .tab {
-            @apply shrink-0 grow basis-auto whitespace-nowrap;
-        }
-    }
-
-    .home-facts {
-        @apply grid justify-items-center gap-6 border-t border-line-soft pt-10;
-    }
-
-    .home-facts .how-open {
-        @apply justify-self-center;
-    }
-
-    .home-facts dl {
-        @apply m-0 grid w-full grid-cols-2 gap-6 text-center md:grid-cols-4;
-    }
-
-    .home-facts dt {
-        @apply font-mono text-2xl font-medium text-text;
-    }
-
-    .home-facts dd {
-        @apply mt-1 ml-0 text-sm text-muted;
-    }
-
-    .home-final {
-        @apply grid justify-items-center gap-6 border-t border-line-soft pt-12 text-center md:pt-16;
-    }
-
-    .home-final__line {
-        @apply m-0 font-semibold text-text;
-        font-size: clamp(1.75rem, 1.2rem + 2.4vw, 2.75rem);
-        line-height: 1.15;
-        letter-spacing: -0.025em;
-    }
-
     .home-hero__form {
-        @apply min-w-0;
+        @apply min-w-0 border-accent-line;
         min-height: 26rem;
     }
 

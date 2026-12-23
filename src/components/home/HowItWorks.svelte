@@ -46,7 +46,7 @@
   onDestroy(() => cancel());
 </script>
 
-<button type="button" class="btn-ghost how-open" onclick={show}><Icon name="play" />{t(dict, 'home.how.button')}</button>
+<button type="button" class="btn-ghost flush-start how-open" onclick={show}><Icon name="play" />{t(dict, 'home.how.button')}</button>
 
 <Modal bind:open {dict} title={t(dict, 'home.how.title')} initialFocus=".wizard__next">
   <Steps {dict} {steps} bind:step level={3} finishLabel={t(dict, 'common.done')} onfinish={() => { open = false; }}>

@@ -157,6 +157,8 @@
   }
 
   let dragging = false;
+  let formEl: HTMLFormElement | undefined;
+  let pasteKey = locale === 'de' ? 'Strg+V' : 'Ctrl+V';
   let fileInputEl: HTMLInputElement;
   let files: File[] = [];
 
@@ -214,6 +216,14 @@
       e.preventDefault();
       addFiles(pasted);
     }
+  }
+
+  /** A file pasted anywhere on the page lands here, unless another field or dialog should get it. */
+  function handlePagePaste(e: ClipboardEvent) {
+    const target = e.target as Element | null;
+    if (appMode || step !== 'input' || e.defaultPrevented || !formEl?.checkVisibility() || formEl.contains(target)) return;
+    if (target?.closest('input, textarea, [contenteditable]') || document.querySelector('dialog[open]')) return;
+    handlePaste(e);
   }
 
   async function buildZip(entries: File[]): Promise<Uint8Array> {
@@ -429,7 +439,7 @@
   async function handleEncrypt() {
     error = '';
     if (!hasContent) {
-      error = t(dict, 'tools.shareForm.errorEnterMessageOrFile');
+      document.getElementById('share-text')?.focus();
       return;
     }
     error = '';
@@ -908,6 +918,7 @@
   }
 
   onMount(() => {
+    if (/Mac|iPhone|iPad/.test(navigator.platform)) pasteKey = '⌘V';
     useGeneratedPassphrase();
     void takeSharedContent().then((shared) => {
       if (shared?.files.length) addFiles(shared.files);
@@ -930,9 +941,11 @@
     transferMeter.dispose();
   });
 </script>
+<svelte:window on:paste={handlePagePaste} />
+
 <div class="stack text-left">
   {#if step === 'input'}
-    <form class="stack" method="dialog" novalidate on:submit|preventDefault={handleEncrypt} on:paste={handlePaste}>
+    <form class="stack" bind:this={formEl} method="dialog" novalidate on:submit|preventDefault={handleEncrypt} on:paste={handlePaste}>
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="composer" class:composer--dragging={dragging} on:drop={handleDrop} on:dragover={handleDragOver} on:dragleave={handleDragLeave}>
         {#if files.length > 0}
@@ -954,7 +967,10 @@
             autocapitalize="off"
           ></textarea>
           {#if !textInput}
-            <label class="btn-secondary btn-sm composer__attach" for="share-file"><Icon name="upload" />{t(dict, appMode ? 'app.files.choose' : 'tools.shareForm.attach')}</label>
+            <div class="composer__foot">
+              <label class="btn-secondary btn-sm composer__attach" for="share-file"><Icon name="upload" />{t(dict, appMode ? 'app.files.choose' : 'tools.shareForm.attach')}</label>
+              {#if !appMode}<span class="composer__drop">{t(dict, 'tools.shareForm.dropHint').replace('{key}', pasteKey)}</span>{/if}
+            </div>
           {/if}
         {/if}
         <input id="share-file" type="file" multiple class="sr-only" aria-label={t(dict, 'tools.shareForm.attach')} bind:this={fileInputEl} on:change={handleFileChange} />
@@ -973,7 +989,7 @@
         <p class="status status--error" role="alert">{error}</p>
       {/if}
 
-      <button class="btn btn-block" type="submit" disabled={!hasContent} aria-describedby={hasContent ? undefined : 'share-empty-hint'}>{t(dict, 'tools.shareForm.encryptAndShare')}</button>
+      <button class="btn btn-block" type="submit" disabled={appMode && !hasContent} data-waiting={!hasContent || undefined} aria-describedby={hasContent ? undefined : 'share-empty-hint'}>{t(dict, 'tools.shareForm.encryptAndShare')}</button>
       {#if !hasContent}
         <p id="share-empty-hint" class="sr-only">{t(dict, 'tools.shareForm.errorEnterMessageOrFile')}</p>
       {/if}

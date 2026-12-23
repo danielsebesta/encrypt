@@ -2,7 +2,6 @@
 import Layout from '../layouts/Layout.astro';
 import AppShowcase from '../components/AppShowcase.astro';
 import Icon from '../components/Icon.astro';
-import FeatureTabs from '../components/home/FeatureTabs.svelte';
 import HowItWorks from '../components/home/HowItWorks.svelte';
 import HomeQuickStart from '../components/home/HomeQuickStart.svelte';
 import { tools } from '../lib/tools';
@@ -21,7 +20,7 @@ const tryDict = pickDict(
     'landing.try.tab.send',
     'landing.try.tab.chat',
     'landing.try.tab.whiteboard',
-    'landing.paths.share.text',
+    'landing.try.send',
     'landing.paths.chat.text',
     'landing.paths.whiteboard.text',
     'chat.retention',
@@ -52,22 +51,20 @@ const tryDict = pickDict(
 
 const sentences = (key: string) => t(dict, key).split(/(?<=[.!?])\s+/).map((line) => (line.split(/\s+/).length > 3 ? line.replace(/\s+(\S+)$/, '\u00a0$1') : line));
 const headline = sentences('home.hero.title');
-const heroPoints = [[1, 'lock'], [2, 'circle-check-big'], [3, 'shield-keyhole']] as const;
 const features = [
-  { id: 'share', icon: 'upload', href: '/share' },
-  { id: 'chat', icon: 'message-circle', href: '/chat' },
-  { id: 'board', icon: 'presentation', href: '/whiteboard' },
+  { id: 'share', href: '/share' },
+  { id: 'chat', href: '/chat' },
+  { id: 'board', href: '/whiteboard' },
 ] as const;
-const toolText: Record<string, string> = { steganography: '1', 'photo-cipher': '2', 'time-capsule': '3', 'image-in-sound': '4', 'chat-cipher': '5' };
+const toolText: Record<string, string> = { 'time-capsule': '3', 'chat-cipher': '5', steganography: '1', 'photo-cipher': '2', 'image-in-sound': '4' };
+const toolOrder = Object.keys(toolText);
 const appPerks = [['fingerprint-pattern', 1], ['bookmark', 2], ['share', 3]] as const;
-const toolLinks = tools.map((tool) => ({
+const toolLinks = [...tools].sort((a, b) => toolOrder.indexOf(a.slug) - toolOrder.indexOf(b.slug)).map((tool) => ({
   label: t(dict, tool.navLabelKey),
   href: `/tools/${tool.slug}`,
   icon: tool.icon,
   text: t(dict, `home.tools.tasks.${toolText[tool.slug]}`),
 }));
-const moreTools = toolLinks.filter((tool) => !tool.href.endsWith('/time-capsule'));
-const featureDict = pickDict(dict, ['home.features'], ['landing.try.tab.send', 'landing.try.tab.chat', 'landing.try.tab.whiteboard', 'nav.tool.timeCapsule']);
 const facts = [[t(dict, 'home.facts.size'), 'file'], ['24 h', 'expiry'], ['0', 'readable'], ['MIT', 'free']] as const;
 const howDict = pickDict(dict, ['home.how', 'common.step'], ['common.back', 'common.close', 'common.done', 'home.safe.more']);
 const jsonLdExtra = [
@@ -100,30 +97,30 @@ const jsonLdExtra = [
       <div class="home-hero__copy">
         <h1 id="home-hero-title" class="page-title home-hero__title">{headline.map((line) => <span class="block">{line}</span>)}</h1>
         <p class="page-lead">{t(dict, 'landing.hero.subtitle')}</p>
-        <ul class="home-hero__points">
-          {heroPoints.map(([n, icon]) => (
-            <li>
-              <Icon name={icon} size={20} />
-              <span>{t(dict, `home.hero.point.${n}`)}</span>
-            </li>
-          ))}
-        </ul>
       </div>
       <div class="home-hero__form panel" id="try">
         <HomeQuickStart client:visible locale={locale} dict={tryDict} />
       </div>
+      <div class="home-hero__facts">
+        <dl aria-label={t(dict, 'home.limits.title')}>
+          {facts.map(([value, key]) => <div><dt>{value}</dt><dd>{t(dict, `home.facts.${key}`)}</dd></div>)}
+        </dl>
+        <HowItWorks client:idle dict={howDict} />
+      </div>
     </section>
 
-    <section class="home-features" aria-labelledby="home-features-title">
-      <h2 id="home-features-title" class="home-title">{t(dict, 'home.features.title')}</h2>
-      <FeatureTabs client:visible dict={featureDict} tools={moreTools} />
-    </section>
-
-    <section class="home-facts" aria-label={t(dict, 'home.limits.title')}>
-      <dl>
-        {facts.map(([value, key]) => <div><dt>{value}</dt><dd>{t(dict, `home.facts.${key}`)}</dd></div>)}
-      </dl>
-      <HowItWorks client:idle dict={howDict} />
+    <section class="home-tools" aria-labelledby="home-tools-title">
+      <h2 id="home-tools-title" class="home-title">{t(dict, 'home.features.more')}</h2>
+      <ul>
+        {toolLinks.map((tool) => (
+          <li>
+            <a href={tool.href}>
+              <Icon name={tool.icon} size={20} />
+              <span><strong>{tool.label}</strong><span>{tool.text}</span></span>
+            </a>
+          </li>
+        ))}
+      </ul>
     </section>
 
     <section class="home-app" aria-labelledby="home-app-title">
@@ -140,11 +137,6 @@ const jsonLdExtra = [
         </div>
       </div>
       <AppShowcase class="home-app__showcase" />
-    </section>
-
-    <section class="home-final" aria-label={t(dict, 'home.tagline.1')}>
-      <p class="home-final__line">{sentences('home.tagline.1').map((line) => <span class="block">{line}</span>)}</p>
-      <a class="btn" href="#try">{t(dict, 'home.final.cta')}</a>
     </section>
   </div>
 </Layout>

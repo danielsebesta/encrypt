@@ -11,7 +11,7 @@
   type Tab = 'send' | 'chat' | 'whiteboard';
 
   const tabs: { id: Tab; label: string; text: string; icon: IconName }[] = [
-    { id: 'send', label: 'landing.try.tab.send', text: 'landing.paths.share.text', icon: sendIcon },
+    { id: 'send', label: 'landing.try.tab.send', text: 'landing.try.send', icon: sendIcon },
     { id: 'chat', label: 'landing.try.tab.chat', text: 'landing.paths.chat.text', icon: chatIcon },
     { id: 'whiteboard', label: 'landing.try.tab.whiteboard', text: 'landing.paths.whiteboard.text', icon: whiteboardIcon },
   ];
