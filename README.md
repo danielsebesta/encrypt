@@ -123,7 +123,7 @@ docker run -d --name encrypt --restart unless-stopped --network host   -e DOMAIN
 
 ## Contributing
 
-Issues and pull requests are welcome. Run `pnpm test`, `pnpm check` and `pnpm build` before opening one. Every user-facing string goes into all files in `src/locales/`.
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says where to start and what to run first.
 
 ## License
 

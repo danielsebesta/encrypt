@@ -19,6 +19,14 @@ export function sealFrame(from: string, to: string, progress: number): string {
   return to.slice(0, done) + wave + plain.slice(head).join('');
 }
 
+/** One frame of `text` burning up from its right end: a few ember glyphs eat what is left of it. */
+export function burnFrame(text: string, progress: number): string {
+  const chars = Array.from(text);
+  const left = Math.ceil((1 - Math.min(Math.max(progress, 0), 1)) * (chars.length + WAVE)) - WAVE;
+  const embers = Math.min(WAVE, Math.max(0, left + WAVE), chars.length - Math.max(0, left));
+  return chars.slice(0, Math.max(0, left)).join('') + Array.from({ length: embers }, glyph).join('');
+}
+
 export function playFrames(ms: number, draw: (progress: number) => void, done: () => void): () => void {
   const started = performance.now();
   let raf = 0;

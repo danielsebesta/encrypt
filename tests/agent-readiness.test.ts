@@ -93,3 +93,21 @@ test('createApp negotiates Markdown, Vary, Link headers, /privacy redirect, and 
   assert.equal(privacy.status, 301);
   assert.equal(privacy.headers.get('Location'), 'https://encrypt.click/security');
 });
+
+test('a missing page answers 404 in the visitor\'s language', async () => {
+  const seen: string[] = [];
+  const render = async (request: Request) => {
+    const { pathname } = new URL(request.url);
+    seen.push(pathname);
+    const cs = pathname === '/cs/404/';
+    return new Response(cs ? '<h1>chybí</h1>' : '<h1>missing</h1>', { status: cs ? 200 : 404, headers: { 'Content-Type': 'text/html' } });
+  };
+  const open = (language: string) => createApp(fakePlatform()).fetch(new Request('https://encrypt.click/nope', { headers: { Accept: 'text/html', 'Accept-Language': language } }), render);
+  const czech = await open('cs');
+  assert.equal(czech.status, 404);
+  assert.match(await czech.text(), /chybí/);
+  assert.deepEqual(seen, ['/cs/nope', '/cs/404/']);
+  const english = await open('en');
+  assert.equal(english.status, 404);
+  assert.match(await english.text(), /missing/);
+});

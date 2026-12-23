@@ -2,6 +2,8 @@ import { getTranslations, t, type Locale } from '../lib/i18n';
 import { REPO_URL } from '../lib/repo';
 import { isWhitelabeled, siteContact, siteHello, siteName } from '../lib/siteBrand';
 import { SITEMAP_PATHS } from '../lib/sitemap';
+import { linkedParts } from '../lib/aboutLinks';
+import { CHANGELOG, formatChangeDate } from '../lib/changelog';
 import { tools } from '../lib/tools';
 
 const KNOWN_PATHS = new Set<string>(SITEMAP_PATHS);
@@ -149,6 +151,8 @@ export function renderMarkdownPage(pathname: string, origin: string, locale: Loc
       '## Reference',
       '',
       `- [${t(dict, 'home.footer.security')}](${base}/security)`,
+      `- [${t(dict, 'home.footer.about')}](${base}/about)`,
+      `- [${t(dict, 'home.footer.changelog')}](${base}/changelog)`,
       `- [Licenses](${base}/licenses)`,
       `- [llms.txt](${base}/llms.txt)`,
       `- [Sitemap](${base}/sitemap.xml)`,
@@ -290,6 +294,48 @@ export function renderMarkdownPage(pathname: string, origin: string, locale: Loc
       '',
       `- [${t(dict, 'home.footer.install')}](${base}/install)`,
       '',
+    ].join('\n');
+  }
+
+  if (cleanPath === '/about') {
+    const linked = (key: string) => linkedParts(t(dict, key))
+      .map(({ text, href }) => (href ? `[${text}](${href.startsWith('/') ? base + href : href})` : text))
+      .join('');
+    return [
+      frontmatter(t(dict, 'about.meta.title'), t(dict, 'about.meta.description'), url, locale),
+      '',
+      `# ${t(dict, 'about.h1')}`,
+      '',
+      linked('about.lead'),
+      '',
+      `## ${t(dict, 'about.what.title')}`,
+      '',
+      linked('about.what.body'),
+      '',
+      `## ${t(dict, 'about.check.title')}`,
+      '',
+      linked('about.check.body'),
+      '',
+      `## ${t(dict, 'about.help.title')}`,
+      '',
+      ...[1, 2, 3, 4].map((n) => `- ${linked(`about.help.${n}`)}`),
+      '',
+      `## ${t(dict, 'about.thanks.title')}`,
+      '',
+      linked('about.thanks.body'),
+      '',
+    ].join('\n');
+  }
+
+  if (cleanPath === '/changelog') {
+    return [
+      frontmatter(t(dict, 'changelog.meta.title'), t(dict, 'changelog.meta.description'), url, locale),
+      '',
+      `# ${t(dict, 'changelog.h1')}`,
+      '',
+      t(dict, 'changelog.lead'),
+      '',
+      ...CHANGELOG.flatMap(({ date, id }) => [`## ${t(dict, `changelog.${id}.title`)}`, '', formatChangeDate(date, locale), '', t(dict, `changelog.${id}.text`), '']),
     ].join('\n');
   }
 

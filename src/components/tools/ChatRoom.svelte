@@ -7291,6 +7291,11 @@
   .chat-react-btn--more { color: var(--muted); }
   .chat-empty { max-width: 24rem; margin: auto; padding-block: 1rem; }
   .chat-empty .chat-empty__avatar { width: 56px; height: 56px; margin-bottom: 0.25rem; }
+  @media (max-height: 760px) {
+    .chat-empty { padding-block: 0.25rem; gap: 0.25rem; }
+    .chat-empty .chat-empty__avatar { width: 40px; height: 40px; }
+    .chat-empty .chat-empty__actions { margin-block: 0.375rem; }
+  }
   .chat-empty__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin-block: 0.75rem; }
   .chat-me-pill { max-width: 14rem; padding-block: 0; padding-inline: 0.25rem 0.625rem; }
   .chat-me-pill[aria-expanded="true"] { --btn-fg: var(--text); background: var(--surface-2); }

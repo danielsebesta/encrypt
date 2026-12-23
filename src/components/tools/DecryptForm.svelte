@@ -22,7 +22,9 @@
   import QrScanner from '../QrScanner.svelte';
   import ProgressPulse from '../ProgressPulse.svelte';
   import { t } from '../../lib/t';
-  import { playFrames, scrambleTail } from '../../lib/scramble';
+  import { burnFrame, playFrames, scrambleTail } from '../../lib/scramble';
+  import { prefersReducedMotion } from '../../lib/appPrefs';
+  import { haptic } from '../../lib/haptics';
   import ShareLinkFacts from '../share/ShareLinkFacts.svelte';
   import { isCapsuleFragment, parseShareFragment, splitShareKey, viewOnceMarker, type ShareLink } from '../../lib/shareLink';
   import { parseShareDrop } from '../../lib/shareDrop';
@@ -560,6 +562,22 @@
   let linkDraft = '';
   let linkError = '';
   let burnedNotice = '';
+  let burnText = '';
+  $: opened = !!(openedText || openedFileName);
+  $: if (opened) haptic('success');
+  let cancelBurn = () => {};
+  $: playBurn(burnedNotice);
+
+  const BURN_MS = 900;
+  const BURN_CHARS = 48;
+
+  function playBurn(notice: string) {
+    cancelBurn();
+    burnText = '';
+    if (!notice || typeof window === 'undefined' || prefersReducedMotion()) return;
+    const link = `${location.host}/u#${hashPayload}`.slice(0, BURN_CHARS);
+    cancelBurn = playFrames(BURN_MS, (progress) => { burnText = burnFrame(link, progress); }, () => { burnText = ''; });
+  }
   let passkeyLoading = false;
   let pickFileDragging = false;
   let pickLinkEntry: HTMLButtonElement | undefined;
@@ -644,6 +662,7 @@
   }
 
   onDestroy(() => {
+    cancelBurn();
     transferMeter.dispose();
     stopReveal();
   });
@@ -1304,7 +1323,11 @@
   {/if}
 
   {#if burnedNotice}
-    <p class="status status--warn">{burnedNotice}</p>
+    <p class="status status--warn burn-notice">
+      <Icon name="flame" />
+      <span class:burn-notice__text--waiting={!!burnText}>{burnedNotice}</span>
+      {#if burnText}<span class="burn-notice__link" aria-hidden="true">{burnText}</span>{/if}
+    </p>
   {/if}
   <p class="sr-only" role="status">{resultAnnouncement}</p>
 

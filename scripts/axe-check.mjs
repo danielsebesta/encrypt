@@ -10,7 +10,7 @@ const opt = (name, fallback) => {
   return i >= 0 ? args[i + 1] : fallback;
 };
 const base = opt('base', 'http://localhost:4321');
-const pages = opt('pages', '/,/share,/u,/chat,/whiteboard,/security,/install,/licenses,/cs/,/pl/share').split(',');
+const pages = opt('pages', '/,/share,/u,/chat,/whiteboard,/security,/install,/licenses,/about,/changelog,/cs/,/pl/share').split(',');
 const themes = opt('themes', 'light,dark').split(',');
 const widths = opt('widths', '390,1280').split(',').map(Number);
 

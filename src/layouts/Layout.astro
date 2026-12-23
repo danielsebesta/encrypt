@@ -345,6 +345,8 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 					<a href="/keys">{t(dict, 'home.footer.keys')}</a>
 					<a href="/install">{t(dict, 'home.footer.install')}</a>
 					<a href="/security">{t(dict, 'home.footer.security')}</a>
+					<a href="/about">{t(dict, 'home.footer.about')}</a>
+					<a href="/changelog">{t(dict, 'home.footer.changelog')}</a>
 					<a href="mailto:hello@encrypt.click">{t(dict, 'home.footer.contact')}</a>
 					<a href={repoUrl} target="_blank" rel="noopener noreferrer">
 						<Icon name="github" /><span class="site-footer__label">GitHub</span>
@@ -361,7 +363,7 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 				</p>
 			</div>
 		</footer>
-		<script is:inline src="/ui.js?v=ui-v11" defer></script>
+		<script is:inline src="/ui.js?v=ui-v12" defer></script>
 		<script is:inline src="/pwa.js?v=pwa-v4" defer></script>
 	</body>
 </html>

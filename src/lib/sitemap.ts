@@ -8,6 +8,8 @@ export const SITEMAP_PATHS = [
   '/u',
   '/install',
   '/security',
+  '/about',
+  '/changelog',
   '/licenses',
   '/chat',
   '/whiteboard',
