@@ -9,6 +9,9 @@
   const SPREAD_MS = 70;
   const TOTAL_MS = 280;
 
+  // A wheel is as wide as the letter it stops on, so only letters of about that width may pass through it.
+  const WIDTHS = ['fijlrtI1', 'mwMW', 'ABCDEGHKNOPQRSTUVXYZ', '0123456789', 'abcdeghknopqsuvxyz'];
+
   let cells = $state<string[][] | null>(null);
   let seen = untrack(() => (onmount ? '' : text));
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -16,9 +19,11 @@
   function spin(next: string) {
     clearTimeout(timer);
     const chars = Array.from(next);
-    const pool = chars.filter((char) => /[\p{L}\p{N}]/u.test(char));
-    if (!pool.length || prefersReducedMotion()) { cells = null; return; }
-    cells = chars.map((char) => (/[\p{L}\p{N}]/u.test(char) ? [char, ...Array.from({ length: TURNS }, () => pool[(Math.random() * pool.length) | 0])] : [char]));
+    if (prefersReducedMotion()) { cells = null; return; }
+    cells = chars.map((char) => {
+      const pool = WIDTHS.find((letters) => letters.includes(char.normalize('NFD')[0]));
+      return pool ? [char, ...Array.from({ length: TURNS }, () => pool[(Math.random() * pool.length) | 0])] : [char];
+    });
     timer = setTimeout(() => { cells = null; }, TOTAL_MS);
   }
 

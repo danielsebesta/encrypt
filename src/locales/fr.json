@@ -417,6 +417,7 @@
   "common.strength.5": "Solide",
   "common.strength.6": "En béton",
   "common.send.backToLink": "Retour au lien",
+  "common.setup.ownName": "Mon propre nom",
   "common.setup.open": "Configurer le salon",
   "common.setup.access.title": "Qui peut entrer ?",
   "common.setup.access.sub": "Le nom et le mot de passe font la clé.",

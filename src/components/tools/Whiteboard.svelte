@@ -7,7 +7,7 @@
   import { ListItem, MenuList, MenuListItem, Popover, Sheet } from 'konsta/svelte';
   import { syncAnswerDelay } from '../../lib/whiteboardSyncElection';
   import { ReplayWindow, safeColor } from "../../lib/roomAccess";
-  import { loadAlias, newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, type Alias } from "../../lib/alias";
+  import { loadAlias, newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, loadNickname, nicknameKey, parseNickname, type Alias } from "../../lib/alias";
   import { onMount, onDestroy, tick } from 'svelte';
   import PartySocket from 'partysocket';
   import * as Y from 'yjs';
@@ -126,13 +126,16 @@
   let ws: PartySocket | null = null;
   let cryptoKey: CryptoKey | null = null;
   const alias: Alias = typeof localStorage === 'undefined' ? newAlias() : loadAlias(roomId);
-  const identity = { name: aliasName(dict, alias), color: aliasColor(alias), key: aliasKey(alias) };
+  const nickname = typeof localStorage === 'undefined' ? null : loadNickname(roomId);
+  const identity = { name: nickname || aliasName(dict, alias), color: aliasColor(alias), key: nickname ? nicknameKey(nickname) : aliasKey(alias) };
+  const me = { alias: aliasWire(alias), ...(nickname ? { nick: nickname } : {}) };
 
-  // Every payload is signed, so a sender is named only by a validated alias; free-form names and colors would let a member pass as someone else.
+  // Every payload is signed, so a sender is named only by a validated alias or nickname; free-form names and colors would let a member pass as someone else.
   function senderInfo(p: any) {
     const al = parseAlias(p?.alias) ?? undefined;
-    const name = al ? aliasName(dict, al) : t(dict, 'whiteboard.guest');
-    return { name, color: al ? aliasColor(al) : safeColor(undefined), alias: al, key: al ? aliasKey(al) : 'guest' };
+    const nick = parseNickname(p?.nick);
+    const name = nick || (al ? aliasName(dict, al) : t(dict, 'whiteboard.guest'));
+    return { name, color: al ? aliasColor(al) : safeColor(undefined), alias: al, key: nick ? nicknameKey(nick) : al ? aliasKey(al) : 'guest' };
   }
 
   let boardKey: SigningIdentity | null = null;
@@ -313,6 +316,7 @@
   }
 
   function labelName(key: string): string {
+    if (key.startsWith('nick:')) return key.slice(5);
     return senderInfo({ alias: key.split('-').map(Number) }).name;
   }
 
@@ -761,7 +765,7 @@
       connected = true;
       const rejoin = verified;
       socketSend(JSON.stringify({ type: 'join', token: accessToken, pass: readLockPass(channelId) }), true);
-      const verifyPayload = await seal('verify', { alias: aliasWire(alias) });
+      const verifyPayload = await seal('verify', me);
       if (verifyPayload) socketSend(JSON.stringify({ type: 'envelope', kind: 'verify', payload: verifyPayload, id: 'verify-' + genId() }), true);
       if (rejoin && ydoc && (store.size || ychat.length)) boardSync.request('');
     });
@@ -863,7 +867,7 @@
       if (data.kind === 'cursor') {
         if (!present()) return;
         const who = senderInfo(body);
-        const warn = !trust.note(signer, who.key, who.name);
+        const warn = !trust.note(signer, who.key, who.name, who.alias);
         if (Number.isFinite(body.x) && Number.isFinite(body.y)) upsertCursor(from, body.x as number, body.y as number, who, signer, warn);
         if ('laser' in body) {
           remoteScribbles.set(from, { list: sanitizeScribbles(body.laser), at: Date.now() });
@@ -897,9 +901,9 @@
       if (data.kind === 'verify') {
         if (session !== peers || !session.greet(from)) return;
         const who = senderInfo(body);
-        addOnlineUser(from, who, signer, !trust.note(signer, who.key, who.name));
+        addOnlineUser(from, who, signer, !trust.note(signer, who.key, who.name, who.alias));
         if (verified && ws) {
-          const ack = await seal('verify-ack', { alias: aliasWire(alias) });
+          const ack = await seal('verify-ack', me);
           if (!present()) return;
           if (ack) socketSend(JSON.stringify({ type: 'envelope', kind: 'verify-ack', payload: ack, id: 'vack-' + genId() }), true);
           scheduleSyncAnswer(from);
@@ -910,7 +914,7 @@
       if (data.kind === 'verify-ack') {
         if (!present()) return;
         const who = senderInfo(body);
-        addOnlineUser(from, who, signer, !trust.note(signer, who.key, who.name));
+        addOnlineUser(from, who, signer, !trust.note(signer, who.key, who.name, who.alias));
         return;
       }
     } catch {}
@@ -955,10 +959,6 @@
     onlineUsers = clear(onlineUsers);
   }
 
-  function memberAlias(member: BoardMember): Alias | undefined {
-    return parseAlias(member.key.split('-').map(Number)) ?? undefined;
-  }
-
   $: keyWarnings = memberList.filter((m) => !m.trusted).length;
 
   function pushRemoteScribbles() {
@@ -998,7 +998,7 @@
     }
     cursorSending = true;
     try {
-      const body: Record<string, unknown> = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, alias: aliasWire(alias) };
+      const body: Record<string, unknown> = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, ...me };
       if (laser) body.laser = laser;
       const payload = await seal('cursor', body);
       if (!payload || !socketSend(JSON.stringify({ type: 'envelope', kind: 'cursor', payload, id: 'c-' + genId() }))) return;
@@ -1431,7 +1431,7 @@
   function toChatView(item: BoardChatItem, signer: string): ChatView {
     const who = senderInfo(item);
     const mine = signer === myPk;
-    const warn = !mine && !!trust && !trust.note(signer, who.key, who.name);
+    const warn = !mine && !!trust && !trust.note(signer, who.key, who.name, who.alias);
     return { id: item.id, html: parseMarkdown(item.text), name: who.name, color: who.color, mine, at: item.at, pk: signer, warn };
   }
 
@@ -1486,7 +1486,7 @@
     const raw = chatInput.trim().slice(0, BOARD_CHAT_MAX_TEXT);
     if (!raw || !ydoc || !boardKey) return;
     const burn = parseBurnSuffix(raw);
-    const draft: UnsignedBoardChatItem = { id: genId(), text: burn ? burn.text : raw, alias: aliasWire(alias), at: Date.now() };
+    const draft: UnsignedBoardChatItem = { id: genId(), text: burn ? burn.text : raw, ...me, at: Date.now() };
     if (burn) draft.ttl = burn.ttl;
     chatInput = '';
     let item: BoardChatItem;
@@ -1991,7 +1991,7 @@
             </li>
             {#each memberList as member (member.pk)}
               <li class="wb-member" class:wb-member--warn={!member.trusted}>
-                <span class="wb-avatar" style="background: {gradientFor(memberAlias(member), member.name)}" aria-hidden="true"></span>
+                <span class="wb-avatar" style="background: {gradientFor(member.alias, member.name)}" aria-hidden="true"></span>
                 <div class="min-w-0 flex-1">
                   <p class="wb-member__name">
                     {member.name}

@@ -13,7 +13,7 @@
   import Modal from '../Modal.svelte';
   import Steps from '../ui/Steps.svelte';
   import AliasPicker from '../share/AliasPicker.svelte';
-  import { newAlias, saveAlias } from '../../lib/alias';
+  import { newAlias, saveAlias, saveNickname } from '../../lib/alias';
   import { copyText } from '../../lib/clipboard';
   import { withRoomKey } from '../../lib/roomLinkKey';
   import { inviteText } from '../../lib/inviteText';
@@ -29,6 +29,7 @@
   let setupOpen = false;
   let setupStep = 0;
   let alias = newAlias();
+  let nick = '';
   let keep: Keep = 'local';
   let customRoomId = '';
   let password = '';
@@ -104,6 +105,7 @@
 
   async function createAndCopy() {
     saveAlias(roomId, alias);
+    saveNickname(roomId, nick || null);
     await copyText(inviteText(dict, 'chat', withRoomKey(`${location.origin}/chat/${roomId}`, password.trim())));
     startChat();
   }
@@ -193,7 +195,7 @@
           <p>{t(dict, 'chat.modeTtlHint')}</p>
         </Disclosure>
       {:else}
-        <AliasPicker {dict} bind:alias />
+        <AliasPicker {dict} bind:alias bind:nick />
       {/if}
     {/snippet}
   </Steps>

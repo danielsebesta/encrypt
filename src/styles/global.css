@@ -1107,8 +1107,12 @@ html.dark {
         @apply m-0 self-end text-xl font-semibold text-text;
     }
 
-    .alias-picker .btn-ghost {
-        @apply self-start justify-self-start;
+    .alias-picker__actions {
+        @apply flex flex-wrap items-center gap-x-4 self-start;
+    }
+
+    .alias-picker__hint {
+        @apply col-span-2 mt-3;
     }
 
     .how-open {

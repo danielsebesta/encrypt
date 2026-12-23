@@ -417,6 +417,7 @@
   "common.strength.5": "Fuerte",
   "common.strength.6": "Blindada",
   "common.send.backToLink": "Volver al enlace",
+  "common.setup.ownName": "Mi propio nombre",
   "common.setup.open": "Configurar la sala",
   "common.setup.access.title": "¿Quién puede entrar?",
   "common.setup.access.sub": "El nombre y la contraseña forman la llave.",

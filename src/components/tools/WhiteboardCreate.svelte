@@ -12,7 +12,7 @@
   import Modal from '../Modal.svelte';
   import Steps from '../ui/Steps.svelte';
   import AliasPicker from '../share/AliasPicker.svelte';
-  import { newAlias, saveAlias } from '../../lib/alias';
+  import { newAlias, saveAlias, saveNickname } from '../../lib/alias';
   import { copyText } from '../../lib/clipboard';
   import { withRoomKey } from '../../lib/roomLinkKey';
   import { inviteText } from '../../lib/inviteText';
@@ -23,6 +23,7 @@
   let setupOpen = false;
   let setupStep = 0;
   let alias = newAlias();
+  let nick = '';
   let customRoomId = '';
   let password = '';
   let passwordRevealed = true;
@@ -120,6 +121,7 @@
   async function createAndCopy() {
     customRoomId = roomName || genRoomId();
     saveAlias(customRoomId, alias);
+    saveNickname(customRoomId, nick || null);
     await copyText(inviteText(dict, 'board', withRoomKey(`${location.origin}/whiteboard/${customRoomId}`, password.trim())));
     openBoard();
   }
@@ -193,7 +195,7 @@
             {/snippet}
           </Field>
       {:else}
-        <AliasPicker {dict} bind:alias />
+        <AliasPicker {dict} bind:alias bind:nick />
       {/if}
     {/snippet}
   </Steps>
