@@ -2364,7 +2364,7 @@ html.dark {
     }
 
     .home-facts {
-        @apply grid justify-items-center gap-6 border-y border-line-soft py-8;
+        @apply grid justify-items-center gap-6 border-t border-line-soft pt-10;
     }
 
     .home-facts .how-open {
@@ -2396,7 +2396,7 @@ html.dark {
 
     .home-hero__form {
         @apply min-w-0;
-        min-height: 28rem;
+        min-height: 26rem;
     }
 
     .home-quickstart-pending {

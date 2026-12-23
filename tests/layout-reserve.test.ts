@@ -17,7 +17,7 @@ test('HomeQuickStart reserves a pending shell while chat/whiteboard chunks load'
   assert.match(quickStart, /home-quickstart-pending/);
   assert.match(quickStart, /aria-busy="true"/);
   assert.match(globalCss, /\.home-quickstart-pending\s*\{[^}]*min-height:\s*20rem/);
-  assert.match(globalCss, /\.home-hero__form\s*\{[^}]*min-height:\s*28rem/);
+  assert.match(globalCss, /\.home-hero__form\s*\{[^}]*min-height:\s*26rem/);
 });
 
 test('landing page keeps the hero, how it works, features, safety, limits, lean app teaser', () => {
