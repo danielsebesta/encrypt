@@ -81,7 +81,7 @@
   }
 
   $effect(() => {
-    if (variant !== 'segmented' || !list) return;
+    if (!list) return;
     const observer = new ResizeObserver(place);
     observer.observe(list);
     place();
@@ -93,7 +93,7 @@
   });
 
   $effect(() => {
-    if (variant === 'segmented' && value !== undefined) tick().then(place);
+    if (value !== undefined) tick().then(place);
   });
 </script>
 
@@ -105,7 +105,7 @@
   role="tablist"
   aria-label={label}
 >
-  {#if variant === 'segmented'}<span class="tabs__thumb" aria-hidden="true"></span>{/if}
+  <span class="tabs__thumb" aria-hidden="true"></span>
   {#each items as item (item.id)}
     <button
       type="button"

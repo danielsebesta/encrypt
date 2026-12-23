@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pixelReveal, refuse } from '../../lib/motion';
   import { readLimited } from '../../lib/httpLimits';
   import Icon from '../Icon.svelte';
   import { onMount, onDestroy, tick } from 'svelte';
@@ -970,6 +971,7 @@
     } catch (e: any) {
       console.error('Decrypt error', e);
       error = e instanceof Notice ? e.message : t(dict, 'tools.decryptForm.errorDecryptFailed');
+      if (!(e instanceof Notice)) void tick().then(() => refuse(document.getElementById('decrypt-pass')));
       pushDebug(`Decrypt failed: ${e?.message || 'unknown error'}`);
     } finally {
       activeKemSecret?.fill(0);
@@ -1429,7 +1431,7 @@
     <div class="stack">
       <p class="status status--ok">{t(dict, 'tools.decryptForm.fileDecrypted')} {openedFileName}</p>
       {#if previewType === 'image'}
-        <img src={openedFileUrl} alt={openedFileName} class="max-w-full rounded-lg border border-line-soft" />
+        <img src={openedFileUrl} alt={openedFileName} use:pixelReveal class="max-w-full rounded-lg border border-line-soft" />
       {:else if previewType === 'video' && openedFileUrl}
         {#key openedFileUrl}
           <video controls class="max-w-full rounded-lg border border-line-soft" use:loadMedia={openedFileUrl}></video>

@@ -1,4 +1,9 @@
 <script lang="ts">
+  import LockIcon from '../ui/LockIcon.svelte';
+  import MorphIcon from '../ui/MorphIcon.svelte';
+  import { pulse } from '../../lib/motion';
+  import { playSound } from '../../lib/sounds';
+  import { haptic } from '../../lib/haptics';
   import { ListItem, MenuList, MenuListItem, Popover, Sheet } from 'konsta/svelte';
   import { syncAnswerDelay } from '../../lib/whiteboardSyncElection';
   import { ReplayWindow, safeColor } from "../../lib/roomAccess";
@@ -829,8 +834,8 @@
       return;
     }
     if (data.type === 'presence') { serverPresence = data.count; return; }
-    if (data.type === 'locked') { roomLocked = true; readyOpen = false; saveLockPass(channelId, data.pass); return; }
-    if (data.type === 'unlocked') { roomLocked = false; dropLockPass(channelId); return; }
+    if (data.type === 'locked') { roomLocked = true; settled('lock'); readyOpen = false; saveLockPass(channelId, data.pass); return; }
+    if (data.type === 'unlocked') { roomLocked = false; settled('unlock'); dropLockPass(channelId); return; }
     if (data.type === 'peer-leave') {
       session.leave(data.id);
       boardSync.cancel(data.id);
@@ -965,6 +970,12 @@
       else all.push(...entry.list);
     }
     editor.setRemoteScribbles(all);
+  }
+
+  function settled(kind: 'lock' | 'unlock') {
+    playSound(kind);
+    haptic(kind === 'lock' ? 'medium' : 'light');
+    if (kind === 'lock') pulse(rootEl);
   }
 
   function toggleLock() {
@@ -1715,7 +1726,7 @@
       {#if readyOpen}
         <div class="wb-pill wb-ready" role="group" aria-label={t(dict, 'whiteboard.ready')}>
           <span class="wb-ready__text" role="status">{t(dict, 'whiteboard.ready')}</span>
-          <button type="button" class="btn-secondary btn-sm" on:click={copyInvite}><Icon name={readyCopied ? 'check' : 'copy'} />{t(dict, readyCopied ? 'common.copied' : 'chat.inviteCard.copyInvite')}</button>
+          <button type="button" class="btn-secondary btn-sm" on:click={copyInvite}><MorphIcon done={readyCopied} />{t(dict, readyCopied ? 'common.copied' : 'chat.inviteCard.copyInvite')}</button>
           <button type="button" class="btn-ghost btn-sm btn-icon" on:click={() => openInvite(true)} aria-label={t(dict, 'common.send.qr')} title={t(dict, 'common.send.qr')}><Icon name="qr-code" /></button>
           <button type="button" class="btn-ghost btn-sm btn-icon" on:click={() => { readyOpen = false; }} aria-label={t(dict, 'chat.inviteCard.dismiss')} title={t(dict, 'chat.inviteCard.dismiss')}><Icon name="x" /></button>
         </div>
@@ -2152,7 +2163,7 @@
         title={t(dict, roomLocked ? 'common.roomLock.unlockHint' : 'common.roomLock.lockHint')}
         on:click={toggleLock}
       >
-        <Icon name={roomLocked ? 'lock' : 'lock-open'} />
+        <LockIcon locked={roomLocked} />
         <span class="wb-lock__text">{t(dict, 'common.roomLock.lock')}</span>
       </button>
     </div>

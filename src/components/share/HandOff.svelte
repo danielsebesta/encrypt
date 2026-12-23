@@ -1,4 +1,5 @@
 <script lang="ts">
+  import MorphIcon from '../ui/MorphIcon.svelte';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import Icon from '../Icon.svelte';
   import TwoStepCopy from './TwoStepCopy.svelte';
@@ -120,7 +121,7 @@
   {:else}
     <div class:handoff__main={compact}>
       <button type="button" class={appMode ? 'app-sheet-btn w-full' : 'btn btn-block'} data-handoff-copy disabled={!url} onclick={copy}>
-        <Icon name={copied ? 'check' : 'copy'} />{copied ? t(dict, 'common.copied') : copyLabel}
+        <MorphIcon done={copied} />{#key copied}<span class="swap-in">{copied ? t(dict, 'common.copied') : copyLabel}</span>{/key}
       </button>
       {#if compact}
         {#if canShare && touch}

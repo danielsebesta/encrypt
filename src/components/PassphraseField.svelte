@@ -1,4 +1,6 @@
 <script lang="ts">
+  import MorphIcon from './ui/MorphIcon.svelte';
+  import Reel from './ui/Reel.svelte';
   import { t } from '../lib/t';
   import Icon from './Icon.svelte';
   import { copyText } from '../lib/clipboard';
@@ -21,15 +23,13 @@
   let copied = false;
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const SCRAMBLE = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  const SCRAMBLE_MS = 260;
+  const SPIN_MS = 280;
   let decoding = false;
-  let scrambled = '';
-  let decodeTimer: ReturnType<typeof setInterval> | undefined;
+  let decodeTimer: ReturnType<typeof setTimeout> | undefined;
   let seen = value;
 
   function stopDecode() {
-    clearInterval(decodeTimer);
+    clearTimeout(decodeTimer);
     decoding = false;
   }
 
@@ -37,17 +37,11 @@
     return !matchMedia('(prefers-reduced-motion: reduce)').matches && document.documentElement.dataset.appReduceMotion !== '1';
   }
 
-  function decodeAll(target: string) {
+  function decodeAll() {
     stopDecode();
     if (!motionAllowed()) return;
-    const started = performance.now();
-    const frame = () => {
-      if (performance.now() - started >= SCRAMBLE_MS) { stopDecode(); return; }
-      scrambled = Array.from(target, (ch) => (/[\p{L}\p{N}]/u.test(ch) ? SCRAMBLE[Math.floor(Math.random() * SCRAMBLE.length)] : ch)).join('');
-    };
     decoding = true;
-    frame();
-    decodeTimer = setInterval(frame, 32);
+    decodeTimer = setTimeout(stopDecode, SPIN_MS);
   }
 
   $: if (typeof window !== 'undefined' && value !== seen) {
@@ -57,7 +51,7 @@
     if (appeared) {
       revealed = true;
       shownByUser = false;
-      decodeAll(value);
+      decodeAll();
     } else if (!value) stopDecode();
   }
 
@@ -74,7 +68,7 @@
   }
 
   onMount(() => {
-    if (value) decodeAll(value);
+    if (value) decodeAll();
   });
 
   onDestroy(stopDecode);
@@ -109,7 +103,7 @@
       aria-required={required || undefined}
     />
     {#if decoding}
-      <span class="passphrase__decode" aria-hidden="true">{scrambled}</span>
+      {#key value}<span class="passphrase__decode" aria-hidden="true"><Reel text={value} onmount /></span>{/key}
     {/if}
   </div>
   <button
@@ -131,7 +125,7 @@
     aria-label={t(dict, 'common.copy')}
     title={t(dict, copied ? 'common.copied' : 'common.copy')}
   >
-    <Icon name={copied ? 'check' : 'copy'} />
+    <MorphIcon done={copied} />
   </button>
   <span class="sr-only" role="status">{copied ? t(dict, 'common.copied') : ''}</span>
   <button
@@ -149,5 +143,6 @@
   .passphrase__field { position: relative; flex: 1; min-width: 0; display: flex; }
   .passphrase__field :global(.input) { flex: 1; }
   .passphrase__input--decoding { color: transparent !important; -webkit-text-fill-color: transparent; }
+  .passphrase__decode :global(.reel__strip) { color: var(--accent); }
   .passphrase__decode { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 0.75rem; font-family: var(--font-mono, monospace); font-size: 1rem; color: var(--accent); white-space: nowrap; overflow: hidden; pointer-events: none; }
 </style>

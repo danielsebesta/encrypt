@@ -144,6 +144,8 @@ html.dark {
     --color-brand: #5f8f36;
     --ease-out: cubic-bezier(0.2, 0, 0, 1);
     --ease-move: cubic-bezier(0.4, 0, 0.2, 1);
+    --ease-spring: cubic-bezier(0.3, 1.35, 0.5, 1);
+    --duration-spring: 260ms;
     --duration-fast: 100ms;
     --duration-base: 180ms;
     --duration-slow: 320ms;
@@ -265,7 +267,7 @@ html.dark {
         --btn-inset: calc(1rem + 1px);
         @apply relative inline-flex min-h-10 min-w-0 items-center justify-center gap-2 rounded-md border border-transparent px-4 py-2 text-center text-sm font-medium leading-5;
         color: var(--btn-fg);
-        transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+        transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
     .btn {
@@ -311,8 +313,8 @@ html.dark {
         @apply underline;
     }
 
-    :is(.btn, .btn-secondary, .btn-ghost, .btn-danger):not(:disabled, [aria-disabled="true"], [aria-busy="true"]):active {
-        transform: scale(0.98);
+    :is(.btn, .btn-secondary, .btn-ghost, .btn-danger, button.chip, .tab):not(:disabled, [aria-disabled="true"], [aria-busy="true"]):active {
+        transform: scale(0.97);
     }
 
     :is(.btn-secondary, .btn-ghost):is([aria-pressed="true"], [aria-checked="true"]) {
@@ -927,7 +929,7 @@ html.dark {
 
     .composer {
         @apply relative grid min-h-36 rounded-md border border-control-line;
-        transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+        transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
     html.dark .composer {
@@ -1031,7 +1033,7 @@ html.dark {
 
     /* Equal columns, so no choice is left alone at the edge of a ragged row. */
     .choice-chips {
-        @apply grid gap-2;
+        @apply relative isolate grid gap-2;
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.25rem), 1fr));
     }
 
@@ -1168,17 +1170,7 @@ html.dark {
     }
 
     .tabs--slide .tab[aria-selected="true"] {
-        @apply bg-surface-2 text-text;
-    }
-
-    .tabs--slide .tab[aria-selected="true"]::after,
-    .tabs--glide .tabs__thumb::after {
-        @apply pointer-events-none absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-accent;
-        content: "";
-    }
-
-    .tabs--glide .tab[aria-selected="true"]::after {
-        content: none;
+        @apply bg-accent-weak text-accent-strong;
     }
 
     @media (max-width: 24rem) {
@@ -1203,20 +1195,24 @@ html.dark {
     }
 
     .tabs--glide .tab[aria-selected="true"] {
-        @apply bg-transparent;
+        @apply border-transparent bg-transparent;
     }
 
     .tabs__thumb {
-        @apply pointer-events-none absolute top-0 left-0 rounded-md bg-surface-2 opacity-0;
-        z-index: -2;
+        @apply pointer-events-none absolute top-0 left-0 border-b-2 border-accent opacity-0;
         width: var(--tabs-w, 0);
         height: var(--tabs-h, 0);
         transform: translate(var(--tabs-x, 0), var(--tabs-y, 0));
     }
 
+    .tabs--slide .tabs__thumb {
+        @apply rounded-md border border-accent-line bg-accent-weak;
+        z-index: -1;
+    }
+
     .tabs--glide .tabs__thumb {
         @apply opacity-100;
-        transition: transform var(--duration-base) var(--ease-move), width var(--duration-base) var(--ease-move);
+        transition: transform var(--duration-spring) var(--ease-spring), width var(--duration-spring) var(--ease-spring);
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -1391,6 +1387,129 @@ html.dark {
         filter: blur(28px);
     }
 
+    .glide-thumb {
+        @apply pointer-events-none absolute top-0 left-0 rounded-md border border-accent-line bg-accent-weak opacity-0;
+        z-index: -1;
+    }
+
+    .glides > .glide-thumb {
+        @apply opacity-100;
+    }
+
+    .glides--live > .glide-thumb {
+        transition: transform var(--duration-spring) var(--ease-spring), width var(--duration-spring) var(--ease-spring), height var(--duration-spring) var(--ease-spring);
+    }
+
+    .glides > .chip:not(:hover),
+    .glides > .chip[aria-checked="true"] {
+        @apply bg-transparent;
+    }
+
+    .glides > .chip[aria-checked="true"] {
+        @apply border-transparent;
+    }
+
+    .reel {
+        @apply whitespace-nowrap;
+    }
+
+    .reel__cell {
+        /* clip-path keeps the baseline that overflow: hidden would move. */
+        @apply relative inline-block text-transparent;
+        clip-path: inset(0);
+    }
+
+    .reel__strip {
+        @apply absolute inset-x-0 top-0 grid justify-items-center text-text;
+        animation: reel-spin 210ms cubic-bezier(0.2, 0.7, 0.3, 1.04) var(--delay) backwards;
+    }
+
+    @keyframes reel-spin {
+        from { transform: translateY(-80%); }
+    }
+
+    .odometer__wheel {
+        @apply inline-grid;
+        clip-path: inset(0);
+    }
+
+    .odometer__wheel > span {
+        grid-area: 1 / 1;
+    }
+
+    .morph {
+        @apply inline-grid shrink-0;
+    }
+
+    .morph .icon {
+        grid-area: 1 / 1;
+        transition: transform var(--duration-spring) var(--ease-spring), opacity var(--duration-fast) var(--ease-out), clip-path var(--duration-spring) var(--ease-out);
+    }
+
+    .morph .morph__check {
+        clip-path: inset(0 100% 0 0);
+        opacity: 0;
+        transform: scale(0.6);
+    }
+
+    .morph--done .morph__before {
+        opacity: 0;
+        transform: scale(0.4) rotate(12deg);
+    }
+
+    .morph--done .morph__check {
+        clip-path: inset(0);
+        opacity: 1;
+        transform: none;
+    }
+
+    .lock-live {
+        overflow: visible;
+    }
+
+    .lock-live__shackle {
+        transform: translateY(-3px);
+        transition: transform var(--duration-spring) var(--ease-spring);
+    }
+
+    .lock-live--shut .lock-live__shackle {
+        transform: none;
+    }
+
+    .pixel-reveal {
+        @apply pointer-events-none absolute;
+        image-rendering: pixelated;
+    }
+
+    .btn-feedback--done .btn-feedback__layer:nth-child(2) .icon {
+        animation: check-in var(--duration-spring) var(--ease-spring);
+    }
+
+    @keyframes check-in {
+        from {
+            clip-path: inset(0 100% 0 0);
+            transform: scale(0.6);
+        }
+        to { clip-path: inset(0); }
+    }
+
+    .swap-in {
+        animation: swap-in var(--duration-base) var(--ease-out);
+    }
+
+    @keyframes swap-in {
+        from {
+            opacity: 0;
+            transform: translateY(0.25rem);
+        }
+    }
+
+    .wizard__seal {
+        @apply mr-2 text-accent;
+        display: inline-block;
+        vertical-align: -0.1em;
+    }
+
     .btn-feedback__layer {
         transition: opacity var(--duration-fast) var(--ease-out);
     }
@@ -1432,7 +1551,19 @@ html.dark {
 
     .dropzone {
         @apply relative flex min-h-36 w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-control-line bg-surface p-4 text-center text-sm text-muted;
-        transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+        transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
+    }
+
+    .dropzone > .icon {
+        transition: transform var(--duration-spring) var(--ease-spring);
+    }
+
+    :is(.dropzone--dragging, .composer--dragging) {
+        transform: scale(1.015);
+    }
+
+    .dropzone--dragging > .icon {
+        transform: translateY(-4px) scale(1.15);
     }
 
     .dropzone:hover {
@@ -1514,7 +1645,7 @@ html.dark {
 
     .chip {
         @apply inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 text-sm font-medium leading-5 text-text;
-        transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+        transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
     button.chip:not(:disabled, [aria-disabled="true"], [aria-pressed="true"], [aria-checked="true"]):hover {

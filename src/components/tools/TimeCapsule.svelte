@@ -1,6 +1,9 @@
 <script lang="ts">
+  import Odometer from '../ui/Odometer.svelte';
+  import { refuse } from '../../lib/motion';
+  import { glide } from '../ui/glide';
   import Disclosure from '../ui/Disclosure.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Button from '../ui/Button.svelte';
   import Field from '../ui/Field.svelte';
   import Tabs from '../ui/Tabs.svelte';
@@ -382,6 +385,7 @@
       }
     } catch {
       openPasswordError = t(dict, 'tools.timeCapsule.errorWrongPassword');
+      void tick().then(() => refuse(document.getElementById('tc-open-password')));
       linkKey = false;
     } finally {
       decryptLoading = false;
@@ -395,6 +399,7 @@
         {dict}
         bind:step
         result
+        seal
         busy={loading}
         steps={[
           { id: 'what', title: t(dict, 'tools.timeCapsule.step.1.title'), sub: t(dict, 'tools.timeCapsule.step.1.sub') },
@@ -413,7 +418,7 @@
           {/snippet}
         </Field>
           {:else if id === 'when'}
-        <div class="choice-chips choice-chips--four" role="radiogroup" aria-label={t(dict, 'tools.timeCapsule.unlockAfter')} use:roving>
+        <div class="choice-chips choice-chips--four" role="radiogroup" aria-label={t(dict, 'tools.timeCapsule.unlockAfter')} use:roving use:glide>
           {#each MOMENTS as option (option)}
             <button type="button" class="chip" role="radio" aria-checked={moment === option} on:click={() => pickMoment(option)}>{t(dict, `tools.timeCapsule.when.${option}`)}</button>
           {/each}
@@ -510,7 +515,7 @@
           <div class="status status--warn">
             <div>
               <p class="status__title" role="status">{t(dict, 'tools.timeCapsule.waiting').replace('{time}', unlockLabel(countdownTarget))}</p>
-              <p class="mt-1 font-mono text-2xl font-semibold tabular-nums text-text" role="timer">{countdownDisplay}</p>
+              <p class="mt-1 font-mono text-2xl font-semibold tabular-nums text-text" role="timer"><Odometer text={countdownDisplay} /></p>
             </div>
           </div>
         {/if}

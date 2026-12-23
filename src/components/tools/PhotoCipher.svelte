@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pixelReveal, refuse } from '../../lib/motion';
   import Button from '../ui/Button.svelte';
   import Field from '../ui/Field.svelte';
   import Tabs from '../ui/Tabs.svelte';
@@ -424,6 +425,7 @@
       say(t(dict, 'tools.photoCipher.decryptSuccess'), 'ok');
     } catch {
       say(t(dict, 'tools.photoCipher.decryptFailed'), 'error');
+      refuse(panelEl.querySelector('input[type=password]'));
       decodedMessage = '';
     }
     processing = false;
@@ -436,7 +438,7 @@
         {#snippet children(control)}
           <div class="dropzone aspect-video" use:dropFiles class:dropzone--active={!!imageUrl}>
             {#if encodedImageUrl && !multiEncode}
-              <img src={encodedImageUrl} alt={t(dict, 'tools.photoCipher.encodedAlt')} />
+              <img src={encodedImageUrl} use:pixelReveal alt={t(dict, 'tools.photoCipher.encodedAlt')} />
             {:else if imageUrl}
               <img src={imageUrl} alt={t(dict, 'tools.photoCipher.previewAlt')} />
             {:else}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glide } from '../ui/glide';
   import Disclosure from '../ui/Disclosure.svelte';
   import { onMount } from 'svelte';
   import { t } from '../../lib/t';
@@ -175,13 +176,13 @@
             {/snippet}
           </Field>
       {:else if id === 'keep'}
-        <div class="choice-chips choice-chips--wide" role="radiogroup" aria-label={t(dict, 'chat.retention')} use:roving>
+        <div class="choice-chips choice-chips--wide" role="radiogroup" aria-label={t(dict, 'chat.retention')} use:roving use:glide>
           {#each KEEPS as option (option)}
             <button type="button" class="chip" role="radio" aria-checked={keep === option} on:click={() => (keep = option)}>{t(dict, option === 'local' ? 'chat.setup.keep.local' : 'chat.modeTtlTitle')}</button>
           {/each}
         </div>
         {#if keep === 'ttl'}
-          <div class="choice-chips" role="radiogroup" aria-label={t(dict, 'chat.modeTtlTitle')} use:roving>
+          <div class="choice-chips" role="radiogroup" aria-label={t(dict, 'chat.modeTtlTitle')} use:roving use:glide>
             {#each RETENTION_CHOICES as seconds, i (seconds)}
               <button type="button" class="chip" role="radio" aria-checked={retentionIndex === i} on:click={() => (retentionIndex = i)}>{formatDuration(seconds, locale, 'short')}</button>
             {/each}

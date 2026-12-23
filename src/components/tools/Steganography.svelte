@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pixelReveal, refuse } from '../../lib/motion';
   import Disclosure from '../ui/Disclosure.svelte';
   import Button from '../ui/Button.svelte';
   import Field from '../ui/Field.svelte';
@@ -311,6 +312,7 @@
         say(t(dict, 'tools.steganography.decryptSuccess'), 'ok');
       } catch (e) {
         say(t(dict, 'tools.steganography.decryptFailed'), 'error');
+        refuse(panelEl.querySelector('form input[type=password]'));
         decodedMessage = '';
       } finally {
         processing = false;
@@ -375,7 +377,7 @@
         </Disclosure>
           {:else}
             {#if encodedImageUrl && !multiEncode}
-              <img class="wizard__picture" src={encodedImageUrl} alt={t(dict, 'tools.steganography.encodedResultAlt')} />
+              <img class="wizard__picture" use:pixelReveal src={encodedImageUrl} alt={t(dict, 'tools.steganography.encodedResultAlt')} />
               <Button block icon="download" onclick={downloadEncoded}>{t(dict, 'tools.steganography.downloadEncrypted')}</Button>
             {/if}
             <CopyButton text={password} label={t(dict, 'tools.steganography.copyPassword')} copiedLabel={t(dict, 'common.copied')} variant="secondary" block />

@@ -26,7 +26,7 @@ test('a decrypted file is shown once, not also as a decrypted message', () => {
 
 test('the time capsule countdown is a timer, not a live region that speaks every second', () => {
   const text = read('TimeCapsule.svelte');
-  assert.match(text, /role="timer">\{countdownDisplay\}/);
+  assert.match(text, /role="timer"><Odometer text=\{countdownDisplay\}/);
   assert.doesNotMatch(text, /<div class="status status--warn" role="status">/);
 });
 

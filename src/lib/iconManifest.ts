@@ -83,6 +83,7 @@ export const ICONS = {
   'loader-circle': 'loader',
   lock: 'lock',
   'lock-keyhole': 'lock',
+  'lock-live': 'lock-live',
   'lock-keyhole-open': 'lock-open',
   'lock-open': 'lock-open',
   'log-in': 'login',

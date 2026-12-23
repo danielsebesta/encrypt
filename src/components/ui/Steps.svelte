@@ -1,4 +1,8 @@
 <script lang="ts" generics="T extends string">
+  import LockIcon from './LockIcon.svelte';
+  import { haptic } from '../../lib/haptics';
+  import { pulse } from '../../lib/motion';
+  import { playSound } from '../../lib/sounds';
   import { tick, type Snippet } from 'svelte';
   import FormActions from './FormActions.svelte';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
@@ -20,13 +24,15 @@
     result?: boolean;
     busy?: boolean;
     finishLabel: string;
+    /** The result is something locked: a padlock snaps shut beside its title. */
+    seal?: boolean;
     level?: 2 | 3;
     check?: (id: T) => boolean;
     onfinish: () => void | Promise<void>;
     children: Snippet<[T]>;
   }
 
-  let { dict, steps, step = $bindable(0), result = false, busy = false, finishLabel, level = 2, check, onfinish, children }: Props = $props();
+  let { dict, steps, step = $bindable(0), result = false, busy = false, finishLabel, seal = false, level = 2, check, onfinish, children }: Props = $props();
 
   let form = $state<HTMLFormElement>();
   let heading = $state<HTMLElement>();
@@ -61,6 +67,20 @@
     form?.requestSubmit();
   }
 
+  let shut = $state(false);
+  $effect(() => {
+    if (!onResult) return;
+    shut = false;
+    playSound('seal');
+    if (!seal) return;
+    const timer = setTimeout(() => {
+      shut = true;
+      haptic('medium');
+      pulse(form?.closest('.panel'));
+    }, 140);
+    return () => clearTimeout(timer);
+  });
+
   let shown = -1;
   $effect(() => {
     const next = step;
@@ -82,7 +102,7 @@
   {#key current.id}
     <div class="wizard__page">
       <div class="wizard__head">
-        <svelte:element this={`h${level}`} class="wizard__title" tabindex="-1" bind:this={heading}>{current.title}</svelte:element>
+        <svelte:element this={`h${level}`} class="wizard__title" tabindex="-1" bind:this={heading}>{#if seal && onResult}<span class="wizard__seal"><LockIcon locked={shut} size={20} /></span>{/if}{current.title}</svelte:element>
         <p class="wizard__step">{t(dict, 'common.step.of').replace('{n}', String(step + 1)).replace('{total}', String(steps.length))}</p>
         <p class="wizard__sub">{current.sub}</p>
       </div>

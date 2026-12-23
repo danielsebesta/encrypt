@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { refuse } from '../../lib/motion';
+  import { glide } from '../ui/glide';
   import Disclosure from '../ui/Disclosure.svelte';
   import { onMount } from 'svelte';
   import Button from '../ui/Button.svelte';
@@ -134,6 +136,7 @@
   function showError(e: unknown) {
     errorKey = chatCipherErrorKey(e);
     error = t(dict, errorKey);
+    if (mode === 'decrypt') refuse(panelEl.querySelector('form input[type=password]'));
     if (errorKey === 'tools.chatCipher.errorCoverMismatch' && coverChoice !== 'auto') error += ` ${t(dict, 'tools.chatCipher.errorTryAuto')}`;
     const detail = e instanceof Error && e.message ? e.message : '';
     if (detail && typeof console !== 'undefined') console.error('[chat-cipher]', detail, e);
@@ -293,7 +296,7 @@
         {/snippet}
       </Field>
           {:else if id === 'style'}
-            <div class="choice-chips choice-chips--many" role="radiogroup" aria-label={t(dict, 'tools.chatCipher.coverLang')} use:roving>
+            <div class="choice-chips choice-chips--many" role="radiogroup" aria-label={t(dict, 'tools.chatCipher.coverLang')} use:roving use:glide>
               {#each COVER_LANGS as lang (lang)}
                 <button type="button" class="chip" role="radio" aria-checked={coverLang === lang} disabled={busy} on:click={() => pickLang(lang)}>{t(dict, `tools.chatCipher.lang.${lang}`)}</button>
               {/each}

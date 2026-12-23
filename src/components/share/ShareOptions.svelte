@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glide } from '../ui/glide';
   import { onMount } from 'svelte';
   import { RETENTIONS, latestUploadUnlock, type Retention } from '../../lib/retention';
   import { t } from '../../lib/t';
@@ -44,7 +45,7 @@
     {#if upload}
       <div class="grid gap-2">
         <span class="label" id="share-retention-label">{t(dict, 'tools.shareForm.options.retention')}</span>
-        <div class="choice-chips" role="radiogroup" aria-labelledby="share-retention-label" use:roving>
+        <div class="choice-chips" role="radiogroup" aria-labelledby="share-retention-label" use:roving use:glide>
           {#each RETENTIONS as option (option)}
             <button type="button" class="chip" role="radio" aria-checked={retention === option} on:click={() => (retention = option)}>{t(dict, `tools.shareForm.options.retention${option}`)}</button>
           {/each}

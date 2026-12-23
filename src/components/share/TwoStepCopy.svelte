@@ -1,4 +1,5 @@
 <script lang="ts">
+  import MorphIcon from '../ui/MorphIcon.svelte';
   import Icon from '../Icon.svelte';
   import { copyText } from '../../lib/clipboard';
   import { haptic } from '../../lib/haptics';
@@ -47,11 +48,11 @@
 
 <div class="two-step">
   <button type="button" class={appMode ? (linkDone ? 'app-sheet-btn app-sheet-btn--tonal w-full' : 'app-sheet-btn w-full') : linkDone ? 'btn-secondary btn-block two-step__done' : 'btn btn-block'} onclick={copyLink}>
-    <Icon name={linkDone ? 'check' : 'copy'} />{firstLabel || t(dict, 'common.send.step1')}
+    <MorphIcon done={linkDone} />{firstLabel || t(dict, 'common.send.step1')}
   </button>
   <div class="two-step__row">
     <button type="button" class={appMode ? (onPassword ? 'app-sheet-btn w-full' : 'app-sheet-btn app-sheet-btn--tonal w-full') : onPassword ? 'btn btn-block' : 'btn-secondary btn-block'} class:two-step__done={passwordDone && !appMode} bind:this={passwordButton} onclick={copyPassword}>
-      <Icon name={passwordDone ? 'check' : 'key'} />{t(dict, 'common.send.step2')}
+      <MorphIcon done={passwordDone} name="key" />{t(dict, 'common.send.step2')}
     </button>
     <button type="button" class="btn-secondary btn-icon" aria-label={t(dict, 'common.showPassword')} title={t(dict, shown ? 'common.hidePassword' : 'common.showPassword')} aria-pressed={shown} onclick={() => { shown = !shown; }}><Icon name={shown ? 'eye-off' : 'eye'} /></button>
   </div>

@@ -1,4 +1,9 @@
 <script lang="ts">
+  import LockIcon from '../ui/LockIcon.svelte';
+  import Reel from '../ui/Reel.svelte';
+  import { hop, pixelReveal, pulse } from '../../lib/motion';
+  import { playSound } from '../../lib/sounds';
+  import { haptic } from '../../lib/haptics';
   import { Button, Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Progressbar, Sheet } from 'konsta/svelte';
   import {
     AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_MESSAGES, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler,
@@ -488,6 +493,7 @@
     return { name, color, alias: al, nick, initials: getInitials(name), key };
   }
   let messages: Message[] = [];
+  $: youAre = t(dict, 'chat.empty.you').split('{name}');
   $: threadEmpty = !messages.some((m) => m.sender);
   let inputText = '';
   let connected = false;
@@ -2903,6 +2909,9 @@
     if (roomLocked === locked) return;
     roomLocked = locked;
     addSystemMessage(t(dict, locked ? 'common.roomLock.on' : 'common.roomLock.off'), 0);
+    playSound(locked ? 'lock' : 'unlock');
+    haptic(locked ? 'medium' : 'light');
+    if (locked) pulse(messagesEl?.closest('.chat-container'));
   }
 
   function toggleRoomLock() {
@@ -6087,10 +6096,10 @@
 {#snippet identityCard()}
   <section class="chat-me" aria-label={t(dict, 'chat.yourProfile')}>
     <div class="chat-me__row">
-      <span class="chat-avatar chat-me__avatar" style="background: {aliasGradient(alias, identity.name)}" aria-hidden="true"></span>
+      <span class="chat-avatar chat-me__avatar" use:hop={aliasKey(alias)} style="background: {aliasGradient(alias, identity.name)}" aria-hidden="true"></span>
       <div class="chat-me__text">
         <p class="chat-me__label">{t(dict, 'chat.youAppearAs')}</p>
-        <p class="chat-me__name">{identity.name}</p>
+        <p class="chat-me__name"><Reel text={identity.name} /></p>
         {#if myKeyCode}<p class="chat-me__code" title={t(dict, 'chat.safetyNumberHint')}>{t(dict, 'chat.keyCode')} <span>{myKeyCode}</span></p>{/if}
       </div>
     </div>
@@ -6258,7 +6267,7 @@
         <span class="sr-only" aria-live="polite">{connected ? t(dict, 'chat.connected') : cryptoKey ? t(dict, 'chat.connecting') : t(dict, 'common.working')}</span>
         <div class="chat-room-chips" role="group" aria-label={getRoomModeLabel()}>
           <span class="badge" title={t(dict, 'chat.chip.online').replace('{n}', String(serverPresence))}>{t(dict, 'chat.chip.online').replace('{n}', String(Math.max(0, serverPresence)))}</span>
-          {#if roomLocked}<span class="badge badge--accent" title={t(dict, 'common.roomLock.on')}><Icon name="lock" /><span class="chat-lock-label">{t(dict, 'common.roomLock.badge')}</span></span>{/if}
+          {#if roomLocked}<span class="badge badge--accent" title={t(dict, 'common.roomLock.on')}><LockIcon locked /><span class="chat-lock-label">{t(dict, 'common.roomLock.badge')}</span></span>{/if}
         </div>
         <button type="button" class="btn-ghost btn-sm btn-icon" title={t(dict, 'chat.callStart')} aria-label={t(dict, 'chat.callStart')} on:click={() => { closeHeaderMenu(); startCall(); }} disabled={!connected || !verified || callJoining || callActive}>
           {#if callJoining}
@@ -6298,7 +6307,7 @@
               <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="menu" />
             </div>
             <button type="button" class="menu__item" role="menuitemcheckbox" aria-checked={roomLocked} title={t(dict, roomLocked ? 'common.roomLock.unlockHint' : 'common.roomLock.lockHint')} disabled={!connected || !verified} on:click={() => { toggleRoomLock(); closeHeaderMenu(); }}>
-              <Icon name={roomLocked ? 'lock' : 'lock-open'} />
+              <LockIcon locked={roomLocked} />
               {t(dict, 'common.roomLock.lock')}
               {#if roomLocked}<Icon name="check" class="ml-auto text-accent" />{/if}
             </button>
@@ -6349,7 +6358,7 @@
           <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="konsta" onopen={closeHeaderMenu} />
           <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'switch', 'aria-checked': roomLocked, disabled: !connected || !verified }} title={t(dict, 'common.roomLock.lock')} onClick={() => { toggleRoomLock(); closeHeaderMenu(); }}>
             {#snippet media()}
-              <Icon name={roomLocked ? 'lock' : 'lock-open'} size={20} />
+              <LockIcon locked={roomLocked} size={20} />
             {/snippet}
             {#snippet after()}{#if roomLocked}
               <Icon name="check" size={20} />
@@ -6661,8 +6670,8 @@
         <div class="chat-messages" bind:this={messagesEl} on:scroll={updateStickToBottom} on:wheel={cancelPin} on:touchstart|passive={cancelPin} use:revealSpoilers role="log" aria-live="polite" aria-label={t(dict, 'chat.messagesLabel')} tabindex="0">
       {#if threadEmpty && historyReady}
         <div class="empty chat-empty">
-          <span class="chat-avatar chat-empty__avatar" style="background: {aliasGradient(alias, identity.name)}" aria-hidden="true"></span>
-          <p class="empty__title">{t(dict, 'chat.empty.you').replace('{name}', identity.name)}</p>
+          <span class="chat-avatar chat-empty__avatar" use:hop={aliasKey(alias)} style="background: {aliasGradient(alias, identity.name)}" aria-hidden="true"></span>
+          <p class="empty__title">{youAre[0]}<Reel text={identity.name} />{youAre[1] ?? ''}</p>
           <p class="text-text">{t(dict, serverPresence > 1 ? 'chat.empty.together' : 'chat.empty.alone')}</p>
           <div class="chat-empty__actions">
             {#if serverPresence <= 1}
@@ -6785,10 +6794,10 @@
                 {#if msg.preview.type === 'image' && msg.preview.url}
                   {#if appMode}
                     <button type="button" class="chat-preview-img-btn" on:click={() => openLightbox(msg.preview!.url!, msg.file?.name)} aria-label={t(dict, 'app.lightbox.image')}>
-                      <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
+                      <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" use:pixelReveal style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
                     </button>
                   {:else}
-                    <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
+                    <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" use:pixelReveal style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
                   {/if}
                 {:else if msg.preview.type === 'text' && msg.preview.text}
                   <div class="chat-preview-text">
@@ -6961,7 +6970,7 @@
               {/if}
               {#if msg.preview}
                 {#if msg.preview.type === 'image' && msg.preview.url}
-                  <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
+                  <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" use:pixelReveal style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
                 {:else if msg.preview.type === 'text' && msg.preview.text}
                   <div class="chat-preview-text">
                     <pre class="chat-preview-code" tabindex="0">{msg.preview.expanded ? msg.preview.text : msg.preview.text.slice(0, PREVIEW_TEXT_LIMIT)}{!msg.preview.expanded && msg.preview.text.length > PREVIEW_TEXT_LIMIT ? '…' : ''}</pre>
