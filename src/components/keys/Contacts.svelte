@@ -31,6 +31,7 @@
   let transfer: 'none' | 'export' | 'import' = 'none';
   let exportPassword = '';
   let exportAttempted = false;
+  let weakOk = false;
   let importInput: HTMLInputElement | undefined;
   let importFile: File | null = null;
   let importPassword = '';
@@ -130,7 +131,7 @@
   async function runExport() {
     if (busy) return;
     exportAttempted = true;
-    if (!strongPassword(exportPassword)) {
+    if (!strongPassword(exportPassword) && !(weakOk && exportPassword)) {
       document.getElementById('kc-export-password')?.focus();
       return;
     }
@@ -140,6 +141,7 @@
       saveBytes(await exportContacts(exportPassword), 'encrypt-click-contacts.encryptcontacts');
       exportPassword = '';
       exportAttempted = false;
+      weakOk = false;
       transfer = 'none';
       notice = t(dict, 'keys.contacts.exported');
     } catch {
@@ -299,7 +301,7 @@
 
   {#if transfer === 'export'}
     <form class="stack" novalidate on:submit|preventDefault={runExport}>
-      <NewPassword {dict} id="kc-export-password" label={t(dict, 'keys.contacts.filePassword')} hint={t(dict, 'keys.contacts.exportHint')} bind:value={exportPassword} attempted={exportAttempted} />
+      <NewPassword {dict} id="kc-export-password" label={t(dict, 'keys.contacts.filePassword')} hint={t(dict, 'keys.contacts.exportHint')} bind:value={exportPassword} attempted={exportAttempted} bind:weakOk />
       <div class="actions max-sm:flex-col max-sm:items-stretch">
         <button type="submit" class="btn" aria-busy={busy === 'export'} disabled={!!busy}><Icon name="download" />{t(dict, 'keys.contacts.export')}</button>
         <button type="button" class="btn-ghost" on:click={() => { transfer = 'none'; exportAttempted = false; }}>{t(dict, 'common.back')}</button>

@@ -26,6 +26,9 @@
   import PassphraseField from '../PassphraseField.svelte';
   import PasswordChecklist from '../PasswordChecklist.svelte';
   import { checkRoomPassword } from '../../lib/chatRoomSettings';
+  import { prefersReducedMotion } from '../../lib/appPrefs';
+  import { haptic } from '../../lib/haptics';
+  import { playFrames, sealFrame } from '../../lib/scramble';
   import { tick } from 'svelte';
   import { takeSharedContent } from '../../lib/shareTarget';
   import ShareOptions from '../share/ShareOptions.svelte';
@@ -378,10 +381,11 @@
   }
 
   let attempted = false;
+  let weakOk = false;
 
-  function passwordProblem(value: string, checks: typeof passwordChecks): string {
+  function passwordProblem(value: string, checks: typeof passwordChecks, weak: boolean): string {
     if (!value) return t(dict, 'tools.shareForm.errorPasswordRequired');
-    if (!checks.length || !checks.variety || !checks.strength) return t(dict, 'common.passwordWeak');
+    if (!weak && (!checks.length || !checks.variety || !checks.strength)) return t(dict, 'common.passwordWeak');
     return '';
   }
 
@@ -396,7 +400,7 @@
     return mode === 'contacts' && count === 0 ? t(dict, 'tools.shareForm.recipients.required') : '';
   }
 
-  $: passwordError = attempted ? passwordProblem(password, passwordChecks) : '';
+  $: passwordError = attempted ? passwordProblem(password, passwordChecks, weakOk) : '';
   $: recipientError = attempted ? recipientProblem(protection, recipientCount) : '';
   $: unlockError = attempted ? unlockProblem(unlockAt, unlockMs, deliveryMode, retention) : '';
 
@@ -407,25 +411,47 @@
       (target ?? document.getElementById('share-text'))?.focus();
       return;
     }
-    const unlock = !passwordProblem(password, passwordChecks) && !!unlockProblem(unlockAt, unlockMs, deliveryMode, retention);
+    const unlock = !passwordProblem(password, passwordChecks, weakOk) && !!unlockProblem(unlockAt, unlockMs, deliveryMode, retention);
     if (unlock) optionsOpen = true;
     await tick();
     document.getElementById(unlock ? 'share-unlock' : 'share-pass')?.focus();
   }
 
   let orbDone = false;
+  let sealText = '';
+  let cancelSeal = () => {};
+
+  const SEAL_HOLD_MS = 180;
+  const SEAL_MS = 500;
+  const SEAL_CHARS = 64;
+
+  function playSeal(link: string) {
+    cancelSeal();
+    const plain = (files.length ? reviewWhat : textInput.trim().split('\n')[0]).slice(0, SEAL_CHARS);
+    if (!plain || !link || prefersReducedMotion()) return;
+    const hold = SEAL_HOLD_MS / SEAL_MS;
+    cancelSeal = playFrames(
+      SEAL_MS,
+      (progress) => { sealText = sealFrame(plain, link.slice(0, SEAL_CHARS), (progress - hold) / (1 - hold)); },
+      () => { sealText = ''; },
+    );
+  }
+
+  onDestroy(() => cancelSeal());
 
   async function goToResult() {
     if (shortenableUrl && !shortUrl) {
       await requestShortUrl(shortenableUrl);
       shortenFailed = !shortUrl;
     }
-    if (step === 'processing' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (step === 'processing' && !prefersReducedMotion()) {
       orbDone = true;
-      await new Promise((resolve) => setTimeout(resolve, 1300));
+      await new Promise((resolve) => setTimeout(resolve, 500));
       orbDone = false;
     }
     step = 'result';
+    haptic('success');
+    playSeal(shareUrl);
     await tick();
     const link = document.getElementById('share-result-link') as HTMLInputElement | null;
     link?.focus();
@@ -462,7 +488,7 @@
         await focusEncryptError();
         return;
       }
-    } else if (passwordProblem(password, passwordChecks) || unlockProblem(unlockAt, unlockMs, deliveryMode, retention)) {
+    } else if (passwordProblem(password, passwordChecks, weakOk) || unlockProblem(unlockAt, unlockMs, deliveryMode, retention)) {
       pushDebug('Validation failed');
       await focusEncryptError();
       return;
@@ -872,6 +898,7 @@
   async function reset() {
     step = 'input';
     attempted = false;
+    weakOk = false;
     resultPasswordVisible = false;
     qrOpen = false;
     textInput = '';
@@ -1028,7 +1055,7 @@
           {#if passwordError}
             <p id="share-pass-error" class="field-error" role="alert">{passwordError}</p>
           {/if}
-          <PasswordChecklist id="share-pass-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} />
+          <PasswordChecklist id="share-pass-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
           <p id="share-pass-hint" class="hint">{t(dict, 'tools.shareForm.passwordHint')}</p>
         </div>
         {/if}
@@ -1153,7 +1180,10 @@
             <label class="label" for="share-result-link">{shortUrl ? t(dict, 'tools.shareForm.shareThisLink') : t(dict, 'tools.shareForm.encryptedLink')}</label>
             <CopyButton text={shareUrl} label={t(dict, 'common.copy')} copiedLabel={t(dict, 'common.copied')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
           </div>
-          <input id="share-result-link" class="input input--mono" type="text" readonly value={shareUrl} aria-describedby={resultHasTemporaryUpload ? 'share-result-storage' : undefined} />
+          <div class="share-seal">
+            <input id="share-result-link" class="input input--mono" class:share-seal__input--busy={!!sealText} type="text" readonly value={shareUrl} aria-describedby={resultHasTemporaryUpload ? 'share-result-storage' : undefined} />
+            {#if sealText}<span class="share-seal__text" aria-hidden="true">{sealText}</span>{/if}
+          </div>
           {#if resultHasTemporaryUpload}
             <p id="share-result-storage" class="hint">{t(dict, 'tools.shareForm.result.storageNote')}</p>
           {/if}

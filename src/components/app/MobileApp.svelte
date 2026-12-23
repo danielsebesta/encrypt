@@ -75,7 +75,7 @@
   import { asButton, asFieldError, asMenu, asSlider, asSwitch } from '../../lib/konstaA11y';
   import { identiconBackground } from '../../lib/identicon';
   import { copyText } from '../../lib/clipboard';
-  import { checkRoomPassword, roomPasswordOk, RETENTION_CHOICES, formatDuration, type ChatMode } from '../../lib/chatRoomSettings';
+  import { acceptWeakBoard, checkRoomPassword, roomPasswordOk, RETENTION_CHOICES, formatDuration, type ChatMode } from '../../lib/chatRoomSettings';
   import PasswordChecklist, { type PasswordRule } from '../PasswordChecklist.svelte';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
   import { genRoomPassphrase } from '../../lib/roomPassphrase';
@@ -221,8 +221,9 @@
   let newRoomPassword = $state('');
   let newRoomKind = $state<'chat' | 'whiteboard'>('chat');
   let newRoomAttempted = $state(false);
+  let newRoomWeakOk = $state(false);
   const newRoomNameError = $derived(newRoomAttempted && !normalizeRoomId(newRoomName));
-  const newPwInvalid = $derived(newRoomAttempted && !roomPasswordOk(newRoomPassword.trim(), normalizeRoomId(newRoomName)));
+  const newPwInvalid = $derived(newRoomAttempted && !roomPasswordOk(newRoomPassword.trim(), normalizeRoomId(newRoomName)) && !(newRoomWeakOk && newRoomPassword.trim()));
   const newPwChecks = $derived(checkRoomPassword(newRoomPassword, normalizeRoomId(newRoomName)));
   const newPwRules = $derived<PasswordRule[]>([
     { ok: newPwChecks.length, label: t(dict, 'common.passwordRuleLength') },
@@ -668,6 +669,7 @@
     newRoomName = '';
     newRoomPassword = '';
     newRoomAttempted = false;
+    newRoomWeakOk = false;
     newRoomMode = defaultRoomMode;
     showNewPw = false;
     newPwShownByUser = false;
@@ -1198,7 +1200,8 @@
     const id = normalizeRoomId(newRoomName);
     const password = newRoomPassword.trim();
     newRoomAttempted = true;
-    if (!id || !roomPasswordOk(password, id)) {
+    const strong = roomPasswordOk(password, id);
+    if (!id || (!strong && !(newRoomWeakOk && password))) {
       triggerHaptic('warning');
       void focusFirstInvalid(document.querySelector('[data-app-overlay="newRoom"]'));
       return;
@@ -1210,8 +1213,9 @@
     try {
       if (newRoomKind === 'whiteboard') {
         sessionStorage.setItem(`wb-pw:${id}`, password);
+        if (!strong) acceptWeakBoard(sessionStorage, id);
       } else {
-        sessionStorage.setItem('chat-room-config', JSON.stringify({ mode, authMode: 'password', createdAt: Date.now(), v: 3 }));
+        sessionStorage.setItem('chat-room-config', JSON.stringify({ mode, authMode: 'password', createdAt: Date.now(), v: 3, weakOk: !strong }));
         sessionStorage.setItem('chat-share-password', password);
         sessionStorage.setItem(`chat-pw:${id}`, password);
       }
@@ -2992,7 +2996,7 @@
           </ListInput>
         </List>
         <div class="app-pass-rules">
-          <PasswordChecklist id="app-new-pw-rules" label={t(dict, 'common.passwordRules')} rules={newPwRules} {dict} invalid={newPwInvalid} />
+          <PasswordChecklist id="app-new-pw-rules" label={t(dict, 'common.passwordRules')} rules={newPwRules} {dict} invalid={newPwInvalid} filled={!!newRoomPassword.trim()} bind:weakOk={newRoomWeakOk} />
         </div>
         {#if newRoomKind === 'chat'}
           <List strong inset class="m-0! app-choices" role="radiogroup" aria-label={t(dict, 'chat.retention')} onkeydown={onNewRoomModeKeys}>

@@ -23,6 +23,7 @@
   let retentionIndex = RETENTION_CHOICES.indexOf(3600);
   let roomAttempted = false;
   let passwordAttempted = false;
+  let weakOk = false;
   let stepEl: HTMLFormElement;
 
   const DIACRITICS: Record<string, string> = {
@@ -76,7 +77,7 @@
     { ok: checks.distinct, label: t(dict, 'common.passwordRuleDistinct') },
   ];
   $: roomError = roomAttempted && !roomId ? t(dict, 'chat.roomNameRequired') : '';
-  $: passwordError = passwordAttempted && !roomPasswordOk(password, roomId)
+  $: passwordError = passwordAttempted && !roomPasswordOk(password, roomId) && !(weakOk && password.trim())
     ? t(dict, checks.length ? 'common.passwordWeak' : 'common.passwordTooShort')
     : '';
   $: retentionSeconds = RETENTION_CHOICES[retentionIndex];
@@ -105,14 +106,15 @@
   function startChat() {
     if (!roomId) return goTo(2);
     passwordAttempted = true;
-    if (!roomPasswordOk(password, roomId)) {
+    const strong = roomPasswordOk(password, roomId);
+    if (!strong && !(weakOk && password.trim())) {
       void focusFirstInvalid(stepEl);
       return;
     }
     const typedPassword = password.trim();
     const mode: ChatMode = keep === 'ttl' ? `ttl-${retentionSeconds}` : 'live';
     sessionStorage.setItem('chat-password', typedPassword);
-    sessionStorage.setItem('chat-room-config', JSON.stringify({ mode, authMode: 'password', createdAt: Date.now(), v: 3 }));
+    sessionStorage.setItem('chat-room-config', JSON.stringify({ mode, authMode: 'password', createdAt: Date.now(), v: 3, weakOk: !strong }));
     sessionStorage.setItem('chat-share-password', typedPassword);
     window.location.href = `${window.location.origin}/chat/${roomId}`;
   }
@@ -192,7 +194,7 @@
           <PassphraseField {dict} id={control.id} bind:value={password} describedby={[control['aria-describedby'], 'chat-pass-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={genRoomPassphrase} />
         {/snippet}
         {#snippet below()}
-          <PasswordChecklist id="chat-pass-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!passwordError} />
+          <PasswordChecklist id="chat-pass-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!passwordError} filled={!!password.trim()} bind:weakOk />
         {/snippet}
       </Field>
       <div class="wizard-actions">

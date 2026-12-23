@@ -33,6 +33,7 @@
   const MAX_BYTES = 10 * 1024 * 1024;
   const MAGIC = 'ECMD';
 
+  let weakOk = false;
   $: passwordChecks = checkRoomPassword(password, '');
   $: passwordRules = [
     { ok: passwordChecks.length, label: t(dict, 'common.passwordRuleLength') },
@@ -40,7 +41,7 @@
     { ok: passwordChecks.strength, label: t(dict, 'common.passwordRuleStrength'), recommended: true },
   ];
   $: multiEncode = mode === 'encode' && imageFiles.length > 1;
-  $: passwordError = attempted && !password ? t(dict, 'common.fieldRequired') : attempted && mode === 'encode' && !passwordLongEnough(password) ? t(dict, 'common.passwordTooShort') : '';
+  $: passwordError = attempted && !password ? t(dict, 'common.fieldRequired') : attempted && mode === 'encode' && !weakOk && !passwordLongEnough(password) ? t(dict, 'common.passwordTooShort') : '';
   $: messageError = attempted && !message ? t(dict, 'common.fieldRequired') : '';
   $: imageError = attempted && !imageFiles.length ? t(dict, 'common.fieldRequired') : '';
 
@@ -173,7 +174,7 @@
 
   async function encode() {
     attempted = true;
-    if (!canvas || !imageFiles.length || !message || !password || !passwordLongEnough(password)) {
+    if (!canvas || !imageFiles.length || !message || !password || (!weakOk && !passwordLongEnough(password))) {
       void focusFirstInvalid(panelEl);
       return;
     }
@@ -329,7 +330,7 @@
             <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.steganography.encPasswordPlaceholder')} describedby={[control['aria-describedby'], 'stego-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
           {/snippet}
           {#snippet below()}
-            <PasswordChecklist id="stego-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} />
+            <PasswordChecklist id="stego-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
           {/snippet}
         </Field>
         <Button type="submit" block busy={processing}>{t(dict, 'tools.steganography.injectPixels')}</Button>

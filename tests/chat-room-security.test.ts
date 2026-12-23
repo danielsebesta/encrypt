@@ -541,12 +541,17 @@ test('a mute made offline is replayed and blocks subscribing until notifications
 
 const STRONG = 'Correct-Horse7-Battery-Staple-Orbit';
 
-test('a room is created from a saved entry or the app only with a password strong enough for a new room', async () => {
+test('a room is created from a saved entry or the app only with a strong password, an accepted weak one or one this device already used there', async () => {
   assert.equal(roomPasswordOk(STRONG, 'room'), true);
-  for (const [password, creates] of [['sixteen-chars-pw', false], [STRONG, true]] as const) {
+  for (const [password, weakOk, seen, creates, unlocks] of [
+    ['sixteen-chars-pw', false, null, false, false],
+    ['sixteen-chars-pw', true, null, false, true],
+    ['sixteen-chars-pw', false, '3:live', true, false],
+    [STRONG, false, null, true, true],
+  ] as const) {
     const log: string[] = [];
     const scope: any = {
-      pendingSecret: {}, cryptoKey: null, roomLookup, normalizeChatMode, roomPasswordOk, rememberedMode: () => null, appMode: true,
+      pendingSecret: {}, cryptoKey: null, roomLookup, normalizeChatMode, roomPasswordOk, rememberedMode: () => seen, appMode: true,
       acceptedPassword: password, roomId: 'room', roomConfig: { mode: 'live' }, pendingRoomConfig: null, roomMissing: false,
       checkingRoom: true, ws: null, unlockRoom: async () => { log.push('create'); }, handleConfigMismatch: noop,
     };
@@ -557,12 +562,13 @@ test('a room is created from a saved entry or the app only with a password stron
     const entry: string[] = [];
     const saved: any = {
       roomPasswordOk, normalizeChatMode, roomSecret: async () => ({ token: 't', channel: 'c' }), roomId: 'room', getWipeEpoch, wipedSince, destroyed: false, appMode: false, isAppLocked: () => false,
-      setupIdentity: async () => true, sessionStorage: memoryStorage(), rememberedMode: () => null, ws: null,
+      setupIdentity: async () => true, sessionStorage: memoryStorage(), rememberedMode: () => seen, ws: null, weakOk,
       accessToken: '', channelId: '', pendingSecret: null, acceptedPassword: '', needsPassword: true, checkingRoom: false, roomConfig: {},
       pendingRoomConfig: { mode: 'live' }, unlockRoom: async () => { entry.push('unlock'); }, connectWs: () => entry.push('ask server'),
     };
     await load(['enterWithPassword'], saved).enterWithPassword(password);
-    assert.deepEqual(entry, [creates ? 'unlock' : 'ask server']);
+    assert.deepEqual(entry, [unlocks ? 'unlock' : 'ask server']);
+    assert.equal(saved.weakOk, false, 'the exception covers one entry only');
   }
 });
 
@@ -594,9 +600,9 @@ test('every variable the loaded declarations assign was provided to them', () =>
   assert.deepEqual(Object.getOwnPropertyNames(globalThis).filter((name) => !globals.has(name)), []);
 });
 
-test('room creation requires every password rule', () => {
+test('room creation requires every password rule unless the creator opts out', () => {
   const form = readFileSync(new URL('../src/components/tools/ChatCreate.svelte', import.meta.url), 'utf8');
-  assert.match(form, /if \(!roomPasswordOk\(password, roomId\)\)/);
+  assert.match(form, /const strong = roomPasswordOk\(password, roomId\);\n\s+if \(!strong && !\(weakOk && password\.trim\(\)\)\)/);
   assert.doesNotMatch(form, /recommended: true|passwordLongEnough/);
   assert.equal(roomPasswordOk('aaaaaaaaaaaaaaaaaaaa', 'room'), false);
 });

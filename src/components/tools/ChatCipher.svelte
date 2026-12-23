@@ -53,9 +53,10 @@
   let streamWaiter: (() => void) | null = null;
 
   $: inputError = attempted && !inputText ? t(dict, 'common.fieldRequired') : '';
-  $: passwordError = attempted && !password ? t(dict, 'common.fieldRequired') : attempted && mode === 'encrypt' && !passwordLongEnough(password) ? t(dict, 'common.passwordTooShort') : '';
+  $: passwordError = attempted && !password ? t(dict, 'common.fieldRequired') : attempted && mode === 'encrypt' && !weakOk && !passwordLongEnough(password) ? t(dict, 'common.passwordTooShort') : '';
   $: coverLang = coverChoice === 'auto' ? autoLang : coverChoice;
   $: autoLabel = t(dict, 'tools.chatCipher.lang.auto').replace('{lang}', t(dict, `tools.chatCipher.lang.${autoLang}`));
+  let weakOk = false;
   $: passwordChecks = checkRoomPassword(password, '');
   $: passwordRules = [
     { ok: passwordChecks.length, label: t(dict, 'common.passwordRuleLength') },
@@ -155,7 +156,7 @@
     coverRatio = null;
     streamDone = true;
     attempted = true;
-    if (!inputText || !password || (mode === 'encrypt' && !passwordLongEnough(password))) {
+    if (!inputText || !password || (mode === 'encrypt' && !weakOk && !passwordLongEnough(password))) {
       streamWaiting = false;
       void focusFirstInvalid(panelEl);
       return;
@@ -258,7 +259,7 @@
         {/snippet}
         {#snippet below()}
           {#if mode === 'encrypt'}
-            <PasswordChecklist id="chat-cipher-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} />
+            <PasswordChecklist id="chat-cipher-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
           {/if}
         {/snippet}
       </Field>

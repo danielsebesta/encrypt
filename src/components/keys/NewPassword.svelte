@@ -11,6 +11,7 @@
   export let hint = '';
   export let value = '';
   export let attempted = false;
+  export let weakOk = false;
 
   $: checks = checkRoomPassword(value, '');
   $: rules = [
@@ -18,7 +19,7 @@
     { ok: checks.variety, label: t(dict, 'common.passwordRuleVariety') },
     { ok: checks.strength, label: t(dict, 'common.passwordRuleStrength') },
   ];
-  $: error = attempted ? (!value ? t(dict, 'common.fieldRequired') : !checks.length || !checks.variety || !checks.strength ? t(dict, 'common.passwordWeak') : '') : '';
+  $: error = attempted ? (!value ? t(dict, 'common.fieldRequired') : !weakOk && (!checks.length || !checks.variety || !checks.strength) ? t(dict, 'common.passwordWeak') : '') : '';
   $: describedby = [error && `${id}-error`, `${id}-rules`, hint && `${id}-hint`].filter(Boolean).join(' ');
 </script>
 
@@ -28,7 +29,7 @@
   {#if error}
     <p id="{id}-error" class="field-error" role="alert">{error}</p>
   {/if}
-  <PasswordChecklist id="{id}-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!error} />
+  <PasswordChecklist id="{id}-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!error} filled={!!value} bind:weakOk />
   {#if hint}
     <p id="{id}-hint" class="hint">{hint}</p>
   {/if}

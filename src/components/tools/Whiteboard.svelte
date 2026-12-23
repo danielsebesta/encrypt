@@ -17,7 +17,7 @@
   import type { SigningIdentity } from '../../lib/roomSignature';
   import { loadRoomIdentity, loadTrustTable, saveTrustTable } from '../../lib/chatIdentity';
   import { parseMarkdown, revealSpoilers } from '../../lib/chatMarkdown';
-  import { parseBurnSuffix, roomPasswordOk } from '../../lib/chatRoomSettings';
+  import { parseBurnSuffix, roomPasswordOk, weakBoardAccepted } from '../../lib/chatRoomSettings';
   import {
     DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES,
     admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, mergeBoardImport, takeBoardPassword, BoardSyncQueue, BoardSnapshot,
@@ -321,7 +321,7 @@
       await setupIdentity();
       // Left or wiped while the key was derived: nothing may be stored for this board any more.
       if (destroyed) return;
-      canCreate = roomPasswordOk(pwd, roomId);
+      canCreate = roomPasswordOk(pwd, roomId) || weakBoardAccepted(sessionStorage, roomId);
       boardMissing = false;
       needsPassword = false;
       acceptedPassword = pwd;

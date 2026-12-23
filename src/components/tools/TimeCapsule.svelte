@@ -30,6 +30,7 @@
   let password = '';
   let openPassword = '';
 
+  let weakOk = false;
   $: passwordChecks = checkRoomPassword(password, '');
   $: passwordRules = [
     { ok: passwordChecks.length, label: t(dict, 'common.passwordRuleLength') },
@@ -47,10 +48,10 @@
   let loading = false;
   let decryptLoading = false;
 
-  function encryptProblems(text: string, pass: string, local: string, manualOn: boolean, manualRaw: unknown) {
+  function encryptProblems(text: string, pass: string, weak: boolean, local: string, manualOn: boolean, manualRaw: unknown) {
     const out = { message: '', password: '', date: '', unix: '', timeMs: NaN };
     if (!text.trim()) out.message = t(dict, 'tools.timeCapsule.errorMessage');
-    if (!passwordLongEnough(pass)) out.password = t(dict, 'common.passwordTooShort');
+    if (!passwordLongEnough(pass) && !(weak && pass.trim())) out.password = t(dict, 'common.passwordTooShort');
     const manual = String(manualRaw ?? '').trim();
     const usesUnix = manualOn && !!manual;
     if (usesUnix) {
@@ -70,7 +71,7 @@
     return out;
   }
 
-  $: problems = encryptProblems(message, password, targetLocal, useManualUnix, manualUnix);
+  $: problems = encryptProblems(message, password, weakOk, targetLocal, useManualUnix, manualUnix);
   $: messageError = attempted ? problems.message : '';
   $: passwordError = attempted ? problems.password : '';
   $: dateError = attempted ? problems.date : '';
@@ -210,7 +211,7 @@
     capsuleLink = '';
     decrypted = '';
     attempted = true;
-    const found = encryptProblems(message, password, targetLocal, useManualUnix, manualUnix);
+    const found = encryptProblems(message, password, weakOk, targetLocal, useManualUnix, manualUnix);
     const timeMs = found.timeMs;
     if (found.message || found.password || found.date || found.unix) {
       if (found.unix) advancedOpen = true;
@@ -318,7 +319,7 @@
           {/snippet}
           {#snippet below()}
             {#if password}
-              <PasswordChecklist id="tc-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} />
+              <PasswordChecklist id="tc-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password.trim()} bind:weakOk />
             {/if}
           {/snippet}
         </Field>

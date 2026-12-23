@@ -22,6 +22,7 @@
   import QrScanner from '../QrScanner.svelte';
   import ProgressPulse from '../ProgressPulse.svelte';
   import { t } from '../../lib/t';
+  import { playFrames, scrambleTail } from '../../lib/scramble';
   import ShareLinkFacts from '../share/ShareLinkFacts.svelte';
   import { isCapsuleFragment, parseShareFragment, splitShareKey, viewOnceMarker, type ShareLink } from '../../lib/shareLink';
   import { parseShareDrop } from '../../lib/shareDrop';
@@ -448,22 +449,12 @@
     }
   }
 
-  const SCRAMBLE_GLYPHS = '!<>-_\\/[]{}=+*^?#';
   let revealText = '';
   let revealOn = false;
-  let revealRaf = 0;
-
-  function scrambleTail(text: string, from: number, cap: number): string {
-    let out = text.slice(0, from);
-    for (let i = from; i < cap; i++) {
-      out += text[i] === '\n' ? '\n' : SCRAMBLE_GLYPHS[(Math.random() * SCRAMBLE_GLYPHS.length) | 0];
-    }
-    return out;
-  }
+  let cancelReveal = () => {};
 
   function stopReveal() {
-    if (revealRaf) cancelAnimationFrame(revealRaf);
-    revealRaf = 0;
+    cancelReveal();
     revealOn = false;
     revealText = '';
   }
@@ -473,18 +464,7 @@
     if (typeof window === 'undefined' || window.matchMedia('(prefers-reduced-motion: reduce)').matches || text.length > 2000) return;
     const cap = Math.min(text.length, 400);
     revealOn = true;
-    revealText = scrambleTail(text, 0, cap);
-    const started = performance.now();
-    const frame = (now: number) => {
-      const resolved = Math.floor(Math.min((now - started) / 320, 1) * cap);
-      if (resolved >= cap) {
-        stopReveal();
-        return;
-      }
-      revealText = scrambleTail(text, resolved, cap);
-      revealRaf = requestAnimationFrame(frame);
-    };
-    revealRaf = requestAnimationFrame(frame);
+    cancelReveal = playFrames(320, (progress) => { revealText = scrambleTail(text, Math.floor(progress * cap), cap); }, stopReveal);
   }
 
   $: revealSource = openedFileName ? '' : openedText;

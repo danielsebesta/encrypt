@@ -38,6 +38,8 @@
   let backupOpen = false;
   let backupPassword = '';
   let backupAttempted = false;
+  let weakPasswordOk = false;
+  let weakBackupOk = false;
   let confirmDelete = false;
 
   $: ready = current?.state === 'ready' ? current : null;
@@ -113,7 +115,7 @@
       document.getElementById('mk-name')?.focus();
       return;
     }
-    if (!strongPassword(newPassword)) {
+    if (!strongPassword(newPassword) && !(weakPasswordOk && newPassword)) {
       document.getElementById('mk-password')?.focus();
       return;
     }
@@ -122,6 +124,7 @@
       await createPasswordIdentity(name, newPassword);
       newPassword = '';
       passwordAttempted = false;
+      weakPasswordOk = false;
       setup = 'choose';
       await refresh();
     } catch {
@@ -213,7 +216,7 @@
     if (busy || !ready) return;
     if (ready.kind === 'passkey') {
       backupAttempted = true;
-      if (!strongPassword(backupPassword)) {
+      if (!strongPassword(backupPassword) && !(weakBackupOk && backupPassword)) {
         document.getElementById('mk-backup-password')?.focus();
         return;
       }
@@ -228,6 +231,7 @@
       saveBytes(result, 'encrypt-click-key.encryptkey');
       backupPassword = '';
       backupAttempted = false;
+      weakBackupOk = false;
       backupOpen = false;
       notice = t(dict, 'keys.me.backupSaved');
     } catch {
@@ -300,7 +304,7 @@
       {/if}
     {:else if setup === 'password'}
       <form class="stack" novalidate on:submit|preventDefault={createWithPassword}>
-        <NewPassword {dict} id="mk-password" label={t(dict, 'keys.me.passwordLabel')} hint={t(dict, 'keys.me.passwordHint')} bind:value={newPassword} attempted={passwordAttempted} />
+        <NewPassword {dict} id="mk-password" label={t(dict, 'keys.me.passwordLabel')} hint={t(dict, 'keys.me.passwordHint')} bind:value={newPassword} attempted={passwordAttempted} bind:weakOk={weakPasswordOk} />
         <div class="actions max-sm:flex-col max-sm:items-stretch">
           <button type="submit" class="btn" aria-busy={busy === 'password'} disabled={!!busy}>{t(dict, 'keys.me.createWithPassword')}</button>
           <button type="button" class="btn-ghost" on:click={() => { setup = 'choose'; passwordAttempted = false; }}>{t(dict, 'common.back')}</button>
@@ -405,7 +409,7 @@
     {#if backupOpen}
       <form class="stack" novalidate on:submit|preventDefault={downloadBackup}>
         {#if ready.kind === 'passkey'}
-          <NewPassword {dict} id="mk-backup-password" label={t(dict, 'keys.me.backupPassword')} hint={t(dict, 'keys.me.backupHint')} bind:value={backupPassword} attempted={backupAttempted} />
+          <NewPassword {dict} id="mk-backup-password" label={t(dict, 'keys.me.backupPassword')} hint={t(dict, 'keys.me.backupHint')} bind:value={backupPassword} attempted={backupAttempted} bind:weakOk={weakBackupOk} />
         {:else}
           <p class="hint">{t(dict, 'keys.me.backupSamePassword')}</p>
         {/if}

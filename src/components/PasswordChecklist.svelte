@@ -16,9 +16,14 @@
     rules: PasswordRule[];
     dict: Record<string, string>;
     invalid?: boolean;
+    filled?: boolean;
+    weakOk?: boolean;
   }
 
-  let { id, label, rules, dict, invalid = false }: Props = $props();
+  let { id, label, rules, dict, invalid = false, filled = false, weakOk = $bindable(false) }: Props = $props();
+
+  const unmet = $derived(rules.some((rule) => !rule.ok && !rule.recommended));
+  const offerWeak = $derived(filled && unmet && (invalid || weakOk));
 </script>
 
 <ul {id} class="password-rules" aria-label={label}>
@@ -31,11 +36,20 @@
       <span>
         <span class="sr-only">{t(dict, rule.ok ? 'common.rule.met' : 'common.rule.unmet')}:</span>
         {rule.label}
-        {#if rule.recommended}<span class="password-rules__tag">{t(dict, 'common.rule.recommended')}</span>{/if}
+        {#if rule.recommended || (weakOk && !rule.ok)}<span class="password-rules__tag">{t(dict, 'common.rule.recommended')}</span>{/if}
       </span>
     </li>
   {/each}
 </ul>
+{#if offerWeak}
+  <label class="check">
+    <input type="checkbox" bind:checked={weakOk} aria-describedby={weakOk ? `${id}-weak` : undefined} />
+    {t(dict, 'common.weakOk.label')}
+  </label>
+  {#if weakOk}
+    <p id="{id}-weak" class="status status--warn">{t(dict, 'common.weakOk.warning')}</p>
+  {/if}
+{/if}
 
 <style>
   .password-rules {

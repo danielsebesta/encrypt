@@ -5,7 +5,7 @@ import { createContext, runInContext } from 'node:vm';
 import { transformSync } from 'esbuild';
 import { PANIC_FLAG, beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, isWipeInProgress, wipeRoomStorage } from '../src/lib/appWipe';
 import { saveNotifyPref } from '../src/lib/chatAttention';
-import { RETENTION_CHOICES, roomPasswordOk } from '../src/lib/chatRoomSettings';
+import { RETENTION_CHOICES, acceptWeakBoard, roomPasswordOk, weakBoardAccepted } from '../src/lib/chatRoomSettings';
 import { forgetPushSubscriptionForRoom, storePushRevocationInfo } from '../src/lib/pushClient';
 import { accessChannel, roomSecret } from '../src/lib/roomAccess';
 import { genRoomPassphrase } from '../src/lib/roomPassphrase';
@@ -92,11 +92,11 @@ function app(overrides: Sandbox = {}) {
     openOverlays: {}, childOverlay: false, childGuardTimer: undefined, closeChildOverlay: () => false,
     newRoomSheetOpen: false, joinRoomSheetOpen: false, actionsRoom: null, actionTarget: null, lastRowFocus: null,
     rememberOfferOpen: false, rememberOfferDue: false, rememberPasswords: true, pendingClearBoard: null,
-    newRoomName: '', newRoomPassword: '', newRoomKind: 'chat', newRoomMode: 'live', newRoomAttempted: false, retentionSeconds: 3600,
+    newRoomName: '', newRoomPassword: '', newRoomKind: 'chat', newRoomMode: 'live', newRoomAttempted: false, newRoomWeakOk: false, retentionSeconds: 3600,
     defaultRoomMode: 'live', creatingRoom: false, joiningRoom: false, joinRoomId: '', joinRoomPassword: '', joinAttempted: false,
     reportedModes: new Map(), pendingSecrets: new Map(), savedSecretIds: new Set(),
 
-    RETENTION_CHOICES, roomPasswordOk, validRoomId: (id: string) => /^[A-Za-z0-9_-]{1,64}$/.test(id),
+    RETENTION_CHOICES, acceptWeakBoard, roomPasswordOk, validRoomId: (id: string) => /^[A-Za-z0-9_-]{1,64}$/.test(id),
     prepareLockScreen: () => clearRoomPasswordHandoffs(session),
     clearRoomPasswordHandoffs: () => clearRoomPasswordHandoffs(session),
     unlock: async () => true, warmPasskeyRef: done('warmPasskeyRef'),
@@ -132,6 +132,22 @@ test('nothing writes a handoff, stores a room or opens one while locked', async 
   assert.deepEqual(writes(calls), []);
   assert.equal(s.localStorage.length, 0);
   assert.equal(s.activeView, 'hub');
+});
+
+test('a weak password creates a room in the app only after the user opts out of the rules', async () => {
+  for (const kind of ['chat', 'whiteboard'] as const) {
+    const refused = app({ newRoomKind: kind, newRoomName: 'alpha', newRoomPassword: 'pizza' });
+    await refused.s.handleCreateRoom();
+    assert.deepEqual(keys(refused.session), []);
+    const empty = app({ newRoomKind: kind, newRoomName: 'alpha', newRoomPassword: '  ', newRoomWeakOk: true });
+    await empty.s.handleCreateRoom();
+    assert.deepEqual(keys(empty.session), []);
+    const { s, session } = app({ newRoomKind: kind, newRoomName: 'alpha', newRoomPassword: 'pizza', newRoomWeakOk: true });
+    await s.handleCreateRoom();
+    if (kind === 'whiteboard') assert.equal(weakBoardAccepted(session, 'alpha'), true);
+    else assert.equal(JSON.parse(session.getItem('chat-room-config')!).weakOk, true);
+    assert.equal(s.newRoomWeakOk, false);
+  }
 });
 
 test('a lock that engages during a passkey prompt stops the saved room from opening', async () => {

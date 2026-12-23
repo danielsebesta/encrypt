@@ -437,7 +437,6 @@
     if (callSettingsOpen) { callSettingsOpen = false; return true; }
     if (membersOpen) { membersOpen = false; nameEditing = false; return true; }
     if (inviteOpen) { inviteOpen = false; return true; }
-    if (inviteHint) { inviteHint = false; return true; }
     if (activeCallNotice && !callActive) { dismissCallNotice(); return true; }
     return false;
   };
@@ -486,6 +485,7 @@
     return { name, color, alias: al, nick, initials: getInitials(name), key };
   }
   let messages: Message[] = [];
+  $: threadEmpty = !messages.some((m) => m.sender);
   let inputText = '';
   let connected = false;
   let verified = false;
@@ -516,6 +516,7 @@
   let blurred = false;
   let roomConfig: RoomConfig = { mode: 'live', authMode: 'password', createdAt: 0, v: 3 };
   let pendingRoomConfig: RoomConfig | null = null;
+  let weakOk = false;
   let localHistoryKey = '';
   let localHistoryLoaded = false;
   const seenMessageIds = new CappedSet<string>(50_000);
@@ -534,7 +535,6 @@
   let fileInputEl: HTMLInputElement | undefined;
   let sharePassword = '';
   let shareCopiedLink = false;
-  let inviteHint = false;
   let inviteOpen = false;
   let exportFlash = false;
   let exportFlashTimer: ReturnType<typeof setTimeout> | null = null;
@@ -946,7 +946,7 @@
   let sheetMsg: Message | undefined;
   $: if (appMode && actionMenuFor) sheetMsg = messageIndex.get(actionMenuFor) ?? sheetMsg;
   let openOverlays: Record<string, boolean> = {};
-  $: syncOverlays({ emoji: emojiTarget !== null, header: headerMenuOpen, profile: profileOpen, composer: composerMenuOpen, action: actionMenuFor !== null, call: callSettingsOpen, members: membersOpen, invite: inviteOpen, hint: inviteHint });
+  $: syncOverlays({ emoji: emojiTarget !== null, header: headerMenuOpen, profile: profileOpen, composer: composerMenuOpen, action: actionMenuFor !== null, call: callSettingsOpen, members: membersOpen, invite: inviteOpen });
   $: if (!composerMenuOpen) scheduleMenuOpen = false;
   $: if (appMode) onOverlayChange?.(Object.values(openOverlays).some(Boolean) || Boolean(lightbox) || Boolean(activeCallNotice && !callActive));
   function syncOverlays(now: Record<string, boolean>) {
@@ -960,7 +960,6 @@
       if (keep !== 'call') callSettingsOpen = false;
       if (keep !== 'members') membersOpen = false;
       if (keep !== 'invite') inviteOpen = false;
-      if (keep !== 'hint') inviteHint = false;
       openOverlays = { [keep]: true };
     } else openOverlays = now;
   }
@@ -2503,14 +2502,15 @@
     if (storedConfig) {
       sessionStorage.removeItem('chat-room-config');
       try {
-        pendingRoomConfig = normalizeRoomConfig(JSON.parse(storedConfig));
+        const stored = JSON.parse(storedConfig);
+        weakOk = stored?.weakOk === true;
+        pendingRoomConfig = normalizeRoomConfig(stored);
         if (pendingRoomConfig) roomConfig = pendingRoomConfig;
       } catch {}
     }
     const sharePass = sessionStorage.getItem('chat-share-password');
     if (sharePass) {
       sharePassword = sharePass;
-      inviteHint = true;
       sessionStorage.removeItem('chat-share-password');
     }
     const stored = sessionStorage.getItem('chat-password');
@@ -2677,7 +2677,8 @@
         pendingRoomConfig = { ...pendingRoomConfig, mode: normalizeChatMode(remembered) };
       }
       // A saved entry may create the room, so a password too weak for a new one has to be checked against the server.
-      if (pendingRoomConfig && !roomPasswordOk(pwd, roomId)) pendingRoomConfig = null;
+      if (pendingRoomConfig && !weakOk && !roomPasswordOk(pwd, roomId)) pendingRoomConfig = null;
+      weakOk = false;
       if (pendingRoomConfig) {
         roomConfig = pendingRoomConfig;
         await unlockRoom(pendingRoomConfig);
@@ -2704,7 +2705,7 @@
   async function openWithConfig(config: RoomConfig | null) {
     if (!pendingSecret || cryptoKey) return;
     const next = roomLookup(config, rememberedMode());
-    if (next === 'missing' && appMode && roomPasswordOk(acceptedPassword, roomId)) {
+    if (next === 'missing' && appMode && (roomPasswordOk(acceptedPassword, roomId) || rememberedMode())) {
       const remembered = rememberedMode()?.split(':')[1];
       const created: RoomConfig = { mode: normalizeChatMode(remembered ?? roomConfig.mode), authMode: 'password', createdAt: Date.now(), v: 3 };
       pendingRoomConfig = created;
@@ -5756,28 +5757,19 @@
   function openInvite() {
     closeHeaderMenu();
     if (!appMode) document.getElementById('chat-room-menu-trigger')?.focus({ preventScroll: true });
-    inviteHint = false;
     inviteOpen = true;
   }
 
-  function keepInView(node: HTMLElement) {
-    const place = () => {
-      node.style.translate = '';
-      const rect = node.getBoundingClientRect();
-      const edge = 8;
-      const shift = rect.left < edge ? edge - rect.left : rect.right > innerWidth - edge ? innerWidth - edge - rect.right : 0;
-      if (shift) node.style.translate = `${shift}px 0`;
-    };
-    place();
-    addEventListener('resize', place);
-    return { destroy() { removeEventListener('resize', place); } };
-  }
-
   function closeHeaderMenuOnEscape(event: KeyboardEvent) {
-    if (event.key === 'Escape' && inviteHint && !appMode) inviteHint = false;
     if (event.key !== 'Escape' || !headerMenuOpen) return;
     headerMenuOpen = false;
     document.getElementById('chat-room-menu-trigger')?.focus();
+  }
+
+  async function rerollName() {
+    nickInput = '';
+    previewAlias = newAlias();
+    await applyProfile();
   }
 
   async function applyProfile() {
@@ -5807,7 +5799,7 @@
     }
     if (!verified) return;
     await sendEncryptedControl({ type: 'rename', alias: aliasWire(alias), nick: nickname || undefined, prev });
-    if (identity.name !== oldName) void sendMemberEvent('renamed', { from: oldName, to: identity.name });
+    if (identity.name !== oldName && !(threadEmpty && serverPresence <= 1)) void sendMemberEvent('renamed', { from: oldName, to: identity.name });
   }
 
   // The clock advances once a minute, so a time ahead of it is judged against the current one.
@@ -6238,20 +6230,10 @@
             aria-haspopup="menu"
             aria-expanded={headerMenuOpen}
             aria-controls="chat-room-menu"
-            aria-describedby={inviteHint ? 'chat-invite-hint' : undefined}
             on:click={() => { headerMenuOpen = !headerMenuOpen; membersOpen = false; burnConfirmMsg = null; profileOpen = false; }}
           >
             <Icon name="ellipsis-vertical" />
           </button>
-          {#if inviteHint}
-            <div id="chat-invite-hint" class="popover chat-invite-hint" role="note" use:keepInView>
-              <p>{t(dict, 'chat.inviteHint')}</p>
-              <div class="chat-invite-hint__actions">
-                <button type="button" class="btn-ghost btn-sm" on:click={() => { inviteHint = false; }}>{t(dict, 'chat.inviteHintDismiss')}</button>
-                <button type="button" class="btn btn-sm" on:click={openInvite}>{t(dict, 'chat.invite')}</button>
-              </div>
-            </div>
-          {/if}
           <div id="chat-room-menu" class="menu menu--end chat-header-menu__panel" class:menu--open={headerMenuOpen} role="menu" tabindex="-1" aria-label={t(dict, 'chat.roomMenu')} bind:this={roomMenuEl} use:menu={{ open: headerMenuOpen, onclose: closeHeaderMenu, trigger: roomMenuTriggerEl, autofocus: false }}>
             <button type="button" class="menu__item" role="menuitem" on:click={openInvite}>
               <Icon name="share-2" />
@@ -6462,15 +6444,6 @@
     {/if}
 
     {#if appMode}
-      <Popover class="w-72!" opened={inviteHint} inert={!inviteHint} target="#chat-room-menu-trigger" angle backdrop={false} role="note" aria-label={t(dict, 'chat.invite')}>
-        <div class="app-invite-hint">
-          <p>{t(dict, 'chat.inviteHint')}</p>
-          <div class="app-invite-hint__actions">
-            <Button small rounded tonal class="flex-1" onClick={() => { inviteHint = false; }}>{t(dict, 'chat.inviteHintDismiss')}</Button>
-            <Button small rounded class="flex-1" onClick={openInvite}>{t(dict, 'chat.invite')}</Button>
-          </div>
-        </div>
-      </Popover>
       <Sheet opened={inviteOpen} inert={!inviteOpen} onBackdropClick={() => { inviteOpen = false; }} class="app-sheet pb-safe">
         <div class="app-sheet__handle"></div>
         <div class="app-invite-sheet">
@@ -6620,11 +6593,27 @@
       <div class="chat-thread" class:chat-thread--drop={dragDepth > 0} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop}>
         <div class="chat-messages-shell">
         <div class="chat-messages" class:chat-messages--blurred={blurWhenAway && blurred} bind:this={messagesEl} on:scroll={updateStickToBottom} on:wheel={cancelPin} on:touchstart|passive={cancelPin} use:revealSpoilers role="log" aria-live="polite" aria-label={t(dict, 'chat.messagesLabel')} tabindex="0">
-      {#if messages.length === 0 && historyReady}
-        <div class="empty max-w-sm mx-auto my-auto">
-          {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name="message-circle" size={20} /></span>{/if}
-          <p class="empty__title">{t(dict, serverPresence > 1 ? 'chat.emptyRoomNoticeOthers' : 'chat.emptyRoomNotice')}</p>
-          <p class="text-text">{t(dict, 'chat.emptyRoomNotice2')}</p>
+      {#if threadEmpty && historyReady}
+        <div class="empty chat-empty">
+          <span class="chat-avatar chat-empty__avatar" style="background: {aliasGradient(alias, identity.name)}" aria-hidden="true"></span>
+          <p class="empty__title">{t(dict, 'chat.empty.you').replace('{name}', identity.name)}</p>
+          <p class="text-text">{t(dict, serverPresence > 1 ? 'chat.empty.together' : 'chat.empty.alone')}</p>
+          <div class="chat-empty__actions">
+            {#if serverPresence <= 1}
+              {#if appMode}
+                <Button rounded class="app-hit-btn px-5 w-auto! whitespace-nowrap" onClick={openInvite}><span class="app-btn-label"><Icon name="users" />{t(dict, 'chat.invite')}</span></Button>
+              {:else}
+                <button type="button" class="btn" on:click={openInvite}><Icon name="users" />{t(dict, 'chat.invite')}</button>
+              {/if}
+            {/if}
+            {#if !nickname}
+              {#if appMode}
+                <Button rounded tonal class="app-hit-btn app-tonal-btn px-5 w-auto! whitespace-nowrap" onClick={rerollName}><span class="app-btn-label"><Icon name="dices" />{t(dict, 'chat.empty.reroll')}</span></Button>
+              {:else}
+                <button type="button" class="btn-secondary" on:click={rerollName}><Icon name="dices" />{t(dict, 'chat.empty.reroll')}</button>
+              {/if}
+            {/if}
+          </div>
           <p class="hint">{t(dict, roomConfig.mode === 'live' ? 'chat.emptyRoomNotice3' : 'chat.emptyRoomNotice3Ttl')}</p>
         </div>
       {/if}
@@ -7279,24 +7268,6 @@
     font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
   }
-  .chat-invite-hint {
-    position: absolute;
-    top: calc(100% + 0.5rem);
-    right: 0;
-    z-index: var(--z-menu);
-    width: min(18rem, calc(100vw - 2rem));
-    padding: 0.75rem;
-    font-size: 0.875rem;
-    line-height: 1.4;
-    text-align: left;
-  }
-  .chat-invite-hint__actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    margin-top: 0.75rem;
-  }
   .chat-room-chips {
     display: inline-flex;
     flex-wrap: wrap;
@@ -7318,6 +7289,9 @@
   @keyframes chat-emoji-pop-in { from { opacity: 0; transform: translateY(4px) scale(0.98); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) { .chat-emoji-pop { animation: none; } }
   .chat-react-btn--more { color: var(--muted); }
+  .chat-empty { max-width: 24rem; margin: auto; padding-block: 1rem; }
+  .chat-empty .chat-empty__avatar { width: 56px; height: 56px; margin-bottom: 0.25rem; }
+  .chat-empty__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin-block: 0.75rem; }
   .chat-me-pill { max-width: 14rem; padding-block: 0; padding-inline: 0.25rem 0.625rem; }
   .chat-me-pill[aria-expanded="true"] { --btn-fg: var(--text); background: var(--surface-2); }
   .chat-me-pill__name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

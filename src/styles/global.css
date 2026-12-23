@@ -2452,6 +2452,18 @@ html.dark {
         @apply block h-auto w-full;
     }
 
+    .share-seal {
+        @apply relative;
+    }
+
+    .share-seal__input--busy {
+        color: transparent;
+    }
+
+    .share-seal__text {
+        @apply pointer-events-none absolute inset-0 flex items-center overflow-hidden px-3 font-mono text-base whitespace-pre text-accent;
+    }
+
     .share-result__ready {
         @apply flex items-center gap-2 text-base font-semibold text-accent;
     }
@@ -2736,6 +2748,23 @@ html.dark {
 
     :is(.chat-bubble--mine, .chat-kmsg--mine, .wb-chat__msg--mine) .chat-md li::marker {
         color: inherit;
+    }
+
+    .error-secret {
+        @apply mx-auto mt-10 grid max-w-md justify-items-center gap-3;
+    }
+
+    html:not(.js) .error-secret {
+        display: none;
+    }
+
+    .error-secret__text {
+        @apply font-mono text-sm leading-relaxed text-muted;
+        overflow-wrap: anywhere;
+    }
+
+    .error-secret__text--open {
+        @apply text-text;
     }
 
     .error-code {

@@ -193,6 +193,17 @@ export function roomPasswordOk(password: string, roomName: string): boolean {
   return checks.length && checks.variety && checks.strength && checks.distinct;
 }
 
+const weakOkKey = (room: string) => `wb-weak-ok:${room}`;
+
+/** The board's creator chose a password below the rules, so this tab may open the board as new with it. */
+export function acceptWeakBoard(storage: Pick<Storage, 'setItem'>, room: string): void {
+  storage.setItem(weakOkKey(room), '1');
+}
+
+export function weakBoardAccepted(storage: Pick<Storage, 'getItem'>, room: string): boolean {
+  return storage.getItem(weakOkKey(room)) === '1';
+}
+
 export const MIN_PASSWORD_LENGTH = MIN_ROOM_PASSWORD_LENGTH;
 
 export function passwordLongEnough(password: string): boolean {
