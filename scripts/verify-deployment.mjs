@@ -20,7 +20,8 @@ const MANIFEST_NAME = 'build-integrity.json';
 const LOCALE_PREFIX = /^\/(?:cs|de|es|fr|sk|pl)(?=\/|$)/;
 const NOT_SERVED = new Set(['/_headers', '/_redirects', '/_routes.json', '/_worker.js', '/.assetsignore']);
 const MISSING_PAGE = '/__verify-deployment-missing-page';
-const STAR_BADGE = /(?<=GitHub)<span[^>]*>\xe2\x98\x85 [\d,]+<\/span>(?=<\/a>)/g;
+// Only the digits: the icon beside them still has to match.
+const STAR_BADGE = /(?<=<span class="site-footer__stars"[^>]*><svg\b[^>]*>(?:<path\b[^>]*>)+<\/svg>)[\d,]+(?=<\/span>)/g;
 // Cloudflare appends a bot-detection snippet to every HTML response when JavaScript Detections is on. The CSP has no nonce
 // for it, so browsers refuse to run it. It comes in the two loaders below; only its per-request values vary. A nonce in
 // the CSP would let it run, which the header comparison reports.

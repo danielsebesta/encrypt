@@ -14,7 +14,7 @@ const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 
 const INLINE = '(function(){document.documentElement.className="js"})();';
 const page = (title: string, stars: string) => `<!doctype html><html><head><title>${title}</title><script>${INLINE}</script><script src="/_astro/app.abc.js" defer></script><link rel="stylesheet" href="/_astro/app.abc.css"></head><body><astro-island uid="Z1nUMGC" component-url="/_astro/app.abc.js"></astro-island><a href="https://github.com/o/r">GitHub${stars}</a></body></html>\n`;
-const starBadge = (count: string) => `<span data-astro-cid-x>★ ${count}</span>`;
+const starBadge = (count: string) => `<span class="site-footer__stars" data-astro-cid-x><svg class="icon" viewBox="0 0 24 24"><path d="M0 0h1"/></svg>${count}</span>`;
 
 const FILES: Record<string, string | Buffer> = {
   'index.html': page('home', starBadge('30')),
