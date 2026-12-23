@@ -784,6 +784,23 @@ html.dark {
         max-width: min(100%, 74rem);
     }
 
+    .page--board {
+        @apply max-w-none pt-3 pb-3 md:pt-3;
+        padding-inline: max(0.75rem, env(safe-area-inset-left));
+    }
+
+    @media (max-width: 639px) {
+        .page--board {
+            @apply px-0 pb-0;
+        }
+    }
+
+    @media (min-width: 640px) {
+        body:has(.page--board) .nav {
+            width: calc(100% - 1.5rem);
+        }
+    }
+
     .page-head {
         @apply relative mb-6 md:mb-8;
     }
@@ -967,9 +984,10 @@ html.dark {
         @apply grid gap-3;
     }
 
-    .handoff__link {
-        @apply grid items-center gap-1;
-        grid-template-columns: minmax(0, 1fr) auto;
+    .handoff__main {
+        @apply grid grid-flow-col gap-2;
+        grid-template-columns: minmax(0, 1fr);
+        grid-auto-columns: auto;
     }
 
     .handoff__row {
@@ -2381,6 +2399,7 @@ html.dark {
     .modal--sm { --modal-w: 24rem; }
     .modal--md { --modal-w: 32rem; }
     .modal--lg { --modal-w: 44rem; }
+    .modal.invite-modal { --modal-w: 26.25rem; }
 
     .modal[open] {
         display: flex;
@@ -2436,6 +2455,9 @@ html.dark {
         font-family: var(--font-mono);
         font-size: 0.75rem;
         color: var(--muted);
+    }
+    .modal__title-row {
+        @apply flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1;
     }
     .modal__title {
         margin: 0;

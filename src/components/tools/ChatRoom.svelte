@@ -6467,12 +6467,13 @@
       <Modal
         open
         {dict}
-        icon="share-2"
+        class="invite-modal"
         title={t(dict, 'chat.invite')}
+        badge={roomId}
         initialFocus="[data-handoff-copy]"
         onclose={() => { inviteOpen = false; }}
       >
-        <RoomInviteCard {dict} plain kind={inviteKind} url={shareUrl} password={invitePassword} />
+        <RoomInviteCard {dict} kind={inviteKind} url={shareUrl} password={invitePassword} />
       </Modal>
     {/if}
 

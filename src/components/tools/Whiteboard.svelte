@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ListItem, MenuList, MenuListItem, Popover } from 'konsta/svelte';
+  import { ListItem, MenuList, MenuListItem, Popover, Sheet } from 'konsta/svelte';
   import { syncAnswerDelay } from '../../lib/whiteboardSyncElection';
   import { ReplayWindow, safeColor } from "../../lib/roomAccess";
   import { loadAlias, newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, type Alias } from "../../lib/alias";
@@ -28,7 +28,9 @@
   import type { IconName } from '../../lib/iconManifest';
   import SaveRoomButton from './SaveRoomButton.svelte';
   import RoomInviteCard from './RoomInviteCard.svelte';
-  import { takeRoomKeyFromHash } from '../../lib/roomLinkKey';
+  import { takeRoomKeyFromHash, withRoomKey } from '../../lib/roomLinkKey';
+  import { copyText } from '../../lib/clipboard';
+  import { inviteText } from '../../lib/inviteText';
   import Icon from '../Icon.svelte';
   import Modal from '../Modal.svelte';
   import Field from '../ui/Field.svelte';
@@ -49,6 +51,7 @@
   export let onConnStatus: ((status: 'connected' | 'connecting' | 'loading' | 'offline') => void) | undefined = undefined;
   export let onHaptic: ((type: 'light' | 'medium' | 'success' | 'warning') => void) | undefined = undefined;
   export let requestReconnect = () => {};
+  export let requestInvite = () => {};
   export let onOverlayChange: ((open: boolean) => void) | undefined = undefined;
   export let closeOverlay: () => boolean = () => false;
 
@@ -177,8 +180,11 @@
   let myConnId = '';
 
   let sharePassword = '';
-  let shareDismissed = false;
-  let shareOpen = true;
+  let readyOpen = false;
+  let readyCopied = false;
+  let readyTimer: ReturnType<typeof setTimeout> | undefined;
+  let inviteOpen = false;
+  let inviteQr = false;
   let backupOpen = false;
   let clearConfirmOpen = false;
   let pendingClear: (() => void) | null = null;
@@ -228,8 +234,9 @@
   let themeId: 'light' | 'dark' = 'light';
   let styleOpen = false;
   let menuOpen = false;
-  $: if (appMode) onOverlayChange?.(menuOpen || styleOpen);
+  $: if (appMode) onOverlayChange?.(menuOpen || styleOpen || inviteOpen);
   closeOverlay = () => {
+    if (inviteOpen) { inviteOpen = false; return true; }
     if (menuOpen) { menuOpen = false; return true; }
     if (styleOpen) { styleOpen = false; return true; }
     return false;
@@ -269,6 +276,7 @@
       linkKey: takeRoomKeyFromHash,
     });
     sharePassword = share;
+    readyOpen = !!share;
     if (password) {
       passwordInput = password;
       await enterWithPassword(password);
@@ -698,6 +706,27 @@
   function roomLink(): string {
     if (typeof window === 'undefined') return '';
     return location.href;
+  }
+
+  $: invitePassword = sharePassword || (verified ? passwordInput.trim() : '');
+
+  function openInvite(qr = false) {
+    inviteQr = qr;
+    inviteOpen = true;
+    readyOpen = false;
+    styleOpen = false;
+    menuOpen = false;
+  }
+  requestInvite = () => openInvite();
+
+  async function copyInvite() {
+    if (!(await copyText(inviteText(dict, 'board', withRoomKey(roomLink(), sharePassword))))) {
+      openInvite();
+      return;
+    }
+    readyCopied = true;
+    clearTimeout(readyTimer);
+    readyTimer = setTimeout(() => { readyOpen = false; }, 1500);
   }
 
   function scheduleSyncAnswer(newcomer: string) {
@@ -1356,10 +1385,11 @@
     const target = e.target as Element | null;
     if (styleOpen && !target?.closest('[data-wb-style]')) styleOpen = false;
     if (menuOpen && !target?.closest('[data-wb-menu]')) menuOpen = false;
+    if (readyOpen && target?.closest('.wb-board')) readyOpen = false;
   }
 
   function onWindowKeydown(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || backupOpen || clearConfirmOpen) return;
+    if (e.key !== 'Escape' || backupOpen || clearConfirmOpen || inviteOpen) return;
     if (chatOpen) {
       chatOpen = false;
       document.getElementById('wb-chat-trigger')?.focus();
@@ -1548,6 +1578,7 @@
     if (persistTimer) clearTimeout(persistTimer);
     if (laserTimer) clearTimeout(laserTimer);
     if (noticeTimer) clearTimeout(noticeTimer);
+    clearTimeout(readyTimer);
     ydoc?.destroy();
   });
 </script>
@@ -1611,31 +1642,6 @@
     </div>
 
   {:else}
-    {#if sharePassword && !shareDismissed}
-      <div class="wb-share-banner">
-        <div class="wb-share-banner__bar">
-          <button type="button" class="btn-ghost btn-sm" aria-expanded={shareOpen} aria-controls="wb-share-card" on:click={() => { shareOpen = !shareOpen; }}>
-            <Icon name={shareOpen ? 'chevron-up' : 'chevron-down'} />{t(dict, 'chat.inviteCard.share')}
-          </button>
-          {#if !shareOpen}
-            <button type="button" class="btn-ghost btn-icon btn-sm" on:click={() => { shareDismissed = true; }} aria-label={t(dict, 'chat.inviteCard.dismiss')} title={t(dict, 'chat.inviteCard.dismiss')}>
-              <Icon name="x" />
-            </button>
-          {/if}
-        </div>
-        <div id="wb-share-card" hidden={!shareOpen}>
-          <RoomInviteCard
-            {dict}
-            title={roomId}
-            kind="board"
-            url={roomLink()}
-            password={sharePassword}
-            onDismiss={() => { shareDismissed = true; }}
-          />
-        </div>
-      </div>
-    {/if}
-
     <div class="wb-stage" use:stageHeight>
       <div
         class="wb-board"
@@ -1696,7 +1702,21 @@
         {/if}
       </div>
 
+      {#if readyOpen}
+        <div class="wb-pill wb-ready" role="group" aria-label={t(dict, 'whiteboard.ready')}>
+          <span class="wb-ready__text" role="status">{t(dict, 'whiteboard.ready')}</span>
+          <button type="button" class="btn-secondary btn-sm" on:click={copyInvite}><Icon name={readyCopied ? 'check' : 'copy'} />{t(dict, readyCopied ? 'common.copied' : 'chat.inviteCard.copyInvite')}</button>
+          <button type="button" class="btn-ghost btn-sm btn-icon" on:click={() => openInvite(true)} aria-label={t(dict, 'common.send.qr')} title={t(dict, 'common.send.qr')}><Icon name="qr-code" /></button>
+          <button type="button" class="btn-ghost btn-sm btn-icon" on:click={() => { readyOpen = false; }} aria-label={t(dict, 'chat.inviteCard.dismiss')} title={t(dict, 'chat.inviteCard.dismiss')}><Icon name="x" /></button>
+        </div>
+      {/if}
+
       <div class="wb-bar wb-bar--end">
+        {#if !appMode}
+          <button type="button" class="btn wb-pill wb-btn--solo wb-invite" aria-haspopup="dialog" title={t(dict, 'whiteboard.inviteTitle')} on:click={() => openInvite()}>
+            <Icon name="users" size={20} /><span class="wb-invite__text">{t(dict, 'whiteboard.invite')}</span>
+          </button>
+        {/if}
         <span class="wb-anchor">
         <button
           id="wb-chat-trigger"
@@ -2109,6 +2129,7 @@
           </span>
           {#if keyWarnings}<Icon name="triangle-exclamation-point" class="wb-key-mark" />{/if}
         </button>
+        {#if !appMode}<span class="wb-room" title={roomId}>{roomId}</span>{/if}
         <span class="wb-counter">{t(dict, 'whiteboard.shapes')}: {shapeCount}</span>
         {#if syncProgress}
           <span class="wb-counter" role="status">{t(dict, 'whiteboard.syncing').replace('{received}', String(syncProgress.received)).replace('{total}', String(syncProgress.total))}</span>
@@ -2128,15 +2149,35 @@
   {/if}
 </div>
 
+{#if appMode}
+  <Sheet opened={inviteOpen} inert={!inviteOpen} onBackdropClick={() => { inviteOpen = false; }} class="app-sheet pb-safe" role="dialog" aria-modal="true" aria-label={t(dict, 'whiteboard.inviteTitle')}>
+    <div class="app-sheet__handle"></div>
+    <div class="app-invite-sheet">
+      <RoomInviteCard {dict} {appMode} kind="board" title={t(dict, 'whiteboard.inviteTitle')} url={roomLink()} password={invitePassword} onDismiss={() => { inviteOpen = false; }} />
+    </div>
+  </Sheet>
+{:else if inviteOpen}
+  <Modal open {dict} class="invite-modal" title={t(dict, 'whiteboard.inviteTitle')} badge={roomId} initialFocus="[data-handoff-copy]" onclose={() => { inviteOpen = false; }}>
+    <RoomInviteCard {dict} kind="board" url={roomLink()} password={invitePassword} startQr={inviteQr} />
+  </Modal>
+{/if}
+
 <style>
   .wb-container {
     display: flex;
     flex-direction: column;
-    height: clamp(22rem, calc(100dvh - 8.5rem), 1300px);
+    height: max(22rem, calc(100dvh - 5.75rem));
     border-radius: 8px;
     overflow: hidden;
     border: 1px solid var(--line-soft);
     background: var(--surface);
+  }
+  @media (max-width: 639px) {
+    .wb-container {
+      height: max(22rem, calc(100dvh - 5rem));
+      border-inline: 0;
+      border-radius: 0;
+    }
   }
   .wb-container--fullscreen {
     height: 100dvh;
@@ -2183,7 +2224,7 @@
     pointer-events: none;
     z-index: 2;
   }
-  .wb-bar--start { left: 0.5rem; right: 10.5rem; }
+  .wb-bar--start { left: 0.5rem; right: 13rem; }
   .wb-bar--end { right: 0.5rem; z-index: 3; }
 
   .wb-pill {
@@ -2534,29 +2575,57 @@
     }
   }
 
-  .wb-share-banner {
-    flex: none;
-    max-height: min(60%, 24rem);
-    overflow-y: auto;
-    padding: 0.25rem 0.75rem;
-    border-bottom: 1px solid var(--accent-line);
-    background: var(--accent-weak);
+  .wb-ready {
+    position: absolute;
+    top: 0.5rem;
+    left: 50%;
+    max-width: calc(100% - 1rem);
+    padding-left: 0.75rem !important;
+    white-space: nowrap;
+    transform: translateX(-50%);
+    animation: wb-ready-in var(--duration-base, 180ms) var(--ease-out);
+    z-index: 2;
   }
-  @media (max-width: 399px), (max-height: 479px) {
-    .wb-share-banner {
-      max-height: min(60%, 16rem);
+  .wb-ready__text {
+    margin-right: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+  @keyframes wb-ready-in {
+    from { opacity: 0; transform: translate(-50%, -0.5rem); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wb-ready { animation: none; }
+  }
+  @container (max-width: 1000px) {
+    .wb-ready { top: 4rem; }
+  }
+  .wb-ready :global(button) { flex: none; }
+  @container (max-width: 420px) {
+    .wb-ready { padding-left: 3px !important; }
+    .wb-ready__text {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
     }
   }
-  @media (min-width: 400px) and (min-height: 480px) and (max-height: 720px) {
-    .wb-share-banner {
-      max-height: min(42%, 16rem);
+  @container (max-width: 560px) {
+    .wb-invite { width: 2.5rem; padding: 0; }
+    .wb-invite__text {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
   }
-  .wb-share-banner__bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
+  @media (pointer: coarse) {
+    @container (max-width: 560px) {
+      .wb-invite { width: 2.75rem; }
+    }
   }
   .wb-footer {
     display: flex;
@@ -2597,7 +2666,15 @@
   }
   .wb-people-trigger[aria-expanded="true"] { background: var(--surface-2); }
 
+  .wb-room {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+  }
   .wb-counter {
+    flex: none;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }

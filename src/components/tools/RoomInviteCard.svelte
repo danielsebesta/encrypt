@@ -11,11 +11,11 @@
   export let password = '';
   export let onDismiss: (() => void) | null = null;
   export let appMode = false;
-  export let plain = false;
+  export let startQr = false;
   export let kind: InviteKind = 'chat';
 </script>
 
-<div class="invite-card" class:panel={!appMode && !plain} class:invite-card--plain={plain} class:invite-card--app={appMode}>
+<div class="invite-card" class:invite-card--app={appMode}>
   {#if title || onDismiss}
     <div class="invite-card__head">
       <h2 class="invite-card__title">{title}</h2>
@@ -34,7 +34,8 @@
     one={url && password ? withRoomKey(url, password) : url}
     plain={url}
     copyLabel={t(dict, 'chat.inviteCard.copyInvite')}
-    note={t(dict, password ? 'chat.inviteCard.oneLink' : 'chat.inviteNoPassword')}
+    {startQr}
+    note={t(dict, !password ? 'chat.inviteNoPassword' : kind === 'board' ? 'common.invite.opensBoard' : 'common.invite.opensRoom')}
     intro={(passwordFollows) => inviteIntro(dict, kind, passwordFollows)}
   />
 </div>
@@ -42,11 +43,8 @@
 <style>
   .invite-card {
     min-width: 0;
-    padding: 0.75rem;
-    text-align: left;
-  }
-  .invite-card--plain {
     padding: 0 0 1.25rem;
+    text-align: left;
   }
   .invite-card__head {
     display: flex;

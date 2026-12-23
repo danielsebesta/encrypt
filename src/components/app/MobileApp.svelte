@@ -257,6 +257,7 @@
 
   let openOverlays: Record<string, boolean> = {};
   let childOverlay = $state(false);
+  let boardInvite = $state<() => void>();
   let closeChildOverlay = $state<() => boolean>(() => false);
   let childGuardTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -981,7 +982,7 @@
   async function shareRoom() {
     const url = window.location.href;
     const title = activeRoomLabel || activeRoomId;
-    const kind = activeView === 'board' ? 'board' : roomCallState.active ? 'call' : 'chat';
+    const kind = roomCallState.active ? 'call' : 'chat';
     if (typeof navigator !== 'undefined' && 'share' in navigator) {
       try {
         await navigator.share({ title, text: inviteIntro(dict, kind, true), url });
@@ -2269,8 +2270,9 @@
         <button
           type="button"
           class="app-nav-btn shrink-0 w-11 h-11 flex items-center justify-center {platform === 'ios' ? 'rounded-full' : 'text-primary rounded-lg'}"
-          onclick={shareRoom}
-          aria-label={t(dict, 'common.shareLink')}
+          onclick={() => boardInvite?.()}
+          aria-label={t(dict, 'whiteboard.inviteTitle')}
+          aria-haspopup="dialog"
         >
           <AppIcons name={shareIcon} size={20} />
         </button>
@@ -2351,6 +2353,7 @@
             onConnStatus={(s) => (roomConn = s)}
             onHaptic={triggerHaptic}
             bind:requestReconnect={roomReconnect}
+            bind:requestInvite={boardInvite}
             onOverlayChange={onChildOverlay}
             bind:closeOverlay={closeChildOverlay}
             onClearRequest={(doClear) => {
