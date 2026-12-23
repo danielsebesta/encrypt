@@ -495,7 +495,7 @@
       {/if}
     </div>
 
-    <form class="stack" novalidate on:submit|preventDefault={mode === 'encode' ? encodeImage : decodeAudio}>
+    <form class="stack" class:tool-side={mode === 'decode'} novalidate on:submit|preventDefault={mode === 'encode' ? encodeImage : decodeAudio}>
       {#if mode === 'encode'}
         {#if carrierLoaded}
           <Field id="sound-strength" label={t(dict, 'tools.imageInSound.imageStrength')} hint={t(dict, 'tools.imageInSound.strengthHint')}>

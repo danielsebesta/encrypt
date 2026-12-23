@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Disclosure from '../ui/Disclosure.svelte';
   import { onMount } from 'svelte';
   import { t } from '../../lib/t';
   import PassphraseField from '../PassphraseField.svelte';
@@ -186,13 +187,10 @@
             {/each}
           </div>
         {/if}
-        <details class="more justify-self-center">
-          <summary>{t(dict, 'chat.setup.keep.diff')}</summary>
-          <div class="more__body hint">
-            <p>{t(dict, 'chat.modeLiveHint')}</p>
-            <p>{t(dict, 'chat.modeTtlHint')}</p>
-          </div>
-        </details>
+        <Disclosure title={t(dict, 'chat.setup.keep.diff')} bodyClass="hint">
+          <p>{t(dict, 'chat.modeLiveHint')}</p>
+          <p>{t(dict, 'chat.modeTtlHint')}</p>
+        </Disclosure>
       {:else}
         <AliasPicker {dict} bind:alias />
       {/if}

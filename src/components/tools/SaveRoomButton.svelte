@@ -143,12 +143,12 @@
       <PasskeyExplain {dict} collapsible />
     {/if}
     {#snippet actions()}
-      <button type="submit" class="btn" aria-busy={busy ? 'true' : undefined}>
-        {t(dict, !withPasskey ? 'rooms.saveNameOnly' : vault === 'new' ? 'rooms.createAndSave' : 'rooms.saveWithPasskey')}
-      </button>
       {#if withPasskey}
         <button type="button" class="btn-secondary" disabled={busy} onclick={() => save(false)}>{t(dict, 'rooms.saveNameOnly')}</button>
       {/if}
+      <button type="submit" class="btn" aria-busy={busy ? 'true' : undefined}>
+        {t(dict, !withPasskey ? 'rooms.saveNameOnly' : vault === 'new' ? 'rooms.createAndSave' : 'rooms.saveWithPasskey')}
+      </button>
     {/snippet}
   </Modal>
 {/if}

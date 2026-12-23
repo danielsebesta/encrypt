@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Disclosure from '../ui/Disclosure.svelte';
   import { onMount, tick } from 'svelte';
   import { t } from '../../lib/t';
   import PasskeyExplain from './PasskeyExplain.svelte';
@@ -206,8 +207,8 @@
                   <label class="label" for="my-room-{i}-input">{t(dict, 'rooms.renameLabel')}</label>
                   <input id="my-room-{i}-input" class="input" type="text" maxlength={LABEL_MAX} bind:value={renameValue} autocomplete="off" spellcheck="false" onkeydown={(event) => { if (event.key === 'Escape') { event.preventDefault(); void finishRename(room, i, false); } }} />
                   <div class="actions mt-1">
+                    <button type="button" class="btn-secondary btn-sm" onclick={() => finishRename(room, i, false)}>{t(dict, 'rooms.cancel')}</button>
                     <button type="submit" class="btn btn-sm">{t(dict, 'rooms.save')}</button>
-                    <button type="button" class="btn-ghost btn-sm" onclick={() => finishRename(room, i, false)}>{t(dict, 'rooms.cancel')}</button>
                   </div>
                 </form>
               {:else}
@@ -236,8 +237,8 @@
                   <div class="grid basis-full gap-2">
                     <p class="text-sm text-text">{t(dict, 'rooms.forgetConfirm').replace('{name}', room.label)}</p>
                     <div class="actions">
+                      <button type="button" class="btn-secondary btn-sm" onclick={() => { confirming = null; }}>{t(dict, 'rooms.cancel')}</button>
                       <button type="button" class="btn-secondary btn-sm text-danger" onclick={() => forget(room)}>{t(dict, 'rooms.forget')}</button>
-                      <button type="button" class="btn-ghost btn-sm" onclick={() => { confirming = null; }}>{t(dict, 'rooms.cancel')}</button>
                     </div>
                   </div>
                 {:else}
@@ -262,29 +263,26 @@
         </ul>
       {/if}
 
-      <details class="more">
-        <summary>{t(dict, 'rooms.aboutTitle')}</summary>
-        <div class="more__body">
-          {#if vault !== 'names'}
-            <PasskeyExplain {dict} />
-          {/if}
-          <ul class="grid gap-2 text-sm text-muted">
-            <li>{t(dict, 'rooms.about1')}</li>
-            <li>{t(dict, 'rooms.about2')}</li>
-          </ul>
-          {#if confirmAll}
-            <div class="grid gap-2">
-              <p class="text-sm text-text">{t(dict, 'rooms.forgetAllConfirm')}</p>
-              <div class="actions">
-                <button type="button" class="btn-secondary btn-sm text-danger" onclick={forgetAll}>{t(dict, 'rooms.forgetAll')}</button>
-                <button type="button" class="btn-ghost btn-sm" onclick={() => { confirmAll = false; }}>{t(dict, 'rooms.cancel')}</button>
-              </div>
+      <Disclosure title={t(dict, 'rooms.aboutTitle')}>
+        {#if vault !== 'names'}
+          <PasskeyExplain {dict} />
+        {/if}
+        <ul class="grid gap-2 text-sm text-muted">
+          <li>{t(dict, 'rooms.about1')}</li>
+          <li>{t(dict, 'rooms.about2')}</li>
+        </ul>
+        {#if confirmAll}
+          <div class="grid gap-2">
+            <p class="text-sm text-text">{t(dict, 'rooms.forgetAllConfirm')}</p>
+            <div class="actions">
+              <button type="button" class="btn-secondary btn-sm" onclick={() => { confirmAll = false; }}>{t(dict, 'rooms.cancel')}</button>
+              <button type="button" class="btn-secondary btn-sm text-danger" onclick={forgetAll}>{t(dict, 'rooms.forgetAll')}</button>
             </div>
-          {:else}
-            <button type="button" class="btn-ghost btn-sm justify-self-start text-danger" onclick={() => { confirmAll = true; }}>{t(dict, 'rooms.forgetAll')}</button>
-          {/if}
-        </div>
-      </details>
+          </div>
+        {:else}
+          <button type="button" class="btn-ghost btn-sm flush-start justify-self-start text-danger" onclick={() => { confirmAll = true; }}>{t(dict, 'rooms.forgetAll')}</button>
+        {/if}
+      </Disclosure>
     {/if}
   </section>
 {/if}

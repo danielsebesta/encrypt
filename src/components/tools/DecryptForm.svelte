@@ -1260,7 +1260,7 @@
       </button>
     </div>
   {:else if entryMode === 'link'}
-    <button type="button" class="btn-ghost btn-sm justify-self-start" on:click={backToPick}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
+    <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" on:click={backToPick}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
     <form class="stack" on:submit|preventDefault={applyLinkDraft}>
       <div class="field">
         <label class="label" for="decrypt-link">{t(dict, 'tools.decryptForm.empty.linkLabel')}<span class="label__required" aria-hidden="true">*</span></label>
@@ -1285,10 +1285,10 @@
       <button type="submit" class="btn btn-block">{t(dict, 'tools.decryptForm.empty.linkApply')}</button>
     </form>
   {:else if entryMode === 'scan'}
-    <button type="button" class="btn-ghost btn-sm justify-self-start" bind:this={viewBackButton} on:click={backToPick}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
+    <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" bind:this={viewBackButton} on:click={backToPick}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
     <QrScanner {dict} />
   {:else}
-    <button type="button" class="btn-ghost btn-sm justify-self-start" bind:this={viewBackButton} disabled={loading} on:click={() => { resetReceiveState(); backToPick(); }}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
+    <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" bind:this={viewBackButton} disabled={loading} on:click={() => { resetReceiveState(); backToPick(); }}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
     <div class="grid gap-3 *:min-w-0 sm:grid-cols-2">
       {#if encryptedFile}
         <div class="dropzone dropzone--active">
@@ -1372,7 +1372,7 @@
           <p id="decrypt-pass-error" class="field-error" role="alert">{passwordError}</p>
         {/if}
         {#if hasHash}
-          <button type="button" class="btn-ghost btn-sm justify-self-start" aria-busy={passkeyLoading} disabled={loading} on:click={fillPasswordFromPasskey}><Icon name="key" />{t(dict, 'tools.decryptForm.passkeyUnlock')}</button>
+          <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" aria-busy={passkeyLoading} disabled={loading} on:click={fillPasswordFromPasskey}><Icon name="key" />{t(dict, 'tools.decryptForm.passkeyUnlock')}</button>
         {/if}
       </div>
 

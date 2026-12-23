@@ -6188,13 +6188,13 @@
 
   {:else if needsPassword}
     <div class="chat-center">
-      <div class="space-y-4 max-w-xs w-full">
+      <div class="stack max-w-xs w-full">
         <div class="text-center space-y-2">
           {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name="lock-keyhole" size={20} /></span>{/if}
           <h2 class="text-base font-bold text-text">{t(dict, 'chat.roomRequiresPassword')}</h2>
           <p id="chat-password-hint" class="hint">{t(dict, 'chat.roomPasswordHint')}</p>
         </div>
-        <form class="space-y-4" novalidate on:submit|preventDefault={submitPassword}>
+        <form class="stack" novalidate on:submit|preventDefault={submitPassword}>
           {#if appMode && onSavedPassword && savedPasswordReady}
             <button type="button" class="btn btn-block" on:click={() => void usePasskeyPassword(true)}>{t(dict, 'rooms.unlock')}</button>
           {/if}
@@ -6479,8 +6479,8 @@
           onclose={() => { burnConfirmMsg = null; }}
         >
           {#snippet actions()}
-            <button type="submit" class="btn-danger">{t(dict, 'chat.burnConfirmYes')}</button>
             <button type="button" class="btn-secondary" on:click={() => { burnConfirmMsg = null; }}>{t(dict, 'chat.burnConfirmNo')}</button>
+            <button type="submit" class="btn-danger">{t(dict, 'chat.burnConfirmYes')}</button>
           {/snippet}
         </Modal>
       {/if}

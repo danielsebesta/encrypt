@@ -255,3 +255,11 @@ test('status, field errors, selects and current navigation stay visible in force
   assert.match(forced, /\.nav__link\[aria-current="page"\]/);
   assert.match(forced, /select\.input \{\s*appearance: auto/);
 });
+
+test('expanding sections and form footers go through the shared primitives', () => {
+  for (const file of files) {
+    if (file.path === 'src/components/ui/Disclosure.svelte') continue;
+    assert.doesNotMatch(file.text, /<details\b/, `${file.path}: use ui/Disclosure.svelte`);
+    assert.doesNotMatch(file.text, /class="actions[^"]*">(?:(?!<\/div>)[\s\S])*'common\.back'/, `${file.path}: use ui/FormActions.svelte`);
+  }
+});

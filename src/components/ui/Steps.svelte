@@ -1,5 +1,6 @@
 <script lang="ts" generics="T extends string">
   import { tick, type Snippet } from 'svelte';
+  import FormActions from './FormActions.svelte';
   import Icon from '../Icon.svelte';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
   import { t } from '../../lib/t';
@@ -106,11 +107,8 @@
     </div>
   {/key}
   {#if !onResult}
-    <div class="wizard__actions">
-      {#if step > 0}
-        <button type="button" class="btn-ghost" disabled={busy} onclick={() => go(step - 1)}>{t(dict, 'common.back')}</button>
-      {/if}
+    <FormActions back={step > 0 ? t(dict, 'common.back') : ''} onback={() => go(step - 1)} disabled={busy}>
       <button type="submit" class="btn wizard__next" bind:this={submitButton} aria-busy={busy || undefined}>{step < finishAt ? t(dict, 'common.step.next') : finishLabel}</button>
-    </div>
+    </FormActions>
   {/if}
 </form>

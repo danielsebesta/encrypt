@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Disclosure from '../ui/Disclosure.svelte';
   import { onMount } from 'svelte';
   import Button from '../ui/Button.svelte';
   import Field from '../ui/Field.svelte';
@@ -261,7 +262,7 @@
 </script>
 
 <div class="stack" bind:this={panelEl}>
-  <Tabs items={[{ id: 'encrypt', label: t(dict, 'tools.chatCipher.encrypt') }, { id: 'decrypt', label: t(dict, 'tools.chatCipher.decrypt') }]} value={mode} label={t(dict, 'tools.chatCipher.h1')} idBase="chat-cipher" panelClass="stack" onchange={toggleMode}>
+  <Tabs items={[{ id: 'encrypt', label: t(dict, 'tools.chatCipher.encrypt') }, { id: 'decrypt', label: t(dict, 'tools.chatCipher.decrypt') }]} value={mode} label={t(dict, 'tools.chatCipher.h1')} idBase="chat-cipher" panelClass="stack mx-auto w-full max-w-md" onchange={toggleMode}>
     {#if mode === 'encrypt'}
       <Steps
         {dict}
@@ -304,19 +305,16 @@
               <p class="output cover-sample">{sample}</p>
             {/if}
             <Button variant="secondary" size="sm" icon="eye" busy={sampling} onclick={showSample}>{t(dict, sample ? 'tools.chatCipher.sampleAgain' : 'tools.chatCipher.sample')}</Button>
-            <details class="more" bind:open={detailsOpen}>
-              <summary>{t(dict, 'tools.chatCipher.password')}</summary>
-              <div class="more__body">
-      <Field label={t(dict, 'tools.chatCipher.password')} error={passwordError} hideLabel required>
-        {#snippet children(control)}
-            <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.chatCipher.passwordPlaceholder')} describedby={[control['aria-describedby'], 'chat-cipher-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
-        {/snippet}
-        {#snippet below()}
-            <PasswordChecklist id="chat-cipher-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
-        {/snippet}
-      </Field>
-              </div>
-            </details>
+            <Disclosure title={t(dict, 'tools.chatCipher.password')} bind:open={detailsOpen}>
+              <Field label={t(dict, 'tools.chatCipher.password')} error={passwordError} hideLabel required>
+                {#snippet children(control)}
+                    <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.chatCipher.passwordPlaceholder')} describedby={[control['aria-describedby'], 'chat-cipher-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
+                {/snippet}
+                {#snippet below()}
+                    <PasswordChecklist id="chat-cipher-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
+                {/snippet}
+              </Field>
+            </Disclosure>
             {#if busy}
               <ProgressPulse title={progressTitle} detail={progressDetail} ratio={coverRatio} />
             {/if}
@@ -365,21 +363,18 @@
             />
         {/snippet}
       </Field>
-        <details class="more">
-          <summary>{t(dict, 'tools.chatCipher.coverLang')}</summary>
-          <div class="more__body">
-      <Field label={t(dict, 'tools.chatCipher.coverLang')}>
-        {#snippet children(control)}
-          <select {...control} class="input" bind:value={coverChoice} disabled={busy} on:change={onCoverLangChange}>
-            <option value="auto">{autoLabel}</option>
-            {#each COVER_LANGS as lang}
-              <option value={lang}>{t(dict, `tools.chatCipher.lang.${lang}`)}</option>
-            {/each}
-          </select>
-        {/snippet}
-      </Field>
-          </div>
-        </details>
+        <Disclosure title={t(dict, 'tools.chatCipher.coverLang')}>
+          <Field label={t(dict, 'tools.chatCipher.coverLang')}>
+            {#snippet children(control)}
+              <select {...control} class="input" bind:value={coverChoice} disabled={busy} on:change={onCoverLangChange}>
+                <option value="auto">{autoLabel}</option>
+                {#each COVER_LANGS as lang}
+                  <option value={lang}>{t(dict, `tools.chatCipher.lang.${lang}`)}</option>
+                {/each}
+              </select>
+            {/snippet}
+          </Field>
+        </Disclosure>
         <Button type="submit" block {busy}>{t(dict, 'tools.chatCipher.decryptBtn')}</Button>
       </form>
     {#if busy}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Disclosure from '../ui/Disclosure.svelte';
   import Button from '../ui/Button.svelte';
   import Field from '../ui/Field.svelte';
   import Tabs from '../ui/Tabs.svelte';
@@ -323,7 +324,7 @@
   }
 </script>
 <div class="stack" bind:this={panelEl}>
-  <Tabs items={[{ id: 'encode', label: t(dict, 'tools.steganography.encode') }, { id: 'decode', label: t(dict, 'tools.steganography.decode') }]} value={mode} label={t(dict, 'tools.steganography.h1')} idBase="stego" panelClass="stack" onchange={setMode}>
+  <Tabs items={[{ id: 'encode', label: t(dict, 'tools.steganography.encode') }, { id: 'decode', label: t(dict, 'tools.steganography.decode') }]} value={mode} label={t(dict, 'tools.steganography.h1')} idBase="stego" panelClass="stack mx-auto w-full max-w-md" onchange={setMode}>
     {#if mode === 'encode'}
       <Steps
         {dict}
@@ -363,19 +364,16 @@
             <textarea {...control} bind:value={message} placeholder={t(dict, 'tools.steganography.messagePlaceholder')} class="input" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
           {/snippet}
         </Field>
-        <details class="more" bind:open={detailsOpen}>
-          <summary>{t(dict, 'tools.steganography.securityPassword')}</summary>
-          <div class="more__body">
-        <Field label={t(dict, 'tools.steganography.securityPassword')} error={passwordError} hideLabel required>
-          {#snippet children(control)}
-            <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.steganography.encPasswordPlaceholder')} describedby={[control['aria-describedby'], 'stego-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
-          {/snippet}
-          {#snippet below()}
-            <PasswordChecklist id="stego-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
-          {/snippet}
-        </Field>
-          </div>
-        </details>
+        <Disclosure title={t(dict, 'tools.steganography.securityPassword')} bind:open={detailsOpen}>
+          <Field label={t(dict, 'tools.steganography.securityPassword')} error={passwordError} hideLabel required>
+            {#snippet children(control)}
+              <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.steganography.encPasswordPlaceholder')} describedby={[control['aria-describedby'], 'stego-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
+            {/snippet}
+            {#snippet below()}
+              <PasswordChecklist id="stego-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
+            {/snippet}
+          </Field>
+        </Disclosure>
           {:else}
             {#if encodedImageUrl && !multiEncode}
               <img class="wizard__picture" src={encodedImageUrl} alt={t(dict, 'tools.steganography.encodedResultAlt')} />

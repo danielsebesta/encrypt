@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Disclosure from '../ui/Disclosure.svelte';
   import Icon from '../Icon.svelte';
   import Modal from '../Modal.svelte';
   import { t } from '../../lib/t';
@@ -8,15 +9,14 @@
   let open = $state(false);
 </script>
 
-<button type="button" class="btn-ghost btn-sm about-open" aria-haspopup="dialog" onclick={() => { open = true; }}><Icon name="help" /><span>{t(dict, 'tools.about.title')}</span></button>
+<button type="button" class="btn-ghost btn-sm flush-end about-open" aria-haspopup="dialog" onclick={() => { open = true; }}><Icon name="help" /><span>{t(dict, 'tools.about.title')}</span></button>
 
 <Modal bind:open {dict} title={t(dict, 'tools.about.title')} size="lg" initialFocus="summary">
   <div class="about-list">
     {#each sections as section, i (i)}
-      <details class="more" name="about">
-        <summary>{section.title}</summary>
+      <Disclosure title={section.title} name="about">
         <p>{section.body}</p>
-      </details>
+      </Disclosure>
     {/each}
   </div>
 </Modal>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Disclosure from '../ui/Disclosure.svelte';
   import { onMount } from 'svelte';
   import Button from '../ui/Button.svelte';
   import Field from '../ui/Field.svelte';
@@ -369,7 +370,7 @@
   }
 </script>
 <div class="stack" bind:this={panelEl}>
-  <Tabs items={[{ id: 'encrypt', label: t(dict, 'tools.timeCapsule.createCapsule') }, { id: 'decrypt', label: t(dict, 'tools.timeCapsule.openCapsule') }]} value={mode} label={t(dict, 'tools.timeCapsule.h1')} idBase="tc" panelClass="stack" onchange={(next) => (mode = next)}>
+  <Tabs items={[{ id: 'encrypt', label: t(dict, 'tools.timeCapsule.createCapsule') }, { id: 'decrypt', label: t(dict, 'tools.timeCapsule.openCapsule') }]} value={mode} label={t(dict, 'tools.timeCapsule.h1')} idBase="tc" panelClass="stack mx-auto w-full max-w-md" onchange={(next) => (mode = next)}>
     {#if mode === 'encrypt'}
       <Steps
         {dict}
@@ -406,44 +407,41 @@
           {/snippet}
         </Field>
         {/if}
-        <details class="more" bind:open={detailsOpen}>
-          <summary>{t(dict, 'tools.timeCapsule.details')}</summary>
-          <div class="more__body">
-        <Field label={t(dict, 'tools.timeCapsule.passwordLabel')} error={passwordError} required>
-          {#snippet children(control)}
-            <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.timeCapsule.passwordPlaceholder')} describedby={[control['aria-describedby'], password && 'tc-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} generate={generatePassphrase} />
-          {/snippet}
-          {#snippet below()}
-            {#if password}
-              <PasswordChecklist id="tc-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password.trim()} bind:weakOk />
-            {/if}
-          {/snippet}
-        </Field>
-            <dl class="grid gap-1 text-sm text-muted sm:grid-cols-[auto_1fr] sm:gap-x-4">
-              <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.localTime')}</dt>
-              <dd class="font-mono">{targetLocal || '-'}</dd>
-              {#if debugUtc}
-                <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.utc')}</dt>
-                <dd class="font-mono">{debugUtc}</dd>
-                <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.unixTimestamp')}</dt>
-                <dd class="font-mono">{debugUnix}</dd>
-                {#if debugRound}
-                  <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.drandRound')}</dt>
-                  <dd class="font-mono">{debugRound}</dd>
-                {/if}
+        <Disclosure title={t(dict, 'tools.timeCapsule.details')} bind:open={detailsOpen}>
+          <Field label={t(dict, 'tools.timeCapsule.passwordLabel')} error={passwordError} required>
+            {#snippet children(control)}
+              <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.timeCapsule.passwordPlaceholder')} describedby={[control['aria-describedby'], password && 'tc-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} generate={generatePassphrase} />
+            {/snippet}
+            {#snippet below()}
+              {#if password}
+                <PasswordChecklist id="tc-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password.trim()} bind:weakOk />
               {/if}
-            </dl>
-            <Field label={t(dict, 'tools.timeCapsule.manualUnix')} error={unixError}>
-              {#snippet children(control)}
-                <input {...control} type="number" inputmode="numeric" class="input input--mono" bind:value={manualUnix} placeholder={t(dict, 'tools.timeCapsule.manualUnixPlaceholder')} />
-              {/snippet}
-            </Field>
-            <label class="check">
-              <input type="checkbox" bind:checked={useManualUnix} />
-              <span>{t(dict, 'tools.timeCapsule.useManualUnix')}</span>
-            </label>
-          </div>
-        </details>
+            {/snippet}
+          </Field>
+              <dl class="grid gap-1 text-sm text-muted sm:grid-cols-[auto_1fr] sm:gap-x-4">
+                <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.localTime')}</dt>
+                <dd class="font-mono">{targetLocal || '-'}</dd>
+                {#if debugUtc}
+                  <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.utc')}</dt>
+                  <dd class="font-mono">{debugUtc}</dd>
+                  <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.unixTimestamp')}</dt>
+                  <dd class="font-mono">{debugUnix}</dd>
+                  {#if debugRound}
+                    <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.drandRound')}</dt>
+                    <dd class="font-mono">{debugRound}</dd>
+                  {/if}
+                {/if}
+              </dl>
+              <Field label={t(dict, 'tools.timeCapsule.manualUnix')} error={unixError}>
+                {#snippet children(control)}
+                  <input {...control} type="number" inputmode="numeric" class="input input--mono" bind:value={manualUnix} placeholder={t(dict, 'tools.timeCapsule.manualUnixPlaceholder')} />
+                {/snippet}
+              </Field>
+              <label class="check">
+                <input type="checkbox" bind:checked={useManualUnix} />
+                <span>{t(dict, 'tools.timeCapsule.useManualUnix')}</span>
+              </label>
+        </Disclosure>
         {#if error}
           <ToolStatus tone="error">{error}</ToolStatus>
         {/if}
@@ -459,12 +457,9 @@
           note={t(dict, 'tools.timeCapsule.linkHint')}
         />
         <button type="button" class="btn-ghost btn-sm justify-self-center" on:click={again}><Icon name="plus" />{t(dict, 'tools.timeCapsule.again')}</button>
-        <details class="more">
-          <summary>{t(dict, 'tools.timeCapsule.raw')}</summary>
-          <div class="more__body">
-            <ToolResult {dict} id="tc-output" label={t(dict, 'tools.timeCapsule.ciphertext')} text={ciphertext} class="output--scroll" />
-          </div>
-        </details>
+        <Disclosure title={t(dict, 'tools.timeCapsule.raw')}>
+          <ToolResult {dict} id="tc-output" label={t(dict, 'tools.timeCapsule.ciphertext')} text={ciphertext} class="output--scroll" />
+        </Disclosure>
           {/if}
         {/snippet}
       </Steps>
@@ -473,7 +468,7 @@
         {#if !linkKey}
         <Field label={t(dict, 'tools.timeCapsule.ciphertext')} error={pasteError} required>
           {#snippet children(control)}
-            <textarea {...control} class="input input--mono min-h-40" bind:value={decryptInput} placeholder={t(dict, 'tools.timeCapsule.pastePlaceholder')}></textarea>
+            <textarea {...control} class="input input--mono" bind:value={decryptInput} placeholder={t(dict, 'tools.timeCapsule.pastePlaceholder')}></textarea>
           {/snippet}
         </Field>
         <Field id="tc-open-password" label={t(dict, 'tools.timeCapsule.openPasswordLabel')} error={openPasswordError}>

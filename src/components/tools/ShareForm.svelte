@@ -1,4 +1,6 @@
 <script lang="ts">
+  import FormActions from '../ui/FormActions.svelte';
+  import Disclosure from '../ui/Disclosure.svelte';
   import { QR_COLORS } from '../../lib/qrColors';
   import Icon from '../Icon.svelte';
   import { generatePassphrase } from "../../lib/passphrase";
@@ -976,10 +978,9 @@
         <p id="share-empty-hint" class="sr-only">{t(dict, 'tools.shareForm.errorEnterMessageOrFile')}</p>
       {/if}
       {#if appMode}
-        <details class="more" bind:open={optionsOpen}>
-          <summary>{chipParts}</summary>
-          <div class="more__body">{@render settings()}</div>
-        </details>
+        <Disclosure title={chipParts} bind:open={optionsOpen}>
+          {@render settings()}
+        </Disclosure>
       {:else}
         <button type="button" class="chip share-chip" aria-haspopup="dialog" aria-label="{t(dict, 'tools.shareForm.options.title')}: {chipParts}" on:click={() => (optionsOpen = true)}>
           <Icon name="settings" /><span>{chipParts}</span>
@@ -1009,15 +1010,14 @@
           <p>{t(dict, 'tools.shareForm.confirm.recipientDecrypts')} <a href="/u" class="text-accent underline">{t(dict, 'tools.shareForm.confirm.decryptPath')}</a></p>
         </div>
       {/if}
-      <div class="actions max-sm:flex-col max-sm:items-stretch">
-        {#if localFileUrl}
-          <a href={localFileUrl} download={localFileName} class="btn max-w-full min-w-0"><Icon name="download" /><span class="min-w-0 truncate">{t(dict, 'tools.shareForm.confirm.downloadBtn')} · {localFileName}</span></a>
-        {/if}
+      <FormActions back={t(dict, 'tools.shareForm.confirm.back')} onback={() => step = 'input'}>
         {#if showManualTransferHelp && pendingHosts.length > 0}
           <button class="btn-secondary" type="button" on:click={confirmUpload}>{t(dict, 'tools.shareForm.confirm.retryUploadBtn')}</button>
         {/if}
-        <button type="button" class="btn-ghost" on:click={() => step = 'input'}>{t(dict, 'tools.shareForm.confirm.back')}</button>
-      </div>
+        {#if localFileUrl}
+          <a href={localFileUrl} download={localFileName} class="btn max-w-full min-w-0"><Icon name="download" /><span class="min-w-0 truncate">{t(dict, 'tools.shareForm.confirm.downloadBtn')} · {localFileName}</span></a>
+        {/if}
+      </FormActions>
     </div>
 
   {:else if step === 'fallback'}
@@ -1032,13 +1032,12 @@
         <p class="status status--error" role="alert">{error}</p>
       {/if}
       <p class="hint">{t(dict, 'tools.shareForm.fallback.availability')}</p>
-      <div class="actions max-sm:flex-col max-sm:items-stretch">
-        <button class="btn" type="button" bind:this={sendButtonEl} on:click={uploadToSend}>{t(dict, 'tools.shareForm.fallback.uploadBtn')}</button>
+      <FormActions back={t(dict, 'tools.shareForm.fallback.cancelBtn')} onback={() => step = 'input'}>
         {#if localFileUrl}
           <a href={localFileUrl} download={localFileName} class="btn-secondary max-w-full min-w-0"><Icon name="download" /><span class="min-w-0 truncate">{t(dict, 'tools.shareForm.confirm.downloadBtn')} · {localFileName}</span></a>
         {/if}
-        <button type="button" class="btn-ghost" on:click={() => step = 'input'}>{t(dict, 'tools.shareForm.fallback.cancelBtn')}</button>
-      </div>
+        <button class="btn" type="button" bind:this={sendButtonEl} on:click={uploadToSend}>{t(dict, 'tools.shareForm.fallback.uploadBtn')}</button>
+      </FormActions>
     </div>
 
   {:else if step === 'processing'}
@@ -1077,44 +1076,41 @@
       <span>{t(dict, 'common.send.preferSeparate')}</span>
     </label>
   {/if}
-  <details class="more" bind:open={moreOptionsOpen}>
-    <summary>{t(dict, 'tools.shareForm.options.more')}</summary>
-    <div class="more__body">
-        <Tabs
-          items={[{ id: 'password', label: t(dict, 'tools.shareForm.protection.password'), icon: 'key' }, { id: 'contacts', label: t(dict, 'tools.shareForm.protection.contacts'), icon: 'users' }]}
-          bind:value={protection}
-          label={t(dict, 'tools.shareForm.protection.label')}
-          idBase="share-protection"
-          variant="segmented"
-        >
-        {#if forContacts}
-          <div class="rp-list">
-            <RecipientPicker {dict} bind:selected={recipientIds} bind:includeSelf bind:sign={signFile} bind:keyPassword bind:contacts={pickerContacts} bind:own={pickerOwn} error={recipientError} />
-          </div>
-        {:else}
-        <div class="field">
-          <label class="label" for="share-pass">{t(dict, 'tools.shareForm.passwordLabel')}<span class="label__required" aria-hidden="true">*</span></label>
-          <PassphraseField
-            {dict}
-            id="share-pass"
-            bind:value={password}
-            bind:revealed={passwordRevealed}
-            placeholder={t(dict, 'tools.shareForm.passwordPlaceholder')}
-            describedby={passwordError ? 'share-pass-error share-pass-rules' : 'share-pass-rules'}
-            invalid={!!passwordError}
-            required
-            generate={generatePassphrase}
-          />
-          {#if passwordError}
-            <p id="share-pass-error" class="field-error" role="alert">{passwordError}</p>
-          {/if}
-          <PasswordChecklist id="share-pass-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
-        </div>
-        {/if}
-        </Tabs>
-            <ShareOptions part="more" {dict} mode={deliveryMode} short={!isLarge} {burnUnavailable} {unlockError} recipients={forContacts} bind:retention bind:burn bind:deadMan bind:unlockAt {effectiveRetention} />
+  <Disclosure title={t(dict, 'tools.shareForm.options.more')} bind:open={moreOptionsOpen}>
+    <Tabs
+      items={[{ id: 'password', label: t(dict, 'tools.shareForm.protection.password'), icon: 'key' }, { id: 'contacts', label: t(dict, 'tools.shareForm.protection.contacts'), icon: 'users' }]}
+      bind:value={protection}
+      label={t(dict, 'tools.shareForm.protection.label')}
+      idBase="share-protection"
+      variant="segmented"
+    >
+    {#if forContacts}
+      <div class="rp-list">
+        <RecipientPicker {dict} bind:selected={recipientIds} bind:includeSelf bind:sign={signFile} bind:keyPassword bind:contacts={pickerContacts} bind:own={pickerOwn} error={recipientError} />
+      </div>
+    {:else}
+    <div class="field">
+      <label class="label" for="share-pass">{t(dict, 'tools.shareForm.passwordLabel')}<span class="label__required" aria-hidden="true">*</span></label>
+      <PassphraseField
+        {dict}
+        id="share-pass"
+        bind:value={password}
+        bind:revealed={passwordRevealed}
+        placeholder={t(dict, 'tools.shareForm.passwordPlaceholder')}
+        describedby={passwordError ? 'share-pass-error share-pass-rules' : 'share-pass-rules'}
+        invalid={!!passwordError}
+        required
+        generate={generatePassphrase}
+      />
+      {#if passwordError}
+        <p id="share-pass-error" class="field-error" role="alert">{passwordError}</p>
+      {/if}
+      <PasswordChecklist id="share-pass-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
     </div>
-  </details>
+    {/if}
+    </Tabs>
+        <ShareOptions part="more" {dict} mode={deliveryMode} short={!isLarge} {burnUnavailable} {unlockError} recipients={forContacts} bind:retention bind:burn bind:deadMan bind:unlockAt {effectiveRetention} />
+  </Disclosure>
 {/snippet}
 
 {#snippet ready()}
@@ -1135,35 +1131,32 @@
     {#if deadMan && resultUnlock}
       <p class="status status--warn">{t(dict, 'tools.shareForm.options.deadManResult').replace('{time}', new Date(resultUnlock).toLocaleString(locale))}</p>
     {/if}
-      <details class="more">
-        <summary>{t(dict, 'tools.shareForm.result.moreTitle')}</summary>
-        <div class="more__body">
-          {#if shortUrl}
-            <div class="field">
-              <div class="output-head">
-                <label class="label" for="share-result-full">{t(dict, 'tools.shareForm.fullLink')}</label>
-                <CopyButton text={fullUrl} label={t(dict, 'common.copy')} copiedLabel={t(dict, 'common.copied')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
-              </div>
-              <input id="share-result-full" class="input input--mono" type="text" readonly value={fullUrl} />
+      <Disclosure title={t(dict, 'tools.shareForm.result.moreTitle')}>
+        {#if shortUrl}
+          <div class="field">
+            <div class="output-head">
+              <label class="label" for="share-result-full">{t(dict, 'tools.shareForm.fullLink')}</label>
+              <CopyButton text={fullUrl} label={t(dict, 'common.copy')} copiedLabel={t(dict, 'common.copied')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
             </div>
-          {/if}
-          {#if resultHasTemporaryUpload}
-            <p class="hint">{t(dict, 'tools.shareForm.result.storageNote')}</p>
-          {/if}
-          {#if dropUrl}
-            <div class="field">
-              <a href={dropUrl} download={dropName} class="btn-secondary justify-self-start" aria-describedby="share-drop-hint"><Icon name="download" />{t(dict, 'tools.shareForm.offlineDropDownload')}</a>
-              <p id="share-drop-hint" class="hint">{t(dict, 'tools.shareForm.offlineDropHint')}</p>
-            </div>
-          {/if}
-          {#if shortenFailed && shortenableUrl && !shortUrl}
-            <div class="field">
-              <button type="button" class="btn-secondary justify-self-start" aria-busy={shortening} aria-describedby="share-shorten-status" on:click={shortenLink}>{t(dict, 'tools.shareForm.shortenLink')}</button>
-              <p id="share-shorten-status" class="hint" role="status">{shortening ? '' : t(dict, 'tools.shareForm.shortenFailed')}</p>
-            </div>
-          {/if}
-        </div>
-      </details>
+            <input id="share-result-full" class="input input--mono" type="text" readonly value={fullUrl} />
+          </div>
+        {/if}
+        {#if resultHasTemporaryUpload}
+          <p class="hint">{t(dict, 'tools.shareForm.result.storageNote')}</p>
+        {/if}
+        {#if dropUrl}
+          <div class="field">
+            <a href={dropUrl} download={dropName} class="btn-secondary justify-self-start" aria-describedby="share-drop-hint"><Icon name="download" />{t(dict, 'tools.shareForm.offlineDropDownload')}</a>
+            <p id="share-drop-hint" class="hint">{t(dict, 'tools.shareForm.offlineDropHint')}</p>
+          </div>
+        {/if}
+        {#if shortenFailed && shortenableUrl && !shortUrl}
+          <div class="field">
+            <button type="button" class="btn-secondary justify-self-start" aria-busy={shortening} aria-describedby="share-shorten-status" on:click={shortenLink}>{t(dict, 'tools.shareForm.shortenLink')}</button>
+            <p id="share-shorten-status" class="hint" role="status">{shortening ? '' : t(dict, 'tools.shareForm.shortenFailed')}</p>
+          </div>
+        {/if}
+      </Disclosure>
   </div>
 {/snippet}
 

@@ -1,4 +1,5 @@
 ---
+import Disclosure from '../components/ui/Disclosure.svelte';
 import Layout from '../layouts/Layout.astro';
 import Icon from '../components/Icon.astro';
 import type { IconName } from '../lib/iconManifest';
@@ -95,12 +96,9 @@ const sentences = (key: string) => t(dict, key).split(/(?<=[.!?])\s+(?=\p{Lu})/u
           )}
           {s.list && <ul>{s.list.map((li) => <li>{t(dict, li)}</li>)}</ul>}
           {s.more && (
-            <details class="more">
-              <summary>{t(dict, 'security.details')}</summary>
-              <div class="more__body">
-                {s.more.map((p) => <p>{t(dict, p)}</p>)}
-              </div>
-            </details>
+            <Disclosure title={t(dict, 'security.details')}>
+              {s.more.map((p) => <p>{t(dict, p)}</p>)}
+            </Disclosure>
           )}
         </section>
       );

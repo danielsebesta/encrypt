@@ -171,7 +171,7 @@
   {/if}
   {#if actions || footer}
     <footer class="modal__footer">
-      {#if actions}<div class="modal__actions">{@render actions()}</div>{/if}
+      {#if actions}<div class="modal__actions form-actions">{@render actions()}</div>{/if}
       {#if footer}<div class="modal__aside">{@render footer()}</div>{/if}
     </footer>
   {/if}

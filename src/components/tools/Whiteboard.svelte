@@ -1623,7 +1623,7 @@
             <a class="btn-secondary btn-block" href={`/whiteboard?name=${encodeURIComponent(roomId)}`}>{t(dict, 'whiteboard.boardMissingCreate')}</a>
           {/if}
         {/if}
-        <Field label={t(dict, 'whiteboard.password')} hideLabel error={passwordError}>
+        <Field label={t(dict, 'whiteboard.password')} hideLabel={appMode} error={passwordError}>
           {#snippet children(control)}
             <input
               {...control}
@@ -2037,8 +2037,8 @@
           {/if}
         </div>
         {#snippet actions()}
-          <button type="submit" class="btn" aria-busy={backupBusy} disabled={backupBusy}>{t(dict, backupMode === 'export' ? 'whiteboard.encryptedExportAction' : 'whiteboard.encryptedImportAction')}</button>
           <button type="button" class="btn-secondary" disabled={backupBusy} on:click={closeBackupDialog}>{t(dict, 'rooms.cancel')}</button>
+          <button type="submit" class="btn" aria-busy={backupBusy} disabled={backupBusy}>{t(dict, backupMode === 'export' ? 'whiteboard.encryptedExportAction' : 'whiteboard.encryptedImportAction')}</button>
         {/snippet}
       </Modal>
       <Modal
@@ -2054,8 +2054,8 @@
         onclose={() => { if (clearConfirmed) pendingClear?.(); clearConfirmed = false; pendingClear = null; }}
       >
         {#snippet actions()}
-          <button type="submit" class="btn-danger">{t(dict, 'whiteboard.clear')}</button>
           <button type="button" class="btn-secondary" on:click={() => { clearConfirmOpen = false; }}>{t(dict, 'rooms.cancel')}</button>
+          <button type="submit" class="btn-danger">{t(dict, 'whiteboard.clear')}</button>
         {/snippet}
       </Modal>
       {#if notice}

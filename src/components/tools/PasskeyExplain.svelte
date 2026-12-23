@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Disclosure from '../ui/Disclosure.svelte';
   import { t } from '../../lib/t';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../../lib/iconManifest';
@@ -30,12 +31,9 @@
 {/snippet}
 
 {#if collapsible}
-  <details class="more">
-    <summary>{t(dict, 'rooms.passkeyExplain.title')}</summary>
-    <div class="more__body">
-      {@render content()}
-    </div>
-  </details>
+  <Disclosure title={t(dict, 'rooms.passkeyExplain.title')}>
+    {@render content()}
+  </Disclosure>
 {:else}
   <section class="grid gap-3" aria-labelledby="passkey-explain-title">
     <h3 id="passkey-explain-title" class="label">{t(dict, 'rooms.passkeyExplain.title')}</h3>

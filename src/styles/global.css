@@ -262,6 +262,7 @@ html.dark {
     .btn-danger,
     .btn-link {
         --btn-fg: var(--on-accent);
+        --btn-inset: calc(1rem + 1px);
         @apply relative inline-flex min-h-10 min-w-0 items-center justify-center gap-2 rounded-md border border-transparent px-4 py-2 text-center text-sm font-medium leading-5;
         color: var(--btn-fg);
         transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
@@ -297,7 +298,7 @@ html.dark {
         background: var(--accent-strong);
     }
 
-    :is(.btn-secondary, .btn-ghost):not(:disabled, [aria-disabled="true"], [aria-busy="true"]):hover {
+    :is(.btn-secondary, .btn-ghost):not(:disabled, [aria-disabled="true"], [aria-busy="true"], [aria-pressed="true"], [aria-checked="true"]):hover {
         --btn-fg: var(--text);
         background: var(--surface-2);
     }
@@ -354,14 +355,17 @@ html.dark {
     }
 
     .btn-sm {
+        --btn-inset: calc(0.75rem + 1px);
         @apply min-h-8 px-3 py-1;
     }
 
     .btn-icon {
+        --btn-inset: 0.625rem;
         @apply w-10 px-0 py-0;
     }
 
     .btn-icon.btn-sm {
+        --btn-inset: 0.5rem;
         @apply w-8;
     }
 
@@ -379,6 +383,50 @@ html.dark {
         .btn-icon.btn-sm {
             @apply w-11;
         }
+
+        .btn-icon {
+            --btn-inset: 0.75rem;
+        }
+
+        .btn-icon.btn-sm {
+            --btn-inset: 0.875rem;
+        }
+    }
+
+    @media (max-width: 359px) {
+        :is(.btn, .btn-secondary, .btn-ghost, .btn-danger):not(.btn-sm, .btn-icon) {
+            --btn-inset: calc(0.75rem + 1px);
+            @apply px-3;
+        }
+    }
+
+    /* A ghost button shows no edge, so its label is what has to line up with the content around it. */
+    .flush-start {
+        margin-inline-start: calc(-1 * var(--btn-inset));
+    }
+
+    .flush-end,
+    .output-head .btn-ghost:last-of-type {
+        margin-inline-end: calc(-1 * var(--btn-inset));
+    }
+
+    @media (min-width: 640px) {
+        .actions > .btn-ghost:first-child {
+            margin-inline-start: calc(-1 * var(--btn-inset));
+        }
+    }
+
+    .form-actions {
+        @apply flex flex-wrap-reverse gap-2;
+    }
+
+    .form-actions > * {
+        flex: 1 1 auto;
+        white-space: nowrap;
+    }
+
+    .form-actions > :is(.btn, .btn-danger) {
+        flex-grow: 999;
     }
 
     :is(.btn, .btn-secondary, .btn-ghost, .btn-danger, .btn-link)[aria-busy="true"] {
@@ -801,6 +849,10 @@ html.dark {
         }
     }
 
+    :root {
+        --title-size: clamp(1.75rem, 1.1rem + 2.6vw, 2.5rem);
+    }
+
     .page-head {
         @apply relative mb-6 md:mb-8;
     }
@@ -809,8 +861,17 @@ html.dark {
         @apply pr-12 sm:pr-40;
     }
 
+    /* Centred on the first line of the title. */
     .about-open {
-        @apply absolute top-1 right-0;
+        --control: 2rem;
+        @apply absolute right-0;
+        top: calc((var(--title-size) * 1.25 - var(--control)) / 2);
+    }
+
+    @media (pointer: coarse) {
+        .about-open {
+            --control: 2.75rem;
+        }
     }
 
     @media (max-width: 639px) {
@@ -824,12 +885,12 @@ html.dark {
     }
 
     .about-list p {
-        @apply mt-1 mb-3 pl-5 text-base leading-relaxed text-muted;
+        @apply mb-3 text-base leading-relaxed text-muted;
     }
 
     .page-title {
         @apply font-semibold leading-tight text-text;
-        font-size: clamp(1.75rem, 1.1rem + 2.6vw, 2.5rem);
+        font-size: var(--title-size);
     }
 
     .page-lead {
@@ -838,6 +899,13 @@ html.dark {
 
     .section-title {
         @apply text-lg font-semibold text-text;
+    }
+
+    /* Lines up with the control beside it, which has a label above. */
+    @media (min-width: 768px) {
+        .tool-side {
+            padding-top: 1.5625rem;
+        }
     }
 
     .stack {
@@ -853,8 +921,12 @@ html.dark {
     }
 
     .composer {
-        @apply relative grid min-h-36 rounded-lg border border-control-line;
+        @apply relative grid min-h-36 rounded-md border border-control-line;
         transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+    }
+
+    html.dark .composer {
+        background-color: color-mix(in srgb, var(--control-line) 12%, transparent);
     }
 
     .composer:focus-within {
@@ -867,7 +939,7 @@ html.dark {
     }
 
     .composer__text {
-        @apply min-h-36 w-full resize-y rounded-lg bg-transparent p-4 pb-14 text-base leading-relaxed text-text outline-none placeholder:text-muted;
+        @apply min-h-36 w-full resize-y rounded-md bg-transparent px-3 pt-2 pb-14 text-base leading-relaxed text-text outline-none placeholder:text-muted;
     }
 
     .composer__attach {
@@ -875,7 +947,7 @@ html.dark {
     }
 
     .composer__file {
-        @apply flex min-w-0 items-center gap-3 self-center px-4 font-medium text-text;
+        @apply flex min-w-0 items-center gap-3 self-center px-3 font-medium text-text;
     }
 
     .composer__file > .icon {
@@ -945,14 +1017,6 @@ html.dark {
         @apply grid gap-4;
     }
 
-    .wizard__actions {
-        @apply flex gap-2;
-    }
-
-    .wizard__next {
-        @apply flex-1;
-    }
-
     .wizard__picture {
         @apply max-h-72 w-full rounded-lg border border-line object-contain;
     }
@@ -970,7 +1034,10 @@ html.dark {
     }
 
     @media (pointer: coarse) {
-        .choice-chips .chip,
+        button.chip {
+            @apply min-h-11;
+        }
+
         .wizard__dot {
             @apply min-h-11 min-w-11;
         }
@@ -1048,6 +1115,12 @@ html.dark {
     @media (pointer: coarse) {
         .tab {
             @apply min-h-11;
+        }
+    }
+
+    @media (max-width: 359px) {
+        .tab {
+            @apply px-1;
         }
     }
 
@@ -1418,7 +1491,7 @@ html.dark {
         transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
     }
 
-    button.chip:not(:disabled, [aria-disabled="true"]):hover {
+    button.chip:not(:disabled, [aria-disabled="true"], [aria-pressed="true"], [aria-checked="true"]):hover {
         @apply bg-surface-2;
     }
 
@@ -1470,26 +1543,28 @@ html.dark {
         }
     }
 
+    /* The chevron's own side bearing and the hover padding hang outside, so the arrow lines up with the content. */
     .more > summary {
-        @apply inline-flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-lg pr-2 text-sm font-semibold text-muted select-none;
+        @apply -mx-3 flex min-h-10 w-fit cursor-pointer list-none items-center gap-1 rounded-md py-1 pr-3 pl-2 text-sm font-semibold text-muted select-none;
+        max-width: calc(100% + 1.5rem);
+        transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
     }
 
     .more > summary::-webkit-details-marker {
         display: none;
     }
 
-    .more > summary::before {
-        content: "";
-        @apply ml-0.5 h-2 w-2 rotate-45 border-b-2 border-r-2 border-current;
-        transition: transform var(--duration-fast) var(--ease-out);
+    .more > summary > .icon {
+        @apply shrink-0;
+        transition: transform var(--duration-base) var(--ease-out);
     }
 
-    .more[open] > summary::before {
-        @apply -rotate-[135deg];
+    .more[open] > summary > .icon {
+        transform: rotate(180deg);
     }
 
     .more > summary:hover {
-        @apply text-text;
+        @apply bg-surface-2 text-text;
     }
 
     @media (pointer: coarse) {
@@ -1499,7 +1574,25 @@ html.dark {
     }
 
     .more__body {
-        @apply mt-3 grid gap-4;
+        @apply grid gap-4 pt-2 pb-1;
+    }
+
+    @supports selector(::details-content) {
+        .more {
+            interpolate-size: allow-keywords;
+        }
+
+        .more::details-content {
+            block-size: 0;
+            overflow-y: clip;
+            opacity: 0;
+            transition: block-size var(--duration-base) var(--ease-out), opacity var(--duration-base) var(--ease-out), content-visibility var(--duration-base) allow-discrete;
+        }
+
+        .more[open]::details-content {
+            block-size: auto;
+            opacity: 1;
+        }
     }
 
     .steps {
@@ -1526,6 +1619,8 @@ html.dark {
         background-color: color-mix(in srgb, var(--control-line) 12%, transparent);
     }
 
+    /* The box draws the ring; doubled class to outrank the ring of a lone invalid field. */
+    .passphrase .input.input[aria-invalid="true"]:focus-visible,
     .passphrase .input[aria-invalid="true"] {
         box-shadow: none;
     }
@@ -2000,6 +2095,12 @@ html.dark {
 
     .install-more {
         @apply flex flex-wrap gap-2 border-t border-line pt-6;
+    }
+
+    @media (max-width: 639px) {
+        .install-more {
+            @apply flex-col items-stretch;
+        }
     }
 
     .install-more a {
@@ -2503,7 +2604,16 @@ html.dark {
     }
     .modal__close {
         flex: none;
-        margin: -0.375rem -0.5rem 0 0;
+        margin: -0.25rem -0.5rem -0.25rem 0;
+    }
+    .modal__icon {
+        margin-block: -0.375rem;
+    }
+
+    @media (pointer: coarse) {
+        .modal__close {
+            margin: -0.625rem -0.875rem -0.625rem 0;
+        }
     }
 
     .modal__body {
@@ -2523,9 +2633,7 @@ html.dark {
         padding: 1.25rem;
     }
     .modal__actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.5rem;
+        flex: 1;
     }
     .modal__aside {
         display: flex;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FormActions from '../ui/FormActions.svelte';
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import Icon from '../Icon.svelte';
   import LinkWithQr from '../share/LinkWithQr.svelte';
@@ -305,10 +306,9 @@
     {:else if setup === 'password'}
       <form class="stack" novalidate on:submit|preventDefault={createWithPassword}>
         <NewPassword {dict} id="mk-password" label={t(dict, 'keys.me.passwordLabel')} hint={t(dict, 'keys.me.passwordHint')} bind:value={newPassword} attempted={passwordAttempted} bind:weakOk={weakPasswordOk} />
-        <div class="actions max-sm:flex-col max-sm:items-stretch">
+        <FormActions back={t(dict, 'common.back')} onback={() => { setup = 'choose'; passwordAttempted = false; }}>
           <button type="submit" class="btn" aria-busy={busy === 'password'} disabled={!!busy}>{t(dict, 'keys.me.createWithPassword')}</button>
-          <button type="button" class="btn-ghost" on:click={() => { setup = 'choose'; passwordAttempted = false; }}>{t(dict, 'common.back')}</button>
-        </div>
+        </FormActions>
       </form>
     {:else}
       <form class="stack" novalidate on:submit|preventDefault={importKey}>
@@ -320,18 +320,16 @@
           <label class="label" for="mk-import-password">{t(dict, 'keys.me.importPassword')}</label>
           <input id="mk-import-password" class="input" type="password" autocomplete="off" bind:value={importPassword} />
         </div>
-        <div class="actions max-sm:flex-col max-sm:items-stretch">
+        <FormActions back={t(dict, 'common.back')} onback={() => { setup = 'choose'; }}>
           <button type="submit" class="btn" aria-busy={busy === 'import'} disabled={!!busy}>{t(dict, 'keys.me.importApply')}</button>
-          <button type="button" class="btn-ghost" on:click={() => { setup = 'choose'; }}>{t(dict, 'common.back')}</button>
-        </div>
+        </FormActions>
       </form>
     {/if}
   {:else if current.state === 'pending'}
     <p class="status status--warn">{t(dict, 'keys.me.pending')}</p>
-    <div class="actions max-sm:flex-col max-sm:items-stretch">
+    <FormActions back={t(dict, 'keys.me.startOver')} onback={deleteKey} disabled={!!busy}>
       <button type="button" class="btn" aria-busy={busy === 'finish'} disabled={!!busy} on:click={finishSetup}><Icon name="fingerprint-pattern" />{t(dict, 'keys.me.finish')}</button>
-      <button type="button" class="btn-ghost" disabled={!!busy} on:click={deleteKey}>{t(dict, 'keys.me.startOver')}</button>
-    </div>
+    </FormActions>
   {:else if current.state === 'outdated'}
     <p class="status status--warn">{t(dict, 'keys.me.outdated')}</p>
     <form class="stack" novalidate on:submit|preventDefault={updateKey}>
@@ -342,10 +340,9 @@
         </div>
       {/if}
       {#if !confirmDelete}
-        <div class="actions max-sm:flex-col max-sm:items-stretch">
+        <FormActions back={t(dict, 'keys.me.delete')} onback={() => { confirmDelete = true; error = ''; }} disabled={!!busy}>
           <button type="submit" class="btn" aria-busy={busy === 'update'} disabled={!!busy}><Icon name={current.kind === 'passkey' ? 'fingerprint-pattern' : 'key'} />{t(dict, 'keys.me.update')}</button>
-          <button type="button" class="btn-ghost" disabled={!!busy} on:click={() => { confirmDelete = true; error = ''; }}><Icon name="trash" />{t(dict, 'keys.me.delete')}</button>
-        </div>
+        </FormActions>
       {/if}
     </form>
     {#if confirmDelete}
@@ -355,10 +352,9 @@
           {#if current.kind === 'passkey'}<p>{t(dict, 'keys.me.deletePasskeyNote')}</p>{/if}
         </div>
       </div>
-      <div class="actions max-sm:flex-col max-sm:items-stretch">
+      <FormActions back={t(dict, 'common.back')} onback={() => { confirmDelete = false; }}>
         <button type="button" class="btn-danger" aria-busy={busy === 'delete'} disabled={!!busy} on:click={deleteKey}><Icon name="trash" />{t(dict, 'keys.me.deleteYes')}</button>
-        <button type="button" class="btn-ghost" on:click={() => { confirmDelete = false; }}>{t(dict, 'common.back')}</button>
-      </div>
+      </FormActions>
     {/if}
   {:else if ready}
     <dl class="review">
@@ -399,10 +395,9 @@
             <input id="mk-unlock" class="input" type="password" autocomplete="off" bind:value={unlockPassword} />
           </div>
         {/if}
-        <div class="actions max-sm:flex-col max-sm:items-stretch">
+        <FormActions back={t(dict, 'common.back')} onback={() => { renaming = false; }}>
           <button type="submit" class="btn" aria-busy={busy === 'rename'} disabled={!!busy}>{t(dict, 'keys.me.renameSave')}</button>
-          <button type="button" class="btn-ghost" on:click={() => { renaming = false; }}>{t(dict, 'common.back')}</button>
-        </div>
+        </FormActions>
       </form>
     {/if}
 
@@ -413,10 +408,9 @@
         {:else}
           <p class="hint">{t(dict, 'keys.me.backupSamePassword')}</p>
         {/if}
-        <div class="actions max-sm:flex-col max-sm:items-stretch">
+        <FormActions back={t(dict, 'common.back')} onback={() => { backupOpen = false; backupAttempted = false; }}>
           <button type="submit" class="btn" aria-busy={busy === 'backup'} disabled={!!busy}><Icon name="download" />{t(dict, 'keys.me.backup')}</button>
-          <button type="button" class="btn-ghost" on:click={() => { backupOpen = false; backupAttempted = false; }}>{t(dict, 'common.back')}</button>
-        </div>
+        </FormActions>
       </form>
     {/if}
 
@@ -427,10 +421,9 @@
           {#if ready.kind === 'passkey'}<p>{t(dict, 'keys.me.deletePasskeyNote')}</p>{/if}
         </div>
       </div>
-      <div class="actions max-sm:flex-col max-sm:items-stretch">
+      <FormActions back={t(dict, 'common.back')} onback={() => { confirmDelete = false; }}>
         <button type="button" class="btn-danger" aria-busy={busy === 'delete'} disabled={!!busy} on:click={deleteKey}><Icon name="trash" />{t(dict, 'keys.me.deleteYes')}</button>
-        <button type="button" class="btn-ghost" on:click={() => { confirmDelete = false; }}>{t(dict, 'common.back')}</button>
-      </div>
+      </FormActions>
     {/if}
 
     {#if !renaming && !backupOpen && !confirmDelete}

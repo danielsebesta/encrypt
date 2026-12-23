@@ -36,7 +36,7 @@
   <div class="strength strength--{level}">
     <span class="strength__track" aria-hidden="true"><span style="width: {Math.max(12, (100 * met) / rules.length)}%"></span></span>
     <span class="strength__label">{t(dict, `common.strength.${level}`)}</span>
-    <button type="button" class="btn-ghost btn-sm btn-icon" aria-label={label} title={label} aria-expanded={rulesOpen} aria-controls={id} onclick={() => { rulesOpen = !rulesOpen; }}><Icon name="help" /></button>
+    <button type="button" class="btn-ghost btn-sm btn-icon flush-end" aria-label={label} title={label} aria-expanded={rulesOpen} aria-controls={id} onclick={() => { rulesOpen = !rulesOpen; }}><Icon name="help" /></button>
   </div>
 {/if}
 <ul {id} class="password-rules" class:sr-only={meter && !rulesOpen} aria-label={label}>
