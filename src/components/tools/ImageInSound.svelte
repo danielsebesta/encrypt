@@ -503,7 +503,7 @@
               <output class="font-mono text-sm tabular-nums text-text" for="sound-strength">{Math.round(imageStrength * 100)}%</output>
             {/snippet}
             {#snippet children(control)}
-              <input {...control} type="range" min="0.1" max="1" step="0.05" aria-valuetext={`${Math.round(imageStrength * 100)}%`} bind:value={imageStrength} />
+              <input {...control} type="range" min="0.1" max="1" step="0.05" aria-valuetext={`${Math.round(imageStrength * 100)}%`} bind:value={imageStrength} style="--fill: {(imageStrength - 0.1) / 0.9}" />
             {/snippet}
           </Field>
         {/if}

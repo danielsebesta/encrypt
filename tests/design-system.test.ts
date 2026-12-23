@@ -263,3 +263,7 @@ test('expanding sections and form footers go through the shared primitives', () 
     assert.doesNotMatch(file.text, /class="actions[^"]*">(?:(?!<\/div>)[\s\S])*'common\.back'/, `${file.path}: use ui/FormActions.svelte`);
   }
 });
+
+test('every slider tells its track how far it is filled', () => {
+  for (const file of files) for (const [tag] of file.text.matchAll(/<input[^\n]*type="range"[^\n]*/g)) assert.match(tag, /style="--fill: \{/, `${file.path}: ${tag.trim().slice(0, 80)}`);
+});

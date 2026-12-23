@@ -702,8 +702,8 @@ html.dark {
         @apply cursor-not-allowed opacity-100;
     }
 
-    input[type="range"]:disabled::-webkit-slider-runnable-track {
-        background: var(--line-soft);
+    input[type="range"]:disabled:disabled::-webkit-slider-runnable-track {
+        background: linear-gradient(to right, var(--control-line) calc(0.5rem + var(--fill, 0) * (100% - 1rem)), var(--line-soft) 0);
     }
 
     input[type="range"]:disabled::-moz-range-track {
@@ -718,10 +718,11 @@ html.dark {
         background: var(--muted);
     }
 
+    /* --fill (0 to 1) is where the thumb stands; the track is coloured up to its middle. Firefox has ::-moz-range-progress. */
     input[type="range"]::-webkit-slider-runnable-track {
         height: 6px;
         border-radius: 3px;
-        background: var(--line);
+        background: linear-gradient(to right, var(--accent) calc(0.5rem + var(--fill, 0) * (100% - 1rem)), var(--line) 0);
     }
 
     input[type="range"]::-moz-range-track {

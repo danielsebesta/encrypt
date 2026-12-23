@@ -528,7 +528,7 @@
                 {/if}
                 <div class="field">
                   <label class="label" for="call-volume">{t(dict, 'chat.callVolume')}</label>
-                  <input id="call-volume" type="range" min="0" max="1" step="0.05" value={callVolume} disabled={callAudioMuted} on:input={(e) => onsetvolume((e.currentTarget as HTMLInputElement).value)} />
+                  <input id="call-volume" type="range" min="0" max="1" step="0.05" value={callVolume} style="--fill: {callVolume}" disabled={callAudioMuted} on:input={(e) => onsetvolume((e.currentTarget as HTMLInputElement).value)} />
                 </div>
               </div>
               <label class="check">
@@ -555,7 +555,7 @@
                           <Icon name="volume-1" />
                         {/if}
                       </button>
-                      <input type="range" min="0" max="1" step="0.05" value={peer.volume} disabled={callAudioMuted || peer.audioMuted} on:input={(e) => onsetpeervolume(peer.id, (e.currentTarget as HTMLInputElement).value)} aria-label={`${t(dict, 'chat.callVolume')} ${peer.name}`} />
+                      <input type="range" min="0" max="1" step="0.05" value={peer.volume} style="--fill: {peer.volume}" disabled={callAudioMuted || peer.audioMuted} on:input={(e) => onsetpeervolume(peer.id, (e.currentTarget as HTMLInputElement).value)} aria-label={`${t(dict, 'chat.callVolume')} ${peer.name}`} />
                     </div>
                   {/each}
                 </div>
