@@ -54,8 +54,6 @@
   "404.text": "This address does not exist or has moved.",
   "404.ctaPrimary": "Go to the home page",
   "404.ctaSecondary": "Report a problem",
-  "404.secret": "Nothing here. We looked twice, but we can’t read most things anyway.",
-  "404.decrypt": "Decrypt this",
   "403.meta.title": "403 – Access Denied",
   "403.meta.description": "This request was blocked by our security checks.",
   "403.h1": "Access denied",

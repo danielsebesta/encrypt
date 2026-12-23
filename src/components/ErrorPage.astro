@@ -2,7 +2,6 @@
 import Layout from '../layouts/Layout.astro';
 import { getTranslations, t, type Locale } from '../lib/i18n';
 import { REPO_URL } from '../lib/repo';
-import Icon from './Icon.astro';
 
 interface Props {
   code: '403' | '404' | '500';
@@ -12,50 +11,16 @@ const { code } = Astro.props;
 const locale = (Astro.currentLocale ?? 'en') as Locale;
 const dict = getTranslations(locale);
 const homeHref = '/';
-const secret = code === '404' ? t(dict, '404.secret') : '';
-const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-const sealed = Array.from(secret, (char, i) => ALPHABET[(char.codePointAt(0)! * 31 + i * i * 7 + i * 13) % ALPHABET.length]).join('');
 ---
 
-<Layout title={t(dict, `${code}.meta.title`)} description={t(dict, `${code}.meta.description`)} robots="noindex, follow">
-  <div class="page text-center">
+<Layout title={t(dict, `${code}.meta.title`)} description={t(dict, `${code}.meta.description`)} robots="noindex, follow" mainClass="grid content-center">
+  <div class="page py-10 text-center md:py-10">
     <p class="error-code">{code}</p>
-    <h1 class="page-title mt-1">{t(dict, `${code}.h1`)}</h1>
+    <h1 class="page-title">{t(dict, `${code}.h1`)}</h1>
     <p class="page-lead mx-auto">{t(dict, `${code}.text`)}</p>
     <div class="actions mt-8 justify-center">
       <a href={homeHref} class="btn">{t(dict, `${code}.ctaPrimary`)}</a>
       <a href={`${REPO_URL}/issues`} target="_blank" rel="noopener noreferrer" class="btn-secondary">{t(dict, `${code}.ctaSecondary`)}</a>
     </div>
-    {secret && (
-      <div class="error-secret" data-secret={secret}>
-        <p class="error-secret__text" aria-hidden="true" data-secret-text>{sealed}</p>
-        <p class="sr-only" role="status" data-secret-status></p>
-        <button type="button" class="btn-ghost btn-sm" data-secret-open><Icon name="lock-keyhole-open" />{t(dict, '404.decrypt')}</button>
-      </div>
-    )}
   </div>
 </Layout>
-
-<script>
-  import { prefersReducedMotion } from '../lib/appPrefs';
-  import { playFrames, sealFrame } from '../lib/scramble';
-
-  const root = document.querySelector<HTMLElement>('[data-secret]');
-  const text = root?.querySelector<HTMLElement>('[data-secret-text]');
-  const button = root?.querySelector<HTMLButtonElement>('[data-secret-open]');
-  const status = root?.querySelector<HTMLElement>('[data-secret-status]');
-  if (root && text && button && status) {
-    button.addEventListener('click', () => {
-      const secret = root.dataset.secret ?? '';
-      const sealed = text.textContent ?? '';
-      const open = () => {
-        text.textContent = secret;
-        text.classList.add('error-secret__text--open');
-      };
-      status.textContent = secret;
-      button.remove();
-      if (prefersReducedMotion()) open();
-      else playFrames(350, (progress) => { text.textContent = sealFrame(sealed, secret, progress); }, open);
-    }, { once: true });
-  }
-</script>

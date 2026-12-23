@@ -54,8 +54,6 @@
   "404.text": "Ten adres nie istnieje lub został przeniesiony.",
   "404.ctaPrimary": "Przejdź na stronę główną",
   "404.ctaSecondary": "Zgłoś problem",
-  "404.secret": "Nic tu nie ma. Sprawdziliśmy dwa razy, ale większości rzeczy i tak nie umiemy przeczytać.",
-  "404.decrypt": "Odszyfruj",
   "403.meta.title": "403 – Odmowa dostępu",
   "403.meta.description": "To żądanie zostało zablokowane przez nasze zabezpieczenia.",
   "403.h1": "Odmowa dostępu",

@@ -54,8 +54,6 @@
   "404.text": "Táto adresa neexistuje alebo bola presunutá.",
   "404.ctaPrimary": "Prejsť na úvodnú stránku",
   "404.ctaSecondary": "Nahlásiť problém",
-  "404.secret": "Nič tu nie je. Pozerali sme sa dvakrát, ale väčšinu vecí aj tak prečítať nevieme.",
-  "404.decrypt": "Dešifrovať",
   "403.meta.title": "403 – Prístup zamietnutý",
   "403.meta.description": "Táto požiadavka bola zablokovaná našimi bezpečnostnými kontrolami.",
   "403.h1": "Prístup zamietnutý",

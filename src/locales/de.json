@@ -54,8 +54,6 @@
   "404.text": "Diese Adresse existiert nicht oder wurde verschoben.",
   "404.ctaPrimary": "Zur Startseite",
   "404.ctaSecondary": "Problem melden",
-  "404.secret": "Hier ist nichts. Wir haben zweimal nachgesehen, aber das meiste können wir sowieso nicht lesen.",
-  "404.decrypt": "Entschlüsseln",
   "403.meta.title": "403 – Zugriff verweigert",
   "403.meta.description": "Diese Anfrage wurde von unseren Sicherheitsprüfungen blockiert.",
   "403.h1": "Zugriff verweigert",

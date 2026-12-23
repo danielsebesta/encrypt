@@ -54,8 +54,6 @@
   "404.text": "Cette adresse n’existe pas ou a été déplacée.",
   "404.ctaPrimary": "Aller à la page d’accueil",
   "404.ctaSecondary": "Signaler un problème",
-  "404.secret": "Il n’y a rien ici. Nous avons regardé deux fois, mais nous ne pouvons pas lire grand-chose de toute façon.",
-  "404.decrypt": "Déchiffrer",
   "403.meta.title": "403 – Accès refusé",
   "403.meta.description": "Cette requête a été bloquée par nos contrôles de sécurité.",
   "403.h1": "Accès refusé",

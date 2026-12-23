@@ -54,8 +54,6 @@
   "404.text": "Esta dirección no existe o se ha movido.",
   "404.ctaPrimary": "Ir a la página de inicio",
   "404.ctaSecondary": "Informar de un problema",
-  "404.secret": "Aquí no hay nada. Hemos mirado dos veces, aunque la mayoría de las cosas no las podemos leer.",
-  "404.decrypt": "Descifrar",
   "403.meta.title": "403 – Acceso denegado",
   "403.meta.description": "Esta solicitud fue bloqueada por nuestros controles de seguridad.",
   "403.h1": "Acceso denegado",
