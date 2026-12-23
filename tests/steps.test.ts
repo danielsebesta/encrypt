@@ -6,13 +6,13 @@ import { isCapsuleFragment } from '../src/lib/shareLink';
 const LOCALES = ['en', 'cs', 'de', 'es', 'fr', 'sk', 'pl'] as const;
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const words = (text: string) => text.replace(/[?!.:;]/g, ' ').trim().split(/\s+/).filter(Boolean).length;
-const STEP = /^(?:tools\.\w+\.step\.\d|(?:common|chat)\.setup\.\w+|home\.how\.\d)\.(title|sub)$/;
+const STEP = /^(?:tools\.\w+\.step\.\d|(?:common|chat)\.setup\.\w+)\.(title|sub)$/;
 
 test('every step asks one short question in every language', () => {
   for (const locale of LOCALES) {
     const dict = JSON.parse(read(`src/locales/${locale}.json`)) as Record<string, string>;
     const keys = Object.keys(dict).filter((key) => STEP.test(key));
-    assert.ok(keys.length >= 30, `${locale}: ${keys.length} step texts`);
+    assert.ok(keys.length >= 24, `${locale}: ${keys.length} step texts`);
     for (const key of keys) assert.ok(words(dict[key]) <= (key.endsWith('title') ? 6 : 10), `${locale} ${key}: ${dict[key]}`);
   }
 });

@@ -1143,27 +1143,6 @@ html.dark {
         @apply col-span-2 mt-3;
     }
 
-    .how-open {
-        @apply justify-self-start;
-    }
-
-    .how-visual {
-        @apply grid min-h-40 content-center justify-items-center gap-4 rounded-lg border border-line bg-surface-2 p-4 text-center text-text;
-    }
-
-    .how-visual > .icon {
-        @apply h-8 w-8 text-accent;
-    }
-
-    .how-visual code {
-        @apply max-w-full text-base;
-        overflow-wrap: anywhere;
-    }
-
-    .how-visual .how-visual__bytes {
-        @apply text-sm leading-relaxed text-muted;
-    }
-
     .tabs {
         @apply relative flex gap-1 border-b border-line;
     }
@@ -2350,7 +2329,7 @@ html.dark {
     @media (min-width: 1024px) {
         .home-hero {
             @apply content-center;
-            grid-template: "copy form" "facts form" / minmax(0, 1fr) minmax(0, 1fr);
+            grid-template: "copy form" "points form" / minmax(0, 1fr) minmax(0, 1fr);
             min-height: min(76svh, 52rem);
         }
 
@@ -2364,8 +2343,8 @@ html.dark {
             grid-area: form;
         }
 
-        .home-hero__facts {
-            grid-area: facts;
+        .home-hero__points {
+            grid-area: points;
         }
     }
 
@@ -2434,20 +2413,16 @@ html.dark {
         text-wrap: balance;
     }
 
-    .home-hero__facts {
-        @apply grid content-start justify-items-start gap-5 border-t border-line pt-6;
+    .home-hero__points {
+        @apply m-0 grid list-none content-start gap-3 border-t border-line p-0 pt-6 text-text;
     }
 
-    .home-hero__facts dl {
-        @apply m-0 grid w-full grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4 lg:grid-cols-2;
+    .home-hero__points li {
+        @apply flex items-start gap-3;
     }
 
-    .home-hero__facts dt {
-        @apply font-mono text-xl font-medium text-text;
-    }
-
-    .home-hero__facts dd {
-        @apply ml-0 text-sm text-muted;
+    .home-hero__points .icon {
+        @apply mt-0.5 shrink-0 text-accent;
     }
 
     .home-title {

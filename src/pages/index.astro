@@ -2,7 +2,6 @@
 import Layout from '../layouts/Layout.astro';
 import AppShowcase from '../components/AppShowcase.astro';
 import Icon from '../components/Icon.astro';
-import HowItWorks from '../components/home/HowItWorks.svelte';
 import HomeQuickStart from '../components/home/HomeQuickStart.svelte';
 import { tools } from '../lib/tools';
 import { getTranslations, t, pickDict, type Locale } from '../lib/i18n';
@@ -65,8 +64,7 @@ const toolLinks = [...tools].sort((a, b) => toolOrder.indexOf(a.slug) - toolOrde
   icon: tool.icon,
   text: t(dict, `home.tools.tasks.${toolText[tool.slug]}`),
 }));
-const facts = [[t(dict, 'home.facts.size'), 'file'], ['24 h', 'expiry'], ['0', 'readable'], ['MIT', 'free']] as const;
-const howDict = pickDict(dict, ['home.how', 'common.step'], ['common.back', 'common.close', 'common.done', 'home.safe.more']);
+const heroPoints = [[1, 'file'], [2, 'video'], [3, 'flame'], [4, 'shield-keyhole'], [5, 'circle-check-big']] as const;
 const jsonLdExtra = [
   {
     '@type': 'ItemList',
@@ -101,12 +99,9 @@ const jsonLdExtra = [
       <div class="home-hero__form panel" id="try">
         <HomeQuickStart client:visible locale={locale} dict={tryDict} />
       </div>
-      <div class="home-hero__facts">
-        <dl aria-label={t(dict, 'home.limits.title')}>
-          {facts.map(([value, key]) => <div><dt>{value}</dt><dd>{t(dict, `home.facts.${key}`)}</dd></div>)}
-        </dl>
-        <HowItWorks client:idle dict={howDict} />
-      </div>
+      <ul class="home-hero__points">
+        {heroPoints.map(([n, icon]) => <li><Icon name={icon} size={20} />{t(dict, `home.hero.point.${n}`)}</li>)}
+      </ul>
     </section>
 
     <section class="home-tools" aria-labelledby="home-tools-title">
