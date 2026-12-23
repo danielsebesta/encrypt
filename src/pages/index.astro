@@ -2,6 +2,7 @@
 import Layout from '../layouts/Layout.astro';
 import AppShowcase from '../components/AppShowcase.astro';
 import Icon from '../components/Icon.astro';
+import DemoVideo from '../components/home/DemoVideo.astro';
 import HomeQuickStart from '../components/home/HomeQuickStart.svelte';
 import { tools } from '../lib/tools';
 import { getTranslations, t, pickDict, type Locale } from '../lib/i18n';
@@ -107,6 +108,11 @@ const jsonLdExtra = [
       <div class="home-hero__form panel" id="try">
         <HomeQuickStart client:visible locale={locale} dict={tryDict} />
       </div>
+    </section>
+
+    <section class="home-demo" aria-labelledby="home-demo-title">
+      <h2 id="home-demo-title" class="section-title">{t(dict, 'home.demo.title')}</h2>
+      <DemoVideo dict={dict} />
     </section>
 
     <section class="home-uses" aria-labelledby="home-uses-title">

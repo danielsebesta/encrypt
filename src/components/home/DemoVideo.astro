@@ -1,0 +1,69 @@
+---
+import Icon from '../Icon.astro';
+import { t } from '../../lib/i18n';
+
+interface Props {
+  dict: Record<string, string>;
+}
+
+const { dict } = Astro.props;
+---
+
+<div class="demo-video" data-demo>
+  {(['light', 'dark'] as const).map((scheme) => (
+    <video
+      class:list={['demo-video__player', `demo-video__player--${scheme}`]}
+      width="1280"
+      height="720"
+      poster={`/demo/demo-${scheme}.webp?v=1`}
+      preload="none"
+      muted
+      loop
+      playsinline
+      disablepictureinpicture
+      aria-label={t(dict, 'home.demo.label')}
+    >
+      <source src={`/demo/demo-${scheme}.webm?v=1`} type="video/webm" />
+      <source src={`/demo/demo-${scheme}.mp4?v=1`} type="video/mp4" />
+    </video>
+  ))}
+  <button type="button" class="btn-secondary btn-sm btn-icon demo-video__toggle" data-demo-toggle aria-label={t(dict, 'home.demo.play')} data-play={t(dict, 'home.demo.play')} data-pause={t(dict, 'home.demo.pause')}>
+    <Icon name="play" class="demo-video__play" />
+    <Icon name="pause" class="demo-video__pause" />
+  </button>
+</div>
+
+<script>
+  import { prefersReducedMotion } from '../../lib/appPrefs';
+
+  const root = document.querySelector<HTMLElement>('[data-demo]');
+  const toggle = root?.querySelector<HTMLButtonElement>('[data-demo-toggle]');
+  if (root && toggle) {
+    const videos = [...root.querySelectorAll('video')];
+    const visible = new Set<HTMLVideoElement>();
+    let wanted = !prefersReducedMotion();
+
+    const sync = () => {
+      for (const video of videos) {
+        if (wanted && visible.has(video)) void video.play().catch(() => {});
+        else video.pause();
+      }
+      root.classList.toggle('demo-video--playing', wanted);
+      toggle.setAttribute('aria-label', (wanted ? toggle.dataset.pause : toggle.dataset.play) ?? '');
+    };
+
+    // A hidden video never intersects, so switching the theme also switches which one plays and downloads.
+    const observer = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) visible.add(target as HTMLVideoElement);
+        else visible.delete(target as HTMLVideoElement);
+      }
+      sync();
+    }, { threshold: 0.35 });
+    videos.forEach((video) => observer.observe(video));
+    toggle.addEventListener('click', () => {
+      wanted = !wanted;
+      sync();
+    });
+  }
+</script>
