@@ -2,7 +2,6 @@
   import LockIcon from './LockIcon.svelte';
   import { haptic } from '../../lib/haptics';
   import { pulse } from '../../lib/motion';
-  import { playSound } from '../../lib/sounds';
   import { tick, type Snippet } from 'svelte';
   import FormActions from './FormActions.svelte';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
@@ -69,10 +68,8 @@
 
   let shut = $state(false);
   $effect(() => {
-    if (!onResult) return;
+    if (!onResult || !seal) return;
     shut = false;
-    playSound('seal');
-    if (!seal) return;
     const timer = setTimeout(() => {
       shut = true;
       haptic('medium');

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { playSound } from '../../lib/sounds';
   import FormActions from '../ui/FormActions.svelte';
   import Disclosure from '../ui/Disclosure.svelte';
   import { QR_COLORS } from '../../lib/qrColors';
@@ -422,7 +421,6 @@
     }
     step = 'result';
     haptic('success');
-    playSound('seal');
     sealFrom = files.length ? files[0].name : textInput;
     resultOpen = true;
     await tick();

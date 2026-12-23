@@ -2,7 +2,6 @@
   import LockIcon from '../ui/LockIcon.svelte';
   import MorphIcon from '../ui/MorphIcon.svelte';
   import { pulse } from '../../lib/motion';
-  import { playSound } from '../../lib/sounds';
   import { haptic } from '../../lib/haptics';
   import { ListItem, MenuList, MenuListItem, Popover, Sheet } from 'konsta/svelte';
   import { syncAnswerDelay } from '../../lib/whiteboardSyncElection';
@@ -973,7 +972,6 @@
   }
 
   function settled(kind: 'lock' | 'unlock') {
-    playSound(kind);
     haptic(kind === 'lock' ? 'medium' : 'light');
     if (kind === 'lock') pulse(rootEl);
   }

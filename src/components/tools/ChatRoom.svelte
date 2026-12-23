@@ -2,7 +2,6 @@
   import LockIcon from '../ui/LockIcon.svelte';
   import Reel from '../ui/Reel.svelte';
   import { hop, pixelReveal, pulse } from '../../lib/motion';
-  import { playSound } from '../../lib/sounds';
   import { haptic } from '../../lib/haptics';
   import { Button, Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Progressbar, Sheet } from 'konsta/svelte';
   import {
@@ -2909,7 +2908,6 @@
     if (roomLocked === locked) return;
     roomLocked = locked;
     addSystemMessage(t(dict, locked ? 'common.roomLock.on' : 'common.roomLock.off'), 0);
-    playSound(locked ? 'lock' : 'unlock');
     haptic(locked ? 'medium' : 'light');
     if (locked) pulse(messagesEl?.closest('.chat-container'));
   }
