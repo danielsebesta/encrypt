@@ -2,7 +2,7 @@
 
 # Encrypt.click
 
-**Chat like nobody's watching. Because no one is.**
+**Send files, chat & call. Nobody else sees a thing.**
 
 Files, chats and calls are encrypted in your browser before they leave.<br>
 Free, no account, open source, and you can run your own copy on Cloudflare in one click or in one Docker container.
@@ -26,7 +26,7 @@ Free, no account, open source, and you can run your own copy on Cloudflare in on
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/home-dark.webp">
-  <img src="docs/readme/home-light.webp" alt="The Encrypt.click home page: the tagline, four security points, the crypto stack and the share form" width="100%">
+  <img src="docs/readme/home-light.webp" alt="The Encrypt.click home page: a headline, five things it can do and a form that sends a message or file" width="100%">
 </picture>
 
 ## What it does
@@ -38,6 +38,21 @@ Free, no account, open source, and you can run your own copy on Cloudflare in on
 | **Whiteboard** | A shared canvas, synced live through Yjs and encrypted end to end: pressure-sensitive pen, shapes, sticky notes, pictures, a laser pointer and a board chat. |
 | **My rooms** | Save rooms on this device to come back without the password or link. The secrets are wrapped under a key that only your passkey releases (WebAuthn PRF). |
 | **Tools** | Chat cipher, time capsule, steganography, photo cipher and image in sound. All of them run locally. |
+
+<table>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/share-dark.webp"><img src="docs/readme/share-light.webp" alt="A finished share: one link, a copy button and a QR code" width="100%"></picture><br><b>One link that opens it</b></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/chat-dark.webp"><img src="docs/readme/chat-light.webp" alt="A private chat room with three people" width="100%"></picture><br><b>Private rooms for chat and calls</b></td>
+  </tr>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/whiteboard-dark.webp"><img src="docs/readme/whiteboard-light.webp" alt="A shared whiteboard with a drawing, another person’s cursor and a small chat" width="100%"></picture><br><b>A whiteboard to draw on together</b></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/capsule-dark.webp"><img src="docs/readme/capsule-light.webp" alt="The time capsule asking when it should open" width="100%"></picture><br><b>A time capsule nobody opens early</b></td>
+  </tr>
+</table>
+
+The same rooms and shares also live in an app you install from the browser, with an iOS and an Android look:
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/app-dark.webp"><img src="docs/readme/app-light.webp" alt="The app on a phone: saved chats, an iOS chat room and an Android chat room" width="100%"></picture>
 
 ## Security at a glance
 
