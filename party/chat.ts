@@ -16,7 +16,6 @@ type RoomState = {
 // closes, so members can tell which of them left. It links nothing across connections and the relay learns nothing new.
 type ChatConnectionState = {
   joined: boolean;
-  locker?: boolean;
   tag?: string;
   push?: string;
   pushEpoch?: number;
@@ -66,12 +65,6 @@ export default class ChatRoom {
 
   onConnect(conn: RoomConnection, client?: string) {
     if (!this.access.admit(conn, client)) return;
-    if (this.access.locked()) {
-      conn.send(JSON.stringify({ type: "error", code: "ROOM_LOCKED" }));
-      this.access.revoke(conn, 4001, "ROOM_LOCKED");
-      return;
-    }
-
     this.pushBackCleanup();
     conn.setState({ joined: false });
     this.access.open(conn);
@@ -106,7 +99,11 @@ export default class ChatRoom {
       case "join": {
         const alreadyJoined = this.access.has(sender);
         if (this.access.full(sender)) { this.access.revoke(sender, 4008, "ROOM_FULL"); return; }
-        if (!await this.access.join(sender, parsed.token, () => this.access.locked())) { this.access.revoke(sender, 4003, "FORBIDDEN"); return; }
+        if (!await this.access.join(sender, parsed.token, parsed.pass)) {
+          if (this.access.shutOut(sender, parsed.pass)) this.access.revoke(sender, 4001, "ROOM_LOCKED");
+          else this.access.revoke(sender, 4003, "FORBIDDEN");
+          return;
+        }
         const hadConfig = Boolean(this.state.config);
         if (!this.state.config) {
           await this.setRoomConfig(parsed.config);
@@ -179,17 +176,11 @@ export default class ChatRoom {
         break;
 
       case "lock":
-        if (!this.isJoined(sender) || this.access.locked()) return;
-        this.access.setLocker(sender, true);
-        this.broadcast(JSON.stringify({ type: "locked" }));
+        if (this.isJoined(sender)) this.access.lock();
         break;
 
       case "unlock":
-        if (!this.isJoined(sender)) return;
-        if (this.access.isLocker(sender)) {
-          this.access.setLocker(sender, false);
-          this.broadcast(JSON.stringify({ type: "unlocked" }));
-        }
+        if (this.isJoined(sender)) this.access.unlock();
         break;
 
       case "turn-grant": {
@@ -211,11 +202,7 @@ export default class ChatRoom {
   onClose(conn: RoomConnection) {
     const wasJoined = this.access.wasMember(conn);
     const tag = this.tagOf(conn);
-    const held = this.access.isLocker(conn);
     this.access.remove(conn);
-    if (held) {
-      this.broadcast(JSON.stringify({ type: "unlocked" }));
-    }
     if (wasJoined) this.broadcastPresence(tag, [conn.id]);
     if (this.getConnectionCount([conn.id]) === 0) this.pushBackCleanup();
   }

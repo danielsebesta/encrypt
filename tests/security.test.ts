@@ -100,7 +100,7 @@ for (const Server of [Chat, Whiteboard]) test(`${Server.name}: unauthorized lock
   await server.onMessage(JSON.stringify({ type: 'lock' }), good as any);
   assert.ok(good.messages.some(m => m.type === 'locked'));
   await server.onMessage(JSON.stringify({ type: 'join', token }), waiting as any);
-  assert.equal(waiting.closed, 4003);
+  assert.equal(waiting.closed, 4001);
   await server.onMessage(JSON.stringify({ type: 'unlock' }), bad as any);
   assert.equal(good.messages.filter(m => m.type === 'unlocked').length, 0);
   server.onClose(bad as any); server.onClose(waiting as any); server.onClose(good as any);
@@ -251,7 +251,7 @@ for (const [Server, budget] of [[Chat, 150], [Whiteboard, 300]] as const) test(`
   for (let i = 0; i < budget && !flooder.closed; i++) await server.onMessage('{}', flooder as any);
   assert.equal(flooder.closed, 4008);
   assert.equal(server.access.has(flooder as any), false);
-  assert.equal(server.access.locked(), false);
+  assert.equal(server.access.locked(), true, 'the lock outlives the member who set it');
 
   const relay = JSON.stringify(Server === Chat
     ? { type: 'message', id: 'late', payload: 'A'.repeat(64) }
@@ -276,7 +276,7 @@ for (const [Server, budget] of [[Chat, 150], [Whiteboard, 300]] as const) test(`
   const before = peer.messages.length;
   room.drop(flooder); server.onClose(flooder as any);
   const departure = peer.messages.slice(before);
-  assert.ok(departure.some(m => m.type === 'unlocked'));
+  assert.ok(!departure.some(m => m.type === 'unlocked'));
   assert.ok(departure.some(m => m.type === 'presence' && m.count === 1 && (Server !== Chat || m.left === flooder.state.tag)));
   server.onClose(peer as any);
 });
@@ -416,4 +416,48 @@ test('a push subscribe older than the latest mute is ignored, also after hiberna
   await h.send(c, subscription('device', 'D', 5), rebuilt);
   assert.deepEqual(h.endpoints(), [pushEndpoint('device')]);
   h.leave();
+});
+
+for (const Server of [Chat, Whiteboard]) test(`${Server.name}: a locked room lets its members back in and nobody else`, async () => {
+  const token = 'a'.repeat(64);
+  const room = fakeRoom(await accessChannel(token));
+  const server = new Server(room.host);
+  const enter = async (id: string, pass?: string) => {
+    const c = room.conn(id);
+    server.onConnect(c as any);
+    await server.onMessage(JSON.stringify({ type: 'join', token, pass, config: { mode: 'live', authMode: 'password', v: 3 } }), c as any);
+    return c;
+  };
+  const leave = (c: any) => { room.drop(c); server.onClose(c); };
+  const passOf = (c: any) => c.messages.findLast((m: any) => m.type === 'locked')?.pass as string;
+
+  const ann = await enter('ann'), bob = await enter('bob');
+  await server.onMessage(JSON.stringify({ type: 'lock' }), ann as any);
+  const pass = passOf(bob);
+  assert.match(pass, /^[0-9a-f-]{36}$/);
+  assert.equal(passOf(ann), pass, 'one pass for all, so it cannot tell members apart');
+
+  for (const guess of [undefined, 'x', crypto.randomUUID()]) assert.equal((await enter('eve', guess)).closed, 4001);
+  assert.equal(server.access.joinedCount(), 2);
+
+  leave(ann);
+  assert.equal(server.access.locked(), true);
+  assert.equal((await enter('eve again')).closed, 4001);
+  const annBack = await enter('ann', pass);
+  assert.equal(annBack.closed, 0);
+  leave(bob);
+  assert.equal(server.access.locked(), true, 'a returning member carries the lock on');
+
+  await server.onMessage(JSON.stringify({ type: 'unlock' }), annBack as any);
+  assert.ok(annBack.messages.some((m) => m.type === 'unlocked'));
+  const carl = await enter('carl');
+  assert.equal(carl.closed, 0);
+
+  await server.onMessage(JSON.stringify({ type: 'lock' }), carl as any);
+  assert.notEqual(passOf(carl), pass);
+  assert.equal((await enter('old pass', pass)).closed, 4001);
+  leave(annBack); leave(carl);
+  assert.equal(server.access.locked(), false, 'an empty room is open again');
+  assert.equal((await enter('dave')).closed, 0);
+  assert.ok(![...room.stored.keys()].some((key: string) => key.includes('lock')), 'nothing about the lock is stored');
 });

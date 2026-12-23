@@ -12,6 +12,8 @@
   export let onDismiss: (() => void) | null = null;
   export let appMode = false;
   export let startQr = false;
+  /** Set while the room is locked: nobody could use the link, so unlocking comes first. */
+  export let onUnlock: (() => void) | null = null;
   export let kind: InviteKind = 'chat';
 </script>
 
@@ -26,6 +28,12 @@
       {/if}
     </div>
   {/if}
+  {#if onUnlock}
+    <div class="handoff">
+      <p class="status status--warn" role="status">{t(dict, 'common.roomLock.invite')}</p>
+      <button type="button" class={appMode ? 'app-sheet-btn w-full' : 'btn btn-block'} on:click={() => onUnlock?.()}><Icon name="lock-open" />{t(dict, 'common.roomLock.unlock')}</button>
+    </div>
+  {:else}
   <HandOff
     {dict}
     {appMode}
@@ -38,6 +46,7 @@
     note={t(dict, !password ? 'chat.inviteNoPassword' : kind === 'board' ? 'common.invite.opensBoard' : 'common.invite.opensRoom')}
     intro={(passwordFollows) => inviteIntro(dict, kind, passwordFollows)}
   />
+  {/if}
 </div>
 
 <style>

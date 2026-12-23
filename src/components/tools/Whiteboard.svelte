@@ -30,6 +30,7 @@
   import RoomInviteCard from './RoomInviteCard.svelte';
   import { takeRoomKeyFromHash, withRoomKey } from '../../lib/roomLinkKey';
   import { copyText } from '../../lib/clipboard';
+  import { dropLockPass, readLockPass, saveLockPass } from '../../lib/roomLock';
   import { inviteText } from '../../lib/inviteText';
   import Icon from '../Icon.svelte';
   import Modal from '../Modal.svelte';
@@ -261,6 +262,7 @@
   let pageHidden = false;
 
   let roomLocked = false;
+  let lockedOut = false;
 
   function genId(): string {
     const arr = crypto.getRandomValues(new Uint8Array(8));
@@ -753,7 +755,7 @@
       resetMembership();
       connected = true;
       const rejoin = verified;
-      socketSend(JSON.stringify({ type: 'join', token: accessToken }), true);
+      socketSend(JSON.stringify({ type: 'join', token: accessToken, pass: readLockPass(channelId) }), true);
       const verifyPayload = await seal('verify', { alias: aliasWire(alias) });
       if (verifyPayload) socketSend(JSON.stringify({ type: 'envelope', kind: 'verify', payload: verifyPayload, id: 'verify-' + genId() }), true);
       if (rejoin && ydoc && (store.size || ychat.length)) boardSync.request('');
@@ -762,6 +764,12 @@
     ws.addEventListener('close', (event) => {
       if (event.code === 4008 && event.reason === 'ROOM_FULL') {
         roomFull = true;
+        verifying = false;
+        try { ws?.close(); } catch {}
+      }
+      if (event.code === 4001) {
+        dropLockPass(channelId);
+        lockedOut = true;
         verifying = false;
         try { ws?.close(); } catch {}
       }
@@ -797,6 +805,8 @@
       myConnId = data.connId || '';
       serverPresence = data.presence;
       roomLocked = !!data.locked;
+      lockedOut = false;
+      if (!roomLocked) dropLockPass(channelId);
       if (verifying && serverPresence <= 1) {
         if (!canCreate && !boardHasContent()) {
           verifying = false;
@@ -819,8 +829,8 @@
       return;
     }
     if (data.type === 'presence') { serverPresence = data.count; return; }
-    if (data.type === 'locked') { roomLocked = true; return; }
-    if (data.type === 'unlocked') { roomLocked = false; return; }
+    if (data.type === 'locked') { roomLocked = true; readyOpen = false; saveLockPass(channelId, data.pass); return; }
+    if (data.type === 'unlocked') { roomLocked = false; dropLockPass(channelId); return; }
     if (data.type === 'peer-leave') {
       session.leave(data.id);
       boardSync.cancel(data.id);
@@ -1584,13 +1594,13 @@
 </script>
 
 <div class="wb-container" class:wb-container--fullscreen={isFullscreen} bind:this={rootEl}>
-  {#if roomFull}
+  {#if roomFull || lockedOut}
     <div class="wb-center">
       <div class="stack w-full max-w-xs text-center">
-        {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name="users" size={20} /></span>{/if}
-        <ToolStatus tone="error">{t(dict, 'whiteboard.roomFull')}</ToolStatus>
-        <p class="hint">{t(dict, 'whiteboard.roomFullDetail')}</p>
-        <button type="button" class="btn btn-block" on:click={() => { roomFull = false; verifying = true; try { ws?.reconnect(); } catch {} }}>{t(dict, 'whiteboard.roomFullRetry')}</button>
+        {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name={lockedOut ? 'lock' : 'users'} size={20} /></span>{/if}
+        <ToolStatus tone={lockedOut ? 'warn' : 'error'}>{t(dict, lockedOut ? 'common.roomLock.outTitle' : 'whiteboard.roomFull')}</ToolStatus>
+        <p class="hint">{t(dict, lockedOut ? 'common.roomLock.outDetail' : 'whiteboard.roomFullDetail')}</p>
+        <button type="button" class="btn btn-block" on:click={() => { roomFull = false; lockedOut = false; verifying = true; try { ws?.reconnect(); } catch {} }}>{t(dict, 'whiteboard.roomFullRetry')}</button>
         {#if appMode}
           <button type="button" class="btn-secondary btn-block" on:click={() => onExitApp?.()}>{t(dict, 'common.back')}</button>
         {/if}
@@ -2139,11 +2149,11 @@
         type="button"
         class="btn-ghost btn-sm wb-lock"
         aria-pressed={roomLocked}
-        title={t(dict, roomLocked ? 'whiteboard.unlockHint' : 'whiteboard.lockHint')}
+        title={t(dict, roomLocked ? 'common.roomLock.unlockHint' : 'common.roomLock.lockHint')}
         on:click={toggleLock}
       >
         <Icon name={roomLocked ? 'lock' : 'lock-open'} />
-        <span class="wb-lock__text">{t(dict, 'whiteboard.lock')}</span>
+        <span class="wb-lock__text">{t(dict, 'common.roomLock.lock')}</span>
       </button>
     </div>
   {/if}
@@ -2153,12 +2163,12 @@
   <Sheet opened={inviteOpen} inert={!inviteOpen} onBackdropClick={() => { inviteOpen = false; }} class="app-sheet pb-safe" role="dialog" aria-modal="true" aria-label={t(dict, 'whiteboard.inviteTitle')}>
     <div class="app-sheet__handle"></div>
     <div class="app-invite-sheet">
-      <RoomInviteCard {dict} {appMode} kind="board" title={t(dict, 'whiteboard.inviteTitle')} url={roomLink()} password={invitePassword} onDismiss={() => { inviteOpen = false; }} />
+      <RoomInviteCard {dict} {appMode} kind="board" title={t(dict, 'whiteboard.inviteTitle')} url={roomLink()} password={invitePassword} onUnlock={roomLocked ? toggleLock : null} onDismiss={() => { inviteOpen = false; }} />
     </div>
   </Sheet>
 {:else if inviteOpen}
   <Modal open {dict} class="invite-modal" title={t(dict, 'whiteboard.inviteTitle')} badge={roomId} initialFocus="[data-handoff-copy]" onclose={() => { inviteOpen = false; }}>
-    <RoomInviteCard {dict} kind="board" url={roomLink()} password={invitePassword} startQr={inviteQr} />
+    <RoomInviteCard {dict} kind="board" url={roomLink()} password={invitePassword} startQr={inviteQr} onUnlock={roomLocked ? toggleLock : null} />
   </Modal>
 {/if}
 

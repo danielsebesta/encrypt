@@ -16,11 +16,6 @@ export default class WhiteboardRoom {
 
   onConnect(conn: RoomConnection, client?: string) {
     if (!this.access.admit(conn, client)) return;
-    if (this.access.locked()) {
-      conn.send(JSON.stringify({ type: "error", code: "ROOM_LOCKED" }));
-      this.access.revoke(conn, 4001, "ROOM_LOCKED");
-      return;
-    }
     this.access.open(conn);
   }
 
@@ -41,7 +36,11 @@ export default class WhiteboardRoom {
     if (!parsed || typeof parsed !== 'object' || this.access.closed(sender)) return;
     if (parsed.type === 'join') {
       if (this.access.full(sender)) { this.access.revoke(sender, 4008, 'ROOM_FULL'); return; }
-      if (!await this.access.join(sender, parsed.token, () => this.access.locked())) { this.access.revoke(sender, 4003, 'FORBIDDEN'); return; }
+      if (!await this.access.join(sender, parsed.token, parsed.pass)) {
+        if (this.access.shutOut(sender, parsed.pass)) this.access.revoke(sender, 4001, 'ROOM_LOCKED');
+        else this.access.revoke(sender, 4003, 'FORBIDDEN');
+        return;
+      }
       sender.send(JSON.stringify({ type: 'init', connId: sender.id, presence: this.getConnectionCount(), locked: this.access.locked() }));
       this.broadcastPresence();
       return;
@@ -65,25 +64,16 @@ export default class WhiteboardRoom {
         }
         break;
       case "lock":
-        if (this.access.locked()) return;
-        this.access.setLocker(sender, true);
-        this.broadcast(JSON.stringify({ type: "locked" }));
+        this.access.lock();
         break;
       case "unlock":
-        if (this.access.isLocker(sender)) {
-          this.access.setLocker(sender, false);
-          this.broadcast(JSON.stringify({ type: "unlocked" }));
-        }
+        this.access.unlock();
         break;
     }
   }
 
   onClose(conn: RoomConnection) {
-    const held = this.access.isLocker(conn);
     this.access.remove(conn);
-    if (held) {
-      this.broadcast(JSON.stringify({ type: "unlocked" }));
-    }
     this.broadcast(JSON.stringify({ type: "peer-leave", id: conn.id }));
     this.broadcastPresence();
   }
