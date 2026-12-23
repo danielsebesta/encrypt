@@ -144,7 +144,7 @@
   }
 </script>
 
-{#if loaded}
+{#if loaded && (rooms.length || notice || error)}
   <section class="stack border-t border-line-soft pt-5" aria-labelledby="my-rooms-title">
     <div>
       <h2 id="my-rooms-title" class="section-title" tabindex="-1" bind:this={headingEl}>{t(dict, 'rooms.title')}</h2>

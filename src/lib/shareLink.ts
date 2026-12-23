@@ -137,6 +137,26 @@ export function splitShareKey(fragment: string): { fragment: string; password: s
   return { fragment: kept.join('&'), password: key ? decodeShareKey(key) : null };
 }
 
+/** Adds the password to a link that has none: to its own fragment, or after `#` of a short link, which browsers keep across the redirect. */
+export function withShareKey(url: string, password: string): string {
+  const key = encodeShareKey(password);
+  const at = url.indexOf('#');
+  return at < 0 ? `${url}#k=${key}` : `${url.slice(0, at)}#${addShareKey(url.slice(at + 1), key)}`;
+}
+
+function addShareKey(fragment: string, key: string): string {
+  return fragment.startsWith('v=2&') ? `v=2&k=${key}&${fragment.slice(4)}` : `v=2&k=${key}&p=${fragment}`;
+}
+
+/** What a receive address carries: its fragment, or the `p` a short link expands to together with the key left after `#`. */
+export function receiveFragment(hash: string, query: string | null): string {
+  const value = hash.replace(/^#/, '');
+  if (!query) return value;
+  const key = /^k=([A-Za-z0-9_-]+)$/.exec(value)?.[1];
+  if (key) return addShareKey(query, key);
+  return value || query;
+}
+
 /** The session key that remembers an opened view-once share: one per encrypted payload, however the link is spelled. */
 export async function viewOnceMarker(fragment: string): Promise<string | null> {
   const link = parseShareFragment(fragment);

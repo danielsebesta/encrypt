@@ -34,7 +34,7 @@
   import ShareOptions from '../share/ShareOptions.svelte';
   import ShareLinkFacts from '../share/ShareLinkFacts.svelte';
   import { DEFAULT_RETENTION, retentionForUnlock, type Retention } from '../../lib/retention';
-  import { encodeShareKey, formatShareFragment } from '../../lib/shareLink';
+  import { formatShareFragment, withShareKey } from '../../lib/shareLink';
   import { encodeShareDrop, shareDropFilename } from '../../lib/shareDrop';
   import { lockTimeSecret, roundTime, type TimeLock } from '../../lib/timelock';
 
@@ -83,8 +83,7 @@
   let retention: Retention = DEFAULT_RETENTION;
   let burn = false;
   let deadMan = false;
-  let keyInLink = false;
-  let resultKeyInLink = false;
+  let sendMode: 'one' | 'separate' = 'one';
   let resultExpires: number | undefined;
   let resultBurn = false;
   let unlockAt = '';
@@ -107,7 +106,6 @@
   $: forContacts = protection === 'contacts';
   $: if (forContacts) {
     burn = false;
-    keyInLink = false;
     unlockAt = '';
     deadMan = false;
   }
@@ -136,13 +134,11 @@
   $: isLarge = payloadSize > INLINE_LIMIT;
   $: isHuge = payloadSize > MAX_FILE;
   $: deliveryMode = (isHuge ? 'local' : isLarge || burn || forContacts ? 'upload' : 'link') as 'local' | 'upload' | 'link';
-  $: shareUrl = shortUrl || resultUrl;
   $: resultPass = resultPassword || password;
-  $: resultBlurb = shareUrl && resultRecipients.length
-    ? t(dict, 'tools.shareForm.result.blurbRecipients').replace('{link}', shareUrl)
-    : shareUrl && resultPass
-    ? t(dict, resultKeyInLink ? 'tools.shareForm.result.blurbKey' : 'tools.shareForm.result.blurb').replace('{link}', shareUrl)
-    : '';
+  $: plainUrl = shortUrl || resultUrl;
+  $: fullUrl = resultUrl && oneLink && resultPass ? withShareKey(resultUrl, resultPass) : resultUrl;
+  $: oneLink = sendMode === 'one' && !resultRecipients.length;
+  $: shareUrl = plainUrl && oneLink && resultPass ? withShareKey(plainUrl, resultPass) : plainUrl;
   $: if (step === 'result' && shareUrl) {
     void generateQr(shareUrl);
   }
@@ -342,7 +338,7 @@
       const { default: QRCode } = await import('qrcode');
       qrSvg = await QRCode.toString(url, {
         type: 'svg',
-        errorCorrectionLevel: 'H',
+        errorCorrectionLevel: 'M',
         margin: 1,
         width: 320,
         color: QR_COLORS,
@@ -360,8 +356,11 @@
     { ok: passwordChecks.strength, label: t(dict, 'common.passwordRuleStrength') },
   ];
   $: hasContent = files.length > 0 || textInput.trim().length > 0;
-  $: reviewWhat = files.length === 1 ? files[0].name : files.length > 1 ? `${files.length} ${t(dict, 'tools.shareForm.confirm.files')}` : t(dict, 'tools.shareForm.review.message').replace('{count}', String(textInput.trim().length));
-  $: reviewWhere = t(dict, deliveryMode === 'upload' ? 'tools.shareForm.review.whereUpload' : deliveryMode === 'link' ? 'tools.shareForm.review.whereLink' : 'tools.shareForm.review.whereLocal');
+  $: recipientNames = [...pickerContacts.filter((c) => recipientIds.includes(c.id)).map((c) => c.name), ...(pickerOwn && includeSelf ? [t(dict, 'tools.shareForm.recipients.you')] : [])].join(', ');
+  $: settledText = [
+    forContacts ? t(dict, 'tools.shareForm.settled.contacts').replace('{names}', recipientNames || '–') : t(dict, 'tools.shareForm.settled.password'),
+    deliveryMode === 'upload' ? t(dict, 'tools.shareForm.settled.expires').replace('{time}', t(dict, `tools.shareForm.options.retention${effectiveRetention ?? retention}`)) : t(dict, 'tools.shareForm.settled.inline'),
+  ].join(' ');
 
   let optionsOpen = false;
   let storageChecked = false;
@@ -406,13 +405,14 @@
 
   async function focusEncryptError() {
     if (forContacts) {
+      optionsOpen = true;
       await tick();
       const target = recipientProblem(protection, recipientCount) ? document.querySelector<HTMLInputElement>('.rp-list input') : document.getElementById('rp-key-password');
       (target ?? document.getElementById('share-text'))?.focus();
       return;
     }
     const unlock = !passwordProblem(password, passwordChecks, weakOk) && !!unlockProblem(unlockAt, unlockMs, deliveryMode, retention);
-    if (unlock) optionsOpen = true;
+    optionsOpen = true;
     await tick();
     document.getElementById(unlock ? 'share-unlock' : 'share-pass')?.focus();
   }
@@ -427,7 +427,7 @@
 
   function playSeal(link: string) {
     cancelSeal();
-    const plain = (files.length ? reviewWhat : textInput.trim().split('\n')[0]).slice(0, SEAL_CHARS);
+    const plain = (files.length ? files[0].name : textInput.trim().split('\n')[0]).slice(0, SEAL_CHARS);
     if (!plain || !link || prefersReducedMotion()) return;
     const hold = SEAL_HOLD_MS / SEAL_MS;
     cancelSeal = playFrames(
@@ -694,11 +694,10 @@
     pushDebug(`Inline payload encrypted (${encrypted.byteLength} bytes, encoded length ${encoded.length})`);
 
     const fragment = formatShareFragment({ payload: encoded, lock: pendingLock?.lock });
-    const urls = buildReceiveUrls(keyInLink ? formatShareFragment({ payload: encoded, lock: pendingLock?.lock, key: encodeShareKey(encryptionPassword) }) : fragment);
-    resultKeyInLink = keyInLink;
+    const urls = buildReceiveUrls(fragment);
     resultUrl = urls.direct;
     resultPassword = encryptionPassword;
-    shortenableUrl = keyInLink ? '' : urls.shortenable;
+    shortenableUrl = urls.shortenable;
     resultHasTemporaryUpload = false;
     resultExpires = undefined;
     resultBurn = false;
@@ -814,7 +813,6 @@
       const listed = await gzipBytes(new TextEncoder().encode(JSON.stringify({ v: 3, mode: 'recipients', urls: uploadUrls, stego: usedStego })));
       const fragment = formatShareFragment({ payload: base64UrlEncode(listed), expires, recipients: true });
       const urls = buildReceiveUrls(fragment);
-      resultKeyInLink = false;
       resultUrl = urls.direct;
       resultPassword = '';
       shortenableUrl = uploadUrls.some((url) => url.includes('#')) ? '' : urls.shortenable;
@@ -834,11 +832,10 @@
     const encoded = base64UrlEncode(encPayload);
 
     const fragment = formatShareFragment({ payload: encoded, expires, burn: burned, lock: pendingLock?.lock });
-    const urls = buildReceiveUrls(keyInLink ? formatShareFragment({ payload: encoded, expires, burn: burned, lock: pendingLock?.lock, key: encodeShareKey(encryptionPassword) }) : fragment);
-    resultKeyInLink = keyInLink;
+    const urls = buildReceiveUrls(fragment);
     resultUrl = urls.direct;
     resultPassword = encryptionPassword;
-    shortenableUrl = keyInLink ? '' : urls.shortenable;
+    shortenableUrl = urls.shortenable;
     resultHasTemporaryUpload = true;
     resultExpires = expires;
     resultBurn = burned;
@@ -916,8 +913,7 @@
     retention = DEFAULT_RETENTION;
     burn = false;
     deadMan = false;
-    keyInLink = false;
-    resultKeyInLink = false;
+    sendMode = 'one';
     resultExpires = undefined;
     resultBurn = false;
     unlockAt = '';
@@ -1027,6 +1023,9 @@
             </div>
           </div>
         {/if}
+        <details class="more" bind:open={optionsOpen}>
+          <summary>{t(dict, 'tools.shareForm.options.title')}</summary>
+          <div class="more__body">
         <Tabs
           items={[{ id: 'password', label: t(dict, 'tools.shareForm.protection.password'), icon: 'key' }, { id: 'contacts', label: t(dict, 'tools.shareForm.protection.contacts'), icon: 'users' }]}
           bind:value={protection}
@@ -1061,35 +1060,13 @@
         {/if}
         </Tabs>
 
-        <details class="more" bind:open={optionsOpen}>
-          <summary>{t(dict, 'tools.shareForm.options.title')}</summary>
-          <div class="more__body">
-            <ShareOptions {dict} mode={deliveryMode} short={!isLarge} {burnUnavailable} {unlockError} recipients={forContacts} bind:retention bind:burn bind:keyInLink bind:deadMan bind:unlockAt {effectiveRetention} />
+            <ShareOptions {dict} mode={deliveryMode} short={!isLarge} {burnUnavailable} {unlockError} recipients={forContacts} bind:retention bind:burn bind:deadMan bind:unlockAt {effectiveRetention} />
           </div>
         </details>
 
-        <dl class="review" aria-label={t(dict, 'tools.shareForm.review.title')}>
-          <div class="review__row">
-            <dt>{t(dict, 'tools.shareForm.review.sending')}</dt>
-            <dd class:review__value={files.length === 1}>{reviewWhat}</dd>
-          </div>
-          <div class="review__row">
-            <dt>{t(dict, 'tools.shareForm.review.where')}</dt>
-            <dd>{reviewWhere}</dd>
-          </div>
-          {#if forContacts}
-            <div class="review__row">
-              <dt>{t(dict, 'tools.shareForm.review.opens')}</dt>
-              <dd>{[...pickerContacts.filter((c) => recipientIds.includes(c.id)).map((c) => c.name), ...(pickerOwn && includeSelf ? [t(dict, 'tools.shareForm.recipients.you')] : [])].join(', ') || '–'}</dd>
-            </div>
-          {/if}
-          {#if deliveryMode === 'upload'}
-            <div class="review__row">
-              <dt>{t(dict, 'tools.shareForm.review.expires')}</dt>
-              <dd>{t(dict, `tools.shareForm.options.retention${effectiveRetention ?? retention}`)}</dd>
-            </div>
-          {/if}
-        </dl>
+        {#if deliveryMode !== 'local'}
+          <p class="share-settled"><Icon name="lock" />{settledText}</p>
+        {/if}
       {/if}
 
       {#if error}
@@ -1175,98 +1152,97 @@
       <p class="share-result__ready" role="status"><Icon name="check" size={20} />{t(dict, 'tools.shareForm.result.readyTitle')}</p>
 
       {#if shareUrl}
+        {#if !resultRecipients.length}
+          <Tabs
+            items={[{ id: 'one', label: t(dict, 'tools.shareForm.result.one'), icon: 'link' }, { id: 'separate', label: t(dict, 'tools.shareForm.result.separate'), icon: 'key' }]}
+            bind:value={sendMode}
+            label={t(dict, 'tools.shareForm.result.how')}
+            idBase="share-send"
+            variant="segmented"
+          >
+            <p class="hint">{t(dict, oneLink ? 'tools.shareForm.result.oneNote' : 'tools.shareForm.result.separateNote')}</p>
+          </Tabs>
+        {/if}
+
         <div class="field">
-          <div class="output-head">
-            <label class="label" for="share-result-link">{shortUrl ? t(dict, 'tools.shareForm.shareThisLink') : t(dict, 'tools.shareForm.encryptedLink')}</label>
-            <CopyButton text={shareUrl} label={t(dict, 'common.copy')} copiedLabel={t(dict, 'common.copied')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
-          </div>
+          <label class="label" for="share-result-link">{t(dict, 'tools.shareForm.shareThisLink')}</label>
           <div class="share-seal">
-            <input id="share-result-link" class="input input--mono" class:share-seal__input--busy={!!sealText} type="text" readonly value={shareUrl} aria-describedby={resultHasTemporaryUpload ? 'share-result-storage' : undefined} />
+            <input id="share-result-link" class="input input--mono" class:share-seal__input--busy={!!sealText} type="text" readonly value={shareUrl} />
             {#if sealText}<span class="share-seal__text" aria-hidden="true">{sealText}</span>{/if}
           </div>
-          {#if resultHasTemporaryUpload}
-            <p id="share-result-storage" class="hint">{t(dict, 'tools.shareForm.result.storageNote')}</p>
+        </div>
+        <div class="actions max-sm:flex-col max-sm:items-stretch">
+          <CopyButton
+            text={shareUrl}
+            label={t(dict, 'tools.shareForm.result.copyLink')}
+            copiedLabel={t(dict, 'common.copied')}
+            errorLabel={t(dict, 'common.uploadChallenge.retry')}
+            variant="primary"
+          />
+          <ShareLinkButton url={shareUrl} label={t(dict, 'common.shareLink')} doneLabel={t(dict, 'common.shared')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
+          {#if qrSvg}
+            <button type="button" class="btn-secondary" aria-expanded={qrOpen} aria-controls="share-qr" on:click={() => (qrOpen = !qrOpen)}>
+              <Icon name="qr-code" />
+              {qrOpen ? t(dict, 'tools.shareForm.hideQr') : t(dict, 'tools.shareForm.showQr')}
+            </button>
           {/if}
         </div>
+        {#if qrOpen && qrSvg}
+          <div class="share-qr" id="share-qr" role="img" aria-label={t(dict, 'tools.shareForm.qrAlt')}>{@html qrSvg}</div>
+        {/if}
+
+        {#if resultRecipients.length}
+          <dl class="review">
+            <div class="review__row">
+              <dt>{t(dict, 'tools.shareForm.review.opens')}</dt>
+              <dd>{resultRecipients.join(', ')}</dd>
+            </div>
+          </dl>
+          <p class="hint">{t(dict, 'tools.shareForm.result.recipientsNote')}</p>
+        {:else if !oneLink}
+          <div class="field">
+            <label class="label" for="share-result-pass">{t(dict, 'tools.shareForm.passwordLabel')}</label>
+            <div class="passphrase">
+              <input id="share-result-pass" class="input" type={resultPasswordVisible ? 'text' : 'password'} readonly value={resultPass} />
+              <button
+                type="button"
+                class="btn-ghost btn-sm btn-icon"
+                on:click={() => { resultPasswordVisible = !resultPasswordVisible; }}
+                aria-label={t(dict, 'common.showPassword')}
+                aria-pressed={resultPasswordVisible}
+                aria-controls="share-result-pass"
+                title={t(dict, resultPasswordVisible ? 'common.hidePassword' : 'common.showPassword')}
+              >
+                <Icon name={resultPasswordVisible ? 'eye-off' : 'eye'} />
+              </button>
+            </div>
+            <div class="actions max-sm:flex-col max-sm:items-stretch">
+              <CopyButton text={resultPass} label={t(dict, 'tools.shareForm.result.copyPassword')} copiedLabel={t(dict, 'common.copied')} errorLabel={t(dict, 'common.uploadChallenge.retry')} variant="secondary" />
+            </div>
+          </div>
+        {/if}
+
+        {#if resultHasTemporaryUpload}
+          <p class="hint">{t(dict, 'tools.shareForm.result.storageNote')}</p>
+        {/if}
         <ShareLinkFacts {dict} {locale} expires={resultExpires} burn={resultBurn} unlock={resultUnlock} />
         {#if deadMan && resultUnlock}
           <p class="status status--warn">{t(dict, 'tools.shareForm.options.deadManResult').replace('{time}', new Date(resultUnlock).toLocaleString(locale))}</p>
         {/if}
       {/if}
 
-      {#if resultRecipients.length}
-        <dl class="review">
-          <div class="review__row">
-            <dt>{t(dict, 'tools.shareForm.review.opens')}</dt>
-            <dd>{resultRecipients.join(', ')}</dd>
-          </div>
-        </dl>
-        <p class="hint">{t(dict, 'tools.shareForm.result.recipientsNote')}</p>
-      {:else if resultKeyInLink}
-        <p class="status status--warn">{t(dict, 'tools.shareForm.result.keyInLinkNote')}</p>
-      {:else}
-      <div class="field">
-        <div class="output-head">
-          <label class="label" for="share-result-pass">{t(dict, 'tools.shareForm.passwordLabel')}</label>
-          <CopyButton text={resultPass} label={t(dict, 'common.copy')} copiedLabel={t(dict, 'common.copied')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
-        </div>
-        <div class="passphrase">
-          <input id="share-result-pass" class="input" type={resultPasswordVisible ? 'text' : 'password'} readonly value={resultPass} aria-describedby="share-result-pass-note" />
-          <button
-            type="button"
-            class="btn-ghost btn-sm btn-icon"
-            on:click={() => { resultPasswordVisible = !resultPasswordVisible; }}
-            aria-label={t(dict, 'common.showPassword')}
-            aria-pressed={resultPasswordVisible}
-            aria-controls="share-result-pass"
-            title={t(dict, resultPasswordVisible ? 'common.hidePassword' : 'common.showPassword')}
-          >
-            <Icon name={resultPasswordVisible ? 'eye-off' : 'eye'} />
-          </button>
-        </div>
-        <p id="share-result-pass-note" class="status status--warn">{t(dict, 'tools.shareForm.passwordWarning')}</p>
-      </div>
-      {/if}
-
-      <div class="actions max-sm:flex-col max-sm:items-stretch">
-        <CopyButton
-          text={resultBlurb}
-          label={t(dict, 'tools.shareForm.result.copyAll')}
-          copiedLabel={t(dict, 'common.copied')}
-          errorLabel={t(dict, 'common.uploadChallenge.retry')}
-          variant="primary"
-        />
-        <ShareLinkButton url={shareUrl} label={t(dict, 'common.shareLink')} doneLabel={t(dict, 'common.shared')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
-        {#if qrSvg && shareUrl}
-          <button type="button" class="btn-secondary" aria-expanded={qrOpen} aria-controls="share-qr" on:click={() => (qrOpen = !qrOpen)}>
-            <Icon name="qr-code" />
-            {qrOpen ? t(dict, 'tools.shareForm.hideQr') : t(dict, 'tools.shareForm.showQr')}
-          </button>
-        {/if}
-        <button type="button" class="btn-ghost sm:ml-auto" on:click={reset}>{t(dict, 'tools.shareForm.encryptAnother')}</button>
-      </div>
-      {#if qrOpen && qrSvg}
-        <div class="share-qr" id="share-qr" role="img" aria-label={t(dict, 'tools.shareForm.qrAlt')}>{@html qrSvg}</div>
-      {/if}
+      <button type="button" class="btn-link justify-self-start" on:click={reset}>{t(dict, 'tools.shareForm.encryptAnother')}</button>
 
       <details class="more">
         <summary>{t(dict, 'tools.shareForm.result.moreTitle')}</summary>
         <div class="more__body">
-          <div class="grid gap-2 text-sm leading-snug">
-            <p class="font-semibold text-text">{t(dict, 'tools.shareForm.result.tellTitle')}</p>
-            <ol class="list-decimal space-y-1 pl-5 text-muted">
-              <li>{t(dict, 'tools.shareForm.result.tell.1')}</li>
-              <li>{t(dict, 'tools.shareForm.result.tell.2')}</li>
-              <li>{t(dict, 'tools.shareForm.result.tell.3')}</li>
-            </ol>
-          </div>
           {#if shortUrl}
             <div class="field">
               <div class="output-head">
                 <label class="label" for="share-result-full">{t(dict, 'tools.shareForm.fullLink')}</label>
-                <CopyButton text={resultUrl} label={t(dict, 'common.copy')} copiedLabel={t(dict, 'common.copied')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
+                <CopyButton text={fullUrl} label={t(dict, 'common.copy')} copiedLabel={t(dict, 'common.copied')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
               </div>
-              <input id="share-result-full" class="input input--mono" type="text" readonly value={resultUrl} />
+              <input id="share-result-full" class="input input--mono" type="text" readonly value={fullUrl} />
             </div>
           {/if}
           {#if dropUrl}

@@ -2,7 +2,6 @@
 import Layout from '../layouts/Layout.astro';
 import AppShowcase from '../components/AppShowcase.astro';
 import Icon from '../components/Icon.astro';
-import DemoVideo from '../components/home/DemoVideo.astro';
 import HomeQuickStart from '../components/home/HomeQuickStart.svelte';
 import { tools } from '../lib/tools';
 import { getTranslations, t, pickDict, type Locale } from '../lib/i18n';
@@ -33,41 +32,43 @@ const tryDict = pickDict(
     'chat.customRoomIdPlaceholder',
     'chat.roomNameRequired',
     'chat.password',
-    'chat.createDescription',
+    'chat.quick.settings',
     'chat.createRoom',
     'whiteboard.customRoomId',
     'whiteboard.customRoomIdHint',
     'whiteboard.customRoomIdPlaceholder',
     'whiteboard.password',
-    'whiteboard.createDescription',
+    'whiteboard.quick.settings',
     'whiteboard.createRoom',
   ],
 );
 
 const sentences = (key: string) => t(dict, key).split(/(?<=[.!?])\s+/).map((line) => (line.split(/\s+/).length > 3 ? line.replace(/\s+(\S+)$/, '\u00a0$1') : line));
-const tagline = sentences('home.tagline.1');
-const lead = sentences('landing.hero.subtitle');
-const heroPoints = [[1, 'shield-keyhole', null], [2, 'key', null], [3, 'file-lock', null]] as const;
+const headline = sentences('home.hero.title');
+const heroPoints = [[1, 'circle-check-big'], [2, 'user-x'], [3, 'github']] as const;
 const stack = ['AES-256-GCM', 'ECDH P-256', 'ML-KEM-768', 'Ed25519', 'ML-DSA', 'Argon2id', 'HKDF', 'drand'];
-const uses = [
-  [1, 'upload', '/share'],
-  [2, 'message-circle', '/chat'],
-  [3, 'presentation', '/whiteboard'],
+const features = [
+  { id: 'share', icon: 'upload', href: '/share' },
+  { id: 'chat', icon: 'message-circle', href: '/chat' },
+  { id: 'board', icon: 'presentation', href: '/whiteboard' },
 ] as const;
+const limits = [[1, 'circle-check-big'], [2, 'key'], [3, 'clock'], [4, 'message-circle'], [5, 'link'], [6, 'smartphone']] as const;
+const toolText: Record<string, string> = { steganography: '1', 'photo-cipher': '2', 'time-capsule': '3', 'image-in-sound': '4', 'chat-cipher': '5' };
 const appPerks = [['fingerprint-pattern', 1], ['bookmark', 2], ['share', 3]] as const;
 const toolLinks = tools.map((tool) => ({
   label: t(dict, tool.navLabelKey),
   href: `/tools/${tool.slug}`,
   icon: tool.icon,
+  text: t(dict, `home.tools.tasks.${toolText[tool.slug]}`),
 }));
 const jsonLdExtra = [
   {
     '@type': 'ItemList',
-    name: t(dict, 'home.uses.lead'),
-    itemListElement: uses.map(([n, , href], index) => ({
+    name: t(dict, 'home.features.title'),
+    itemListElement: features.map(({ id, href }, index) => ({
       '@type': 'ListItem',
       position: index + 1,
-      name: t(dict, `home.uses.${n}`),
+      name: t(dict, `home.features.${id}.title`),
       url: `${origin}${href}`,
     })),
   },
@@ -88,41 +89,103 @@ const jsonLdExtra = [
   <div class="page home">
     <section class="home-hero" aria-labelledby="home-hero-title">
       <div class="home-hero__copy">
-        <h1 id="home-hero-title" class="page-title home-hero__title">{tagline.map((line) => <span class="block">{line}</span>)}</h1>
-        <p class="page-lead">{lead.map((line) => <span class="block">{line}</span>)}</p>
+        <h1 id="home-hero-title" class="page-title home-hero__title">{headline.map((line) => <span class="block">{line}</span>)}</h1>
+        <p class="page-lead">{t(dict, 'landing.hero.subtitle')}</p>
         <ul class="home-hero__points">
-          {heroPoints.map(([n, icon, href]) => (
+          {heroPoints.map(([n, icon]) => (
             <li>
               <Icon name={icon} size={20} />
-              {href ? <a href={href}>{t(dict, `home.hero.point.${n}`)}</a> : <span>{t(dict, `home.hero.point.${n}`)}</span>}
+              <span>{t(dict, `home.hero.point.${n}`)}</span>
             </li>
           ))}
         </ul>
-        <div class="home-hero__stack">
-          <p class="home-hero__stack-label">{t(dict, 'home.hero.stack')}</p>
-          <ul class="home-hero__stack-list">
-            {stack.map((name) => <li>{name}</li>)}
-          </ul>
-        </div>
       </div>
       <div class="home-hero__form panel" id="try">
         <HomeQuickStart client:visible locale={locale} dict={tryDict} />
       </div>
     </section>
 
-    <section class="home-demo" aria-labelledby="home-demo-title">
-      <h2 id="home-demo-title" class="section-title">{t(dict, 'home.demo.title')}</h2>
-      <DemoVideo dict={dict} />
+    <section class="home-how" aria-labelledby="home-how-title">
+      <h2 id="home-how-title" class="home-title">{t(dict, 'landing.how.title')}</h2>
+      <ol class="home-how__steps">
+        {[1, 2, 3].map((n) => (
+          <li>
+            <h3>{t(dict, `landing.how.${n}.title`)}</h3>
+            <p>{t(dict, `landing.how.${n}.text`)}</p>
+          </li>
+        ))}
+      </ol>
     </section>
 
-    <section class="home-uses" aria-labelledby="home-uses-title">
-      <h2 id="home-uses-title" class="home-uses__lead">{t(dict, 'home.uses.lead')}</h2>
-      <ul class="home-uses__list">
-        {uses.map(([n, icon, href]) => (
+    <section class="home-features" aria-labelledby="home-features-title">
+      <h2 id="home-features-title" class="home-title">{t(dict, 'home.features.title')}</h2>
+      {features.map(({ id, icon, href }) => (
+        <article class="home-feature">
+          <div class="home-feature__copy">
+            <h3><Icon name={icon} size={20} />{t(dict, `home.features.${id}.title`)}</h3>
+            <p>{t(dict, `home.features.${id}.text`)}</p>
+            <ul>
+              {[1, 2, 3].map((n) => <li><Icon name="check" />{t(dict, `home.features.${id}.${n}`)}</li>)}
+            </ul>
+            <a class="btn-secondary" href={href}>{t(dict, `home.features.${id}.cta`)}<Icon name="arrow-right" /></a>
+          </div>
+          <div class="home-feature__shot" aria-hidden="true">
+            {(['light', 'dark'] as const).map((scheme) => (
+              <img class:list={['app-showcase__img', `app-showcase__img--${scheme}`]} src={`/screens/feature-${id}-${scheme}.webp?v=1`} alt="" width="1120" height="760" loading="lazy" decoding="async" />
+            ))}
+          </div>
+        </article>
+      ))}
+    </section>
+
+    <section class="home-safe" aria-labelledby="home-safe-title">
+      <div class="home-safe__head">
+        <h2 id="home-safe-title" class="home-title">{t(dict, 'home.safe.title')}</h2>
+        <p>{t(dict, 'home.safe.lead')}</p>
+      </div>
+      <div class="home-safe__sides">
+        <div class="panel">
+          <h3><Icon name="lock" size={20} />{t(dict, 'home.trust.device.title')}</h3>
+          <ul>{[1, 2].map((n) => <li>{t(dict, `home.trust.device.${n}`)}</li>)}</ul>
+        </div>
+        <div class="panel">
+          <h3><Icon name="eye" size={20} />{t(dict, 'home.trust.server.title')}</h3>
+          <ul>{[1, 2, 3].map((n) => <li>{t(dict, `home.trust.server.${n}`)}</li>)}</ul>
+        </div>
+      </div>
+      <div class="home-hero__stack">
+        <p class="home-hero__stack-label">{t(dict, 'home.safe.tech')}</p>
+        <ul class="home-hero__stack-list">
+          {stack.map((name) => <li>{name}</li>)}
+        </ul>
+      </div>
+      <a class="btn-link justify-self-start" href="/security">{t(dict, 'home.safe.more')}<Icon name="arrow-right" /></a>
+    </section>
+
+    <section class="home-limits" aria-labelledby="home-limits-title">
+      <h2 id="home-limits-title" class="home-title">{t(dict, 'home.limits.title')}</h2>
+      <dl class="home-limits__list">
+        {limits.map(([n, icon]) => (
+          <div>
+            <dt><Icon name={icon} size={20} />{t(dict, `home.limits.${n}.title`)}</dt>
+            <dd>{t(dict, `home.limits.${n}.text`)}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+
+    <section class="home-tools" aria-labelledby="home-tools-title">
+      <div class="home-tools__copy">
+        <h2 id="home-tools-title" class="home-title">{t(dict, 'home.tools.title')}</h2>
+        <p class="hint">{t(dict, 'home.tools.subtitle')}</p>
+      </div>
+      <ul class="home-tools__list">
+        {toolLinks.map((tool) => (
           <li>
-            <a href={href} class="home-uses__link">
-              <Icon name={icon} size={20} />
-              <span>{t(dict, `home.uses.${n}`)}</span>
+            <a href={tool.href} class="home-tools__link">
+              <Icon name={tool.icon} size={20} />
+              <span class="home-tools__text"><strong>{tool.label}</strong><span>{tool.text}</span></span>
+              <Icon name="arrow-right" class="home-tools__arrow" />
             </a>
           </li>
         ))}
@@ -131,7 +194,7 @@ const jsonLdExtra = [
 
     <section class="home-app" aria-labelledby="home-app-title">
       <div class="home-app__copy">
-        <h2 id="home-app-title" class="section-title">{t(dict, 'pwa.promo.title')}</h2>
+        <h2 id="home-app-title" class="home-title">{t(dict, 'pwa.promo.title')}</h2>
         <p class="hint">{t(dict, 'pwa.promo.lead')}</p>
         <ul class="home-app__perks home-app__perks--start">
           {appPerks.map(([icon, n]) => (
@@ -146,22 +209,9 @@ const jsonLdExtra = [
       <AppShowcase class="home-app__showcase" />
     </section>
 
-    <section class="home-tools" aria-labelledby="home-tools-title">
-      <div class="home-tools__copy">
-        <h2 id="home-tools-title" class="section-title">{t(dict, 'home.tools.title')}</h2>
-        <p class="hint">{t(dict, 'home.tools.subtitle')}</p>
-      </div>
-      <ul class="home-tools__list">
-        {toolLinks.map((tool) => (
-          <li>
-            <a href={tool.href} class="home-tools__link">
-              <Icon name={tool.icon} size={20} />
-              <span>{tool.label}</span>
-              <Icon name="arrow-right" class="home-tools__arrow" />
-            </a>
-          </li>
-        ))}
-      </ul>
+    <section class="home-final" aria-label={t(dict, 'home.tagline.1')}>
+      <p class="home-final__line">{sentences('home.tagline.1').map((line) => <span class="block">{line}</span>)}</p>
+      <a class="btn" href="#try">{t(dict, 'home.final.cta')}</a>
     </section>
   </div>
 </Layout>

@@ -61,7 +61,8 @@
   import ProgressPulse from '../ProgressPulse.svelte';
   import SaveRoomButton from './SaveRoomButton.svelte';
   import RoomInviteCard from './RoomInviteCard.svelte';
-  import { takeRoomKeyFromHash } from '../../lib/roomLinkKey';
+  import CopyButton from '../CopyButton.svelte';
+  import { takeRoomKeyFromHash, withRoomKey } from '../../lib/roomLinkKey';
   import { normalizeChatMode, chatModeTtlSeconds, chatModeKeepsHistory, formatDuration, parseBurnSuffix, roomPasswordOk, configStamp, roomLookup, type ChatMode } from '../../lib/chatRoomSettings';
   import { parseMarkdown, plainSnippet, revealSpoilers } from '../../lib/chatMarkdown';
   import { ReactionBook, REACTION_EMOJI, validMessageRef, type ReactionEmoji } from '../../lib/chatReactions';
@@ -2532,9 +2533,11 @@
     ? `${location.origin}${getLocalePrefix()}/app?room=${encodeURIComponent(roomId)}`
     : `${location.origin}${location.pathname}`;
 
+  $: inviteUrl = shareUrl && invitePassword ? withRoomKey(shareUrl, invitePassword) : shareUrl;
+
   async function copyShareLink() {
     try {
-      await navigator.clipboard.writeText(shareUrl);
+      await navigator.clipboard.writeText(inviteUrl);
       shareCopiedLink = true;
       setTimeout(() => { shareCopiedLink = false; }, 1500);
     } catch {}
@@ -6241,7 +6244,7 @@
             </button>
             <button type="button" class="menu__item" role="menuitem" on:click={() => { closeHeaderMenu(); copyShareLink(); }}>
               <Icon name="link" />
-              {shareCopiedLink ? t(dict, 'common.copied') : t(dict, 'chat.copyRoomLink')}
+              {shareCopiedLink ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyInvite')}
             </button>
             <div role="none" on:click={closeHeaderMenu}>
               <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="menu" />
@@ -6285,7 +6288,7 @@
               {/snippet}
             </MenuListItem>
           {/if}
-          <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button' }} title={shareCopiedLink ? t(dict, 'common.copied') : t(dict, 'chat.copyRoomLink')} onClick={() => { closeHeaderMenu(); copyShareLink(); }}>
+          <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button' }} title={shareCopiedLink ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyInvite')} onClick={() => { closeHeaderMenu(); copyShareLink(); }}>
             {#snippet media()}
               <Icon name="link" size={20} />
             {/snippet}
@@ -6453,7 +6456,6 @@
             title={roomId}
             url={shareUrl}
             password={invitePassword}
-            warning={invitePassword ? t(dict, 'chat.sharePasswordWarning') : ''}
             onDismiss={() => { inviteOpen = false; }}
           />
         </div>
@@ -6464,7 +6466,6 @@
         {dict}
         icon="share-2"
         title={t(dict, 'chat.invite')}
-        description={invitePassword ? t(dict, 'chat.sharePasswordWarning') : t(dict, 'chat.inviteNoPassword')}
         onclose={() => { inviteOpen = false; }}
       >
         <RoomInviteCard {dict} plain url={shareUrl} password={invitePassword} />
@@ -6603,14 +6604,15 @@
               {#if appMode}
                 <Button rounded class="app-hit-btn px-5 w-auto! whitespace-nowrap" onClick={openInvite}><span class="app-btn-label"><Icon name="users" />{t(dict, 'chat.invite')}</span></Button>
               {:else}
-                <button type="button" class="btn" on:click={openInvite}><Icon name="users" />{t(dict, 'chat.invite')}</button>
+                <CopyButton text={inviteUrl} label={t(dict, 'chat.inviteCard.copyInvite')} copiedLabel={t(dict, 'chat.inviteCard.copiedInvite')} errorLabel={t(dict, 'common.uploadChallenge.retry')} variant="primary" />
+                <button type="button" class="btn-secondary" on:click={openInvite}><Icon name="qr-code" />{t(dict, 'chat.inviteCard.more')}</button>
               {/if}
             {/if}
             {#if !nickname}
               {#if appMode}
                 <Button rounded tonal class="app-hit-btn app-tonal-btn px-5 w-auto! whitespace-nowrap" onClick={rerollName}><span class="app-btn-label"><Icon name="dices" />{t(dict, 'chat.empty.reroll')}</span></Button>
               {:else}
-                <button type="button" class="btn-secondary" on:click={rerollName}><Icon name="dices" />{t(dict, 'chat.empty.reroll')}</button>
+                <button type="button" class="btn-ghost" on:click={rerollName}><Icon name="dices" />{t(dict, 'chat.empty.reroll')}</button>
               {/if}
             {/if}
           </div>

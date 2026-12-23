@@ -102,6 +102,25 @@ const upload = (body: Uint8Array, headers: Record<string, string> = {}) =>
   new Request('https://example.test/upload', { method: 'POST', body: body as BodyInit, headers: { ...browser, 'Content-Length': String(body.length), ...headers } });
 const download = (id: string, method = 'GET') => new Request(`https://example.test/dl/${id}`, { method, headers: browser });
 
+test('one link carries the password after # and survives a short link redirect', async () => {
+  const { formatShareFragment, parseShareFragment, receiveFragment, splitShareKey, withShareKey } = await import('../src/lib/shareLink');
+  const password = 'pässword ✓';
+  for (const fragment of ['abcDEF_-1', formatShareFragment({ payload: 'abc', expires: 1900000000, burn: true })]) {
+    const direct = new URL(withShareKey(`https://x.test/u/#${fragment}`, password));
+    assert.equal(splitShareKey(direct.hash.slice(1)).password, password);
+    const short = withShareKey('https://l.x.test/bakapomurite', password);
+    assert.equal(new URL(short).pathname, '/bakapomurite');
+    assert.doesNotMatch(new URL(short).pathname + new URL(short).search, /k=/);
+    const landed = receiveFragment(new URL(short).hash, fragment);
+    assert.equal(splitShareKey(landed).password, password);
+    assert.equal(parseShareFragment(landed)?.payload, parseShareFragment(fragment)?.payload);
+    assert.equal(parseShareFragment(landed)?.burn, parseShareFragment(fragment)?.burn);
+  }
+  assert.equal(receiveFragment('#abc', null), 'abc');
+  assert.equal(receiveFragment('', 'abc'), 'abc');
+  assert.equal(receiveFragment('#other', 'abc'), 'other');
+});
+
 test('retention classes map to ids, weights and unlock windows', () => {
   const uuid = crypto.randomUUID();
   assert.equal(blobId('1d', uuid), uuid);

@@ -9,7 +9,6 @@
   export let title = '';
   export let url = '';
   export let password = '';
-  export let warning = '';
   export let onDismiss: (() => void) | null = null;
   export let appMode = false;
   export let plain = false;
@@ -19,16 +18,16 @@
   let showPassword = false;
   let canShare = false;
   let qrOpen = false;
+  type Copied = 'invite' | 'link' | 'pass';
+  let copiedInvite = false;
   let copiedLink = false;
   let copiedPass = false;
-  let copiedKeyed = false;
   let copyTimers: ReturnType<typeof setTimeout>[] = [];
 
+  $: inviteUrl = url && password ? withRoomKey(url, password) : url;
+
   function sharePayload(): ShareData {
-    const data: ShareData = { url };
-    if (title) data.title = title;
-    data.text = t(dict, password ? 'chat.inviteCard.shareTextPassword' : 'chat.inviteCard.shareText');
-    return data;
+    return { url: inviteUrl || url, text: t(dict, 'chat.inviteCard.shareText') };
   }
 
   onMount(() => {
@@ -64,26 +63,26 @@
     }
   }
 
-  $: if (url !== qrFor) void renderQr(url);
+  $: if (inviteUrl !== qrFor) void renderQr(inviteUrl);
 
   onDestroy(() => {
     for (const timer of copyTimers) clearTimeout(timer);
     copyTimers = [];
   });
 
-  function flash(which: 'link' | 'pass' | 'keyed') {
+  function flash(which: Copied) {
+    if (which === 'invite') copiedInvite = true;
     if (which === 'link') copiedLink = true;
     if (which === 'pass') copiedPass = true;
-    if (which === 'keyed') copiedKeyed = true;
     const timer = setTimeout(() => {
+      if (which === 'invite') copiedInvite = false;
       if (which === 'link') copiedLink = false;
       if (which === 'pass') copiedPass = false;
-      if (which === 'keyed') copiedKeyed = false;
     }, 1500);
     copyTimers.push(timer);
   }
 
-  async function copy(text: string, which: 'link' | 'pass' | 'keyed') {
+  async function copy(text: string, which: Copied) {
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
@@ -102,14 +101,11 @@
 </script>
 
 <div class="invite-card" class:panel={!appMode && !plain} class:invite-card--web={!appMode} class:invite-card--plain={plain} class:invite-card--app={appMode}>
-  {#if title || warning || onDismiss}
+  {#if title || onDismiss}
   <div class="invite-card__head">
     <div class="min-w-0 flex-1">
       {#if title}
         <h2 class="invite-card__title">{title}</h2>
-      {/if}
-      {#if warning}
-        <p class="invite-card__warn">{warning}</p>
       {/if}
     </div>
     {#if onDismiss}
@@ -132,65 +128,54 @@
     <div id="invite-card-qr" class="share-qr invite-card__qr" class:invite-card__qr--folded={!appMode && !qrOpen} role="img" aria-label={t(dict, 'chat.inviteCard.qrAlt')}>{@html qrSvg}</div>
   {/if}
 
-  <div class="invite-card__row">
-    <span class="invite-card__label">{t(dict, 'chat.inviteCard.link')}</span>
-    <code class="invite-card__value">{url}</code>
-    <button type="button" class={appMode ? 'invite-card__copy' : 'btn-ghost btn-sm btn-icon'} on:click={() => copy(url, 'link')} aria-label={t(dict, 'chat.inviteCard.copyLink')} title={copiedLink ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyLink')}>
-      {#if copiedLink}
-        <Icon name="check" class="text-accent" />
-      {:else}
-        <Icon name="copy" />
-      {/if}
-    </button>
-  </div>
-
-  {#if password}
-    <div class="invite-card__row">
-      <span class="invite-card__label">{t(dict, 'chat.inviteCard.password')}</span>
-      <code class="invite-card__value">{showPassword ? password : '•'.repeat(Math.min(password.length, 16))}</code>
-      <button
-        type="button"
-        class={appMode ? 'invite-card__copy' : 'btn-ghost btn-sm btn-icon'}
-        on:click={() => { showPassword = !showPassword; }}
-        aria-label={t(dict, showPassword ? 'common.hidePassword' : 'common.showPassword')}
-        aria-pressed={showPassword}
-        title={t(dict, showPassword ? 'common.hidePassword' : 'common.showPassword')}
-      >
-        <Icon name={showPassword ? 'eye-off' : 'eye'} />
-      </button>
-      <button type="button" class={appMode ? 'invite-card__copy' : 'btn-ghost btn-sm btn-icon'} on:click={() => copy(password, 'pass')} aria-label={t(dict, 'chat.inviteCard.copyPasswordSeparate')} title={copiedPass ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyPasswordSeparate')}>
-        {#if copiedPass}
-          <Icon name="check" class="text-accent" />
-        {:else}
-          <Icon name="copy" />
-        {/if}
-      </button>
-    </div>
-  {/if}
-
-  <span class="sr-only" role="status">{copiedLink || copiedPass || copiedKeyed ? t(dict, 'common.copied') : ''}</span>
+  <p class="invite-card__note">{t(dict, password ? 'chat.inviteCard.oneLink' : 'chat.inviteNoPassword')}</p>
 
   <div class="invite-card__share">
     {#if canShare}
-      <button type="button" class={appMode ? 'app-sheet-btn w-full' : 'btn btn-sm btn-block'} on:click={share} disabled={!url}>
+      <button type="button" class={appMode ? 'app-sheet-btn w-full' : 'btn btn-block'} on:click={share} disabled={!url}>
         <Icon name="share-2" />
         <span class="invite-card__share-label">{t(dict, 'chat.inviteCard.share')}</span>
       </button>
     {/if}
-    <div class="invite-card__share-row">
-      <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal flex-1' : canShare ? 'btn-secondary btn-sm invite-card__share-btn' : 'btn btn-sm invite-card__share-btn'} on:click={() => copy(url, 'link')} disabled={!url} title={t(dict, 'chat.inviteCard.copyLink')}>
-        <span class="invite-card__share-label">{copiedLink ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyLink')}</span>
-      </button>
-      {#if password}
-        <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal flex-1' : 'btn-secondary btn-sm invite-card__share-btn'} on:click={() => copy(password, 'pass')} title={t(dict, 'chat.inviteCard.copyPasswordSeparate')}>
-          <span class="invite-card__share-label">{copiedPass ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyPasswordSeparate')}</span>
-        </button>
-        <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal flex-1' : 'btn-secondary btn-sm invite-card__share-btn'} on:click={() => copy(withRoomKey(url, password), 'keyed')} disabled={!url} title={t(dict, 'chat.inviteCard.copyLinkWithPassword')}>
-          <span class="invite-card__share-label">{copiedKeyed ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyLinkWithPassword')}</span>
-        </button>
-      {/if}
-    </div>
+    <button type="button" class={appMode ? (canShare ? 'app-sheet-btn app-sheet-btn--tonal w-full' : 'app-sheet-btn w-full') : canShare ? 'btn-secondary btn-block' : 'btn btn-block'} on:click={() => copy(inviteUrl, 'invite')} disabled={!url}>
+      <Icon name={copiedInvite ? 'check' : 'copy'} />
+      <span class="invite-card__share-label">{copiedInvite ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyInvite')}</span>
+    </button>
   </div>
+  <span class="sr-only" role="status">{copiedInvite || copiedLink || copiedPass ? t(dict, 'common.copied') : ''}</span>
+
+  {#if password}
+    <details class="more invite-card__separate">
+      <summary>{t(dict, 'chat.inviteCard.separate')}</summary>
+      <div class="more__body">
+      <p class="invite-card__note">{t(dict, 'chat.inviteCard.separateHint')}</p>
+      <div class="invite-card__row">
+        <span class="invite-card__label">{t(dict, 'chat.inviteCard.link')}</span>
+        <code class="invite-card__value">{url}</code>
+        <button type="button" class={appMode ? 'invite-card__copy' : 'btn-ghost btn-sm btn-icon'} on:click={() => copy(url, 'link')} aria-label={t(dict, 'chat.inviteCard.copyLink')} title={copiedLink ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyLink')}>
+          <Icon name={copiedLink ? 'check' : 'copy'} class={copiedLink ? 'text-accent' : ''} />
+        </button>
+      </div>
+      <div class="invite-card__row">
+        <span class="invite-card__label">{t(dict, 'chat.inviteCard.password')}</span>
+        <code class="invite-card__value">{showPassword ? password : '•'.repeat(Math.min(password.length, 16))}</code>
+        <button
+          type="button"
+          class={appMode ? 'invite-card__copy' : 'btn-ghost btn-sm btn-icon'}
+          on:click={() => { showPassword = !showPassword; }}
+          aria-label={t(dict, 'common.showPassword')}
+          aria-pressed={showPassword}
+          title={t(dict, showPassword ? 'common.hidePassword' : 'common.showPassword')}
+        >
+          <Icon name={showPassword ? 'eye-off' : 'eye'} />
+        </button>
+        <button type="button" class={appMode ? 'invite-card__copy' : 'btn-ghost btn-sm btn-icon'} on:click={() => copy(password, 'pass')} aria-label={t(dict, 'chat.inviteCard.copyPassword')} title={copiedPass ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyPassword')}>
+          <Icon name={copiedPass ? 'check' : 'copy'} class={copiedPass ? 'text-accent' : ''} />
+        </button>
+      </div>
+      </div>
+    </details>
+  {/if}
 </div>
 
 <style>
@@ -215,11 +200,14 @@
     color: var(--text);
     word-break: break-word;
   }
-  .invite-card__warn {
-    margin-top: 0.25rem;
+  .invite-card__note {
     font-size: 0.875rem;
-    font-weight: 500;
-    color: var(--accent);
+    line-height: 1.4;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  .invite-card__separate {
+    margin-top: 0.75rem;
   }
   .invite-card__actions {
     display: flex;
@@ -287,15 +275,6 @@
     min-width: 0;
     margin-top: 0.75rem;
   }
-  .invite-card__share-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-  .invite-card__share-btn {
-    flex: 1 1 12rem;
-    min-width: 0;
-  }
   .invite-card--web .invite-card__share-label {
     min-width: 0;
     overflow-wrap: anywhere;
@@ -324,6 +303,9 @@
       grid-row: 2 / span 4;
       margin: 0;
     }
+    .invite-card--plain > .invite-card__qr {
+      grid-row: 1 / span 4;
+    }
   }
   @media (max-width: 399px), (max-height: 479px) {
     .invite-card--web {
@@ -343,7 +325,7 @@
     .invite-card--web .invite-card__qr--folded {
       display: none;
     }
-    .invite-card--web .invite-card__share {
+    .invite-card--web .invite-card__separate {
       order: 2;
     }
   }

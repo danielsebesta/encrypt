@@ -8,7 +8,6 @@
   export let mode: 'link' | 'upload' | 'local' = 'link';
   export let retention: Retention;
   export let burn = false;
-  export let keyInLink = false;
   export let short = false;
   export let burnUnavailable = false;
   export let deadMan = false;
@@ -54,14 +53,6 @@
     {#if recipients}
       <p class="hint">{t(dict, 'tools.shareForm.options.recipientsHint')}</p>
     {:else}
-    <div class="grid">
-      <label class="check">
-        <input type="checkbox" bind:checked={keyInLink} aria-describedby="share-key-hint" />
-        <span>{t(dict, 'tools.shareForm.options.keyInLink')}</span>
-      </label>
-      <p id="share-key-hint" class="hint -mt-1.5">{t(dict, 'tools.shareForm.options.keyInLinkHint')}</p>
-    </div>
-
     <div class="grid">
       <label class="check">
         <input type="checkbox" bind:checked={burn} aria-describedby="share-burn-hint" disabled={burnUnavailable} />

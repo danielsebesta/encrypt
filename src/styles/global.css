@@ -809,8 +809,16 @@ html.dark {
         @apply flex flex-wrap items-center gap-3;
     }
 
-    .wizard-actions {
-        @apply grid grid-cols-[auto_1fr] gap-3;
+    .quick-start {
+        @apply grid gap-2 text-center;
+    }
+
+    .share-settled {
+        @apply flex items-start gap-2 text-sm leading-snug text-muted;
+    }
+
+    .share-settled .icon {
+        @apply mt-0.5 shrink-0 text-accent;
     }
 
     .tabs {
@@ -1949,8 +1957,144 @@ html.dark {
         @apply flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs text-text;
     }
 
-    .home-demo {
-        @apply grid gap-5 md:gap-6;
+    .home-title {
+        @apply m-0 font-semibold text-text;
+        font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem);
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+        text-wrap: balance;
+    }
+
+    .home-how,
+    .home-safe,
+    .home-limits {
+        @apply grid gap-6 md:gap-8;
+    }
+
+    .home-how__steps {
+        @apply m-0 grid list-none gap-5 p-0 md:grid-cols-3 md:gap-8;
+        counter-reset: step;
+    }
+
+    .home-how__steps > li {
+        @apply grid content-start gap-1 border-t border-line pt-4;
+        counter-increment: step;
+    }
+
+    .home-how__steps h3::before {
+        @apply mr-2 font-mono text-accent;
+        content: counter(step);
+    }
+
+    .home-how__steps h3,
+    .home-feature h3,
+    .home-safe h3 {
+        @apply m-0 text-lg font-semibold text-text;
+    }
+
+    .home-how__steps p,
+    .home-safe__head p,
+    .home-feature__copy > p {
+        @apply m-0 max-w-prose text-base leading-relaxed text-muted;
+    }
+
+    .home-features {
+        @apply grid gap-10 md:gap-16;
+    }
+
+    .home-feature {
+        @apply grid items-center gap-6 md:grid-cols-2 md:gap-12;
+    }
+
+    .home-feature:nth-of-type(even) .home-feature__shot {
+        @apply md:order-first;
+    }
+
+    .home-feature__copy {
+        @apply grid content-start justify-items-start gap-4;
+    }
+
+    .home-feature h3,
+    .home-safe h3 {
+        @apply flex items-center gap-2.5;
+    }
+
+    .home-feature h3 {
+        @apply text-xl;
+    }
+
+    .home-feature h3 .icon,
+    .home-feature li .icon,
+    .home-safe h3 .icon,
+    .home-limits dt .icon {
+        @apply shrink-0 text-accent;
+    }
+
+    .home-feature ul {
+        @apply m-0 grid list-none gap-2 p-0 text-text;
+    }
+
+    .home-feature li {
+        @apply flex items-start gap-2.5;
+    }
+
+    .home-feature li .icon {
+        @apply mt-1;
+    }
+
+    .home-feature__shot {
+        @apply overflow-hidden rounded-lg border border-line bg-surface;
+    }
+
+    .home-feature__shot img {
+        @apply h-auto w-full rounded-none border-0;
+    }
+
+    .home-safe__head {
+        @apply grid gap-3;
+    }
+
+    .home-safe__sides {
+        @apply grid gap-4 md:grid-cols-2;
+    }
+
+    .home-safe__sides ul {
+        @apply mt-3 mb-0 grid list-disc gap-1.5 pl-5 text-base text-muted;
+    }
+
+    .home-limits__list {
+        @apply m-0 grid gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-3;
+    }
+
+    .home-limits dt {
+        @apply flex items-center gap-2.5 font-semibold text-text;
+    }
+
+    .home-limits dd {
+        @apply mt-1 ml-0 text-base leading-relaxed text-muted;
+    }
+
+    .home-final {
+        @apply grid justify-items-center gap-6 border-t border-line-soft pt-12 text-center md:pt-16;
+    }
+
+    .home-final__line {
+        @apply m-0 font-semibold text-text;
+        font-size: clamp(1.75rem, 1.2rem + 2.4vw, 2.75rem);
+        line-height: 1.15;
+        letter-spacing: -0.025em;
+    }
+
+    .home-tools__text {
+        @apply grid min-w-0 flex-1 gap-0.5;
+    }
+
+    .home-tools__text strong {
+        @apply font-medium;
+    }
+
+    .home-tools__text span {
+        @apply text-sm text-muted;
     }
 
     .demo-video {
@@ -1979,32 +2123,6 @@ html.dark {
     .demo-video--playing .demo-video__play,
     .demo-video:not(.demo-video--playing) .demo-video__pause {
         display: none;
-    }
-
-    .home-uses {
-        @apply grid gap-4 border-t border-line-soft pt-10 md:gap-5 md:pt-14;
-    }
-
-    .home-uses__lead {
-        @apply m-0 max-w-2xl text-base font-medium text-text;
-    }
-
-    .home-uses__list {
-        @apply m-0 grid list-none gap-2 p-0 sm:grid-cols-2;
-    }
-
-    .home-uses__link {
-        @apply flex min-h-11 items-center gap-2.5 rounded-md border border-line bg-surface px-3.5 py-2.5 text-sm text-text no-underline;
-        transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
-    }
-
-    .home-uses__link:hover,
-    .home-uses__link:focus-visible {
-        @apply border-control-line bg-surface-2;
-    }
-
-    .home-uses__link .icon {
-        @apply shrink-0 text-accent;
     }
 
     .home-hero__form {

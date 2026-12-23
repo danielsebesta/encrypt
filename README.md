@@ -38,7 +38,7 @@ Free, no account, open source, and you can run your own copy on Cloudflare in on
 
 | | |
 | --- | --- |
-| **Share and decrypt** | Encrypt a file or a message in your browser and share the link and the password separately. Files up to 128 MB, kept for 1 hour, 1 day or 7 days, or deleted after the first download. Short messages travel inside the link and nothing is stored. Recipients open [`/u`](https://encrypt.click/u) with the link, a QR code, a PNG wrapper or an `.enc` file. |
+| **Share and decrypt** | Encrypt a file or a message in your browser and send one link that opens it, or the link and the password separately. Files up to 128 MB, kept for 1 hour, 1 day or 7 days, or deleted after the first download. Short messages travel inside the link and nothing is stored. Recipients open [`/u`](https://encrypt.click/u) with the link, a QR code, a PNG wrapper or an `.enc` file. |
 | **Chat and calls** | End-to-end encrypted rooms with voice and video calls, screen sharing, files, voice messages, replies and reactions. Keep history (each member keeps it encrypted in their own browser and online members send you what you missed) or let every message disappear after 10 seconds to 1 day. The relay stores no messages. |
 | **Whiteboard** | A shared canvas, synced live through Yjs and encrypted end to end: pressure-sensitive pen, shapes, sticky notes, pictures, a laser pointer and a board chat. |
 | **My rooms** | Save rooms on this device to come back without the password or link. The secrets are wrapped under a key that only your passkey releases (WebAuthn PRF). |

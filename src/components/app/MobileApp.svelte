@@ -79,6 +79,7 @@
   import PasswordChecklist, { type PasswordRule } from '../PasswordChecklist.svelte';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
   import { genRoomPassphrase } from '../../lib/roomPassphrase';
+  import { suggestRoomName } from '../../lib/roomSuggestion';
   import { languages, locales, type Locale } from '../../lib/languages';
   import { t } from '../../lib/t';
   import { installSheetSwipe } from '../../lib/sheetSwipe';
@@ -679,6 +680,8 @@
   }
 
   function openNewRoom(kind: 'chat' | 'whiteboard') {
+    newRoomName = suggestRoomName();
+    newRoomPassword = genRoomPassphrase();
     newRoomKind = kind;
     newRoomMode = defaultRoomMode;
     newRoomSheetOpen = true;

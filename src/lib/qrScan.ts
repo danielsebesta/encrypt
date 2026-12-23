@@ -1,4 +1,5 @@
 import { locales } from './languages';
+import { receiveFragment } from './shareLink';
 
 export type QrTarget =
   | { kind: 'receive'; href: string }
@@ -16,9 +17,9 @@ export function isReceivePath(pathname: string): boolean {
 }
 
 export function receivePayload(url: URL): string {
-  if (url.hash.length > 1) return url.hash.slice(1);
   const query = url.searchParams.get('p');
-  return query ? encodeURIComponent(query) : '';
+  const fragment = receiveFragment(url.hash, query);
+  return query ? encodeURIComponent(fragment) : fragment;
 }
 
 export function classifyQrText(text: string, here: { origin: string; pathname: string }): QrTarget {

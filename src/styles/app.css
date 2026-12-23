@@ -2059,9 +2059,6 @@ html[data-app-platform] ::selection {
 .app-upload-wrapper textarea.input {
     resize: none;
 }
-.app-upload-wrapper .wizard-progress .hint {
-    font-size: 13px;
-}
 .app-upload-wrapper .dropzone {
     border: 0 !important;
     gap: 0.25rem;

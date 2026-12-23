@@ -1629,7 +1629,6 @@
             title={roomId}
             url={roomLink()}
             password={sharePassword}
-            warning={t(dict, 'whiteboard.sharePasswordWarning')}
             onDismiss={() => { shareDismissed = true; }}
           />
         </div>

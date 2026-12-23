@@ -11,6 +11,8 @@ import { getGithubStars } from '../lib/githubStars';
 import { PRODUCT_NAME, isWhitelabeled, siteContact, siteHello, siteName, siteOrigin } from '../lib/siteBrand';
 
 type Props = {
+  /** What a link preview shows when someone receives this address; the page keeps its own title. */
+  invite?: 'share' | 'chat' | 'board';
   title?: string;
   description?: string;
   ogImage?: string;
@@ -31,7 +33,8 @@ const brand = siteName();
 const {
   title = t(dict, 'meta.defaultTitle'),
   description = t(dict, 'meta.defaultDescription'),
-  ogImage = new URL('/og.png?v=11', site).href,
+  invite,
+  ogImage = new URL(invite ? `/og-${invite}.png?v=1` : '/og.png?v=11', site).href,
   canonical,
   mainClass = '',
   background = true,
@@ -39,6 +42,8 @@ const {
   jsonLdExtra = [],
 } = Astro.props;
 
+const previewTitle = invite ? t(dict, `og.${invite}.title`) : title;
+const previewDescription = invite ? t(dict, `og.${invite}.description`) : description;
 const path = Astro.url.pathname;
 const cleanPath = getLocalePath(path, 'en');
 const canonicalUrl = canonical || new URL(cleanPath, site).href;
@@ -101,6 +106,7 @@ const siteJsonLd = {
 			operatingSystem: 'Any',
 			browserRequirements: 'Requires JavaScript. Requires Web Crypto API.',
 			isAccessibleForFree: true,
+			featureList: ['share', 'chat', 'board'].map((id) => t(dict, `home.features.${id}.title`)),
 			keywords: [
 				'end-to-end encryption',
 				'encrypted file sharing',
@@ -163,16 +169,17 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 		<link rel="canonical" href={canonicalUrl} />
 		<meta property="og:type" content="website" />
 		<meta property="og:url" content={brandUrl} />
-		<meta property="og:title" content={title} />
-		<meta property="og:description" content={description} />
+		<meta property="og:title" content={previewTitle} />
+		<meta property="og:description" content={previewDescription} />
 		<meta property="og:image" content={ogImage} />
 		<meta property="og:image:width" content="1200" />
 		<meta property="og:image:height" content="630" />
+		<meta property="og:image:alt" content={previewTitle} />
 		<meta property="og:locale" content={locale} />
 		<meta property="og:site_name" content={brand} />
 		<meta name="twitter:card" content="summary_large_image" />
-		<meta name="twitter:title" content={title} />
-		<meta name="twitter:description" content={description} />
+		<meta name="twitter:title" content={previewTitle} />
+		<meta name="twitter:description" content={previewDescription} />
 		<meta name="twitter:image" content={ogImage} />
 		<meta name="theme-color" content="#f9faef" media="(prefers-color-scheme: light)" />
 		<meta name="theme-color" content="#11140e" media="(prefers-color-scheme: dark)" />

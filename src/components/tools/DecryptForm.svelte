@@ -26,7 +26,7 @@
   import { prefersReducedMotion } from '../../lib/appPrefs';
   import { haptic } from '../../lib/haptics';
   import ShareLinkFacts from '../share/ShareLinkFacts.svelte';
-  import { isCapsuleFragment, parseShareFragment, splitShareKey, viewOnceMarker, type ShareLink } from '../../lib/shareLink';
+  import { isCapsuleFragment, parseShareFragment, receiveFragment, splitShareKey, viewOnceMarker, type ShareLink } from '../../lib/shareLink';
   import { parseShareDrop } from '../../lib/shareDrop';
   import { loadSharePassword } from '../../lib/sharePasswordVault';
   import { roundTime, unlockTimeSecret } from '../../lib/timelock';
@@ -737,7 +737,7 @@
     pushDebug(`Page opened: path=${window.location.pathname}, hashLength=${hash.length}`);
     const queryPayload = new URLSearchParams(window.location.search).get('p');
     if (hash.length > 1) {
-      installFragment(safeDecode(hash.slice(1)), queryPayload !== null);
+      installFragment(receiveFragment(safeDecode(hash), queryPayload && safeDecode(queryPayload)), queryPayload !== null);
       pushDebug(`Hash payload detected (${hashPayload.length} chars)`);
     } else if (queryPayload) {
       installFragment(safeDecode(queryPayload), true);
@@ -1347,6 +1347,8 @@
           </div>
         {/if}
         <button class="btn btn-block" type="submit" aria-busy={loading} disabled={!keyReady}><Icon name="key" />{t(dict, 'tools.decryptForm.key.unlock')}</button>
+      {:else if linkCarriedKey && !passwordError}
+        <button class="btn btn-block" type="submit" aria-busy={loading}><Icon name="lock-keyhole-open" />{t(dict, 'tools.decryptForm.open')}</button>
       {:else}
       <div class="field">
         <label class="label" for="decrypt-pass">{t(dict, 'tools.decryptForm.passwordLabel')}<span class="label__required" aria-hidden="true">*</span></label>

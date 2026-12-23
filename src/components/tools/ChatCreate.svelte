@@ -2,10 +2,11 @@
   import { onMount, tick } from 'svelte';
   import { t } from '../../lib/t';
   import PassphraseField from '../PassphraseField.svelte';
-  import WizardProgress from '../WizardProgress.svelte';
   import PasswordChecklist from '../PasswordChecklist.svelte';
   import { RETENTION_CHOICES, checkRoomPassword, roomPasswordOk, formatDuration, type ChatMode } from '../../lib/chatRoomSettings';
   import { genRoomPassphrase } from '../../lib/roomPassphrase';
+  import { suggestRoomName } from '../../lib/roomSuggestion';
+  import Icon from '../Icon.svelte';
   import MyRooms from './MyRooms.svelte';
   import Field from '../ui/Field.svelte';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
@@ -16,7 +17,7 @@
 
   type Keep = 'local' | 'ttl';
 
-  let step = 1;
+  let settingsOpen = false;
   let keep: Keep = 'local';
   let customRoomId = '';
   let password = '';
@@ -24,7 +25,7 @@
   let roomAttempted = false;
   let passwordAttempted = false;
   let weakOk = false;
-  let stepEl: HTMLFormElement;
+  let formEl: HTMLFormElement;
 
   const DIACRITICS: Record<string, string> = {
     'á':'a','à':'a','â':'a','ä':'a','ã':'a','å':'a','ą':'a',
@@ -64,10 +65,13 @@
 
   onMount(() => {
     const requested = new URLSearchParams(location.search).get('room');
-    if (requested) customRoomId = sanitizeRoomId(requested, true);
+    if (!password) password = genRoomPassphrase();
+    if (requested) {
+      customRoomId = sanitizeRoomId(requested, true);
+      settingsOpen = true;
+    } else if (!customRoomId) customRoomId = suggestRoomName();
   });
 
-  const steps = 3;
   $: roomId = sanitizeRoomId(customRoomId.trim(), true);
   $: checks = checkRoomPassword(password, roomId);
   $: rules = [
@@ -81,34 +85,23 @@
     ? t(dict, checks.length ? 'common.passwordWeak' : 'common.passwordTooShort')
     : '';
   $: retentionSeconds = RETENTION_CHOICES[retentionIndex];
-  $: stepText = t(dict, 'common.wizardStep').replace('{current}', String(step)).replace('{total}', String(steps));
 
-  async function goTo(next: number) {
-    step = next;
+  async function refuse() {
+    settingsOpen = true;
     await tick();
-    stepEl?.querySelector<HTMLElement>('input:not([type=radio]), button:not([role=radio])')?.focus();
-  }
-
-  function submitKeep() {
-    goTo(2);
-  }
-
-  function submitRoom() {
-    roomAttempted = true;
-    if (!roomId) {
-      void focusFirstInvalid(stepEl);
-      return;
-    }
-    customRoomId = roomId;
-    goTo(3);
+    void focusFirstInvalid(formEl);
   }
 
   function startChat() {
-    if (!roomId) return goTo(2);
+    roomAttempted = true;
     passwordAttempted = true;
+    if (!roomId) {
+      void refuse();
+      return;
+    }
     const strong = roomPasswordOk(password, roomId);
     if (!strong && !(weakOk && password.trim())) {
-      void focusFirstInvalid(stepEl);
+      void refuse();
       return;
     }
     const typedPassword = password.trim();
@@ -121,88 +114,77 @@
 </script>
 
 <div class="stack text-left">
-  <WizardProgress step={step} total={steps} label={stepText} />
-
-  {#if step === 1}
-    <form class="stack" method="dialog" bind:this={stepEl} on:submit|preventDefault={submitKeep}>
-      <fieldset class="field">
-        <legend class="label">{t(dict, 'chat.retention')}</legend>
-        <div class="choice-list">
-          <label class="choice" class:choice--active={keep === 'local'}>
-            <input type="radio" name="chat-keep" value="local" bind:group={keep} />
-            <span>
-              <span class="choice__title">{t(dict, 'chat.modeLiveTitle')}</span>
-              <span class="choice__hint">{t(dict, 'chat.modeLiveHint')}</span>
-            </span>
-          </label>
-          <div class="choice flex-col" class:choice--active={keep === 'ttl'}>
-            <label class="flex w-full cursor-pointer items-start gap-3">
-              <input type="radio" name="chat-keep" value="ttl" bind:group={keep} />
-              <span class="min-w-0 flex-1">
-                <span id="chat-ttl-title" class="choice__title">{t(dict, 'chat.modeTtlTitle')}</span>
-                <span class="choice__hint">{t(dict, 'chat.modeTtlHint')}</span>
-              </span>
-            </label>
-            {#if keep === 'ttl'}
-              <div class="ml-7 flex flex-wrap gap-1.5" role="radiogroup" aria-labelledby="chat-ttl-title" use:roving>
-                {#each RETENTION_CHOICES as seconds, i (seconds)}
-                  <button
-                    type="button"
-                    class="chip aria-checked:border-accent aria-checked:bg-accent aria-checked:text-on-accent"
-                    role="radio"
-                    aria-checked={retentionIndex === i}
-                    on:click={() => (retentionIndex = i)}
-                    on:focus={() => (retentionIndex = i)}
-                  >{formatDuration(seconds, locale, 'short')}</button>
-                {/each}
+  <form class="stack" method="dialog" novalidate bind:this={formEl} on:submit|preventDefault={startChat}>
+    <div class="quick-start">
+      <button class="btn btn-block" type="submit"><Icon name="message-circle" />{t(dict, 'chat.createRoom')}</button>
+      <p class="hint">{t(dict, 'common.oneLinkHint')}</p>
+    </div>
+    <details class="more" bind:open={settingsOpen}>
+      <summary>{t(dict, 'chat.quick.settings')}</summary>
+      <div class="more__body">
+          <fieldset class="field">
+            <legend class="label">{t(dict, 'chat.retention')}</legend>
+            <div class="choice-list">
+              <label class="choice" class:choice--active={keep === 'local'}>
+                <input type="radio" name="chat-keep" value="local" bind:group={keep} />
+                <span>
+                  <span class="choice__title">{t(dict, 'chat.modeLiveTitle')}</span>
+                  <span class="choice__hint">{t(dict, 'chat.modeLiveHint')}</span>
+                </span>
+              </label>
+              <div class="choice flex-col" class:choice--active={keep === 'ttl'}>
+                <label class="flex w-full cursor-pointer items-start gap-3">
+                  <input type="radio" name="chat-keep" value="ttl" bind:group={keep} />
+                  <span class="min-w-0 flex-1">
+                    <span id="chat-ttl-title" class="choice__title">{t(dict, 'chat.modeTtlTitle')}</span>
+                    <span class="choice__hint">{t(dict, 'chat.modeTtlHint')}</span>
+                  </span>
+                </label>
+                {#if keep === 'ttl'}
+                  <div class="ml-7 flex flex-wrap gap-1.5" role="radiogroup" aria-labelledby="chat-ttl-title" use:roving>
+                    {#each RETENTION_CHOICES as seconds, i (seconds)}
+                      <button
+                        type="button"
+                        class="chip aria-checked:border-accent aria-checked:bg-accent aria-checked:text-on-accent"
+                        role="radio"
+                        aria-checked={retentionIndex === i}
+                        on:click={() => (retentionIndex = i)}
+                        on:focus={() => (retentionIndex = i)}
+                      >{formatDuration(seconds, locale, 'short')}</button>
+                    {/each}
+                  </div>
+                {/if}
               </div>
-            {/if}
-          </div>
-        </div>
-      </fieldset>
-      <button class="btn btn-block" type="submit">{t(dict, 'common.continue')}</button>
-    </form>
-  {:else if step === 2}
-    <form class="stack" method="dialog" novalidate bind:this={stepEl} on:submit|preventDefault={submitRoom}>
-      <Field id="chat-room" label={t(dict, 'chat.customRoomId')} hint={t(dict, 'chat.customRoomIdHint')} error={roomError} required>
-        {#snippet children(control)}
-          <input
-            {...control}
-            class="input"
-            type="text"
-            bind:value={customRoomId}
-            on:input={handleRoomIdInput}
-            placeholder={t(dict, 'chat.customRoomIdPlaceholder')}
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            data-lpignore="true"
-            data-1p-ignore
-            data-bwignore="true"
-          />
-        {/snippet}
-      </Field>
-      <div class="wizard-actions">
-        <button class="btn-secondary" type="button" on:click={() => goTo(1)}>{t(dict, 'common.back')}</button>
-        <button class="btn" type="submit">{t(dict, 'common.continue')}</button>
+            </div>
+          </fieldset>
+          <Field id="chat-room" label={t(dict, 'chat.customRoomId')} hint={t(dict, 'chat.customRoomIdHint')} error={roomError} required>
+            {#snippet children(control)}
+              <input
+                {...control}
+                class="input"
+                type="text"
+                bind:value={customRoomId}
+                on:input={handleRoomIdInput}
+                placeholder={t(dict, 'chat.customRoomIdPlaceholder')}
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                data-lpignore="true"
+                data-1p-ignore
+                data-bwignore="true"
+              />
+            {/snippet}
+          </Field>
+          <Field id="chat-pass" label={t(dict, 'chat.password')} hint={t(dict, 'common.roomPasswordHint')} error={passwordError} required>
+            {#snippet children(control)}
+              <PassphraseField {dict} id={control.id} bind:value={password} describedby={[control['aria-describedby'], 'chat-pass-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={genRoomPassphrase} />
+            {/snippet}
+            {#snippet below()}
+              <PasswordChecklist id="chat-pass-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!passwordError} filled={!!password.trim()} bind:weakOk />
+            {/snippet}
+          </Field>
       </div>
-    </form>
-  {:else}
-    <form class="stack" method="dialog" novalidate bind:this={stepEl} on:submit|preventDefault={startChat}>
-      <Field id="chat-pass" label={t(dict, 'chat.password')} hint={t(dict, 'chat.createDescription')} error={passwordError} required>
-        {#snippet children(control)}
-          <PassphraseField {dict} id={control.id} bind:value={password} describedby={[control['aria-describedby'], 'chat-pass-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={genRoomPassphrase} />
-        {/snippet}
-        {#snippet below()}
-          <PasswordChecklist id="chat-pass-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!passwordError} filled={!!password.trim()} bind:weakOk />
-        {/snippet}
-      </Field>
-      <div class="wizard-actions">
-        <button class="btn-secondary" type="button" on:click={() => goTo(2)}>{t(dict, 'common.back')}</button>
-        <button class="btn" type="submit">{t(dict, 'chat.createRoom')}</button>
-      </div>
-    </form>
-  {/if}
+    </details>
+  </form>
   <MyRooms {dict} {locale} kind="chat" />
 </div>
-
