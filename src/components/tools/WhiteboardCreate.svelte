@@ -92,8 +92,7 @@
     words[numIdx] = (randomIndex(2)) ? `${num}${words[numIdx]}` : `${words[numIdx]}${num}`;
     return words.join('-');
   }
-  let suggested = genPassphrase();
-  password = suggested;
+  let suggested = '';
 
   $: roomName = sanitizeRoomId(customRoomId.trim(), true);
   $: checks = checkRoomPassword(password, roomName);
@@ -105,7 +104,9 @@
   ];
   $: passwordError = attempted && !roomPasswordOk(password, roomName) && !(weakOk && password.trim()) ? t(dict, 'common.passwordWeak') : '';
 
+  // Only in the browser: the page itself is built once and served to everyone.
   onMount(() => {
+    password = suggested = genPassphrase();
     const name = new URLSearchParams(window.location.search).get('name');
     if (name) {
       customRoomId = sanitizeRoomId(name, true);

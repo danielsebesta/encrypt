@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { normalizeChatMode, chatModeTtlSeconds, formatDuration, checkRoomPassword, passwordBits, roomPasswordOk } from '../src/lib/chatRoomSettings';
 import { generatePassphrase } from '../src/lib/passphrase';
 
@@ -22,6 +23,16 @@ test('durations use the largest whole unit in each language', () => {
   assert.equal(formatDuration(86400, 'en'), '1 day');
   assert.equal(formatDuration(5, 'cs'), '5 sekund');
   assert.equal(formatDuration(3600, 'cs'), '1 hodina');
+});
+
+test('no form draws a password while the page is being built, where every visitor would share it', () => {
+  const dir = new URL('../src/components/', import.meta.url);
+  const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.svelte'));
+  assert.ok(files.length > 50);
+  for (const name of files) {
+    const text = readFileSync(new URL(name.replaceAll('\\', '/'), dir), 'utf8');
+    assert.doesNotMatch(text, /^  (?:(?:let|const) )?\w+(?:: \w+)? = (?:\$state\()?\w*[Pp]assphrase\(/m, name);
+  }
 });
 
 test('room passwords need length, variety, real strength and must not echo the room name', () => {
