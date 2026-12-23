@@ -20,7 +20,8 @@
   export let locale = 'en';
   export let dict: Record<string, string>;
 
-  type Keep = 'local' | 'ttl';
+  const KEEPS = ['local', 'ttl'] as const;
+  type Keep = (typeof KEEPS)[number];
 
   let setupOpen = false;
   let setupStep = 0;
@@ -124,7 +125,7 @@
 <div class="stack text-left">
   <form class="quick-start" method="dialog" on:submit|preventDefault={startChat}>
     <button class="btn btn-block" type="submit"><Icon name="message-circle" />{t(dict, 'chat.createRoom')}</button>
-    <button class="btn-ghost btn-sm" type="button" on:click={() => { setupStep = 0; setupOpen = true; }}>{t(dict, 'common.setup.open')}</button>
+    <button class="btn-ghost btn-sm" type="button" on:click={() => { setupStep = 0; setupOpen = true; }}>{t(dict, 'common.setup.link')}</button>
   </form>
   <MyRooms {dict} {locale} kind="chat" />
 </div>
@@ -172,41 +173,25 @@
             {/snippet}
           </Field>
       {:else if id === 'keep'}
-          <fieldset class="field">
-            <legend class="sr-only">{t(dict, 'chat.retention')}</legend>
-            <div class="choice-list">
-              <label class="choice" class:choice--active={keep === 'local'}>
-                <input type="radio" name="chat-keep" value="local" bind:group={keep} />
-                <span>
-                  <span class="choice__title">{t(dict, 'chat.modeLiveTitle')}</span>
-                  <span class="choice__hint">{t(dict, 'chat.modeLiveHint')}</span>
-                </span>
-              </label>
-              <div class="choice flex-col" class:choice--active={keep === 'ttl'}>
-                <label class="flex w-full cursor-pointer items-start gap-3">
-                  <input type="radio" name="chat-keep" value="ttl" bind:group={keep} />
-                  <span class="min-w-0 flex-1">
-                    <span id="chat-ttl-title" class="choice__title">{t(dict, 'chat.modeTtlTitle')}</span>
-                    <span class="choice__hint">{t(dict, 'chat.modeTtlHint')}</span>
-                  </span>
-                </label>
-                {#if keep === 'ttl'}
-                  <div class="ml-7 flex flex-wrap gap-1.5" role="radiogroup" aria-labelledby="chat-ttl-title" use:roving>
-                    {#each RETENTION_CHOICES as seconds, i (seconds)}
-                      <button
-                        type="button"
-                        class="chip aria-checked:border-accent aria-checked:bg-accent aria-checked:text-on-accent"
-                        role="radio"
-                        aria-checked={retentionIndex === i}
-                        on:click={() => (retentionIndex = i)}
-                        on:focus={() => (retentionIndex = i)}
-                      >{formatDuration(seconds, locale, 'short')}</button>
-                    {/each}
-                  </div>
-                {/if}
-              </div>
-            </div>
-          </fieldset>
+        <div class="choice-chips" role="radiogroup" aria-label={t(dict, 'chat.retention')} use:roving>
+          {#each KEEPS as option (option)}
+            <button type="button" class="chip" role="radio" aria-checked={keep === option} on:click={() => (keep = option)}>{t(dict, option === 'local' ? 'chat.setup.keep.local' : 'chat.modeTtlTitle')}</button>
+          {/each}
+        </div>
+        {#if keep === 'ttl'}
+          <div class="choice-chips" role="radiogroup" aria-label={t(dict, 'chat.modeTtlTitle')} use:roving>
+            {#each RETENTION_CHOICES as seconds, i (seconds)}
+              <button type="button" class="chip" role="radio" aria-checked={retentionIndex === i} on:click={() => (retentionIndex = i)}>{formatDuration(seconds, locale, 'short')}</button>
+            {/each}
+          </div>
+        {/if}
+        <details class="more justify-self-center">
+          <summary>{t(dict, 'chat.setup.keep.diff')}</summary>
+          <div class="more__body hint">
+            <p>{t(dict, 'chat.modeLiveHint')}</p>
+            <p>{t(dict, 'chat.modeTtlHint')}</p>
+          </div>
+        </details>
       {:else}
         <AliasPicker {dict} bind:alias />
       {/if}

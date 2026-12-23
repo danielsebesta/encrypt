@@ -17,6 +17,7 @@
 
   let linkDone = $state(false);
   let passwordDone = $state(false);
+  let shown = $state(false);
   let passwordButton = $state<HTMLButtonElement>();
 
   $effect(() => {
@@ -47,9 +48,15 @@
   <button type="button" class={appMode ? (linkDone ? 'app-sheet-btn app-sheet-btn--tonal w-full' : 'app-sheet-btn w-full') : linkDone ? 'btn-secondary btn-block two-step__done' : 'btn btn-block'} onclick={copyLink}>
     <Icon name={linkDone ? 'check' : 'copy'} />{firstLabel || t(dict, 'common.send.step1')}
   </button>
-  <button type="button" class={appMode ? (onPassword ? 'app-sheet-btn w-full' : 'app-sheet-btn app-sheet-btn--tonal w-full') : onPassword ? 'btn btn-block' : 'btn-secondary btn-block'} class:two-step__done={passwordDone && !appMode} bind:this={passwordButton} onclick={copyPassword}>
-    <Icon name={passwordDone ? 'check' : 'key'} />{t(dict, 'common.send.step2')}
-  </button>
+  <div class="two-step__row">
+    <button type="button" class={appMode ? (onPassword ? 'app-sheet-btn w-full' : 'app-sheet-btn app-sheet-btn--tonal w-full') : onPassword ? 'btn btn-block' : 'btn-secondary btn-block'} class:two-step__done={passwordDone && !appMode} bind:this={passwordButton} onclick={copyPassword}>
+      <Icon name={passwordDone ? 'check' : 'key'} />{t(dict, 'common.send.step2')}
+    </button>
+    <button type="button" class="btn-ghost btn-sm btn-icon" aria-label={t(dict, 'common.showPassword')} title={t(dict, shown ? 'common.hidePassword' : 'common.showPassword')} aria-pressed={shown} onclick={() => { shown = !shown; }}><Icon name={shown ? 'eye-off' : 'eye'} /></button>
+  </div>
+  {#if shown}
+    <code class="two-step__password">{password}</code>
+  {/if}
   <p class="hint two-step__note" role="status">{note}</p>
 </div>
 
@@ -58,8 +65,21 @@
     display: grid;
     gap: 0.5rem;
   }
-  .two-step__note {
-    min-height: 1.25rem;
+  .two-step__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  .two-step__note:empty {
+    display: none;
+  }
+  .two-step__password {
+    padding: 0.5rem 0.75rem;
+    border-radius: 6px;
+    background: var(--surface-2);
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
   }
   .two-step :global(.two-step__done) {
     border-color: var(--accent-line);

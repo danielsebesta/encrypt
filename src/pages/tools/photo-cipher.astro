@@ -18,10 +18,10 @@ const clientDict = toolClientDict(dict, 'tools.photoCipher');
     <header class="page-head">
       <h1 class="page-title">{t(dict, 'tools.photoCipher.h1')}</h1>
       <p class="page-lead">{t(dict, 'tools.photoCipher.subtitle')}</p>
+      <ToolAbout dict={dict} prefix="tools.photoCipher" />
     </header>
     <div class="panel">
       <PhotoCipherView client:idle dict={clientDict} />
     </div>
-    <ToolAbout dict={dict} prefix="tools.photoCipher" />
   </div>
 </Layout>

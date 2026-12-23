@@ -785,7 +785,29 @@ html.dark {
     }
 
     .page-head {
-        @apply mb-6 md:mb-8;
+        @apply relative mb-6 md:mb-8;
+    }
+
+    .page-head:has(.about-open) .page-title {
+        @apply pr-12 sm:pr-40;
+    }
+
+    .about-open {
+        @apply absolute top-1 right-0;
+    }
+
+    @media (max-width: 639px) {
+        .about-open span {
+            @apply sr-only;
+        }
+    }
+
+    .about-list {
+        @apply grid gap-1 pb-5;
+    }
+
+    .about-list p {
+        @apply mt-1 mb-3 pl-5 text-base leading-relaxed text-muted;
     }
 
     .page-title {
@@ -1447,30 +1469,6 @@ html.dark {
         @apply mt-3 grid gap-4;
     }
 
-    .about {
-        @apply mt-10;
-    }
-
-    .about__body {
-        @apply mt-3 text-base leading-relaxed text-muted;
-    }
-
-    .about__body h2 {
-        @apply mt-6 text-base font-semibold text-text;
-    }
-
-    .about__body h2:first-child {
-        @apply mt-0;
-    }
-
-    .about__body p + p {
-        @apply mt-3;
-    }
-
-    .about__body h2 + p {
-        @apply mt-1.5;
-    }
-
     .steps {
         @apply grid list-none gap-2.5 p-0 text-sm leading-snug text-muted;
         counter-reset: step;
@@ -2127,6 +2125,104 @@ html.dark {
         @apply mt-1 ml-0 text-base leading-relaxed text-muted;
     }
 
+    .home-features {
+        @apply grid gap-6;
+    }
+
+    .feature {
+        @apply grid items-center gap-6 pt-2 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:gap-12;
+    }
+
+    .feature__copy {
+        @apply grid content-start justify-items-start gap-5;
+    }
+
+    .feature__copy h3 {
+        @apply m-0 text-2xl font-semibold text-text;
+        letter-spacing: -0.02em;
+    }
+
+    .feature__copy ul {
+        @apply m-0 grid list-none gap-2.5 p-0 text-text;
+    }
+
+    .feature__copy li {
+        @apply flex items-start gap-2.5;
+    }
+
+    .feature__copy li .icon {
+        @apply mt-1 shrink-0 text-accent;
+    }
+
+    .feature__shot {
+        @apply overflow-hidden rounded-lg border border-line bg-surface;
+        aspect-ratio: 1120 / 760;
+    }
+
+    .feature-more {
+        @apply m-0 grid list-none gap-3 p-0 pt-2 sm:grid-cols-2;
+    }
+
+    .feature-more a {
+        @apply flex h-full items-start gap-3 rounded-lg border border-line bg-surface p-4 text-text no-underline;
+        transition: border-color var(--duration-fast) var(--ease-out);
+    }
+
+    .feature-more a:hover,
+    .feature-more a:focus-visible {
+        @apply border-accent-line;
+    }
+
+    .feature-more .icon {
+        @apply mt-0.5 shrink-0 text-accent;
+    }
+
+    .feature-more a > span {
+        @apply grid gap-0.5;
+    }
+
+    .feature-more strong {
+        @apply font-semibold;
+    }
+
+    .feature-more strong + span {
+        @apply text-sm text-muted;
+    }
+
+    @media (max-width: 639px) {
+        .feature-tabs .tab .icon {
+            @apply hidden;
+        }
+
+        .feature-tabs {
+            @apply overflow-x-auto;
+        }
+
+        .feature-tabs .tab {
+            @apply shrink-0 grow basis-auto whitespace-nowrap;
+        }
+    }
+
+    .home-facts {
+        @apply grid justify-items-center gap-6 border-y border-line-soft py-8;
+    }
+
+    .home-facts .how-open {
+        @apply justify-self-center;
+    }
+
+    .home-facts dl {
+        @apply m-0 grid w-full grid-cols-2 gap-6 text-center md:grid-cols-4;
+    }
+
+    .home-facts dt {
+        @apply font-mono text-2xl font-medium text-text;
+    }
+
+    .home-facts dd {
+        @apply mt-1 ml-0 text-sm text-muted;
+    }
+
     .home-final {
         @apply grid justify-items-center gap-6 border-t border-line-soft pt-12 text-center md:pt-16;
     }
@@ -2136,36 +2232,6 @@ html.dark {
         font-size: clamp(1.75rem, 1.2rem + 2.4vw, 2.75rem);
         line-height: 1.15;
         letter-spacing: -0.025em;
-    }
-
-    .home-grid {
-        @apply grid gap-6;
-    }
-
-    .home-grid__list {
-        @apply m-0 grid list-none gap-3 p-0 sm:grid-cols-2 lg:grid-cols-4;
-    }
-
-    .home-grid__card {
-        @apply flex h-full flex-col items-start gap-2 rounded-lg border border-line bg-surface p-4 text-sm leading-snug text-muted no-underline;
-        transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
-    }
-
-    .home-grid__card:hover,
-    .home-grid__card:focus-visible {
-        @apply border-accent-line bg-surface-2;
-    }
-
-    .home-grid__card > .icon {
-        @apply text-accent;
-    }
-
-    .home-grid__card strong {
-        @apply text-base font-semibold text-text;
-    }
-
-    .home-grid__card .badge {
-        @apply mt-auto;
     }
 
     .home-hero__form {

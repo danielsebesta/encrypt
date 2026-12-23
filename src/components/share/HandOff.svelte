@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import Icon from '../Icon.svelte';
   import TwoStepCopy from './TwoStepCopy.svelte';
   import { prefersReducedMotion } from '../../lib/appPrefs';
@@ -35,6 +35,8 @@
   let canShare = $state(false);
   let qrOpen = $state(false);
   let qrSvg = $state('');
+  let qrBack = $state<HTMLButtonElement>();
+  let qrButton = $state<HTMLButtonElement>();
   let sealText = $state('');
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   let cancelSeal = () => {};
@@ -71,6 +73,12 @@
     });
   });
 
+  async function toggleQr(next: boolean) {
+    qrOpen = next;
+    await tick();
+    (next ? qrBack : qrButton)?.focus();
+  }
+
   async function copy() {
     if (!url || !(await copyText(url))) return;
     copied = true;
@@ -86,6 +94,10 @@
 </script>
 
 <div class="handoff">
+  {#if qrOpen}
+    <div class="share-qr handoff__qr" role="img" aria-label={t(dict, 'common.send.qrAlt')}>{@html qrSvg}</div>
+    <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal w-full' : 'btn-secondary btn-block'} bind:this={qrBack} onclick={() => toggleQr(false)}><Icon name="chevron-left" />{t(dict, 'common.send.backToLink')}</button>
+  {:else}
   <div class="share-seal">
     <input {id} class="input input--mono" class:share-seal__input--busy={!!sealText} type="text" readonly value={url} aria-label={t(dict, 'common.send.link')} />
     {#if sealText}<span class="share-seal__text" aria-hidden="true">{sealText}</span>{/if}
@@ -104,11 +116,8 @@
     {#if canShare}
       <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary'} disabled={!url} onclick={share}><Icon name="share-2" />{t(dict, 'common.shareLink')}</button>
     {/if}
-    <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary'} aria-expanded={qrOpen} aria-controls="{id}-qr" disabled={!url} onclick={() => { qrOpen = !qrOpen; }}><Icon name="qr-code" />{t(dict, 'common.send.qr')}</button>
+    <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary'} bind:this={qrButton} disabled={!url} onclick={() => toggleQr(true)}><Icon name="qr-code" />{t(dict, 'common.send.qr')}</button>
   </div>
-  {#if qrOpen && qrSvg}
-    <div id="{id}-qr" class="share-qr" role="img" aria-label={t(dict, 'common.send.qrAlt')}>{@html qrSvg}</div>
-  {/if}
 
   {#if password}
     <p class="hint handoff__note">
@@ -117,5 +126,6 @@
     </p>
   {:else if note}
     <p class="hint handoff__note">{note}</p>
+  {/if}
   {/if}
 </div>

@@ -1101,7 +1101,7 @@
             bind:value={password}
             bind:revealed={passwordRevealed}
             placeholder={t(dict, 'tools.shareForm.passwordPlaceholder')}
-            describedby={passwordError ? 'share-pass-error share-pass-rules share-pass-hint' : 'share-pass-rules share-pass-hint'}
+            describedby={passwordError ? 'share-pass-error share-pass-rules' : 'share-pass-rules'}
             invalid={!!passwordError}
             required
             generate={generatePassphrase}
@@ -1110,7 +1110,6 @@
             <p id="share-pass-error" class="field-error" role="alert">{passwordError}</p>
           {/if}
           <PasswordChecklist id="share-pass-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
-          <p id="share-pass-hint" class="hint">{t(dict, 'tools.shareForm.passwordHint')}</p>
         </div>
         {/if}
         </Tabs>

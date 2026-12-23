@@ -1,5 +1,6 @@
 ---
-import { t } from '../../lib/i18n';
+import AboutModal from './AboutModal.svelte';
+import { pickDict, t } from '../../lib/i18n';
 
 interface Props {
   dict: Record<string, string>;
@@ -7,22 +8,10 @@ interface Props {
 }
 
 const { dict, prefix } = Astro.props;
-const sections: { title?: string; body: string }[] = [];
+const sections: { title: string; body: string }[] = [];
 for (let n = 1; dict[`${prefix}.about.${n}`]; n++) {
-  sections.push({ title: dict[`${prefix}.about.${n}.title`], body: dict[`${prefix}.about.${n}`] });
+  sections.push({ title: dict[`${prefix}.about.${n}.title`] ?? t(dict, 'tools.about.title'), body: dict[`${prefix}.about.${n}`] });
 }
 ---
 
-{sections.length > 0 && (
-  <details class="more about">
-    <summary>{t(dict, 'tools.about.title')}</summary>
-    <div class="about__body">
-      {sections.map((s) => (
-        <>
-          {s.title && <h2>{s.title}</h2>}
-          <p>{s.body}</p>
-        </>
-      ))}
-    </div>
-  </details>
-)}
+{sections.length > 0 && <AboutModal client:idle dict={pickDict(dict, ['tools.about'], ['common.close'])} sections={sections} />}

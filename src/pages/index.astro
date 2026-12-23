@@ -2,6 +2,7 @@
 import Layout from '../layouts/Layout.astro';
 import AppShowcase from '../components/AppShowcase.astro';
 import Icon from '../components/Icon.astro';
+import FeatureTabs from '../components/home/FeatureTabs.svelte';
 import HowItWorks from '../components/home/HowItWorks.svelte';
 import HomeQuickStart from '../components/home/HomeQuickStart.svelte';
 import { tools } from '../lib/tools';
@@ -53,7 +54,6 @@ const features = [
   { id: 'chat', icon: 'message-circle', href: '/chat' },
   { id: 'board', icon: 'presentation', href: '/whiteboard' },
 ] as const;
-const limits = [[1, 'circle-check-big'], [2, 'upload'], [3, 'message-circle'], [4, 'apps'], [5, 'smartphone'], [6, 'key']] as const;
 const toolText: Record<string, string> = { steganography: '1', 'photo-cipher': '2', 'time-capsule': '3', 'image-in-sound': '4', 'chat-cipher': '5' };
 const appPerks = [['fingerprint-pattern', 1], ['bookmark', 2], ['share', 3]] as const;
 const toolLinks = tools.map((tool) => ({
@@ -62,10 +62,9 @@ const toolLinks = tools.map((tool) => ({
   icon: tool.icon,
   text: t(dict, `home.tools.tasks.${toolText[tool.slug]}`),
 }));
-const grid = [
-  ...features.map(({ id, icon, href }) => ({ label: t(dict, `home.features.${id}.title`), href, icon, text: t(dict, `landing.paths.${id === 'board' ? 'whiteboard' : id}.text`), tag: id === 'share' ? 'size' : 'people' })),
-  ...toolLinks.map((tool) => ({ ...tool, tag: tool.href.endsWith('/time-capsule') ? 'date' : 'local' })),
-];
+const moreTools = toolLinks.filter((tool) => !tool.href.endsWith('/time-capsule'));
+const featureDict = pickDict(dict, ['home.features'], ['landing.try.tab.send', 'landing.try.tab.chat', 'landing.try.tab.whiteboard', 'nav.tool.timeCapsule']);
+const facts = [[t(dict, 'home.facts.size'), 'file'], ['24 h', 'expiry'], ['0', 'readable'], ['MIT', 'free']] as const;
 const howDict = pickDict(dict, ['home.how', 'common.step'], ['common.back', 'common.close', 'common.done', 'home.safe.more']);
 const jsonLdExtra = [
   {
@@ -105,39 +104,22 @@ const jsonLdExtra = [
             </li>
           ))}
         </ul>
-        <HowItWorks client:idle dict={howDict} />
       </div>
       <div class="home-hero__form panel" id="try">
         <HomeQuickStart client:visible locale={locale} dict={tryDict} />
       </div>
     </section>
 
-    <section class="home-grid" aria-labelledby="home-grid-title">
-      <h2 id="home-grid-title" class="home-title">{t(dict, 'home.features.title')}</h2>
-      <ul class="home-grid__list">
-        {grid.map(({ label, href, icon, text, tag }) => (
-          <li>
-            <a href={href} class="home-grid__card">
-              <Icon name={icon} size={20} />
-              <strong>{label}</strong>
-              <span>{text}</span>
-              <span class="badge">{t(dict, `home.grid.${tag}`)}</span>
-            </a>
-          </li>
-        ))}
-      </ul>
+    <section class="home-features" aria-labelledby="home-features-title">
+      <h2 id="home-features-title" class="home-title">{t(dict, 'home.features.title')}</h2>
+      <FeatureTabs client:visible dict={featureDict} tools={moreTools} />
     </section>
 
-    <section class="home-limits" aria-labelledby="home-limits-title">
-      <h2 id="home-limits-title" class="home-title">{t(dict, 'home.limits.title')}</h2>
-      <dl class="home-limits__list">
-        {limits.map(([n, icon]) => (
-          <div>
-            <dt><Icon name={icon} size={20} />{t(dict, `home.limits.${n}.title`)}</dt>
-            <dd>{t(dict, `home.limits.${n}.text`)}</dd>
-          </div>
-        ))}
+    <section class="home-facts" aria-label={t(dict, 'home.limits.title')}>
+      <dl>
+        {facts.map(([value, key]) => <div><dt>{value}</dt><dd>{t(dict, `home.facts.${key}`)}</dd></div>)}
       </dl>
+      <HowItWorks client:idle dict={howDict} />
     </section>
 
     <section class="home-app" aria-labelledby="home-app-title">
@@ -150,8 +132,7 @@ const jsonLdExtra = [
           ))}
         </ul>
         <div class="actions">
-          <a class="btn" href="/install"><Icon name="download" />{t(dict, 'home.footer.install')}</a>
-          <a class="btn-ghost" href="/install">{t(dict, 'pwa.promo.how')}</a>
+          <a class="btn-secondary" href="/install"><Icon name="download" />{t(dict, 'home.footer.install')}</a>
         </div>
       </div>
       <AppShowcase class="home-app__showcase" />

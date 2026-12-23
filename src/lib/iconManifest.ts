@@ -72,6 +72,7 @@ export const ICONS = {
   'image-plus': 'photo-plus',
   images: 'library-photo',
   infinity: 'infinity',
+  help: 'help-circle',
   info: 'info-circle',
   key: 'key',
   'key-round': 'key',

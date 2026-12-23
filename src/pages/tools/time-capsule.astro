@@ -19,10 +19,10 @@ const clientDict = toolClientDict(dict, 'tools.timeCapsule');
     <header class="page-head">
       <h1 class="page-title">{t(dict, 'tools.timeCapsule.h1')}</h1>
       <p class="page-lead">{t(dict, 'tools.timeCapsule.subtitle')}</p>
+      <ToolAbout dict={dict} prefix="tools.timeCapsule" />
     </header>
     <div class="panel">
       <TimeCapsuleView client:idle dict={clientDict} />
     </div>
-    <ToolAbout dict={dict} prefix="tools.timeCapsule" />
   </div>
 </Layout>

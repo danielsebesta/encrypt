@@ -25,9 +25,21 @@
 
   const unmet = $derived(rules.some((rule) => !rule.ok && !rule.recommended));
   const offerWeak = $derived(filled && unmet);
+  /** One rule on its own, such as "both passwords match", says more than a meter. */
+  const meter = $derived(rules.length > 1);
+  const met = $derived(rules.filter((rule) => rule.ok).length);
+  const level = $derived(!filled && !met ? 'empty' : unmet ? 'weak' : met === rules.length ? 'strong' : 'fair');
+  let rulesOpen = $state(false);
 </script>
 
-<ul {id} class="password-rules" class:sr-only={!invalid && rules.every((rule) => rule.ok)} aria-label={label}>
+{#if meter && level !== 'empty'}
+  <div class="strength strength--{level}">
+    <span class="strength__track" aria-hidden="true"><span style="width: {Math.max(12, (100 * met) / rules.length)}%"></span></span>
+    <span class="strength__label">{t(dict, `common.strength.${level}`)}</span>
+    <button type="button" class="btn-ghost btn-sm btn-icon" aria-label={label} title={label} aria-expanded={rulesOpen} aria-controls={id} onclick={() => { rulesOpen = !rulesOpen; }}><Icon name="help" /></button>
+  </div>
+{/if}
+<ul {id} class="password-rules" class:sr-only={meter && !rulesOpen} aria-label={label}>
   {#each rules as rule}
     {@const failed = invalid && !rule.ok && !rule.recommended}
     <li class="password-rules__rule" class:password-rules__rule--met={rule.ok} class:password-rules__rule--failed={failed}>
@@ -44,7 +56,7 @@
 </ul>
 {#if offerWeak}
   <div class="weak-ok">
-    <p id="{id}-weak">{t(dict, room ? 'common.weakOk.room' : 'common.weakOk.warning')}</p>
+    <p id="{id}-weak" class:sr-only={invalid}>{t(dict, room ? 'common.weakOk.room' : 'common.weakOk.warning')}</p>
     <button type="button" class="btn-secondary btn-sm" aria-pressed={weakOk} aria-describedby="{id}-weak" onclick={() => { weakOk = !weakOk; }}>
       {#if weakOk}<Icon name="check" />{/if}
       {t(dict, weakOk ? 'common.weakOk.accepted' : 'common.weakOk.label')}
@@ -53,11 +65,36 @@
 {/if}
 
 <style>
+  .strength {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-height: 2rem;
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+  .strength__track {
+    flex: 1;
+    height: 4px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: var(--line);
+  }
+  .strength__track > span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transition: width var(--duration-base) var(--ease-out);
+  }
+  .strength--weak .strength__track > span {
+    background: var(--warn);
+  }
   .weak-ok {
-    display: grid;
-    justify-items: start;
-    gap: 0.5rem;
-    margin-top: 0.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
     font-size: 0.875rem;
     line-height: 1.4;
     color: var(--muted);

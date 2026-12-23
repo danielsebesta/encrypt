@@ -145,7 +145,7 @@
 <div class="stack text-left">
   <form class="quick-start" method="dialog" on:submit|preventDefault={openBoard}>
     <button class="btn btn-block" type="submit"><Icon name="presentation" />{t(dict, 'whiteboard.createRoom')}</button>
-    <button class="btn-ghost btn-sm" type="button" on:click={() => { setupStep = 0; setupOpen = true; }}>{t(dict, 'common.setup.open')}</button>
+    <button class="btn-ghost btn-sm" type="button" on:click={() => { setupStep = 0; setupOpen = true; }}>{t(dict, 'common.setup.link')}</button>
   </form>
   <MyRooms {dict} {locale} kind="whiteboard" />
 </div>

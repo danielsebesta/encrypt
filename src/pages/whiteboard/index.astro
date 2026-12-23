@@ -20,10 +20,10 @@ export const prerender = true;
     <header class="page-head">
       <h1 class="page-title">{t(dict, 'whiteboard.pageTitle')}</h1>
       <p class="page-lead">{t(dict, 'whiteboard.pageSubtitle')}</p>
+      <ToolAbout dict={dict} prefix="whiteboard" />
     </header>
     <div class="panel">
       <WhiteboardCreate client:idle locale={locale} dict={clientDict} />
     </div>
-    <ToolAbout dict={dict} prefix="whiteboard" />
   </div>
 </Layout>

@@ -18,10 +18,10 @@ const clientDict = toolClientDict(dict, 'tools.imageInSound');
     <header class="page-head">
       <h1 class="page-title">{t(dict, 'tools.imageInSound.h1')}</h1>
       <p class="page-lead">{t(dict, 'tools.imageInSound.subtitle')}</p>
+      <ToolAbout dict={dict} prefix="tools.imageInSound" />
     </header>
     <div class="panel">
       <ImageInSoundView client:idle dict={clientDict} />
     </div>
-    <ToolAbout dict={dict} prefix="tools.imageInSound" />
   </div>
 </Layout>
