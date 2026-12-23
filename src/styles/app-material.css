@@ -1181,9 +1181,6 @@
         position: relative;
         overflow: hidden;
     }
-    .composer__attach {
-        position: absolute;
-    }
     .btn {
         background: var(--app-tint);
         color: var(--app-on-tint);
