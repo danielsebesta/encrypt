@@ -785,19 +785,19 @@ html.dark {
     }
 
     .page--board {
-        @apply max-w-none pt-3 pb-3 md:pt-3;
-        padding-inline: max(0.75rem, env(safe-area-inset-left));
+        @apply pt-3 pb-3 md:pt-3;
+        max-width: 74rem;
+    }
+
+    @media (min-width: 96rem) {
+        .page--board {
+            max-width: min(82vw, 100rem);
+        }
     }
 
     @media (max-width: 639px) {
         .page--board {
             @apply px-0 pb-0;
-        }
-    }
-
-    @media (min-width: 640px) {
-        body:has(.page--board) .nav {
-            width: calc(100% - 1.5rem);
         }
     }
 
