@@ -167,5 +167,5 @@ export async function viewOnceMarker(fragment: string): Promise<string | null> {
 }
 
 export function isCapsuleFragment(fragment: string): boolean {
-  return /^c=[A-Za-z0-9_-]+$/.test(fragment);
+  return /^c=[A-Za-z0-9_-]+(?:&k=[A-Za-z0-9_-]+)?$/.test(fragment);
 }

@@ -11,6 +11,10 @@
   import PasswordChecklist from '../PasswordChecklist.svelte';
   import ProgressPulse from '../ProgressPulse.svelte';
   import CoverStream from './CoverStream.svelte';
+  import Icon from '../Icon.svelte';
+  import Steps from '../ui/Steps.svelte';
+  import TwoStepCopy from '../share/TwoStepCopy.svelte';
+  import { roving } from '../ui/roving';
   import ToolResult from './ToolResult.svelte';
   import ToolStatus from './ToolStatus.svelte';
   import {
@@ -38,6 +42,10 @@
   let autoLang: CoverLang = preferredCoverLang(pageLang);
   let detectedLang: CoverLang | null = null;
   let inputText = '';
+  let step = 0;
+  let detailsOpen = false;
+  let sample = '';
+  let sampling = false;
   let password = '';
   let result = '';
   let error = '';
@@ -64,7 +72,49 @@
     { ok: passwordChecks.strength, label: t(dict, 'common.passwordRuleStrength'), recommended: true },
   ];
 
+  function checkStep(id: string): boolean {
+    attempted = true;
+    if (id === 'secret') {
+      attempted = !inputText;
+      return !!inputText;
+    }
+    const ok = !!password && (weakOk || passwordLongEnough(password));
+    if (!ok) detailsOpen = true;
+    return ok;
+  }
+
+  async function showSample() {
+    if (sampling || busy) return;
+    sampling = true;
+    clearError();
+    try {
+      sample = await encryptToChat(t(dict, 'tools.chatCipher.sampleSecret'), generatePassphrase(), undefined, coverLang);
+    } catch (e) {
+      showError(e);
+    } finally {
+      sampling = false;
+    }
+  }
+
+  function pickLang(lang: CoverLang) {
+    coverChoice = lang;
+    sample = '';
+    onCoverLangChange();
+  }
+
+  function again() {
+    inputText = '';
+    result = '';
+    sample = '';
+    weakOk = false;
+    attempted = false;
+    password = generatePassphrase();
+    clearError();
+    step = 0;
+  }
+
   onMount(() => {
+    if (!password) password = generatePassphrase();
     autoLang = preferredCoverLang(pageLang, navigator.languages?.length ? navigator.languages : [navigator.language]);
     void warmCoverTable(autoLang);
     void dropRetiredModels().catch(() => {});
@@ -180,6 +230,7 @@
         progressDetail = '';
         coverRatio = null;
         result = text;
+        step = 2;
         await waitForStream();
       } else {
         result = text;
@@ -197,6 +248,9 @@
   function toggleMode() {
     mode = mode === 'encrypt' ? 'decrypt' : 'encrypt';
     inputText = '';
+    password = mode === 'encrypt' ? generatePassphrase() : '';
+    step = 0;
+    sample = '';
     result = '';
     detectedLang = null;
     onStreamDone();
@@ -208,26 +262,83 @@
 
 <div class="stack" bind:this={panelEl}>
   <Tabs items={[{ id: 'encrypt', label: t(dict, 'tools.chatCipher.encrypt') }, { id: 'decrypt', label: t(dict, 'tools.chatCipher.decrypt') }]} value={mode} label={t(dict, 'tools.chatCipher.h1')} idBase="chat-cipher" panelClass="stack" onchange={toggleMode}>
-    <p class="status">{t(dict, 'tools.chatCipher.tableNote')}</p>
-
-    <form class="stack" novalidate on:submit|preventDefault={handleProcess}>
-      <Field label={t(dict, 'tools.chatCipher.coverLang')}>
-        {#snippet children(control)}
-          <select {...control} class="input" bind:value={coverChoice} disabled={busy} on:change={onCoverLangChange}>
-            <option value="auto">{autoLabel}</option>
-            {#each COVER_LANGS as lang}
-              <option value={lang}>{t(dict, `tools.chatCipher.lang.${lang}`)}</option>
-            {/each}
-          </select>
-        {/snippet}
-      </Field>
-
-      <Field label={mode === 'encrypt' ? t(dict, 'tools.chatCipher.inputText') : t(dict, 'tools.chatCipher.coverText')} error={inputError} required>
+    {#if mode === 'encrypt'}
+      <Steps
+        {dict}
+        bind:step
+        result
+        done={!!result}
+        {busy}
+        steps={[
+          { id: 'secret', title: t(dict, 'tools.chatCipher.step.1.title'), sub: t(dict, 'tools.chatCipher.step.1.sub') },
+          { id: 'style', title: t(dict, 'tools.chatCipher.step.2.title'), sub: t(dict, 'tools.chatCipher.step.2.sub'), ready: true },
+          { id: 'chat', title: t(dict, 'tools.chatCipher.step.3.title'), sub: t(dict, 'tools.chatCipher.step.3.sub') },
+        ]}
+        finishLabel={t(dict, 'tools.chatCipher.encryptBtn')}
+        check={checkStep}
+        onfinish={handleProcess}
+      >
+        {#snippet children(id)}
+          {#if id === 'secret'}
+      <Field label={t(dict, 'tools.chatCipher.inputText')} error={inputError} hideLabel required>
         {#snippet children(control)}
           <textarea
             {...control}
             bind:value={inputText}
-            placeholder={mode === 'encrypt' ? t(dict, 'tools.chatCipher.encryptPlaceholder') : t(dict, 'tools.chatCipher.decryptPlaceholder')}
+            placeholder={t(dict, 'tools.chatCipher.encryptPlaceholder')}
+            class="input"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            disabled={busy}
+          ></textarea>
+        {/snippet}
+      </Field>
+          {:else if id === 'style'}
+            <div class="choice-chips" role="radiogroup" aria-label={t(dict, 'tools.chatCipher.coverLang')} use:roving>
+              {#each COVER_LANGS as lang (lang)}
+                <button type="button" class="chip" role="radio" aria-checked={coverLang === lang} disabled={busy} on:click={() => pickLang(lang)}>{t(dict, `tools.chatCipher.lang.${lang}`)}</button>
+              {/each}
+            </div>
+            {#if sample}
+              <p class="output cover-sample">{sample}</p>
+            {/if}
+            <Button variant="secondary" size="sm" icon="eye" busy={sampling} onclick={showSample}>{t(dict, sample ? 'tools.chatCipher.sampleAgain' : 'tools.chatCipher.sample')}</Button>
+            <details class="more" bind:open={detailsOpen}>
+              <summary>{t(dict, 'tools.chatCipher.password')}</summary>
+              <div class="more__body">
+      <Field label={t(dict, 'tools.chatCipher.password')} error={passwordError} hideLabel required>
+        {#snippet children(control)}
+            <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.chatCipher.passwordPlaceholder')} describedby={[control['aria-describedby'], 'chat-cipher-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
+        {/snippet}
+        {#snippet below()}
+            <PasswordChecklist id="chat-cipher-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
+        {/snippet}
+      </Field>
+              </div>
+            </details>
+            {#if busy}
+              <ProgressPulse title={progressTitle} detail={progressDetail} ratio={coverRatio} />
+            {/if}
+          {:else}
+      <ToolResult {dict} id="chat-cipher-out" label={t(dict, 'tools.chatCipher.coverOutput')} text={result} copy={false}>
+        {#snippet output()}
+          <CoverStream target={result} waiting={streamWaiting && !result} labelledby="chat-cipher-out-label" on:done={onStreamDone} />
+        {/snippet}
+      </ToolResult>
+            <TwoStepCopy {dict} link={result} {password} firstLabel={t(dict, 'tools.chatCipher.copyChat')} doneNote={t(dict, 'tools.chatCipher.copiedBoth')} />
+            <button type="button" class="btn-ghost btn-sm justify-self-center" on:click={again}><Icon name="plus" />{t(dict, 'tools.chatCipher.again')}</button>
+          {/if}
+        {/snippet}
+      </Steps>
+    {:else}
+      <form class="stack" novalidate on:submit|preventDefault={handleProcess}>
+      <Field label={t(dict, 'tools.chatCipher.coverText')} error={inputError} required>
+        {#snippet children(control)}
+          <textarea
+            {...control}
+            bind:value={inputText}
+            placeholder={t(dict, 'tools.chatCipher.decryptPlaceholder')}
             class="input"
             spellcheck="false"
             autocomplete="off"
@@ -239,9 +350,6 @@
 
       <Field label={t(dict, 'tools.chatCipher.password')} error={passwordError} required>
         {#snippet children(control)}
-          {#if mode === 'encrypt'}
-            <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.chatCipher.passwordPlaceholder')} describedby={[control['aria-describedby'], 'chat-cipher-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
-          {:else}
             <input
               {...control}
               type="password"
@@ -255,22 +363,29 @@
               data-1p-ignore
               disabled={busy}
             />
-          {/if}
-        {/snippet}
-        {#snippet below()}
-          {#if mode === 'encrypt'}
-            <PasswordChecklist id="chat-cipher-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
-          {/if}
         {/snippet}
       </Field>
-
-      <Button type="submit" block {busy}>{mode === 'encrypt' ? t(dict, 'tools.chatCipher.encryptBtn') : t(dict, 'tools.chatCipher.decryptBtn')}</Button>
-    </form>
-
+        <details class="more">
+          <summary>{t(dict, 'tools.chatCipher.coverLang')}</summary>
+          <div class="more__body">
+      <Field label={t(dict, 'tools.chatCipher.coverLang')}>
+        {#snippet children(control)}
+          <select {...control} class="input" bind:value={coverChoice} disabled={busy} on:change={onCoverLangChange}>
+            <option value="auto">{autoLabel}</option>
+            {#each COVER_LANGS as lang}
+              <option value={lang}>{t(dict, `tools.chatCipher.lang.${lang}`)}</option>
+            {/each}
+          </select>
+        {/snippet}
+      </Field>
+          </div>
+        </details>
+        <Button type="submit" block {busy}>{t(dict, 'tools.chatCipher.decryptBtn')}</Button>
+      </form>
     {#if busy}
       <ProgressPulse title={progressTitle} detail={progressDetail} ratio={coverRatio} />
     {/if}
-
+    {/if}
     {#if error}
       <div class="status status--error" role="alert">
         <div>
@@ -281,13 +396,7 @@
         </div>
       </div>
     {/if}
-    {#if mode === 'encrypt' && (streamWaiting || result)}
-      <ToolResult {dict} id="chat-cipher-out" label={t(dict, 'tools.chatCipher.coverOutput')} text={result} copy={streamDone}>
-        {#snippet output()}
-          <CoverStream target={result} waiting={streamWaiting && !result} labelledby="chat-cipher-out-label" on:done={onStreamDone} />
-        {/snippet}
-      </ToolResult>
-    {:else if result}
+    {#if mode === 'decrypt' && result}
       <ToolResult {dict} id="chat-cipher-out" label={t(dict, 'tools.chatCipher.plainOutput')} text={result} prose>
         {#if detectedLang}
           <p class="hint">{t(dict, 'tools.chatCipher.detectedLang').replace('{lang}', t(dict, `tools.chatCipher.lang.${detectedLang}`))}</p>

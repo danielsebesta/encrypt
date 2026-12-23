@@ -27,7 +27,7 @@
   const offerWeak = $derived(filled && unmet);
 </script>
 
-<ul {id} class="password-rules" aria-label={label}>
+<ul {id} class="password-rules" class:sr-only={!invalid && rules.every((rule) => rule.ok)} aria-label={label}>
   {#each rules as rule}
     {@const failed = invalid && !rule.ok && !rule.recommended}
     <li class="password-rules__rule" class:password-rules__rule--met={rule.ok} class:password-rules__rule--failed={failed}>

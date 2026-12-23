@@ -30,6 +30,7 @@ const ALLOW_SAME_AS_EN = new Set([
   'chat.membersOnline',
   'chat.voicePause',
   'chat.whiteboardTitle',
+  'common.send.link',
   'common.transfer.indeterminate',
   'common.transfer.offline',
   'common.transfer.online',

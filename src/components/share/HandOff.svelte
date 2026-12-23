@@ -1,0 +1,121 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import Icon from '../Icon.svelte';
+  import TwoStepCopy from './TwoStepCopy.svelte';
+  import { prefersReducedMotion } from '../../lib/appPrefs';
+  import { copyText } from '../../lib/clipboard';
+  import { QR_COLORS } from '../../lib/qrColors';
+  import { playFrames, sealFrame } from '../../lib/scramble';
+  import { t } from '../../lib/t';
+
+  interface Props {
+    dict: Record<string, string>;
+    id: string;
+    /** Opens with one click: the password travels after `#`. */
+    one: string;
+    /** Asks for the password. Equal to `one` when there is none. */
+    plain: string;
+    password?: string;
+    separate?: boolean;
+    copyLabel: string;
+    note?: string;
+    shareText?: string;
+    /** What the link was made from; it turns into the link once, on arrival. */
+    sealFrom?: string;
+    appMode?: boolean;
+  }
+
+  let { dict, id, one, plain, password = '', separate = $bindable(false), copyLabel, note = '', shareText = '', sealFrom = '', appMode = false }: Props = $props();
+
+  const SEAL_MS = 350;
+  const SEAL_HOLD = 0.17;
+  const SEAL_CHARS = 64;
+
+  let copied = $state(false);
+  let canShare = $state(false);
+  let qrOpen = $state(false);
+  let qrSvg = $state('');
+  let sealText = $state('');
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  let cancelSeal = () => {};
+
+  const url = $derived(separate ? plain : one);
+
+  onMount(() => {
+    try {
+      canShare = typeof navigator.share === 'function' && (!navigator.canShare || navigator.canShare({ url: one || location.href }));
+    } catch {}
+    const from = sealFrom.trim().split('\n')[0].slice(0, SEAL_CHARS);
+    if (!from || separate || prefersReducedMotion()) return;
+    const target = one.slice(0, SEAL_CHARS);
+    cancelSeal = playFrames(SEAL_MS, (p) => { sealText = sealFrame(from, target, (p - SEAL_HOLD) / (1 - SEAL_HOLD)); }, () => { sealText = ''; });
+  });
+
+  onDestroy(() => {
+    clearTimeout(copyTimer);
+    cancelSeal();
+  });
+
+  $effect(() => {
+    const text = url;
+    qrSvg = '';
+    if (!qrOpen || !text) return;
+    void import('qrcode').then(async ({ default: QRCode }) => {
+      for (const errorCorrectionLevel of ['M', 'L'] as const) {
+        try {
+          const svg = await QRCode.toString(text, { type: 'svg', errorCorrectionLevel, margin: 1, width: 320, color: QR_COLORS });
+          if (text === url) qrSvg = svg;
+          return;
+        } catch {}
+      }
+    });
+  });
+
+  async function copy() {
+    if (!url || !(await copyText(url))) return;
+    copied = true;
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => { copied = false; }, 1500);
+  }
+
+  async function share() {
+    try {
+      await navigator.share(shareText ? { url, text: shareText } : { url });
+    } catch {}
+  }
+</script>
+
+<div class="handoff">
+  <div class="share-seal">
+    <input {id} class="input input--mono" class:share-seal__input--busy={!!sealText} type="text" readonly value={url} aria-label={t(dict, 'common.send.link')} />
+    {#if sealText}<span class="share-seal__text" aria-hidden="true">{sealText}</span>{/if}
+  </div>
+
+  {#if separate && password}
+    <TwoStepCopy {dict} {appMode} link={plain} {password} />
+  {:else}
+    <button type="button" class={appMode ? 'app-sheet-btn w-full' : 'btn btn-block'} data-handoff-copy disabled={!url} onclick={copy}>
+      <Icon name={copied ? 'check' : 'copy'} />{copied ? t(dict, 'common.copied') : copyLabel}
+    </button>
+  {/if}
+  <span class="sr-only" role="status">{copied ? t(dict, 'common.copied') : ''}</span>
+
+  <div class="handoff__row">
+    {#if canShare}
+      <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary'} disabled={!url} onclick={share}><Icon name="share-2" />{t(dict, 'common.shareLink')}</button>
+    {/if}
+    <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary'} aria-expanded={qrOpen} aria-controls="{id}-qr" disabled={!url} onclick={() => { qrOpen = !qrOpen; }}><Icon name="qr-code" />{t(dict, 'common.send.qr')}</button>
+  </div>
+  {#if qrOpen && qrSvg}
+    <div id="{id}-qr" class="share-qr" role="img" aria-label={t(dict, 'common.send.qrAlt')}>{@html qrSvg}</div>
+  {/if}
+
+  {#if password}
+    <p class="hint handoff__note">
+      {separate ? t(dict, 'common.send.separateNote') : note || t(dict, 'common.send.oneNote')}
+      <button type="button" class="btn-link" onclick={() => { separate = !separate; }}>{t(dict, separate ? 'common.send.backToOne' : 'common.send.preferSeparate')}</button>
+    </p>
+  {:else if note}
+    <p class="hint handoff__note">{note}</p>
+  {/if}
+</div>

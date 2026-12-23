@@ -11,7 +11,11 @@
   import { t } from '../../lib/t';
   import { trimTrailing } from '../../lib/trailing';
   import { DRAND_CHAIN, lockTimeSecret, roundAt, unlockTimeSecret } from '../../lib/timelock';
-  import LinkWithQr from '../share/LinkWithQr.svelte';
+  import HandOff from '../share/HandOff.svelte';
+  import Steps from '../ui/Steps.svelte';
+  import Icon from '../Icon.svelte';
+  import { roving } from '../ui/roving';
+  import { decodeShareKey, encodeShareKey } from '../../lib/shareLink';
   import PassphraseField from '../PassphraseField.svelte';
   import PasswordChecklist from '../PasswordChecklist.svelte';
   import ToolResult from './ToolResult.svelte';
@@ -22,6 +26,54 @@
   let mode: 'encrypt' | 'decrypt' = 'encrypt';
 
   let message = '';
+  let step = 0;
+  let detailsOpen = false;
+
+  const MOMENTS = ['hour', 'morning', 'year', 'custom'] as const;
+  type Moment = (typeof MOMENTS)[number];
+  let moment: Moment = 'morning';
+
+  function momentTime(which: Moment): Date {
+    const at = new Date();
+    if (which === 'hour') at.setMinutes(at.getMinutes() + 61);
+    else if (which === 'year') at.setFullYear(at.getFullYear() + 1);
+    else at.setDate(at.getDate() + 1);
+    if (which === 'morning') at.setHours(8, 0, 0, 0);
+    return at;
+  }
+
+  const isoLocal = (at: Date) => new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+
+  function pickMoment(which: Moment) {
+    moment = which;
+    if (which !== 'custom') targetLocal = isoLocal(momentTime(which));
+    updateDerived();
+  }
+
+  function checkStep(id: string): boolean {
+    attempted = true;
+    const found = encryptProblems(message, password, weakOk, targetLocal, useManualUnix, manualUnix);
+    if (id === 'what') {
+      attempted = !!found.message;
+      return !found.message;
+    }
+    if (found.password || found.unix) detailsOpen = true;
+    if (found.date) moment = 'custom';
+    return !found.password && !found.date && !found.unix;
+  }
+
+  function again() {
+    message = '';
+    ciphertext = '';
+    capsuleLink = '';
+    attempted = false;
+    weakOk = false;
+    useManualUnix = false;
+    password = generatePassphrase();
+    pickMoment('morning');
+    step = 0;
+  }
+
   let targetLocal = '';
   let ciphertext = '';
 
@@ -43,7 +95,6 @@
   let attempted = false;
   let pasteError = '';
   let openPasswordError = '';
-  let advancedOpen = false;
   let panelEl: HTMLElement;
   let loading = false;
   let decryptLoading = false;
@@ -88,7 +139,11 @@
 
   let capsuleLink = '';
   let fromLink = false;
-  const CAPSULE_HASH_RE = /^#c=([A-Za-z0-9_-]+)$/;
+  let linkKey = false;
+  let retries = 0;
+  let opening = false;
+  const MAX_RETRIES = 10;
+  const CAPSULE_HASH_RE = /^#c=([A-Za-z0-9_-]+)(?:&k=([A-Za-z0-9_-]{1,1024}))?$/;
   const MAX_TOKEN_CHARS = 3 * 1024 * 1024;
   const MAX_CAPSULE_BYTES = 2 * 1024 * 1024;
 
@@ -112,7 +167,10 @@
         countdownDisplay = '';
         countdownTarget = null;
         if (countdownInterval) clearInterval(countdownInterval);
-        if (fromLink) setTimeout(() => void handleDecrypt(), 4000);
+        if (fromLink) {
+          opening = true;
+          setTimeout(() => void handleDecrypt(), 4000);
+        }
         return;
       }
       const d = Math.floor(diff / 86400);
@@ -125,12 +183,6 @@
     tick();
     countdownInterval = setInterval(tick, 1000);
   }
-
-  const nowIsoLocal = () => {
-    const d = new Date();
-    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-    return d.toISOString().slice(0, 16);
-  };
 
   function updateDerived() {
     debugUtc = '';
@@ -147,8 +199,8 @@
   }
 
   onMount(() => {
-    targetLocal = nowIsoLocal();
-    updateDerived();
+    if (!password) password = generatePassphrase();
+    pickMoment(moment);
     const shared = location.hash.match(CAPSULE_HASH_RE);
     if (shared) {
       mode = 'decrypt';
@@ -157,6 +209,8 @@
       } else {
         decryptInput = shared[1];
         fromLink = true;
+        openPassword = (shared[2] && decodeShareKey(shared[2])) || '';
+        linkKey = !!openPassword;
         void handleDecrypt();
       }
     }
@@ -211,10 +265,11 @@
     capsuleLink = '';
     decrypted = '';
     attempted = true;
+    if (moment !== 'custom') targetLocal = isoLocal(momentTime(moment));
     const found = encryptProblems(message, password, weakOk, targetLocal, useManualUnix, manualUnix);
     const timeMs = found.timeMs;
     if (found.message || found.password || found.date || found.unix) {
-      if (found.unix) advancedOpen = true;
+      if (found.unix || found.password) detailsOpen = true;
       void focusFirstInvalid(panelEl);
       return;
     }
@@ -246,6 +301,7 @@
       debugUtc = new Date(timeMs).toISOString();
       debugUnix = String(unix);
       debugRound = round > 0 ? round : null;
+      step = 2;
     } catch (e: any) {
       error = e?.message || t(dict, 'tools.timeCapsule.errorEncryptFailed');
     } finally {
@@ -281,13 +337,20 @@
     } catch {
       if (unlock && unlock > Math.floor(Date.now() / 1000)) {
         startCountdown(unlock);
+      } else if (fromLink && capsule && retries < MAX_RETRIES) {
+        // The time has come, but the drand round may take a moment to reach us.
+        retries += 1;
+        opening = true;
+        setTimeout(() => void handleDecrypt(), 4000);
       } else {
+        opening = false;
         const label = unlock ? new Date(unlock * 1000).toISOString() : t(dict, 'tools.timeCapsule.unlockTimeUtcLabel');
         decryptError = t(dict, 'tools.timeCapsule.tooEarly').replace('{time}', label);
       }
       decryptLoading = false;
       return;
     }
+    opening = false;
     // Every capsule is sealed under the time secret and a password together; one without a password is not accepted.
     try {
       if (!PASSWORD_ENVELOPE_MAGIC.every((byte, i) => payloadBytes[i] === byte)) throw new Error('Invalid capsule');
@@ -299,6 +362,7 @@
       }
     } catch {
       openPasswordError = t(dict, 'tools.timeCapsule.errorWrongPassword');
+      linkKey = false;
     } finally {
       decryptLoading = false;
     }
@@ -307,13 +371,45 @@
 <div class="stack" bind:this={panelEl}>
   <Tabs items={[{ id: 'encrypt', label: t(dict, 'tools.timeCapsule.createCapsule') }, { id: 'decrypt', label: t(dict, 'tools.timeCapsule.openCapsule') }]} value={mode} label={t(dict, 'tools.timeCapsule.h1')} idBase="tc" panelClass="stack" onchange={(next) => (mode = next)}>
     {#if mode === 'encrypt'}
-      <form class="stack" novalidate on:submit|preventDefault={handleEncrypt}>
-        <Field label={t(dict, 'tools.timeCapsule.message')} error={messageError} required>
+      <Steps
+        {dict}
+        bind:step
+        result
+        done={!!capsuleLink}
+        busy={loading}
+        steps={[
+          { id: 'what', title: t(dict, 'tools.timeCapsule.step.1.title'), sub: t(dict, 'tools.timeCapsule.step.1.sub') },
+          { id: 'when', title: t(dict, 'tools.timeCapsule.step.2.title'), sub: t(dict, 'tools.timeCapsule.step.2.sub'), ready: true },
+          { id: 'sealed', title: t(dict, 'tools.timeCapsule.step.3.title'), sub: t(dict, 'tools.timeCapsule.step.3.sub').replace('{time}', debugUnix ? unlockLabel(Number(debugUnix)) : '') },
+        ]}
+        finishLabel={t(dict, 'tools.timeCapsule.lockMessage')}
+        check={checkStep}
+        onfinish={handleEncrypt}
+      >
+        {#snippet children(id)}
+          {#if id === 'what'}
+        <Field label={t(dict, 'tools.timeCapsule.message')} error={messageError} hideLabel required>
           {#snippet children(control)}
             <textarea {...control} class="input" bind:value={message} placeholder={t(dict, 'tools.timeCapsule.messagePlaceholder')} spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
           {/snippet}
         </Field>
-        <Field label={t(dict, 'tools.timeCapsule.passwordLabel')} hint={t(dict, 'tools.timeCapsule.passwordHint')} error={passwordError} required>
+          {:else if id === 'when'}
+        <div class="choice-chips" role="radiogroup" aria-label={t(dict, 'tools.timeCapsule.unlockAfter')} use:roving>
+          {#each MOMENTS as option (option)}
+            <button type="button" class="chip" role="radio" aria-checked={moment === option} on:click={() => pickMoment(option)}>{t(dict, `tools.timeCapsule.when.${option}`)}</button>
+          {/each}
+        </div>
+        {#if moment === 'custom'}
+        <Field label={t(dict, 'tools.timeCapsule.unlockAfter')} error={dateError} hideLabel required>
+          {#snippet children(control)}
+            <input {...control} type="datetime-local" class="input" bind:value={targetLocal} on:change={updateDerived} />
+          {/snippet}
+        </Field>
+        {/if}
+        <details class="more" bind:open={detailsOpen}>
+          <summary>{t(dict, 'tools.timeCapsule.details')}</summary>
+          <div class="more__body">
+        <Field label={t(dict, 'tools.timeCapsule.passwordLabel')} error={passwordError} required>
           {#snippet children(control)}
             <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.timeCapsule.passwordPlaceholder')} describedby={[control['aria-describedby'], password && 'tc-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} generate={generatePassphrase} />
           {/snippet}
@@ -323,15 +419,6 @@
             {/if}
           {/snippet}
         </Field>
-        <Field label={t(dict, 'tools.timeCapsule.unlockAfter')} error={dateError} required>
-          {#snippet children(control)}
-            <input {...control} type="datetime-local" class="input" bind:value={targetLocal} on:change={updateDerived} />
-          {/snippet}
-        </Field>
-
-        <details class="more" bind:open={advancedOpen}>
-          <summary>{t(dict, 'tools.timeCapsule.advancedTiming')}</summary>
-          <div class="more__body">
             <dl class="grid gap-1 text-sm text-muted sm:grid-cols-[auto_1fr] sm:gap-x-4">
               <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.localTime')}</dt>
               <dd class="font-mono">{targetLocal || '-'}</dd>
@@ -357,29 +444,33 @@
             </label>
           </div>
         </details>
-
-        <Button type="submit" block busy={loading}>{t(dict, 'tools.timeCapsule.lockMessage')}</Button>
         {#if error}
           <ToolStatus tone="error">{error}</ToolStatus>
         {/if}
-        {#if ciphertext}
-          <ToolResult {dict} id="tc-output" label={t(dict, 'tools.timeCapsule.ciphertext')} text={ciphertext} class="output--scroll" />
-          {#if capsuleLink}
-            <LinkWithQr
-              id="tc-link"
-              url={capsuleLink}
-              label={t(dict, 'tools.timeCapsule.link')}
-              copyLabel={t(dict, 'tools.timeCapsule.copyLink')}
-              copiedLabel={t(dict, 'common.copied')}
-              qrLabel={t(dict, 'tools.timeCapsule.showQr')}
-              qrAlt={t(dict, 'tools.timeCapsule.qrAlt')}
-              hint={t(dict, 'tools.timeCapsule.linkHint')}
-            />
+          {:else}
+        <HandOff
+          {dict}
+          id="tc-link"
+          sealFrom={message}
+          one={`${capsuleLink}&k=${encodeShareKey(password)}`}
+          plain={capsuleLink}
+          {password}
+          copyLabel={t(dict, 'tools.timeCapsule.copyLink')}
+          note={t(dict, 'tools.timeCapsule.linkHint')}
+        />
+        <button type="button" class="btn-ghost btn-sm justify-self-center" on:click={again}><Icon name="plus" />{t(dict, 'tools.timeCapsule.again')}</button>
+        <details class="more">
+          <summary>{t(dict, 'tools.timeCapsule.raw')}</summary>
+          <div class="more__body">
+            <ToolResult {dict} id="tc-output" label={t(dict, 'tools.timeCapsule.ciphertext')} text={ciphertext} class="output--scroll" />
+          </div>
+        </details>
           {/if}
-        {/if}
-      </form>
+        {/snippet}
+      </Steps>
     {:else}
       <form class="stack" novalidate on:submit|preventDefault={handleDecrypt}>
+        {#if !linkKey}
         <Field label={t(dict, 'tools.timeCapsule.ciphertext')} error={pasteError} required>
           {#snippet children(control)}
             <textarea {...control} class="input input--mono min-h-40" bind:value={decryptInput} placeholder={t(dict, 'tools.timeCapsule.pastePlaceholder')}></textarea>
@@ -390,14 +481,20 @@
             <input {...control} type="password" class="input" bind:value={openPassword} autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore />
           {/snippet}
         </Field>
+        {/if}
+        {#if !linkKey || !(countdownTarget || opening || decrypted)}
         <Button type="submit" block busy={decryptLoading}>{t(dict, 'tools.timeCapsule.openCapsule')}</Button>
+        {/if}
         {#if decryptError}
           <ToolStatus tone="error">{decryptError}</ToolStatus>
+        {/if}
+        {#if opening && !countdownTarget}
+          <ToolStatus tone="busy">{t(dict, 'tools.timeCapsule.opening')}</ToolStatus>
         {/if}
         {#if countdownTarget}
           <div class="status status--warn">
             <div>
-              <p class="status__title" role="status">{t(dict, 'tools.timeCapsule.tooEarly').replace('{time}', unlockLabel(countdownTarget))}</p>
+              <p class="status__title" role="status">{t(dict, 'tools.timeCapsule.waiting').replace('{time}', unlockLabel(countdownTarget))}</p>
               <p class="mt-1 font-mono text-2xl font-semibold tabular-nums text-text" role="timer">{countdownDisplay}</p>
             </div>
           </div>

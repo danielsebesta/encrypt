@@ -9,9 +9,11 @@
     link: string;
     password: string;
     appMode?: boolean;
+    firstLabel?: string;
+    doneNote?: string;
   }
 
-  let { dict, link, password, appMode = false }: Props = $props();
+  let { dict, link, password, appMode = false, firstLabel = '', doneNote = '' }: Props = $props();
 
   let linkDone = $state(false);
   let passwordDone = $state(false);
@@ -38,17 +40,17 @@
   }
 
   const onPassword = $derived(linkDone && !passwordDone);
-  const note = $derived(linkDone && passwordDone ? 'common.send.done' : linkDone ? 'common.send.next' : '');
+  const note = $derived(linkDone && passwordDone ? doneNote || t(dict, 'common.send.done') : linkDone ? t(dict, 'common.send.next') : '');
 </script>
 
 <div class="two-step">
   <button type="button" class={appMode ? (linkDone ? 'app-sheet-btn app-sheet-btn--tonal w-full' : 'app-sheet-btn w-full') : linkDone ? 'btn-secondary btn-block two-step__done' : 'btn btn-block'} onclick={copyLink}>
-    <Icon name={linkDone ? 'check' : 'copy'} />{t(dict, 'common.send.step1')}
+    <Icon name={linkDone ? 'check' : 'copy'} />{firstLabel || t(dict, 'common.send.step1')}
   </button>
   <button type="button" class={appMode ? (onPassword ? 'app-sheet-btn w-full' : 'app-sheet-btn app-sheet-btn--tonal w-full') : onPassword ? 'btn btn-block' : 'btn-secondary btn-block'} class:two-step__done={passwordDone && !appMode} bind:this={passwordButton} onclick={copyPassword}>
     <Icon name={passwordDone ? 'check' : 'key'} />{t(dict, 'common.send.step2')}
   </button>
-  <p class="hint two-step__note" role="status">{note ? t(dict, note) : ''}</p>
+  <p class="hint two-step__note" role="status">{note}</p>
 </div>
 
 <style>

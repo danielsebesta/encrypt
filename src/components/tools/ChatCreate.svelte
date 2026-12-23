@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount } from 'svelte';
   import { t } from '../../lib/t';
   import PassphraseField from '../PassphraseField.svelte';
   import PasswordChecklist from '../PasswordChecklist.svelte';
@@ -8,8 +8,13 @@
   import { suggestRoomName } from '../../lib/roomSuggestion';
   import Icon from '../Icon.svelte';
   import MyRooms from './MyRooms.svelte';
+  import Modal from '../Modal.svelte';
+  import Steps from '../ui/Steps.svelte';
+  import AliasPicker from '../share/AliasPicker.svelte';
+  import { newAlias, saveAlias } from '../../lib/alias';
+  import { copyText } from '../../lib/clipboard';
+  import { withRoomKey } from '../../lib/roomLinkKey';
   import Field from '../ui/Field.svelte';
-  import { focusFirstInvalid } from '../../lib/focusInvalid';
   import { roving } from '../ui/roving';
 
   export let locale = 'en';
@@ -17,7 +22,9 @@
 
   type Keep = 'local' | 'ttl';
 
-  let settingsOpen = false;
+  let setupOpen = false;
+  let setupStep = 0;
+  let alias = newAlias();
   let keep: Keep = 'local';
   let customRoomId = '';
   let password = '';
@@ -25,7 +32,6 @@
   let roomAttempted = false;
   let passwordAttempted = false;
   let weakOk = false;
-  let formEl: HTMLFormElement;
 
   const DIACRITICS: Record<string, string> = {
     'á':'a','à':'a','â':'a','ä':'a','ã':'a','å':'a','ą':'a',
@@ -68,7 +74,7 @@
     if (!password) password = genRoomPassphrase();
     if (requested) {
       customRoomId = sanitizeRoomId(requested, true);
-      settingsOpen = true;
+      setupOpen = true;
     } else if (!customRoomId) customRoomId = suggestRoomName();
   });
 
@@ -86,24 +92,26 @@
     : '';
   $: retentionSeconds = RETENTION_CHOICES[retentionIndex];
 
-  async function refuse() {
-    settingsOpen = true;
-    await tick();
-    void focusFirstInvalid(formEl);
+  function accessOk(): boolean {
+    roomAttempted = true;
+    passwordAttempted = true;
+    return !!roomId && (roomPasswordOk(password, roomId) || !!(weakOk && password.trim()));
+  }
+
+  async function createAndCopy() {
+    saveAlias(roomId, alias);
+    await copyText(withRoomKey(`${location.origin}/chat/${roomId}`, password.trim()));
+    startChat();
   }
 
   function startChat() {
-    roomAttempted = true;
-    passwordAttempted = true;
-    if (!roomId) {
-      void refuse();
+    if (!accessOk()) {
+      setupStep = 0;
+      setupOpen = true;
       return;
     }
     const strong = roomPasswordOk(password, roomId);
-    if (!strong && !(weakOk && password.trim())) {
-      void refuse();
-      return;
-    }
+    if (!strong && !(weakOk && password.trim())) return;
     const typedPassword = password.trim();
     const mode: ChatMode = keep === 'ttl' ? `ttl-${retentionSeconds}` : 'live';
     sessionStorage.setItem('chat-password', typedPassword);
@@ -114,16 +122,58 @@
 </script>
 
 <div class="stack text-left">
-  <form class="stack" method="dialog" novalidate bind:this={formEl} on:submit|preventDefault={startChat}>
-    <div class="quick-start">
-      <button class="btn btn-block" type="submit"><Icon name="message-circle" />{t(dict, 'chat.createRoom')}</button>
-      <p class="hint">{t(dict, 'common.oneLinkHint')}</p>
-    </div>
-    <details class="more" bind:open={settingsOpen}>
-      <summary>{t(dict, 'chat.quick.settings')}</summary>
-      <div class="more__body">
+  <form class="quick-start" method="dialog" on:submit|preventDefault={startChat}>
+    <button class="btn btn-block" type="submit"><Icon name="message-circle" />{t(dict, 'chat.createRoom')}</button>
+    <button class="btn-ghost btn-sm" type="button" on:click={() => { setupStep = 0; setupOpen = true; }}>{t(dict, 'common.setup.open')}</button>
+  </form>
+  <MyRooms {dict} {locale} kind="chat" />
+</div>
+
+<Modal bind:open={setupOpen} {dict} title={t(dict, 'common.setup.open')} initialFocus=".wizard__next">
+  <Steps
+    {dict}
+    level={3}
+    bind:step={setupStep}
+    steps={[
+      { id: 'access', title: t(dict, 'common.setup.access.title'), sub: t(dict, 'common.setup.access.sub'), ready: true },
+      { id: 'keep', title: t(dict, 'chat.setup.keep.title'), sub: t(dict, 'chat.setup.keep.sub'), ready: true },
+      { id: 'you', title: t(dict, 'common.setup.you.title'), sub: t(dict, 'common.setup.you.sub'), ready: true },
+    ]}
+    finishLabel={t(dict, 'common.setup.create')}
+    check={(id) => id !== 'access' || accessOk()}
+    onfinish={createAndCopy}
+  >
+    {#snippet children(id)}
+      {#if id === 'access'}
+          <Field id="chat-room" label={t(dict, 'chat.customRoomId')} error={roomError} required>
+            {#snippet children(control)}
+              <input
+                {...control}
+                class="input"
+                type="text"
+                bind:value={customRoomId}
+                on:input={handleRoomIdInput}
+                placeholder={t(dict, 'chat.customRoomIdPlaceholder')}
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                data-lpignore="true"
+                data-1p-ignore
+                data-bwignore="true"
+              />
+            {/snippet}
+          </Field>
+          <Field id="chat-pass" label={t(dict, 'chat.password')} error={passwordError} required>
+            {#snippet children(control)}
+              <PassphraseField {dict} id={control.id} bind:value={password} describedby={[control['aria-describedby'], 'chat-pass-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={genRoomPassphrase} />
+            {/snippet}
+            {#snippet below()}
+              <PasswordChecklist id="chat-pass-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!passwordError} filled={!!password.trim()} bind:weakOk room />
+            {/snippet}
+          </Field>
+      {:else if id === 'keep'}
           <fieldset class="field">
-            <legend class="label">{t(dict, 'chat.retention')}</legend>
+            <legend class="sr-only">{t(dict, 'chat.retention')}</legend>
             <div class="choice-list">
               <label class="choice" class:choice--active={keep === 'local'}>
                 <input type="radio" name="chat-keep" value="local" bind:group={keep} />
@@ -157,34 +207,9 @@
               </div>
             </div>
           </fieldset>
-          <Field id="chat-room" label={t(dict, 'chat.customRoomId')} hint={t(dict, 'chat.customRoomIdHint')} error={roomError} required>
-            {#snippet children(control)}
-              <input
-                {...control}
-                class="input"
-                type="text"
-                bind:value={customRoomId}
-                on:input={handleRoomIdInput}
-                placeholder={t(dict, 'chat.customRoomIdPlaceholder')}
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck="false"
-                data-lpignore="true"
-                data-1p-ignore
-                data-bwignore="true"
-              />
-            {/snippet}
-          </Field>
-          <Field id="chat-pass" label={t(dict, 'chat.password')} hint={t(dict, 'common.roomPasswordHint')} error={passwordError} required>
-            {#snippet children(control)}
-              <PassphraseField {dict} id={control.id} bind:value={password} describedby={[control['aria-describedby'], 'chat-pass-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={genRoomPassphrase} />
-            {/snippet}
-            {#snippet below()}
-              <PasswordChecklist id="chat-pass-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!passwordError} filled={!!password.trim()} bind:weakOk room />
-            {/snippet}
-          </Field>
-      </div>
-    </details>
-  </form>
-  <MyRooms {dict} {locale} kind="chat" />
-</div>
+      {:else}
+        <AliasPicker {dict} bind:alias />
+      {/if}
+    {/snippet}
+  </Steps>
+</Modal>

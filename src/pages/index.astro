@@ -2,6 +2,7 @@
 import Layout from '../layouts/Layout.astro';
 import AppShowcase from '../components/AppShowcase.astro';
 import Icon from '../components/Icon.astro';
+import HowItWorks from '../components/home/HowItWorks.svelte';
 import HomeQuickStart from '../components/home/HomeQuickStart.svelte';
 import { tools } from '../lib/tools';
 import { getTranslations, t, pickDict, type Locale } from '../lib/i18n';
@@ -12,7 +13,7 @@ const dict = getTranslations(locale);
 const origin = siteOrigin().replace(/\/$/, '');
 const tryDict = pickDict(
   dict,
-  ['tools.shareForm', 'shareLink', 'common', 'rooms', 'keys.error', 'keys.contact', 'keys.fingerprint'],
+  ['tools.shareForm', 'shareLink', 'common', 'rooms', 'chat.alias', 'keys.error', 'keys.contact', 'keys.fingerprint'],
   [
     'keys.me.passwordLabel',
     'landing.try.label',
@@ -32,13 +33,14 @@ const tryDict = pickDict(
     'chat.customRoomIdPlaceholder',
     'chat.roomNameRequired',
     'chat.password',
-    'chat.quick.settings',
+    'chat.setup.keep.title',
+    'chat.setup.keep.sub',
+    'chat.empty.reroll',
     'chat.createRoom',
     'whiteboard.customRoomId',
     'whiteboard.customRoomIdHint',
     'whiteboard.customRoomIdPlaceholder',
     'whiteboard.password',
-    'whiteboard.quick.settings',
     'whiteboard.createRoom',
   ],
 );
@@ -46,7 +48,6 @@ const tryDict = pickDict(
 const sentences = (key: string) => t(dict, key).split(/(?<=[.!?])\s+/).map((line) => (line.split(/\s+/).length > 3 ? line.replace(/\s+(\S+)$/, '\u00a0$1') : line));
 const headline = sentences('home.hero.title');
 const heroPoints = [[1, 'lock'], [2, 'circle-check-big'], [3, 'shield-keyhole']] as const;
-const stack = ['AES-256-GCM', 'ECDH P-256', 'ML-KEM-768', 'Ed25519', 'ML-DSA', 'Argon2id', 'HKDF', 'drand'];
 const features = [
   { id: 'share', icon: 'upload', href: '/share' },
   { id: 'chat', icon: 'message-circle', href: '/chat' },
@@ -65,6 +66,7 @@ const grid = [
   ...features.map(({ id, icon, href }) => ({ label: t(dict, `home.features.${id}.title`), href, icon, text: t(dict, `landing.paths.${id === 'board' ? 'whiteboard' : id}.text`), tag: id === 'share' ? 'size' : 'people' })),
   ...toolLinks.map((tool) => ({ ...tool, tag: tool.href.endsWith('/time-capsule') ? 'date' : 'local' })),
 ];
+const howDict = pickDict(dict, ['home.how', 'common.step'], ['common.back', 'common.close', 'common.done', 'home.safe.more']);
 const jsonLdExtra = [
   {
     '@type': 'ItemList',
@@ -103,6 +105,7 @@ const jsonLdExtra = [
             </li>
           ))}
         </ul>
+        <HowItWorks client:idle dict={howDict} />
       </div>
       <div class="home-hero__form panel" id="try">
         <HomeQuickStart client:visible locale={locale} dict={tryDict} />
@@ -123,60 +126,6 @@ const jsonLdExtra = [
           </li>
         ))}
       </ul>
-    </section>
-
-    <section class="home-how" aria-labelledby="home-how-title">
-      <h2 id="home-how-title" class="home-title">{t(dict, 'landing.how.title')}</h2>
-      <ol class="home-how__steps">
-        {[1, 2, 3].map((n) => (
-          <li>
-            <h3>{t(dict, `landing.how.${n}.title`)}</h3>
-            <p>{t(dict, `landing.how.${n}.text`)}</p>
-          </li>
-        ))}
-      </ol>
-    </section>
-
-    <section class="home-features" aria-labelledby="home-features-title">
-      <h2 id="home-features-title" class="home-title">{t(dict, 'home.closer.title')}</h2>
-      {features.map(({ id, icon, href }) => (
-        <article class="home-feature">
-          <div class="home-feature__copy">
-            <h3><Icon name={icon} size={20} />{t(dict, `home.features.${id}.title`)}</h3>
-            <p>{t(dict, `home.features.${id}.text`)}</p>
-            <ul>
-              {[1, 2, 3].map((n) => <li><Icon name="check" />{t(dict, `home.features.${id}.${n}`)}</li>)}
-            </ul>
-            <a class="btn-secondary" href={href}>{t(dict, `home.features.${id}.cta`)}<Icon name="arrow-right" /></a>
-          </div>
-          <div class="home-feature__shot" aria-hidden="true">
-            {(['light', 'dark'] as const).map((scheme) => (
-              <img class:list={['app-showcase__img', `app-showcase__img--${scheme}`]} src={`/screens/feature-${id}-${scheme}.webp?v=1`} alt="" width="1120" height="760" loading="lazy" decoding="async" />
-            ))}
-          </div>
-        </article>
-      ))}
-    </section>
-
-    <section class="home-safe" aria-labelledby="home-safe-title">
-      <div class="home-safe__head">
-        <h2 id="home-safe-title" class="home-title">{t(dict, 'home.safe.title')}</h2>
-        <p>{t(dict, 'home.safe.lead')}</p>
-      </div>
-      <div class="home-safe__sides">
-        <div class="panel">
-          <h3><Icon name="lock" size={20} />{t(dict, 'home.trust.device.title')}</h3>
-          <ul>{[1, 2].map((n) => <li>{t(dict, `home.trust.device.${n}`)}</li>)}</ul>
-        </div>
-        <div class="panel">
-          <h3><Icon name="eye" size={20} />{t(dict, 'home.trust.server.title')}</h3>
-          <ul>{[1, 2, 3].map((n) => <li>{t(dict, `home.trust.server.${n}`)}</li>)}</ul>
-        </div>
-      </div>
-      <a class="home-stack" href="/security">
-        <span>{t(dict, 'home.safe.more')}<Icon name="arrow-right" /></span>
-        <code>{stack.join(' · ')}</code>
-      </a>
     </section>
 
     <section class="home-limits" aria-labelledby="home-limits-title">

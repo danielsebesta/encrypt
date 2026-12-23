@@ -810,15 +810,185 @@ html.dark {
     }
 
     .quick-start {
-        @apply grid gap-2 text-center;
+        @apply grid justify-items-center gap-2 text-center;
     }
 
-    .share-settled {
-        @apply flex items-start gap-2 text-sm leading-snug text-muted;
+    .composer {
+        @apply relative grid min-h-36 rounded-lg border border-control-line;
+        transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
     }
 
-    .share-settled .icon {
-        @apply mt-0.5 shrink-0 text-accent;
+    .composer:focus-within {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px var(--ring);
+    }
+
+    .composer--dragging {
+        @apply border-dashed border-accent bg-accent-weak;
+    }
+
+    .composer__text {
+        @apply min-h-36 w-full resize-y rounded-lg bg-transparent p-4 pb-14 text-base leading-relaxed text-text outline-none placeholder:text-muted;
+    }
+
+    .composer__attach {
+        @apply absolute bottom-3 left-3;
+    }
+
+    .composer__file {
+        @apply flex min-w-0 items-center gap-3 self-center px-4 font-medium text-text;
+    }
+
+    .composer__file > .icon {
+        @apply shrink-0 text-accent;
+    }
+
+    .share-chip {
+        @apply max-w-full justify-self-center text-muted;
+    }
+
+    .share-chip span {
+        @apply min-w-0 truncate;
+    }
+
+    .wizard {
+        @apply mx-auto grid w-full max-w-md gap-6;
+    }
+
+    .modal .wizard {
+        @apply max-w-none pb-5;
+    }
+
+    .wizard__nav {
+        @apply m-0 flex list-none justify-center gap-2 p-0;
+    }
+
+    .wizard__dot {
+        @apply min-w-8 justify-center px-0 font-mono tabular-nums;
+    }
+
+    .wizard__dot[aria-current="step"] {
+        @apply border-accent bg-accent text-on-accent;
+    }
+
+    button.wizard__dot[aria-current="step"]:not(:disabled):hover {
+        @apply bg-accent;
+    }
+
+    .wizard__page {
+        @apply grid gap-5;
+        animation: wizard-in var(--duration-base) var(--ease-out);
+    }
+
+    @keyframes wizard-in {
+        from {
+            opacity: 0;
+            transform: translateX(0.5rem);
+        }
+    }
+
+    .wizard__head {
+        @apply grid gap-1 text-center;
+    }
+
+    .wizard__title {
+        @apply m-0 text-2xl font-semibold text-text outline-none;
+        letter-spacing: -0.02em;
+        text-wrap: balance;
+    }
+
+    .wizard__sub {
+        @apply m-0 text-base text-muted;
+        text-wrap: balance;
+    }
+
+    .wizard__body {
+        @apply grid gap-4;
+    }
+
+    .wizard__actions {
+        @apply flex gap-2;
+    }
+
+    .wizard__next {
+        @apply flex-1;
+    }
+
+    .wizard__picture {
+        @apply max-h-72 w-full rounded-lg border border-line object-contain;
+    }
+
+    .choice-chips {
+        @apply flex flex-wrap justify-center gap-2;
+    }
+
+    .choice-chips--start {
+        @apply justify-start;
+    }
+
+    .choice-chips .chip {
+        @apply min-h-10 px-4;
+    }
+
+    @media (pointer: coarse) {
+        .choice-chips .chip,
+        .wizard__dot {
+            @apply min-h-11 min-w-11;
+        }
+    }
+
+    .output.cover-sample {
+        @apply max-h-40 overflow-y-auto text-left font-sans text-sm;
+    }
+
+    .handoff {
+        @apply grid gap-3;
+    }
+
+    .handoff__row {
+        @apply grid auto-cols-fr grid-flow-col gap-2;
+    }
+
+    .handoff__note {
+        @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-1;
+    }
+
+    .share-sheet .modal__body {
+        @apply pb-5;
+    }
+
+    .alias-picker {
+        @apply grid justify-items-center gap-2 py-2;
+    }
+
+    .alias-picker__face {
+        @apply h-20 w-20 border border-line;
+        border-radius: 50%;
+    }
+
+    .alias-picker__name {
+        @apply m-0 text-xl font-semibold text-text;
+    }
+
+    .how-open {
+        @apply justify-self-start;
+    }
+
+    .how-visual {
+        @apply grid min-h-40 content-center justify-items-center gap-4 rounded-lg border border-line bg-surface-2 p-4 text-center text-text;
+    }
+
+    .how-visual > .icon {
+        @apply h-8 w-8 text-accent;
+    }
+
+    .how-visual code {
+        @apply max-w-full text-base;
+        overflow-wrap: anywhere;
+    }
+
+    .how-visual .how-visual__bytes {
+        @apply text-sm leading-relaxed text-muted;
     }
 
     .tabs {
@@ -1285,18 +1455,11 @@ html.dark {
         @apply mt-3 text-base leading-relaxed text-muted;
     }
 
-    html.js .about:not(.about--open, .about--fits) .about__body {
-        @apply cursor-pointer overflow-hidden;
-        max-height: 9.5rem;
-        mask-image: linear-gradient(to bottom, #000 40%, transparent 88%);
-        -webkit-mask-image: linear-gradient(to bottom, #000 40%, transparent 88%);
-    }
-
-    .about__body h3 {
+    .about__body h2 {
         @apply mt-6 text-base font-semibold text-text;
     }
 
-    .about__body h3:first-child {
+    .about__body h2:first-child {
         @apply mt-0;
     }
 
@@ -1304,17 +1467,8 @@ html.dark {
         @apply mt-3;
     }
 
-    .about__body h3 + p {
+    .about__body h2 + p {
         @apply mt-1.5;
-    }
-
-    .about__toggle {
-        @apply mt-1;
-    }
-
-    html:not(.js) .about__toggle,
-    .about--fits .about__toggle {
-        display: none;
     }
 
     .steps {
@@ -1953,105 +2107,16 @@ html.dark {
         text-wrap: balance;
     }
 
-    .home-how,
-    .home-safe,
     .home-limits {
         @apply grid gap-6 md:gap-8;
     }
 
-    .home-how__steps {
-        @apply m-0 grid list-none gap-5 p-0 md:grid-cols-3 md:gap-8;
-        counter-reset: step;
-    }
-
-    .home-how__steps > li {
-        @apply grid content-start gap-1 border-t border-line pt-4;
-        counter-increment: step;
-    }
-
-    .home-how__steps h3::before {
-        @apply mr-2 font-mono text-accent;
-        content: counter(step);
-    }
-
-    .home-how__steps h3,
-    .home-feature h3,
-    .home-safe h3 {
-        @apply m-0 text-lg font-semibold text-text;
-    }
-
-    .home-how__steps p,
-    .home-safe__head p,
-    .home-feature__copy > p {
-        @apply m-0 max-w-prose text-base leading-relaxed text-muted;
-    }
-
-    .home-features {
-        @apply grid gap-10 md:gap-16;
-    }
-
-    .home-feature {
-        @apply grid items-center gap-6 md:grid-cols-2 md:gap-12;
-    }
-
-    .home-feature:nth-of-type(even) .home-feature__shot {
-        @apply md:order-first;
-    }
-
-    .home-feature__copy {
-        @apply grid content-start justify-items-start gap-4;
-    }
-
-    .home-feature h3,
-    .home-safe h3 {
-        @apply flex items-center gap-2.5;
-    }
-
-    .home-feature h3 {
-        @apply text-xl;
-    }
-
-    .home-feature h3 .icon,
-    .home-feature li .icon,
-    .home-safe h3 .icon,
-    .home-limits dt .icon {
-        @apply shrink-0 text-accent;
-    }
-
-    .home-feature ul {
-        @apply m-0 grid list-none gap-2 p-0 text-text;
-    }
-
-    .home-feature li {
-        @apply flex items-start gap-2.5;
-    }
-
-    .home-feature li .icon {
-        @apply mt-1;
-    }
-
-    .home-feature__shot {
-        @apply overflow-hidden rounded-lg border border-line bg-surface;
-    }
-
-    .home-feature__shot img {
-        @apply h-auto w-full rounded-none border-0;
-    }
-
-    .home-safe__head {
-        @apply grid gap-3;
-    }
-
-    .home-safe__sides {
-        @apply grid gap-4 md:grid-cols-2;
-    }
-
-    .home-safe__sides ul {
-        @apply mt-3 mb-0 grid list-disc gap-1.5 pl-5 text-base text-muted;
-    }
-
     .home-limits__list {
         @apply m-0 grid gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-3;
+    }
+
+    .home-limits dt .icon {
+        @apply shrink-0 text-accent;
     }
 
     .home-limits dt {
@@ -2103,25 +2168,6 @@ html.dark {
         @apply mt-auto;
     }
 
-    .home-stack {
-        @apply grid gap-1.5 justify-self-start rounded-lg border border-line bg-surface px-4 py-3 text-text no-underline;
-        transition: border-color var(--duration-fast) var(--ease-out);
-    }
-
-    .home-stack:hover,
-    .home-stack:focus-visible {
-        @apply border-accent-line;
-    }
-
-    .home-stack span {
-        @apply flex items-center gap-2 text-sm font-medium;
-    }
-
-    .home-stack code {
-        @apply text-xs text-muted;
-        overflow-wrap: anywhere;
-    }
-
     .home-hero__form {
         @apply min-w-0;
         min-height: 28rem;
@@ -2149,7 +2195,7 @@ html.dark {
     }
 
     .share-form {
-        min-height: 26rem;
+        min-height: 16rem;
     }
 
     .home-app {
