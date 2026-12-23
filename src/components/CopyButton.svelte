@@ -26,9 +26,9 @@
   $: doneText = copiedLabel || label;
   $: failText = errorLabel || label;
   $: labels = [
-    { state: 'idle', text: label },
-    { state: 'copied', text: doneText },
-    { state: 'error', text: failText },
+    { state: 'idle', icon: 'copy', text: label },
+    { state: 'copied', icon: 'check', text: doneText },
+    { state: 'error', icon: 'x', text: failText },
   ] as const;
 </script>
 
@@ -40,17 +40,17 @@
   on:click={copy}
   disabled={!text}
 >
-  <span class="btn-feedback__icon inline-grid shrink-0" aria-hidden="true">
-    <span class="btn-feedback__layer col-start-1 row-start-1" class:opacity-0={status !== 'idle'}><Icon name="copy" /></span>
-    <span class="btn-feedback__layer col-start-1 row-start-1" class:opacity-0={status !== 'copied'}><Icon name="check" /></span>
-    <span class="btn-feedback__layer col-start-1 row-start-1" class:opacity-0={status !== 'error'}><Icon name="x" /></span>
-  </span>
   {#if variant === 'ghost'}
+    <span class="btn-feedback__icon inline-grid shrink-0" aria-hidden="true">
+      {#each labels as l (l.state)}
+        <span class="btn-feedback__layer col-start-1 row-start-1" class:opacity-0={status !== l.state}><Icon name={l.icon} /></span>
+      {/each}
+    </span>
     <span>{labels.find((l) => l.state === status)?.text}</span>
   {:else}
-    <span class="inline-grid justify-items-start">
+    <span class="inline-grid justify-items-center">
       {#each labels as l (l.state)}
-        <span class="btn-feedback__layer col-start-1 row-start-1" class:opacity-0={status !== l.state} aria-hidden={status !== l.state}>{l.text}</span>
+        <span class="btn-feedback__layer col-start-1 row-start-1 inline-flex items-center gap-2" class:opacity-0={status !== l.state} aria-hidden={status !== l.state}><Icon name={l.icon} />{l.text}</span>
       {/each}
     </span>
   {/if}

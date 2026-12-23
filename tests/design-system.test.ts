@@ -104,7 +104,6 @@ const COMPUTED_CLASS: Record<string, string> = {
   'src/components/ui/Tabs.svelte': 'renders class="tab"',
   'src/components/tools/ChatMembers.svelte': "btn() returns 'btn btn-sm' / 'btn-secondary btn-sm' outside /app",
   'src/components/CopyButton.svelte': "baseClass is 'btn' or 'btn-ghost btn-sm'",
-  'src/components/ShareLinkButton.svelte': "className defaults to 'btn-ghost btn-sm'; callers pass a canonical variant",
 };
 
 const PENDING: Record<string, string[]> = {

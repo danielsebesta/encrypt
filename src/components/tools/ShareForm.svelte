@@ -20,7 +20,6 @@
     type TransferSnapshot,
   } from '../../lib/transferProgress';
   import CopyButton from '../CopyButton.svelte';
-  import ShareLinkButton from '../ShareLinkButton.svelte';
   import ProgressPulse from '../ProgressPulse.svelte';
   import { t } from '../../lib/t';
   import PassphraseField from '../PassphraseField.svelte';
