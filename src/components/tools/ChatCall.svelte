@@ -282,7 +282,7 @@
             <button type="button" class={appMode ? 'call-mini__main' : 'btn-ghost call-mini__open'} on:click={() => { minimized = false; }} aria-label={appMode ? t(dict, 'chat.callReturn') : undefined}>
               {#if !appMode}<span class="sr-only">{t(dict, 'chat.callReturn')}</span>{/if}
               {#if miniVideo}
-                <video class="call-mini__video" use:streamMedia={{ stream: miniVideo, muted: true, volume: 0 }} autoplay muted playsinline disablepictureinpicture disableremoteplayback on:pause={onkeepplaying}></video>
+                <video class="call-mini__video" class:chat-away={blurWhenAway && blurred} use:streamMedia={{ stream: miniVideo, muted: true, volume: 0 }} autoplay muted playsinline disablepictureinpicture disableremoteplayback on:pause={onkeepplaying}></video>
               {:else}
                 <span class="call-mini__avatars" aria-hidden="true">
                   <span class="call-mini__avatar" class:call-mini__avatar--speaking={localSpeaking && !micMuted} style="background: {aliasGradient(alias, localName)}"></span>
@@ -346,7 +346,7 @@
             </div>
 
             <div class="call__grid" use:fitTiles={{ count: callPeers.length + 1, ratio: 16 / 10, max: callHasVideo ? 1280 : 280 }}>
-              <div class="call__tile" class:call__tile--speaking={localSpeaking && !micMuted} class:call__tile--blurred={blurWhenAway && blurred} style:--voice={micMuted ? 0 : localAudioLevel}>
+              <div class="call__tile" class:call__tile--speaking={localSpeaking && !micMuted} class:chat-away={blurWhenAway && blurred} style:--voice={micMuted ? 0 : localAudioLevel}>
                 {#if localDisplayStream && localHasVisibleVideo}
                   <video
                     class="call__video"
@@ -382,7 +382,7 @@
               </div>
 
               {#each callPeers as peer (peer.id)}
-                <div class="call__tile" class:call__tile--speaking={peer.speaking && !peer.muted} class:call__tile--blurred={blurWhenAway && blurred} style:--voice={peer.muted ? 0 : peer.audioLevel}>
+                <div class="call__tile" class:call__tile--speaking={peer.speaking && !peer.muted} class:chat-away={blurWhenAway && blurred} style:--voice={peer.muted ? 0 : peer.audioLevel}>
                   {#if peer.stream && peer.stream.getVideoTracks().length && (peer.screenSharing || !peer.cameraOff)}
                     <video
                       class="call__video"
@@ -598,6 +598,7 @@
     </div>
     <video
       class="chat-call-fullscreen__video"
+      class:chat-away={blurWhenAway && blurred}
       use:streamMedia={{ stream: fullscreenMedia.stream, muted: true, volume: 0 }}
       autoplay
       muted
@@ -808,9 +809,6 @@
   }
   .call__tile--speaking {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) calc(45% + min(1, var(--voice, 0.5) * 2) * 55%), transparent);
-  }
-  .call__tile--blurred .call__video {
-    opacity: 0;
   }
   .call__video {
     width: 100%;

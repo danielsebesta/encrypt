@@ -6617,9 +6617,9 @@
         ></div>
       {/if}
 
-      <div class="chat-thread" class:chat-thread--drop={dragDepth > 0} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop}>
+      <div class="chat-thread" class:chat-away={blurWhenAway && blurred} class:chat-thread--drop={dragDepth > 0} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop}>
         <div class="chat-messages-shell">
-        <div class="chat-messages" class:chat-messages--blurred={blurWhenAway && blurred} bind:this={messagesEl} on:scroll={updateStickToBottom} on:wheel={cancelPin} on:touchstart|passive={cancelPin} use:revealSpoilers role="log" aria-live="polite" aria-label={t(dict, 'chat.messagesLabel')} tabindex="0">
+        <div class="chat-messages" bind:this={messagesEl} on:scroll={updateStickToBottom} on:wheel={cancelPin} on:touchstart|passive={cancelPin} use:revealSpoilers role="log" aria-live="polite" aria-label={t(dict, 'chat.messagesLabel')} tabindex="0">
       {#if messages.length === 0 && historyReady}
         <div class="empty max-w-sm mx-auto my-auto">
           {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name="message-circle" size={20} /></span>{/if}
@@ -7087,6 +7087,7 @@
 {#if appMode && lightbox}
   <div
     class="chat-lightbox"
+    class:chat-away={blurWhenAway && blurred}
     role="dialog"
     aria-modal="true"
     aria-label={t(dict, 'app.lightbox.image')}
@@ -7441,7 +7442,6 @@
     scrollbar-color: auto;
     flex: 1; min-height: 0; overflow-y: auto; padding: 1.25rem;
     display: flex; flex-direction: column; gap: 0.6rem;
-    transition: opacity var(--duration-slow) var(--ease-out);
   }
   .chat-messages::-webkit-scrollbar { width: 12px; }
   .chat-messages::-webkit-scrollbar-track { background: transparent; }
@@ -7452,10 +7452,6 @@
     background: var(--line) padding-box;
   }
   .chat-messages::-webkit-scrollbar-thumb:hover { background: var(--accent) padding-box; }
-  .chat-messages--blurred { opacity: 0.45; }
-  @media (prefers-reduced-motion: reduce) {
-    .chat-messages { transition: none; }
-  }
   .chat-thread--drop { outline: 1px dashed var(--control-line); outline-offset: -6px; border-radius: 8px; }
   .chat-avatar {
     width: 34px; height: 34px; border-radius: 50%;

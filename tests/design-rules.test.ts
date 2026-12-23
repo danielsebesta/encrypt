@@ -54,3 +54,13 @@ test('no gradients, glass, blur or pill radii in components and pages', () => {
     assert.doesNotMatch(text, /\bblur\(/, `${file} uses blur`);
   }
 });
+
+test('an unfocused chat is blurred, not just dimmed', () => {
+  const rules = css.match(/\.chat-away[^{]*\{[^}]*\}/g)?.join('\n') ?? '';
+  for (const target of ['.chat-messages', '.chat-reply-bar', '.chat-schedule-item__text', 'textarea', 'img', 'video']) assert.ok(rules.includes(target), target);
+  assert.ok((rules.match(/filter: blur\((?:[1-9]\d)px\)/g)?.length ?? 0) >= 2);
+  for (const file of ['ChatRoom', 'ChatCall']) {
+    const text = readFileSync(join(root, `src/components/tools/${file}.svelte`), 'utf8');
+    assert.equal(text.match(/class:chat-away=\{blurWhenAway && blurred\}/g)?.length, file === 'ChatRoom' ? 2 : 4, file);
+  }
+});
