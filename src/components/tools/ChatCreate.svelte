@@ -175,7 +175,7 @@
             {/snippet}
           </Field>
       {:else if id === 'keep'}
-        <div class="choice-chips" role="radiogroup" aria-label={t(dict, 'chat.retention')} use:roving>
+        <div class="choice-chips choice-chips--wide" role="radiogroup" aria-label={t(dict, 'chat.retention')} use:roving>
           {#each KEEPS as option (option)}
             <button type="button" class="chip" role="radio" aria-checked={keep === option} on:click={() => (keep = option)}>{t(dict, option === 'local' ? 'chat.setup.keep.local' : 'chat.modeTtlTitle')}</button>
           {/each}

@@ -28,7 +28,8 @@
 
   let message = '';
   let step = 0;
-  let detailsOpen = false;
+  let passwordOpen = false;
+  let timingOpen = false;
 
   const MOMENTS = ['hour', 'morning', 'year', 'custom'] as const;
   type Moment = (typeof MOMENTS)[number];
@@ -47,8 +48,27 @@
 
   function pickMoment(which: Moment) {
     moment = which;
-    if (which !== 'custom') targetLocal = isoLocal(momentTime(which));
+    if (which !== 'custom') {
+      targetLocal = isoLocal(momentTime(which));
+      useManualUnix = false;
+    }
     updateDerived();
+  }
+
+  function reveal(found: ReturnType<typeof encryptProblems>) {
+    if (found.password) passwordOpen = true;
+    if (found.date || found.unix) moment = 'custom';
+    if (found.unix) timingOpen = true;
+  }
+
+  function unlockLine(local: string): string {
+    const at = new Date(local);
+    if (Number.isNaN(at.getTime())) return '';
+    const locale = pageLang();
+    const days = Math.round((new Date(at).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86_400_000);
+    const day = days < 2 ? new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(days, 'day') : new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(at);
+    const time = new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(at);
+    return t(dict, 'tools.timeCapsule.unlocks').replace('{day}', day).replace('{time}', time);
   }
 
   function checkStep(id: string): boolean {
@@ -58,8 +78,7 @@
       attempted = !!found.message;
       return !found.message;
     }
-    if (found.password || found.unix) detailsOpen = true;
-    if (found.date) moment = 'custom';
+    reveal(found);
     return !found.password && !found.date && !found.unix;
   }
 
@@ -270,7 +289,7 @@
     const found = encryptProblems(message, password, weakOk, targetLocal, useManualUnix, manualUnix);
     const timeMs = found.timeMs;
     if (found.message || found.password || found.date || found.unix) {
-      if (found.unix || found.password) detailsOpen = true;
+      reveal(found);
       void focusFirstInvalid(panelEl);
       return;
     }
@@ -370,13 +389,12 @@
   }
 </script>
 <div class="stack" bind:this={panelEl}>
-  <Tabs items={[{ id: 'encrypt', label: t(dict, 'tools.timeCapsule.createCapsule') }, { id: 'decrypt', label: t(dict, 'tools.timeCapsule.openCapsule') }]} value={mode} label={t(dict, 'tools.timeCapsule.h1')} idBase="tc" panelClass="stack mx-auto w-full max-w-md" onchange={(next) => (mode = next)}>
+  <Tabs items={[{ id: 'encrypt', label: t(dict, 'tools.timeCapsule.createCapsule') }, { id: 'decrypt', label: t(dict, 'tools.timeCapsule.openCapsule') }]} value={mode} label={t(dict, 'tools.timeCapsule.h1')} idBase="tc" panelClass="stack" onchange={(next) => (mode = next)}>
     {#if mode === 'encrypt'}
       <Steps
         {dict}
         bind:step
         result
-        done={!!capsuleLink}
         busy={loading}
         steps={[
           { id: 'what', title: t(dict, 'tools.timeCapsule.step.1.title'), sub: t(dict, 'tools.timeCapsule.step.1.sub') },
@@ -395,7 +413,7 @@
           {/snippet}
         </Field>
           {:else if id === 'when'}
-        <div class="choice-chips" role="radiogroup" aria-label={t(dict, 'tools.timeCapsule.unlockAfter')} use:roving>
+        <div class="choice-chips choice-chips--four" role="radiogroup" aria-label={t(dict, 'tools.timeCapsule.unlockAfter')} use:roving>
           {#each MOMENTS as option (option)}
             <button type="button" class="chip" role="radio" aria-checked={moment === option} on:click={() => pickMoment(option)}>{t(dict, `tools.timeCapsule.when.${option}`)}</button>
           {/each}
@@ -406,9 +424,34 @@
             <input {...control} type="datetime-local" class="input" bind:value={targetLocal} on:change={updateDerived} />
           {/snippet}
         </Field>
+        <Disclosure title={t(dict, 'tools.timeCapsule.advancedTiming')} bind:open={timingOpen}>
+          <dl class="grid gap-1 text-sm text-muted sm:grid-cols-[auto_1fr] sm:gap-x-4">
+            {#if debugUtc}
+              <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.utc')}</dt>
+              <dd class="font-mono">{debugUtc}</dd>
+              <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.unixTimestamp')}</dt>
+              <dd class="font-mono">{debugUnix}</dd>
+              {#if debugRound}
+                <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.drandRound')}</dt>
+                <dd class="font-mono">{debugRound}</dd>
+              {/if}
+            {/if}
+          </dl>
+          <Field label={t(dict, 'tools.timeCapsule.manualUnix')} error={unixError}>
+            {#snippet children(control)}
+              <input {...control} type="number" inputmode="numeric" class="input input--mono" bind:value={manualUnix} placeholder={t(dict, 'tools.timeCapsule.manualUnixPlaceholder')} />
+            {/snippet}
+          </Field>
+          <label class="check">
+            <input type="checkbox" bind:checked={useManualUnix} />
+            <span>{t(dict, 'tools.timeCapsule.useManualUnix')}</span>
+          </label>
+        </Disclosure>
+        {:else}
+          <p class="hint" role="status">{unlockLine(targetLocal)}</p>
         {/if}
-        <Disclosure title={t(dict, 'tools.timeCapsule.details')} bind:open={detailsOpen}>
-          <Field label={t(dict, 'tools.timeCapsule.passwordLabel')} error={passwordError} required>
+        <Disclosure title={t(dict, 'tools.timeCapsule.passwordLabel')} bind:open={passwordOpen}>
+          <Field label={t(dict, 'tools.timeCapsule.passwordLabel')} error={passwordError} hideLabel required>
             {#snippet children(control)}
               <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.timeCapsule.passwordPlaceholder')} describedby={[control['aria-describedby'], password && 'tc-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} generate={generatePassphrase} />
             {/snippet}
@@ -418,29 +461,6 @@
               {/if}
             {/snippet}
           </Field>
-              <dl class="grid gap-1 text-sm text-muted sm:grid-cols-[auto_1fr] sm:gap-x-4">
-                <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.localTime')}</dt>
-                <dd class="font-mono">{targetLocal || '-'}</dd>
-                {#if debugUtc}
-                  <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.utc')}</dt>
-                  <dd class="font-mono">{debugUtc}</dd>
-                  <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.unixTimestamp')}</dt>
-                  <dd class="font-mono">{debugUnix}</dd>
-                  {#if debugRound}
-                    <dt class="font-semibold text-text">{t(dict, 'tools.timeCapsule.drandRound')}</dt>
-                    <dd class="font-mono">{debugRound}</dd>
-                  {/if}
-                {/if}
-              </dl>
-              <Field label={t(dict, 'tools.timeCapsule.manualUnix')} error={unixError}>
-                {#snippet children(control)}
-                  <input {...control} type="number" inputmode="numeric" class="input input--mono" bind:value={manualUnix} placeholder={t(dict, 'tools.timeCapsule.manualUnixPlaceholder')} />
-                {/snippet}
-              </Field>
-              <label class="check">
-                <input type="checkbox" bind:checked={useManualUnix} />
-                <span>{t(dict, 'tools.timeCapsule.useManualUnix')}</span>
-              </label>
         </Disclosure>
         {#if error}
           <ToolStatus tone="error">{error}</ToolStatus>
@@ -456,7 +476,7 @@
           copyLabel={t(dict, 'tools.timeCapsule.copyLink')}
           note={t(dict, 'tools.timeCapsule.linkHint')}
         />
-        <button type="button" class="btn-ghost btn-sm justify-self-center" on:click={again}><Icon name="plus" />{t(dict, 'tools.timeCapsule.again')}</button>
+        <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" on:click={again}><Icon name="plus" />{t(dict, 'tools.timeCapsule.again')}</button>
         <Disclosure title={t(dict, 'tools.timeCapsule.raw')}>
           <ToolResult {dict} id="tc-output" label={t(dict, 'tools.timeCapsule.ciphertext')} text={ciphertext} class="output--scroll" />
         </Disclosure>

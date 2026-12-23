@@ -262,13 +262,12 @@
 </script>
 
 <div class="stack" bind:this={panelEl}>
-  <Tabs items={[{ id: 'encrypt', label: t(dict, 'tools.chatCipher.encrypt') }, { id: 'decrypt', label: t(dict, 'tools.chatCipher.decrypt') }]} value={mode} label={t(dict, 'tools.chatCipher.h1')} idBase="chat-cipher" panelClass="stack mx-auto w-full max-w-md" onchange={toggleMode}>
+  <Tabs items={[{ id: 'encrypt', label: t(dict, 'tools.chatCipher.encrypt') }, { id: 'decrypt', label: t(dict, 'tools.chatCipher.decrypt') }]} value={mode} label={t(dict, 'tools.chatCipher.h1')} idBase="chat-cipher" panelClass="stack" onchange={toggleMode}>
     {#if mode === 'encrypt'}
       <Steps
         {dict}
         bind:step
         result
-        done={!!result}
         {busy}
         steps={[
           { id: 'secret', title: t(dict, 'tools.chatCipher.step.1.title'), sub: t(dict, 'tools.chatCipher.step.1.sub') },
@@ -296,7 +295,7 @@
         {/snippet}
       </Field>
           {:else if id === 'style'}
-            <div class="choice-chips" role="radiogroup" aria-label={t(dict, 'tools.chatCipher.coverLang')} use:roving>
+            <div class="choice-chips choice-chips--many" role="radiogroup" aria-label={t(dict, 'tools.chatCipher.coverLang')} use:roving>
               {#each COVER_LANGS as lang (lang)}
                 <button type="button" class="chip" role="radio" aria-checked={coverLang === lang} disabled={busy} on:click={() => pickLang(lang)}>{t(dict, `tools.chatCipher.lang.${lang}`)}</button>
               {/each}
@@ -325,7 +324,7 @@
         {/snippet}
       </ToolResult>
             <TwoStepCopy {dict} link={result} {password} firstLabel={t(dict, 'tools.chatCipher.copyChat')} doneNote={t(dict, 'tools.chatCipher.copiedBoth')} />
-            <button type="button" class="btn-ghost btn-sm justify-self-center" on:click={again}><Icon name="plus" />{t(dict, 'tools.chatCipher.again')}</button>
+            <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" on:click={again}><Icon name="plus" />{t(dict, 'tools.chatCipher.again')}</button>
           {/if}
         {/snippet}
       </Steps>

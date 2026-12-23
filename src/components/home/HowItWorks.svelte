@@ -68,7 +68,7 @@
         {/if}
       </div>
       {#if id === '3'}
-        <a class="btn-link justify-self-center" href="/security">{t(dict, 'home.safe.more')}<Icon name="arrow-right" /></a>
+        <a class="btn-link justify-self-start" href="/security">{t(dict, 'home.safe.more')}<Icon name="arrow-right" /></a>
       {/if}
     {/snippet}
   </Steps>

@@ -11,5 +11,5 @@
 <div class="alias-picker">
   <span class="alias-picker__face" style="background: {aliasGradient(alias, name)}" aria-hidden="true"></span>
   <p class="alias-picker__name" role="status">{name}</p>
-  <button type="button" class="btn-ghost btn-sm" onclick={() => { alias = newAlias(); }}><Icon name="dices" />{t(dict, 'chat.empty.reroll')}</button>
+  <button type="button" class="btn-ghost btn-sm flush-start" onclick={() => { alias = newAlias(); }}><Icon name="dices" />{t(dict, 'chat.empty.reroll')}</button>
 </div>

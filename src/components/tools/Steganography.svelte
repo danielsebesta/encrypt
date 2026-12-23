@@ -324,13 +324,12 @@
   }
 </script>
 <div class="stack" bind:this={panelEl}>
-  <Tabs items={[{ id: 'encode', label: t(dict, 'tools.steganography.encode') }, { id: 'decode', label: t(dict, 'tools.steganography.decode') }]} value={mode} label={t(dict, 'tools.steganography.h1')} idBase="stego" panelClass="stack mx-auto w-full max-w-md" onchange={setMode}>
+  <Tabs items={[{ id: 'encode', label: t(dict, 'tools.steganography.encode') }, { id: 'decode', label: t(dict, 'tools.steganography.decode') }]} value={mode} label={t(dict, 'tools.steganography.h1')} idBase="stego" panelClass="stack" onchange={setMode}>
     {#if mode === 'encode'}
       <Steps
         {dict}
         bind:step
         result
-        done={!!encodedImageUrl}
         busy={processing}
         steps={[
           { id: 'picture', title: t(dict, 'tools.steganography.step.1.title'), sub: t(dict, 'tools.steganography.step.1.sub') },
@@ -380,7 +379,7 @@
               <Button block icon="download" onclick={downloadEncoded}>{t(dict, 'tools.steganography.downloadEncrypted')}</Button>
             {/if}
             <CopyButton text={password} label={t(dict, 'tools.steganography.copyPassword')} copiedLabel={t(dict, 'common.copied')} variant="secondary" block />
-            <button type="button" class="btn-ghost btn-sm justify-self-center" on:click={again}><Icon name="plus" />{t(dict, 'tools.steganography.again')}</button>
+            <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" on:click={again}><Icon name="plus" />{t(dict, 'tools.steganography.again')}</button>
           {/if}
         {/snippet}
       </Steps>

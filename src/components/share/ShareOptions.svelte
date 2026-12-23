@@ -44,7 +44,7 @@
     {#if upload}
       <div class="grid gap-2">
         <span class="label" id="share-retention-label">{t(dict, 'tools.shareForm.options.retention')}</span>
-        <div class="choice-chips choice-chips--start" role="radiogroup" aria-labelledby="share-retention-label" use:roving>
+        <div class="choice-chips" role="radiogroup" aria-labelledby="share-retention-label" use:roving>
           {#each RETENTIONS as option (option)}
             <button type="button" class="chip" role="radio" aria-checked={retention === option} on:click={() => (retention = option)}>{t(dict, `tools.shareForm.options.retention${option}`)}</button>
           {/each}

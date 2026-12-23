@@ -828,6 +828,11 @@ html.dark {
         padding-inline: max(1rem, env(safe-area-inset-left));
     }
 
+    /* One narrow column: the title, the card and what is in it share both edges. */
+    .page--form {
+        max-width: 37rem;
+    }
+
     .page--room {
         max-width: min(100%, 74rem);
     }
@@ -963,27 +968,11 @@ html.dark {
     }
 
     .wizard {
-        @apply mx-auto grid w-full max-w-md gap-6;
+        @apply grid w-full gap-6;
     }
 
     .modal .wizard {
-        @apply max-w-none pb-5;
-    }
-
-    .wizard__nav {
-        @apply m-0 flex list-none justify-center gap-2 p-0;
-    }
-
-    .wizard__dot {
-        @apply min-w-8 justify-center px-0 font-mono tabular-nums;
-    }
-
-    .wizard__dot[aria-current="step"] {
-        @apply border-accent bg-accent text-on-accent;
-    }
-
-    button.wizard__dot[aria-current="step"]:not(:disabled):hover {
-        @apply bg-accent;
+        @apply pb-5;
     }
 
     .wizard__page {
@@ -999,7 +988,26 @@ html.dark {
     }
 
     .wizard__head {
-        @apply grid gap-1 text-center;
+        @apply grid items-baseline gap-x-4 gap-y-1;
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .wizard__step {
+        @apply m-0 text-sm whitespace-nowrap text-muted tabular-nums;
+    }
+
+    @media (max-width: 479px) {
+        .wizard__head {
+            grid-template-columns: minmax(0, 1fr);
+        }
+
+        .wizard__step {
+            order: -1;
+        }
+
+        .wizard__head .wizard__sub {
+            grid-column: auto;
+        }
     }
 
     .wizard__title {
@@ -1009,8 +1017,8 @@ html.dark {
     }
 
     .wizard__sub {
-        @apply m-0 text-base text-muted;
-        text-wrap: balance;
+        @apply col-span-2 m-0 text-base text-muted;
+        text-wrap: pretty;
     }
 
     .wizard__body {
@@ -1021,25 +1029,38 @@ html.dark {
         @apply max-h-72 w-full rounded-lg border border-line object-contain;
     }
 
+    /* Equal columns, so no choice is left alone at the edge of a ragged row. */
     .choice-chips {
-        @apply flex flex-wrap justify-center gap-2;
-    }
-
-    .choice-chips--start {
-        @apply justify-start;
+        @apply grid gap-2;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.25rem), 1fr));
     }
 
     .choice-chips .chip {
-        @apply min-h-10 px-4;
+        @apply min-h-10 justify-center px-2 text-center;
+    }
+
+    .choice-chips--wide {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    }
+
+    .choice-chips--four {
+        @apply grid-cols-2 sm:grid-cols-4;
+    }
+
+    /* On a phone each row stretches to the edges instead. */
+    @media (max-width: 479px) {
+        .choice-chips--many {
+            @apply flex flex-wrap;
+        }
+
+        .choice-chips--many .chip {
+            @apply flex-auto px-3;
+        }
     }
 
     @media (pointer: coarse) {
         button.chip {
             @apply min-h-11;
-        }
-
-        .wizard__dot {
-            @apply min-h-11 min-w-11;
         }
     }
 
@@ -1070,16 +1091,21 @@ html.dark {
     }
 
     .alias-picker {
-        @apply grid justify-items-center gap-2 py-2;
+        @apply grid items-center gap-x-4;
+        grid-template-columns: auto minmax(0, 1fr);
     }
 
     .alias-picker__face {
-        @apply h-20 w-20 border border-line;
+        @apply row-span-2 h-20 w-20 border border-line;
         border-radius: 50%;
     }
 
     .alias-picker__name {
-        @apply m-0 text-xl font-semibold text-text;
+        @apply m-0 self-end text-xl font-semibold text-text;
+    }
+
+    .alias-picker .btn-ghost {
+        @apply self-start justify-self-start;
     }
 
     .how-open {
