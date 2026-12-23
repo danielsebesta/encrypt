@@ -29,11 +29,6 @@ Free, no account, open source, and you can run your own copy on Cloudflare in on
   <img src="docs/readme/home-light.webp" alt="The Encrypt.click home page: the tagline, four security points, the crypto stack and the share form" width="100%">
 </picture>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/demo-dark.webp">
-  <img src="docs/readme/demo-light.webp" alt="A message turns into an encrypted link and opens on a phone with the password" width="100%">
-</picture>
-
 ## What it does
 
 | | |

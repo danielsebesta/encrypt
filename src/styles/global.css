@@ -2122,34 +2122,6 @@ html.dark {
         overflow-wrap: anywhere;
     }
 
-    .demo-video {
-        @apply relative overflow-hidden rounded-lg border border-line;
-    }
-
-    .demo-video__player {
-        @apply block h-auto w-full;
-        aspect-ratio: 16 / 9;
-    }
-
-    .demo-video__player--dark,
-    html.dark .demo-video__player--light {
-        display: none;
-    }
-
-    html.dark .demo-video__player--dark {
-        display: block;
-    }
-
-    .demo-video__toggle {
-        @apply absolute right-3 bottom-3;
-    }
-
-    html:not(.js) .demo-video__toggle,
-    .demo-video--playing .demo-video__play,
-    .demo-video:not(.demo-video--playing) .demo-video__pause {
-        display: none;
-    }
-
     .home-hero__form {
         @apply min-w-0;
         min-height: 28rem;
