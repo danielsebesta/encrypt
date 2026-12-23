@@ -371,7 +371,7 @@
               <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.steganography.encPasswordPlaceholder')} describedby={[control['aria-describedby'], 'stego-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
             {/snippet}
             {#snippet below()}
-              <PasswordChecklist id="stego-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
+              <PasswordChecklist id="stego-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} {password} bind:weakOk />
             {/snippet}
           </Field>
         </Disclosure>

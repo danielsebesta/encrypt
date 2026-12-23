@@ -474,7 +474,7 @@
             <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.photoCipher.encPasswordPlaceholder')} describedby={[control['aria-describedby'], 'photo-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
           {/snippet}
           {#snippet below()}
-            <PasswordChecklist id="photo-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
+            <PasswordChecklist id="photo-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} {password} bind:weakOk />
           {/snippet}
         </Field>
         <Button type="submit" block busy={processing}>{t(dict, 'tools.photoCipher.burnIntoPixels')}</Button>

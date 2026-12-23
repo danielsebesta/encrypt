@@ -172,7 +172,7 @@
               <PassphraseField {dict} id={control.id} bind:value={password} describedby={[control['aria-describedby'], 'chat-pass-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={genRoomPassphrase} />
             {/snippet}
             {#snippet below()}
-              <PasswordChecklist id="chat-pass-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!passwordError} filled={!!password.trim()} bind:weakOk room />
+              <PasswordChecklist id="chat-pass-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!passwordError} filled={!!password.trim()} {password} bind:weakOk room />
             {/snippet}
           </Field>
       {:else if id === 'keep'}

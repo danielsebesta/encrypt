@@ -46,7 +46,7 @@ export const MIN_ROOM_PASSWORD_LENGTH = 16;
 const PASSPHRASE_WORDS = 5;
 // Anything stored or relayed under a password can be guessed offline at one Argon2id derivation (64 MiB, 3 passes) per try,
 // so the floor is set where that stays out of reach even for a well-funded attacker.
-const MIN_PASSWORD_BITS = 64;
+export const MIN_PASSWORD_BITS = 64;
 const COMMON = ['password', 'passwort', 'heslo', 'haslo', 'contrasena', 'motdepasse', 'qwert', 'qwertz', 'azerty', 'asdf', 'yxcv', 'zxcv',
   'admin', 'letmein', 'welcome', 'iloveyou', 'monkey', 'dragon', 'secret', 'encrypt', 'abc123', '123456', '654321', '111111', '000000'];
 const KEYBOARD_ROWS = ['qwertyuiop', 'qwertzuiop', 'azertyuiop', 'asdfghjkl', 'zxcvbnm', 'yxcvbnm', '1234567890', 'abcdefghijklmnopqrstuvwxyz',

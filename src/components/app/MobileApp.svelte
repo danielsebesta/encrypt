@@ -3004,7 +3004,7 @@
           </ListInput>
         </List>
         <div class="app-pass-rules">
-          <PasswordChecklist id="app-new-pw-rules" label={t(dict, 'common.passwordRules')} rules={newPwRules} {dict} invalid={newPwInvalid} filled={!!newRoomPassword.trim()} bind:weakOk={newRoomWeakOk} room />
+          <PasswordChecklist id="app-new-pw-rules" label={t(dict, 'common.passwordRules')} rules={newPwRules} {dict} invalid={newPwInvalid} filled={!!newRoomPassword.trim()} password={newRoomPassword} bind:weakOk={newRoomWeakOk} room />
         </div>
         {#if newRoomKind === 'chat'}
           <List strong inset class="m-0! app-choices" role="radiogroup" aria-label={t(dict, 'chat.retention')} onkeydown={onNewRoomModeKeys}>

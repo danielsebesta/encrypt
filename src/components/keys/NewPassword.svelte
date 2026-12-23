@@ -29,7 +29,7 @@
   {#if error}
     <p id="{id}-error" class="field-error" role="alert">{error}</p>
   {/if}
-  <PasswordChecklist id="{id}-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!error} filled={!!value} bind:weakOk />
+  <PasswordChecklist id="{id}-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!error} filled={!!value} password={value} bind:weakOk />
   {#if hint}
     <p id="{id}-hint" class="hint">{hint}</p>
   {/if}

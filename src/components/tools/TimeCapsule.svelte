@@ -462,7 +462,7 @@
             {/snippet}
             {#snippet below()}
               {#if password}
-                <PasswordChecklist id="tc-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password.trim()} bind:weakOk />
+                <PasswordChecklist id="tc-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password.trim()} {password} bind:weakOk />
               {/if}
             {/snippet}
           </Field>

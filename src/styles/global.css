@@ -292,7 +292,7 @@ html.dark {
 
     .btn-link {
         --btn-fg: var(--accent);
-        @apply px-0;
+        @apply border-x-0 px-0;
         background: transparent;
     }
 

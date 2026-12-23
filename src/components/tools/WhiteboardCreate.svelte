@@ -189,7 +189,7 @@
               <PassphraseField {dict} id={control.id} bind:value={password} bind:revealed={passwordRevealed} describedby={[control['aria-describedby'], 'wb-pass-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={genPassphrase} />
             {/snippet}
             {#snippet below()}
-              <PasswordChecklist id="wb-pass-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!passwordError} filled={!!password.trim()} bind:weakOk room />
+              <PasswordChecklist id="wb-pass-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!passwordError} filled={!!password.trim()} {password} bind:weakOk room />
             {/snippet}
           </Field>
       {:else}

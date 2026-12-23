@@ -4,10 +4,15 @@
     label: string;
     recommended?: boolean;
   }
+
+  // Shared by every checklist on the page, and remembered by the browser.
+  let ignored = $state(false);
 </script>
 
 <script lang="ts">
+  import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
+  import { STRENGTH_LEVELS, ignoreRules, rulesIgnored, strengthLevel } from '../lib/passwordStrength';
   import { t } from '../lib/t';
 
   interface Props {
@@ -17,24 +22,33 @@
     dict: Record<string, string>;
     invalid?: boolean;
     filled?: boolean;
+    /** What was typed, for the meter. */
+    password?: string;
     weakOk?: boolean;
     room?: boolean;
   }
 
-  let { id, label, rules, dict, invalid = false, filled = false, weakOk = $bindable(false), room = false }: Props = $props();
+  let { id, label, rules, dict, invalid = false, filled = false, password = '', weakOk = $bindable(false), room = false }: Props = $props();
 
   const unmet = $derived(rules.some((rule) => !rule.ok && !rule.recommended));
   const offerWeak = $derived(filled && unmet);
   /** One rule on its own, such as "both passwords match", says more than a meter. */
   const meter = $derived(rules.length > 1);
-  const met = $derived(rules.filter((rule) => rule.ok).length);
-  const level = $derived(!filled && !met ? 'empty' : unmet ? 'weak' : met === rules.length ? 'strong' : 'fair');
+  const level = $derived(filled ? strengthLevel(password, unmet) : 0);
   let rulesOpen = $state(false);
+
+  onMount(() => { ignored = rulesIgnored(); });
+  $effect(() => { if (weakOk !== ignored) weakOk = ignored; });
+
+  function setIgnored(on: boolean) {
+    ignoreRules(on);
+    ignored = on;
+  }
 </script>
 
-{#if meter && level !== 'empty'}
-  <div class="strength strength--{level}">
-    <span class="strength__track" aria-hidden="true"><span style="width: {Math.max(12, (100 * met) / rules.length)}%"></span></span>
+{#if meter && level}
+  <div class="strength strength--{level < 2 ? 'poor' : level < 4 ? 'weak' : 'ok'}">
+    <span class="strength__track" aria-hidden="true">{#each Array.from({ length: STRENGTH_LEVELS }) as _, i}<span class:strength__on={i < level} style="--i: {i}"></span>{/each}</span>
     <span class="strength__label">{t(dict, `common.strength.${level}`)}</span>
     <button type="button" class="btn-ghost btn-sm btn-icon flush-end" aria-label={label} title={label} aria-expanded={rulesOpen} aria-controls={id} onclick={() => { rulesOpen = !rulesOpen; }}><Icon name="help" /></button>
   </div>
@@ -56,45 +70,49 @@
 </ul>
 {#if offerWeak}
   <div class="weak-ok">
-    <p id="{id}-weak" class:sr-only={invalid}>{t(dict, room ? 'common.weakOk.room' : 'common.weakOk.warning')}</p>
-    <button type="button" class="btn-secondary btn-sm" aria-pressed={weakOk} aria-describedby="{id}-weak" onclick={() => { weakOk = !weakOk; }}>
-      {#if weakOk}<Icon name="check" />{/if}
-      {t(dict, weakOk ? 'common.weakOk.accepted' : 'common.weakOk.label')}
-    </button>
+    {#if ignored}<span>{t(dict, 'common.weakOk.off')}</span>{/if}
+    <span id="{id}-weak" class="sr-only">{t(dict, room ? 'common.weakOk.room' : 'common.weakOk.warning')}</span>
+    <button type="button" class="btn-link" aria-describedby="{id}-weak" onclick={() => setIgnored(!ignored)}>{t(dict, ignored ? 'common.weakOk.restore' : 'common.weakOk.label')}</button>
   </div>
 {/if}
 
 <style>
   .strength {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr auto;
     align-items: center;
-    gap: 0.625rem;
-    min-height: 2rem;
+    column-gap: 0.625rem;
+    padding-top: 0.5rem;
     font-size: 0.875rem;
     color: var(--muted);
   }
   .strength__track {
-    flex: 1;
-    height: 4px;
-    overflow: hidden;
-    border-radius: 2px;
-    background: var(--line);
+    display: grid;
+    grid-column: 1 / -1;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 3px;
   }
   .strength__track > span {
-    display: block;
-    height: 100%;
-    background: var(--accent);
-    transition: width var(--duration-base) var(--ease-out);
+    height: 4px;
+    border-radius: 2px;
+    background: var(--line);
+    transition: background-color var(--duration-base) var(--ease-out) calc(var(--i) * 18ms);
   }
-  .strength--weak .strength__track > span {
+  .strength--poor .strength__on {
+    background: var(--danger);
+  }
+  .strength--weak .strength__on {
     background: var(--warn);
+  }
+  .strength--ok .strength__on {
+    background: var(--accent);
   }
   .weak-ok {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem 1rem;
+    gap: 0 0.75rem;
     font-size: 0.875rem;
     line-height: 1.4;
     color: var(--muted);
@@ -133,6 +151,7 @@
     color: var(--muted);
   }
   @media (prefers-reduced-motion: reduce) {
+    .strength__track > span,
     .password-rules__rule {
       transition: none;
     }

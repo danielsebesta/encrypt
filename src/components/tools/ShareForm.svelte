@@ -1107,7 +1107,7 @@
       {#if passwordError}
         <p id="share-pass-error" class="field-error" role="alert">{passwordError}</p>
       {/if}
-      <PasswordChecklist id="share-pass-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} bind:weakOk />
+      <PasswordChecklist id="share-pass-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} {password} bind:weakOk />
     </div>
     {/if}
     </Tabs>
