@@ -32,7 +32,7 @@ const MAX_CHAINS_PER_STREAM = 4;
 const MAX_STREAMS_PER_SENDER = 8;
 const MAX_DEPARTED = 256;
 const MAX_PAIR_BASES = 128;
-const MAX_WAITING_CHAINS = 16;
+const MAX_WAITING_CHAINS = 32;
 const REGRANT_INTERVAL_MS = 2_000;
 const MAX_INDEX = 2 ** 31 - 1;
 const KEY_BYTES = 32;
@@ -206,6 +206,7 @@ export async function unwrapChainKey(wrapKey: Uint8Array, wrapped: unknown, keyI
 /**
  * This member's sending chain. A chain started at a join or after someone left keeps its first state for a few seconds,
  * so members who were already in the room and answer late can still read from its first message; newcomers never get it.
+ * That holds for a chain replaced within those seconds too: closed, it seals nothing more, but still opens what it sealed.
  */
 export class SenderChain {
   readonly keyId = newKeyId();
@@ -216,7 +217,7 @@ export class SenderChain {
   private origin: { key: Uint8Array; until: number } | null;
   private serial = new Serial();
 
-  constructor(readonly createdAt: number, keepOrigin: boolean) {
+  constructor(readonly createdAt: number, keepOrigin: boolean, readonly order = 0) {
     this.key = crypto.getRandomValues(new Uint8Array(KEY_BYTES));
     this.origin = keepOrigin ? { key: this.key.slice(), until: createdAt + ORIGIN_WINDOW_MS } : null;
   }
@@ -247,6 +248,17 @@ export class SenderChain {
   dropOrigin() {
     this.origin?.key.fill(0);
     this.origin = null;
+  }
+
+  opensFromStart(now: number): boolean {
+    return Boolean(this.origin && now < this.origin.until);
+  }
+
+  close(): Promise<void> {
+    return this.serial.run(() => {
+      this.key?.fill(0);
+      this.key = null;
+    });
   }
 
   wipe(): Promise<void> {
@@ -445,6 +457,8 @@ export type FsSessionOptions = {
   present?: (signer: string) => boolean;
   /** Rises in the order signers were first heard, which decides who keeps that place. */
   firstHeard?: (signer: string) => number;
+  /** Whether a signer without a connection had one for some time. Those who had not share another place. */
+  stayed?: (signer: string) => boolean;
   now?: () => number;
 };
 
@@ -458,11 +472,14 @@ export class ForwardSecrecySession {
   private readonly known = new Map<string, string>();
   private readonly departed = new Map<string, string>();
   private pending: Pending[] = [];
-  private readonly waiting = new Map<string, Map<string, FsGrant>>();
+  private readonly waiting = new Map<string, { order: number; grants: Map<string, FsGrant> }>();
   private readonly lock = new Serial();
   private readonly now: () => number;
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private chain: SenderChain | null = null;
+  /** Replaced chains with messages that members whose presence is still on its way have to be able to read. */
+  private replaced: SenderChain[] = [];
+  private chains = 0;
   private closed = false;
 
   static async create(options: Omit<FsSessionOptions, 'keyPair'>): Promise<ForwardSecrecySession> {
@@ -508,31 +525,63 @@ export class ForwardSecrecySession {
       entry.rekeyAt = now + REGRANT_INTERVAL_MS;
       entry.pub = member.pub;
       entry.kem = member.kem;
-      this.chain?.given.delete(member.clientId);
+      for (const chain of this.openChains) chain.given.delete(member.clientId);
       this.withdraw(member.clientId);
     }
     entry.confirmed = true;
     this.roster.set(member.clientId, entry);
     this.known.set(member.clientId, member.pk);
-    if (this.departed.delete(member.clientId)) this.chain?.newcomers.add(member.clientId);
+    if (this.departed.delete(member.clientId)) this.markNewcomer(member.clientId);
     return entry;
+  }
+
+  private get openChains(): SenderChain[] {
+    return this.chain ? [...this.replaced, this.chain] : this.replaced;
+  }
+
+  // Applies to replaced chains too, or someone who was away would be handed what was sent meanwhile.
+  private markNewcomer(clientId: string) {
+    for (const chain of this.openChains) chain.newcomers.add(clientId);
+  }
+
+  private wipeChains() {
+    for (const chain of this.openChains) void chain.wipe();
+    this.chain = null;
+    this.replaced = [];
   }
 
   private async startChain(keepOrigin: boolean, distribute: boolean) {
     const previous = this.chain;
-    const chain = new SenderChain(this.now(), keepOrigin);
+    const chain = new SenderChain(this.now(), keepOrigin, ++this.chains);
     for (const clientId of this.departed.keys()) chain.newcomers.add(clientId);
     this.chain = chain;
     if (previous) {
       this.dropUseless(previous);
-      void previous.wipe();
+      if (previous.used && previous.opensFromStart(this.now())) {
+        void previous.close();
+        this.replaced.push(previous);
+        if (this.replaced.length > MAX_WAITING_CHAINS) void this.replaced.shift()!.wipe();
+      } else {
+        void previous.wipe();
+      }
     }
-    if (keepOrigin) this.later(ORIGIN_WINDOW_MS, () => chain.dropOrigin());
+    if (keepOrigin) {
+      this.later(ORIGIN_WINDOW_MS, () => {
+        chain.dropOrigin();
+        this.replaced = this.replaced.filter((held) => held !== chain);
+      });
+    }
     if (distribute) await this.distribute([...this.roster.values()].filter((entry) => entry.confirmed));
   }
 
-  private async distribute(entries: RosterEntry[], answer = false) {
-    const chain = this.chain;
+  private async catchUp(entry: RosterEntry) {
+    for (const chain of [...this.replaced]) {
+      if (chain.given.has(entry.clientId) || chain.newcomers.has(entry.clientId) || !chain.opensFromStart(this.now())) continue;
+      await this.distribute([entry], true, chain);
+    }
+  }
+
+  private async distribute(entries: RosterEntry[], answer = false, chain = this.chain) {
     if (!chain || !entries.length) return;
     const now = this.now();
     const keys: FsGrant[] = [];
@@ -554,8 +603,9 @@ export class ForwardSecrecySession {
       }
     }
     if (!keys.length || this.closed) return;
-    if (answer && this.options.grantsReady) {
-      this.queueGrants(chain.keyId, keys);
+    // A member retires its older chains when it gets a new one, so nothing may overtake grants that still wait.
+    if (this.options.grantsReady && (answer || this.grantsWaiting)) {
+      this.queueGrants(chain, keys);
       this.options.grantsReady();
     } else {
       await this.options.send(this.grantPayload(chain.keyId, keys));
@@ -567,23 +617,29 @@ export class ForwardSecrecySession {
   }
 
   // A later grant of the same chain opens less of it, so the first one stays.
-  private queueGrants(keyId: string, keys: FsGrant[]) {
-    const grants = this.waiting.get(keyId) ?? new Map<string, FsGrant>();
-    this.waiting.set(keyId, grants);
+  private queueGrants({ keyId, order }: SenderChain, keys: FsGrant[]) {
+    const { grants } = this.waiting.get(keyId) ?? { grants: new Map<string, FsGrant>() };
+    this.waiting.set(keyId, { order, grants });
     for (const grant of keys) if (!(grant.n >= (grants.get(grant.to)?.n ?? Infinity))) grants.set(grant.to, grant);
-    if (this.waiting.size > MAX_WAITING_CHAINS) this.waiting.delete(this.waiting.keys().next().value as string);
+    if (this.waiting.size > MAX_WAITING_CHAINS) this.waiting.delete(this.oldestWaiting()!);
+  }
+
+  private oldestWaiting(): string | undefined {
+    let oldest: string | undefined;
+    for (const [keyId, { order }] of this.waiting) if (oldest === undefined || order < this.waiting.get(oldest)!.order) oldest = keyId;
+    return oldest;
   }
 
   /** Once a chain is replaced, only grants that open a message sent under it are worth sending. */
   private dropUseless(chain: SenderChain) {
-    const grants = this.waiting.get(chain.keyId);
+    const grants = this.waiting.get(chain.keyId)?.grants;
     if (!grants) return;
     for (const [to, { n }] of grants) if (n >= chain.used) grants.delete(to);
     if (!grants.size) this.waiting.delete(chain.keyId);
   }
 
   private withdraw(clientId: string) {
-    for (const [keyId, grants] of this.waiting) if (grants.delete(clientId) && !grants.size) this.waiting.delete(keyId);
+    for (const [keyId, { grants }] of this.waiting) if (grants.delete(clientId) && !grants.size) this.waiting.delete(keyId);
   }
 
   get grantsWaiting(): boolean {
@@ -592,9 +648,9 @@ export class ForwardSecrecySession {
 
   /** Everything that waits for the oldest chain, in one frame. */
   takeGrants(): FsGrantPayload | null {
-    const oldest = this.waiting.entries().next().value;
-    if (!oldest) return null;
-    const [keyId, grants] = oldest;
+    const keyId = this.oldestWaiting();
+    if (keyId === undefined) return null;
+    const { grants } = this.waiting.get(keyId)!;
     this.waiting.delete(keyId);
     return this.grantPayload(keyId, [...grants.values()]);
   }
@@ -604,7 +660,7 @@ export class ForwardSecrecySession {
     return this.lock.run(async () => {
       const entry = this.upsert(member);
       if (!entry || !this.chain) return;
-      this.chain.newcomers.add(entry.clientId);
+      this.markNewcomer(entry.clientId);
       this.chain.given.delete(entry.clientId);
       this.withdraw(entry.clientId);
       await this.distribute([entry], true);
@@ -622,14 +678,16 @@ export class ForwardSecrecySession {
     const returned = unknown && [...this.departed.values()].includes(member.pk);
     const arrived = returned || (unknown && this.now() - this.startedAt >= ORIGIN_WINDOW_MS);
     const entry = this.upsert(member);
-    if (entry && arrived) this.chain?.newcomers.add(entry.clientId);
+    if (entry && arrived) this.markNewcomer(entry.clientId);
     return entry;
   }
 
   memberSeen(member: FsMember): Promise<void> {
     return this.lock.run(async () => {
       const entry = this.upsertSeen(member);
-      if (!entry || !this.chain || this.chain.given.has(entry.clientId)) return;
+      if (!entry || !this.chain) return;
+      await this.catchUp(entry);
+      if (this.chain.given.has(entry.clientId)) return;
       await this.distribute([entry], true);
     });
   }
@@ -637,8 +695,10 @@ export class ForwardSecrecySession {
   memberWants(member: FsMember): Promise<void> {
     return this.lock.run(async () => {
       const entry = this.upsertSeen(member);
+      if (!entry || !this.chain) return;
+      await this.catchUp(entry);
       const now = this.now();
-      if (!entry || !this.chain || now < entry.regrantAt) return;
+      if (now < entry.regrantAt) return;
       entry.regrantAt = now + REGRANT_INTERVAL_MS;
       await this.distribute([entry], true);
     });
@@ -655,6 +715,7 @@ export class ForwardSecrecySession {
         while (this.departed.size > MAX_DEPARTED) this.departed.delete(this.departed.keys().next().value as string);
         this.receive.dropStream(gone);
         this.withdraw(gone);
+        this.markNewcomer(gone);
       }
       for (const [id, entry] of this.roster) {
         if (!entry.confirmed) this.roster.delete(id);
@@ -666,8 +727,7 @@ export class ForwardSecrecySession {
 
   reconnected(): Promise<void> {
     return this.lock.run(() => {
-      void this.chain?.wipe();
-      this.chain = null;
+      this.wipeChains();
       this.waiting.clear();
       for (const entry of this.roster.values()) entry.confirmed = false;
     });
@@ -711,7 +771,7 @@ export class ForwardSecrecySession {
   private hold(item: Pending) {
     this.prunePending();
     this.pending.push(item);
-    const dropped = overflow(this.pending, ({ sender }) => sender, () => 1, PENDING_LIMITS, this.options.present, this.options.firstHeard);
+    const dropped = overflow(this.pending, ({ sender }) => sender, () => 1, PENDING_LIMITS, this.options.present, this.options.firstHeard, this.options.stayed);
     if (dropped.size) this.pending = this.pending.filter((held) => !dropped.has(held));
   }
 
@@ -791,8 +851,7 @@ export class ForwardSecrecySession {
     this.closed = true;
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
-    void this.chain?.wipe();
-    this.chain = null;
+    this.wipeChains();
     this.receive.clear();
     this.pairs.clear();
     this.options.keyPair.kem.secretKey.fill(0);

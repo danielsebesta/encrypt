@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import {
-  AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, PREVIEW_MEMORY, PreviewBudget, ROW_MEMORY, SEND_PREVIEW_REQUESTS, previewTransferBytes, rowCost, ConnectionClients, JoinChallenge, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, LiveSyncInbox, MESSAGE_MAX_AGE_MS, autoPreviewAllowed,
+  AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, PREVIEW_MEMORY, PreviewBudget, ROW_MEMORY, SEND_PREVIEW_REQUESTS, previewTransferBytes, rowCost, ConnectionClients, KNOWN_AFTER_MS, JoinChallenge, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, LiveSyncInbox, MESSAGE_MAX_AGE_MS, autoPreviewAllowed,
   claimedClient, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, relayedContentOk, previewableImage, screenSyncItems, speaksForClient, stampPayload,
   AnswerQueue, BurnedIds, PREVIEW_BACKLOG, RelayBudget, signedTextOk, validPayload,
 } from '../src/lib/chatProtocol';
@@ -1879,7 +1879,7 @@ async function crowd(size: number, flooded = false) {
     const member: any = { id: own(`m${i}`, 'c'), pk: `m${i}`.padEnd(43, 'x'), read: [], grants: 0, inbound: Promise.resolve(), scope };
     const conn: any = { id: member.id, state: { joined: true }, setState() {}, send() {}, close: (_code: number, reason: string) => closed.push(reason) };
     const access = new RoomAccess({ getConnections: () => [conn] } as any);
-    member.send = (payload: any) => { for (const to of online) if (to !== member) queue.push({ at: Date.now() + LATENCY_MS, to, from: member, payload }); };
+    member.send = (payload: any) => { if (online.has(member)) for (const to of online) if (to !== member) queue.push({ at: Date.now() + LATENCY_MS, to, from: member, payload }); };
     Object.assign(scope, {
       clientId: member.id, liveClients: new Map(), wantTimer: undefined, PartySocket: class {}, ForwardSecrecySession, signerTag, connectionClients: { present: () => true, firstHeard: () => 0 },
       destroyed: false, pendingSecret: { base: {} }, fsSession: null, channelId: 'room', roomIdentity: { publicKey: member.pk }, roomId: 'r', needsPassword: false, checkingRoom: true,
@@ -1918,7 +1918,7 @@ async function crowd(size: number, flooded = false) {
     if (flooded) for (const { scope } of online) for (let i = 0; i < 4; i++) scope.queueAnswer(`join ${i}`, `p${Date.now() % 31}`, { payload: () => ({ type: 'call-signal' }) });
     while (queue.length && queue[0].at <= Date.now()) {
       const { to, from, payload } = queue.shift()!;
-      if (online.has(to)) to.inbound = to.inbound.then(() => handle(to, from, payload));
+      if (online.has(to)) to.inbound = to.inbound.then(() => (payload.type === 'left' ? to.scope.onMemberLeft(from.id) : handle(to, from, payload)));
     }
     await Promise.all(members.map((member) => member.inbound));
     for (let i = 0; i < 3; i++) await turn();
@@ -1930,10 +1930,66 @@ async function crowd(size: number, flooded = false) {
     online.delete(gone);
     await Promise.all([...online].map((member) => { member.inbound = member.inbound.then(() => member.scope.onMemberLeft(gone.id)); return member.inbound; }));
   };
+  const close = (gone: any) => {
+    gone.send({ type: 'left' });
+    online.delete(gone);
+  };
   for (const member of members) for (const other of members) if (other !== member) await member.scope.fsSession.memberSeen(other.info);
   for (const member of members) await say(member, 'hello');
   await pass(12_000);
-  return { members, online, closed, pass, say, leave };
+  return { members, online, closed, pass, say, leave, close };
+}
+
+for (const [size, flooded, gaps] of [[16, false, [100, 200]], [32, false, [100]], [16, true, [100, 500, 700]], [32, true, [300]]] as const) {
+  for (const gap of gaps) {
+    test(`a message sent before the others answered a departure is read by all who stay: room of ${size}, departures ${gap} ms apart${flooded ? ', flooded with requests' : ''}`, async () => {
+      mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+      try {
+        const { members, online, closed, pass, say, close } = await crowd(size, flooded);
+        const [alice] = members;
+        const heard: any[] = [];
+        const { send } = alice;
+        alice.send = (payload: any) => { heard.push(payload); send(payload); };
+        const texts = Array.from({ length: 8 }, (_, i) => `after ${i}`);
+        const left: any[] = [];
+        for (const [i, text] of texts.entries()) {
+          left.push(members[size - 1 - i]);
+          close(left[i]);
+          await pass(gap / 2);
+          await say(alice, text);
+          await pass(gap / 2);
+        }
+        await pass(flooded ? 15_000 : 3_000);
+        for (const member of online) if (member !== alice) assert.deepEqual(member.read.filter((text: string) => text !== 'hello').sort(), texts);
+        assert.deepEqual(closed, []);
+
+        for (const [i, gone] of left.entries()) {
+          const readable = async () => {
+            const read: string[] = [];
+            for (const type of ['fs', 'fs-key', 'fs']) {
+              for (const payload of heard) {
+                if (payload.type !== type) continue;
+                if (type === 'fs-key') await gone.scope.fsSession.acceptGrant(alice.pk, payload);
+                else {
+                  const text = await gone.scope.fsSession.open(alice.pk, payload);
+                  if (typeof text === 'string') read.push(text);
+                }
+              }
+            }
+            return read;
+          };
+          const known = gap / 2 > 50 ? i : i + 1;
+          assert.ok((await readable()).every((text) => texts.indexOf(text) < known), 'what was sent once a departure was handled stays closed to whoever left, with every frame at hand');
+        }
+        for (const { scope } of members) {
+          scope.answers.drop();
+          scope.fsSession.destroy();
+        }
+      } finally {
+        mock.timers.reset();
+      }
+    });
+  }
 }
 
 for (const [size, flooded] of [[16, false], [24, false], [32, false], [16, true]] as const) {
@@ -2861,6 +2917,91 @@ test('keys left behind by a flooder who reconnects give way before a member who 
   await reconnecting(60);
   assert.equal(from('alice'), 300, 'also once this browser itself has reconnected');
   assert.equal(from('bob'), 2);
+});
+
+test('a flood of keys used before a member arrived does not take the rows of that member once it has left', async () => {
+  mock.timers.enable({ apis: ['Date'], now: 1_000_000_000 });
+  try {
+    for (const [rows, minutes, kept] of [[50, 0, 50], [50, 10, 50], [300, 10, 300]]) {
+      const { scope, deliver } = inbox();
+      keepingRows(scope);
+      const from = (pk: string) => scope.messages.filter((msg: any) => msg.pk.startsWith(pk)).length;
+      const flood = async (name: string, conns: number) => {
+        for (let conn = 0; conn < conns; conn++) {
+          for (let i = 0; i < 5; i++) await deliver(`${name}${conn}`, says(`${name}${conn}`, `x${i}`, 'x'.repeat(200_000)));
+          mock.timers.tick(1_000);
+          scope.connectionClients.depart(`conn-${name}${conn}`);
+        }
+      };
+      await flood('mallory-a', 50);
+      await deliver('carol', says('carol', 'first', 'x'.repeat(5_000)));
+      mock.timers.tick(minutes * 60_000);
+      for (let i = 1; i < rows; i++) await deliver('carol', says('carol', `c${i}`, 'x'.repeat(5_000)));
+      scope.connectionClients.depart('conn-carol');
+      for (let i = 0; i < 300; i++) await deliver('bob', says('bob', `b${i}`, 'x'.repeat(5_000)));
+      assert.equal(from('carol'), kept, 'after ordinary messages of someone else');
+      await flood('mallory-b', 2);
+      assert.equal(from('carol'), kept);
+      assert.ok(from('mallory') > 0);
+      if (minutes) {
+        await flood('mallory-c', 150);
+        assert.equal(from('carol'), kept, 'however many keys follow');
+      }
+      assert.equal(from('bob'), 300);
+      assert.ok(scope.messages.reduce((sum: number, msg: any) => sum + rowCost(msg), 0) <= ROW_MEMORY.total);
+    }
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a few keys that held a connection for long do not take the rows of a short visitor', async () => {
+  mock.timers.enable({ apis: ['Date'], now: 1_000_000_000 });
+  try {
+    const { scope, deliver } = inbox();
+    keepingRows(scope);
+    const from = (pk: string) => scope.messages.filter((msg: any) => msg.pk === pk).length;
+    const names = ['m1', 'm2', 'm3', 'm4'];
+    for (const name of names) for (let i = 0; i < 80; i++) await deliver(name, says(name, `x${i}`, 'x'.repeat(200_000)));
+    mock.timers.tick(600_000);
+    for (const name of names) scope.connectionClients.depart(`conn-${name}`);
+    for (let i = 0; i < 30; i++) await deliver('dave', says('dave', `d${i}`, 'x'.repeat(5_000)));
+    scope.connectionClients.depart('conn-dave');
+    for (let i = 0; i < 100; i++) await deliver('bob', says('bob', `b${i}`, 'x'.repeat(5_000)));
+    assert.equal(from('dave'), 30);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('small leftovers of many senders do not shrink the share of the others', () => {
+  const entries = [...Array.from({ length: 400 }, (_, i) => [`tiny${i}`, 1] as const), ...Array.from({ length: 1_200 }, (_, i) => [`big${i % 3}`, 1] as const), ...Array.from({ length: 150 }, () => ['late', 1] as const)];
+  const order: string[] = [...new Set(entries.map(([name]) => name))];
+  const dropped = overflow(entries, ([name]) => name, () => 1, { perSender: 1_000, total: 1_200 }, () => false, (name) => order.indexOf(name));
+  assert.equal(entries.length - dropped.size, 1_200);
+  assert.equal([...dropped].filter(([name]) => name === 'late').length, 25, 'cut to an even part of three quarters, not to a 404th');
+});
+
+test('a full memory forgets who stayed the shortest, so nobody who stayed longer loses a place to a flood of keys', () => {
+  let now = 0;
+  const clients = new ConnectionClients(256, 3, () => now);
+  const visit = (name: string, ms: number) => { clients.heard(name, name); now += ms; clients.depart(name); };
+  visit('alice', KNOWN_AFTER_MS);
+  for (let i = 0; i < 20; i++) visit(`m${i}`, 5_000);
+  visit('carol', KNOWN_AFTER_MS);
+  for (let i = 20; i < 40; i++) visit(`m${i}`, 5_000);
+  assert.deepEqual(['alice', 'carol', 'm0', 'm39'].map((name) => [clients.knows(name), clients.stayed(name)]), [[true, true], [true, true], [true, false], [false, false]]);
+  assert.ok(clients.firstHeard('alice') < clients.firstHeard('carol'));
+
+  const returning = new ConnectionClients(256, 3, () => now);
+  returning.heard('one', 'dave');
+  now += KNOWN_AFTER_MS / 2;
+  returning.clear();
+  assert.deepEqual([returning.present('dave'), returning.stayed('dave')], [false, false]);
+  returning.heard('two', 'dave');
+  now += KNOWN_AFTER_MS / 2;
+  returning.depart('two');
+  assert.deepEqual([returning.stayed('dave'), returning.firstHeard('dave')], [true, 0], 'several visits count together');
 });
 
 test('a full memory of who was here takes no new keys, so it forgets nobody', () => {

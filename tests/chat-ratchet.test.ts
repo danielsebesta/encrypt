@@ -1,6 +1,6 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ForwardSecrecySession, MAX_SYNC_ITEMS, ORIGIN_WINDOW_MS, type FsGrantPayload, type FsMember } from '../src/lib/chatRatchet';
+import { ForwardSecrecySession, MAX_SYNC_ITEMS, ORIGIN_WINDOW_MS, ROTATE_AFTER_MESSAGES, type FsGrantPayload, type FsMember } from '../src/lib/chatRatchet';
 import {
   ANSWER_LIMITS, AnswerQueue, BurnedIds, CLOCK_SKEW_MS, ConnectionClients, JoinChallenge, LIVE_SYNC_BATCH_BYTES, LIVE_SYNC_ITEM_BYTES, LIVE_SYNC_MAX_BYTES, LIVE_SYNC_MAX_ITEMS,
   LIVE_SYNC_MIN_GAP_MS, LIVE_SYNC_RETURN_GAP_MS, LiveSyncInbox, LiveSyncScheduler, RELAY_BUDGET, RelayBudget, SYNC_EXPECT_MS, planSyncBatches,
@@ -266,6 +266,83 @@ test('answers stop first, so history, chain grants and rotated media keys still 
   assert.equal(budget.wait(9_000, 'keys'), 250, 'grants gather for a moment');
   fill('answer');
   assert.equal(budget.wait(9_000, 'keys'), 1_000, 'and are spread over the window while answers take up the rest');
+  assert.equal(budget.wait(9_000, 'presence'), 0, 'which the presence they wait for does not');
+  budget.notePresence();
+  assert.equal(budget.wait(9_000, 'presence'), 250);
+});
+
+test('a chain replaced before anyone answered still opens for those who stayed, and for nobody who left or came', async () => {
+  let now = Date.now();
+  const secret = crypto.getRandomValues(new Uint8Array(32));
+  const alice = await session('alice', secret, () => now, () => {});
+  const others = await Promise.all(['bob', 'carol', 'dave', 'erin', 'frank'].map((name) => session(name, secret, () => now)));
+  const [bob, carol, dave, erin, frank] = others;
+  const taken = () => {
+    const grants: [string, string, number][] = [];
+    for (let frame = alice.self.takeGrants(); frame; frame = alice.self.takeGrants()) for (const { to, n } of frame.keys) grants.push([frame.k, to, n]);
+    return grants;
+  };
+  for (const { member } of [bob, carol, dave, frank]) await alice.self.memberSeen(member);
+  await alice.self.seal('zero');
+  taken();
+  now += ORIGIN_WINDOW_MS + 1;
+  await alice.self.memberLeft(carol.member.clientId);
+  const first = (await alice.self.seal('one')).k;
+  await alice.self.memberLeft(dave.member.clientId);
+  const second = (await alice.self.seal('two')).k;
+  await alice.self.memberLeft();
+  await alice.self.memberLeft();
+  const last = (await alice.self.seal('three')).k;
+
+  for (const { member } of [carol, dave, { member: { ...dave.member, clientId: hex() } }]) {
+    await alice.self.memberSeen(member);
+    await alice.self.memberWants(member);
+    assert.deepEqual(new Set(taken().map(([k, , n]) => `${k} ${n}`)), new Set([`${last} 1`]), 'whoever was away gets the chain as it stands');
+  }
+  await alice.self.memberJoined(erin.member);
+  await alice.self.memberSeen(erin.member);
+  assert.deepEqual(taken(), [[last, erin.member.clientId, 1]]);
+
+  await alice.self.memberSeen(bob.member);
+  await alice.self.memberSeen(bob.member);
+  assert.deepEqual(taken(), [first, second, last].map((k) => [k, bob.member.clientId, 0]), 'each once, oldest first');
+  now += ORIGIN_WINDOW_MS;
+  await alice.self.memberSeen(frank.member);
+  assert.deepEqual(taken(), [[last, frank.member.clientId, 1]], 'after a few seconds nothing opens it any more');
+
+  await alice.self.memberLeft();
+  await alice.self.seal('four');
+  await alice.self.memberLeft();
+  await alice.self.reconnected();
+  await alice.self.memberSeen(bob.member);
+  assert.deepEqual(taken(), []);
+  for (const peer of [alice, ...others]) peer.self.destroy();
+});
+
+test('a grant for an older chain never comes after one for a newer chain', async () => {
+  let now = Date.now();
+  const secret = crypto.getRandomValues(new Uint8Array(32));
+  const alice = await session('alice', secret, () => now, () => {});
+  const others = await Promise.all(['bob', 'carol'].map((name) => session(name, secret, () => now)));
+  const [bob, carol] = others;
+  for (const { member } of others) await alice.self.memberSeen(member);
+  await alice.self.seal('zero');
+  await alice.self.memberLeft();
+  const first = (await alice.self.seal('one')).k;
+  await alice.self.memberLeft();
+  await alice.self.memberSeen(bob.member);
+  assert.equal(alice.self.takeGrants()!.k, first);
+  await alice.self.memberSeen(carol.member);
+  assert.deepEqual([alice.self.takeGrants()!, alice.self.takeGrants()!].map(({ k, keys }) => [k, keys.length]), [[first, 1], [alice.self.chainKeyId, 2]]);
+
+  await alice.self.memberLeft();
+  await alice.self.memberSeen(bob.member);
+  const direct = alice.grants.length;
+  for (let i = 0; i <= ROTATE_AFTER_MESSAGES; i++) await alice.self.seal('more');
+  assert.equal(alice.grants.length, direct, 'a new chain waits its turn too');
+  assert.notEqual(alice.self.takeGrants()!.k, alice.self.chainKeyId);
+  assert.equal(alice.self.takeGrants()!.k, alice.self.chainKeyId);
+  for (const peer of [alice, ...others]) peer.self.destroy();
 });
 
 test('waiting grants are kept for as long as they open something, one frame for each chain', async () => {

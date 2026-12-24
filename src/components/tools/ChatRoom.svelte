@@ -1246,7 +1246,8 @@
   // oldest are told by time.
   function keepRows(rows: Message[]): Message[] {
     const dropped = overflow(
-      rows.filter((msg) => !msg.mine).sort((a, b) => a.time - b.time), sourceOf, rowCost, ROW_MEMORY, sourcePresent, (source) => connectionClients.firstHeard(source),
+      rows.filter((msg) => !msg.mine).sort((a, b) => a.time - b.time), sourceOf, rowCost, ROW_MEMORY, sourcePresent,
+      (source) => connectionClients.firstHeard(source), (source) => connectionClients.stayed(source),
     );
     if (!dropped.size) return rows;
     rowsDropped = true;
@@ -1994,6 +1995,7 @@
         const frame = payload();
         if (!frame) continue;
         if (lane === 'keys') relayBudget.noteKeys();
+        if (lane === 'presence') relayBudget.notePresence();
         await sendEncryptedControl(frame, true, () => run !== undefined && run !== callRun).catch(() => {});
       }
     } finally {
@@ -2611,7 +2613,7 @@
         const wanted = want ? (fsSession?.wanted() ?? []).slice(0, 64) : [];
         return want && !wanted.length ? null : { type: 'presence', ...presenceFields(), ...(want ? { want: wanted } : {}) };
       },
-    }, 'keys');
+    }, want ? 'keys' : 'presence');
   }
 
   // The session keeps the grants, one frame for each chain, since a grant of a newer chain opens nothing sent under an older one.
@@ -3048,6 +3050,7 @@
       grantsReady: () => sendGrants(),
       present: (signer) => connectionClients.present(signerTag(signer)),
       firstHeard: (signer) => connectionClients.firstHeard(signerTag(signer)),
+      stayed: (signer) => connectionClients.stayed(signerTag(signer)),
     });
     fsSecret.fill(0);
     if (destroyed) { cryptoKey = null; dropForwardSecrecy(); return; }
@@ -5972,7 +5975,7 @@
 
   function trimPreviews() {
     const others = [...heldPreviews.values()].filter((held) => !held.mine && (!held.url || held.url !== lightbox?.url));
-    for (const { id } of overflow(others, (held) => sourceOf(held), (held) => held.bytes, PREVIEW_MEMORY, sourcePresent, (source) => connectionClients.firstHeard(source))) {
+    for (const { id } of overflow(others, (held) => sourceOf(held), (held) => held.bytes, PREVIEW_MEMORY, sourcePresent, (source) => connectionClients.firstHeard(source), (source) => connectionClients.stayed(source))) {
       releasePreview(id);
       const msg = messages.find((m) => m.id === id);
       if (msg) Object.assign(msg, { preview: undefined, previewState: 'failed' });

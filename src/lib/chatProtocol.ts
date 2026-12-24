@@ -137,37 +137,56 @@ export function validPayload(value: any, room: string, history = false): boolean
   return validKeyFields(value);
 }
 
+export const KNOWN_AFTER_MS = 60_000;
+
 /**
  * The relay tags each connection, and one connection speaks for one client id. The same id may move to a new one.
  *
  * It also speaks for one signer, the first whose fresh frame came over it, and that is what every budget between members
  * counts. A member can make any number of signing keys, but the relay admits few connections. Rows and previews are charged
  * to whoever signed them once a connection has spoken for that signer, and to the member who passed them on otherwise, as
- * burns always are. A signer with an open connection has a share of its own; everyone else shares one, in which those first
- * heard last give way first. The relay could lie about its tags, but it can refuse service anyway, so they decide fairness
- * and nothing about who wrote what.
+ * burns always are. A signer with an open connection has a share of its own. The others share one with those who had a
+ * connection for longer than KNOWN_AFTER_MS, or not, as they did, since only so many can be open at once. The relay could
+ * lie about its tags, but it can refuse service anyway, so they decide fairness and nothing about who wrote what.
  */
 export class ConnectionClients {
   private byTag = new Map<string, string>();
   private byClient = new Map<string, string>();
-  private signers = new Map<string, string>();
-  private here = new Set<string>();
-  private order = new Map<string, number>();
+  private signers = new Map<string, { signer: string; order: number; since: number }>();
+  private here = new Map<string, number>();
+  private past = new Map<string, { order: number; stayed: number }>();
+  private count = 0;
 
-  constructor(private readonly capacity = 256, private readonly remembered = 10_000) {}
+  constructor(private readonly capacity = 256, private readonly remembered = 10_000, private readonly now: () => number = Date.now) {}
 
   hears(tag: string, signer: string): boolean {
-    const current = this.signers.get(tag);
+    const current = this.signers.get(tag)?.signer;
     return current === undefined || current === signer;
   }
 
   heard(tag: string, signer: string) {
     if (this.signers.has(tag)) return;
-    if (this.signers.size >= this.capacity) this.signers.delete(this.signers.keys().next().value as string);
-    this.signers.set(tag, signer);
-    this.here = new Set(this.signers.values());
-    // Full, it takes no more, since forgetting anyone here would let a flood of keys take the place of members.
-    if (!this.order.has(signer) && this.order.size < this.remembered) this.order.set(signer, this.order.size);
+    if (this.signers.size >= this.capacity) this.close(this.signers.keys().next().value as string);
+    const order = this.firstHeard(signer);
+    this.signers.set(tag, { signer, order: order === Infinity ? this.count++ : order, since: this.now() });
+    this.noteHere();
+  }
+
+  private noteHere() {
+    this.here = new Map([...this.signers.values()].map(({ signer, order }) => [signer, order]));
+  }
+
+  // Full, it forgets whoever stayed the shortest and came last, so a flood of keys cannot take the place of members.
+  private close(tag: string) {
+    const gone = this.signers.get(tag);
+    if (!gone) return;
+    this.signers.delete(tag);
+    this.noteHere();
+    const known = this.past.get(gone.signer);
+    this.past.set(gone.signer, { order: gone.order, stayed: (known?.stayed ?? 0) + Math.max(0, this.now() - gone.since) });
+    if (this.past.size <= this.remembered) return;
+    const [least] = [...this.past].reduce((a, b) => (b[1].stayed < a[1].stayed || (b[1].stayed === a[1].stayed && b[1].order > a[1].order) ? b : a));
+    this.past.delete(least);
   }
 
   present(signer: string): boolean {
@@ -176,12 +195,17 @@ export class ConnectionClients {
 
   /** Whether any connection spoke for this signer since the page opened. Outlives the connection, and this member's own. */
   knows(signer: string): boolean {
-    return this.order.has(signer);
+    return this.here.has(signer) || this.past.has(signer);
+  }
+
+  /** Whether this signer had a connection for some time, all of its connections together. */
+  stayed(signer: string): boolean {
+    return (this.past.get(signer)?.stayed ?? 0) >= KNOWN_AFTER_MS;
   }
 
   /** Rises in the order signers were first heard, past everyone for one that never was. */
   firstHeard(signer: string): number {
-    return this.order.get(signer) ?? Infinity;
+    return this.here.get(signer) ?? this.past.get(signer)?.order ?? Infinity;
   }
 
   allows(tag: string, id: string): boolean {
@@ -205,7 +229,7 @@ export class ConnectionClients {
   }
 
   depart(tag: string): string | undefined {
-    if (this.signers.delete(tag)) this.here = new Set(this.signers.values());
+    this.close(tag);
     const id = this.byTag.get(tag);
     this.byTag.delete(tag);
     if (id === undefined || this.byClient.get(id) !== tag) return undefined;
@@ -216,8 +240,7 @@ export class ConnectionClients {
   clear() {
     this.byTag.clear();
     this.byClient.clear();
-    this.signers.clear();
-    this.here.clear();
+    for (const tag of [...this.signers.keys()]) this.close(tag);
   }
 }
 
@@ -360,17 +383,20 @@ export function syncPauseMs(wireChars: number): number {
 // The relay closes a connection above 150 messages or 3 MiB in 10 seconds. What is left over is for frames that do not wait.
 const RELAY_WINDOW_MS = 11_000;
 export const RELAY_BUDGET = { frames: 110, chars: 2_400_000 };
-export type RelayLane = 'first' | 'keys' | 'own' | 'answer';
-// Answers others can ask for without end stop first, so they always leave room for history, both for presence and chain
-// grants, without which messages stay closed, and all of them for new media keys.
+export type RelayLane = 'first' | 'presence' | 'keys' | 'own' | 'answer';
+// Answers others can ask for without end stop first. Each lane leaves room for the ones above it: history, chain grants,
+// without which messages stay closed, the presence such a grant waits for, and new media keys.
 const LANE_BUDGETS = {
   first: RELAY_BUDGET,
+  presence: { frames: 90, chars: 2_350_000 },
   keys: { frames: 80, chars: 2_300_000 },
   own: { frames: 70, chars: 2_200_000 },
   answer: { frames: 60, chars: 2_000_000 },
 } satisfies Record<RelayLane, typeof RELAY_BUDGET>;
 // Everyone answers a departure at about the same time. One frame carries all chain grants that gather in the pause, and the
-// longer pause spreads what is left for them over the window while a flood of answers takes up the rest.
+// longer pause spreads what is left for them over the window while a flood of answers takes up the rest. Presence never waits
+// for them, since a chain can be granted from its start only for a few seconds, and only keeps a pause of its own.
+const PRESENCE_PAUSE_MS = 250;
 const KEYS_PAUSE_MS = 250;
 const KEYS_PAUSE_BUSY_MS = 1_000;
 
@@ -378,6 +404,7 @@ const KEYS_PAUSE_BUSY_MS = 1_000;
 export class RelayBudget {
   private sent: { at: number; chars: number }[] = [];
   private keysAt = -Infinity;
+  private presenceAt = -Infinity;
 
   constructor(private readonly now: () => number = () => performance.now()) {}
 
@@ -389,10 +416,18 @@ export class RelayBudget {
     this.keysAt = this.now();
   }
 
+  notePresence() {
+    this.presenceAt = this.now();
+  }
+
   /** Milliseconds until a frame of this size fits, 0 when it does now. */
   wait(chars: number, lane: RelayLane = 'first'): number {
     if (lane === 'keys') {
       const pause = this.keysAt + (this.wait(chars, 'answer') > 0 ? KEYS_PAUSE_BUSY_MS : KEYS_PAUSE_MS) - this.now();
+      if (pause > 0) return Math.ceil(pause);
+    }
+    if (lane === 'presence') {
+      const pause = this.presenceAt + PRESENCE_PAUSE_MS - this.now();
       if (pause > 0) return Math.ceil(pause);
     }
     const limit = LANE_BUDGETS[lane];
@@ -412,6 +447,7 @@ export class RelayBudget {
   clear() {
     this.sent = [];
     this.keysAt = -Infinity;
+    this.presenceAt = -Infinity;
   }
 }
 

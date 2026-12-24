@@ -66,11 +66,26 @@ export class CappedSet<T> extends Set<T> {
 
 export type SenderLimits = { perSender: number; total: number };
 
+/** The most each of `costs` may keep when `room` is split evenly and whoever needs less leaves the rest to the others. */
+function evenShare(costs: number[], room: number): number {
+  const rising = [...costs].sort((a, b) => a - b);
+  for (const [i, cost] of rising.entries()) {
+    const share = room / (rising.length - i);
+    if (cost > share) return share;
+    room -= cost;
+  }
+  return Infinity;
+}
+
+const SHARED_EVENLY = 3 / 4;
+
 /**
  * What has to go, oldest first, to bring every sender within its own limit and all of them within the total. Past the
  * total whoever holds the most gives way, so a member who floods a room cannot push out what others sent. Each sender that
- * is present has a place of its own; all others share one, because anyone can leave behind any number of them. In that one
- * the senders first heard last give way first, so keys made up during a flood go before a member who was here earlier.
+ * is present has a place of its own. All others share two, because anyone can leave behind any number of them: one for
+ * those who stayed for some time, which takes a connection held open for each, and one for the rest. Within a place most
+ * of the room is split evenly, so senders from before a member arrived cannot take its share. Above that share the senders
+ * first heard last give way first, so keys made up during a flood go before a member who was here earlier.
  */
 export function overflow<T>(
   entries: Iterable<T>,
@@ -79,8 +94,10 @@ export function overflow<T>(
   limits: SenderLimits,
   present: (sender: string) => boolean = () => true,
   firstHeard: (sender: string) => number = () => 0,
+  stayed: (sender: string) => boolean = () => false,
 ): Set<T> {
   type Held = { cost: number; next: number; entries: T[]; since: number };
+  type Place = { cost: number; senders: Held[]; share: number; at: number };
   const senders = new Map<string, Held>();
   const dropped = new Set<T>();
   let total = 0;
@@ -99,21 +116,33 @@ export function overflow<T>(
   };
   for (const held of senders.values()) while (held.cost > limits.perSender) dropOldest(held);
   if (total <= limits.total) return dropped;
-  const absent: Held[] = [];
-  const places = [absent];
+  const place = (): Place => ({ cost: 0, senders: [], share: 0, at: 0 });
+  const brief = place();
+  const known = place();
+  const places = [brief, known];
   for (const [sender, held] of senders) {
-    if (present(sender)) {
-      places.push([held]);
-      continue;
+    let shared: Place;
+    if (present(sender)) places.push(shared = place());
+    else {
+      held.since = firstHeard(sender);
+      shared = stayed(sender) ? known : brief;
     }
-    held.since = firstHeard(sender);
-    absent.push(held);
+    shared.senders.push(held);
+    shared.cost += held.cost;
   }
-  const costOfPlace = (place: Held[]) => place.reduce((sum, held) => sum + held.cost, 0);
-  const before = (a: Held, b: Held) => a.since > b.since || (a.since === b.since && a.cost > b.cost);
+  const room = evenShare(places.map(({ cost }) => cost), limits.total);
+  for (const shared of places) {
+    if (shared.cost <= room) continue;
+    shared.share = evenShare(shared.senders.map(({ cost }) => cost), room * SHARED_EVENLY);
+    shared.senders.sort((a, b) => (a.since === b.since ? b.cost - a.cost : b.since - a.since));
+  }
   while (total > limits.total) {
-    const heaviest = places.reduce((most, place) => (costOfPlace(place) > costOfPlace(most) ? place : most));
-    dropOldest(heaviest.filter((held) => held.cost > 0).reduce((first, held) => (before(held, first) ? held : first)));
+    const heaviest = places.reduce((most, item) => (item.cost > most.cost ? item : most));
+    while (heaviest.senders[heaviest.at].cost <= heaviest.share) heaviest.at++;
+    const held = heaviest.senders[heaviest.at];
+    heaviest.cost -= held.cost;
+    dropOldest(held);
+    heaviest.cost += held.cost;
   }
   return dropped;
 }
