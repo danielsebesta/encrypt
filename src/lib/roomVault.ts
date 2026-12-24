@@ -2,7 +2,7 @@ import { hkdfAesKey, hkdfKey } from './kdf';
 import { normalizeChatMode } from './chatRoomSettings';
 import { sealPassword, openPassword } from './passwordEnvelope';
 import { deleteIdbDatabase, type IdbDeleteResult } from './idbDelete';
-import { forgetPushRooms, forgetPushSubscriptionForRoom } from './pushClient';
+import { dropWithdrawal, forgetPushRooms, forgetPushSubscriptionForRoom, withdrawPush } from './pushClient';
 import { trimTrailing } from './trailing';
 import { getWipeEpoch, isWipeInProgress, wipedSince } from './appWipe';
 
@@ -388,9 +388,32 @@ export async function setRoomPinned(entry: RoomEntry, pinned: boolean): Promise<
   }, getWipeEpoch());
 }
 
-export async function forgetRoom(entry: RoomEntry): Promise<void> {
+async function knownPasswords(entry: RoomEntry, given: string): Promise<string[]> {
+  const saved = await revealSecret(entry).catch(() => null);
+  let joined: string | null = null;
+  try { joined = sessionStorage.getItem(`chat-pw:${entry.roomId}`); } catch {}
+  return [given, saved?.value, joined].filter((value): value is string => Boolean(value));
+}
+
+/**
+ * Removes a room from this device's list. Withdrawing its notifications can take the relay a while, so `pushEnded` settles
+ * later, with false when the room may still send some to this device: callers have to say so.
+ */
+export async function forgetRoom(entry: RoomEntry, password = ''): Promise<{ pushEnded: Promise<boolean> }> {
+  const passwords = entry.kind === 'chat' ? await knownPasswords(entry, password) : [];
   if (await vaultExists()) await withStore(ROOMS, 'readwrite', (s) => s.delete(entry.id));
-  if (entry.kind === 'chat') await forgetPushSubscriptionForRoom(entry.roomId).catch(() => {});
+  if (entry.kind !== 'chat') return { pushEnded: Promise.resolve(true) };
+  try {
+    const { info, unsubscribed } = await forgetPushSubscriptionForRoom(entry.roomId);
+    if (!info) return { pushEnded: Promise.resolve(true) };
+    const withdrawn = withdrawPush(entry.roomId, info, passwords).catch(() => false);
+    if (!unsubscribed) return { pushEnded: withdrawn };
+    // The browser subscription is gone, so whatever the relay still holds is dead.
+    void withdrawn.then(() => dropWithdrawal(entry.roomId, info));
+    return { pushEnded: Promise.resolve(true) };
+  } catch {
+    return { pushEnded: Promise.resolve(false) };
+  }
 }
 
 export async function forgetEverything(): Promise<IdbDeleteResult & { pushRevoked: boolean }> {

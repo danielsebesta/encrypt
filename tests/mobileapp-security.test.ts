@@ -4,13 +4,8 @@ import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 import { transformSync } from 'esbuild';
 import { PANIC_FLAG, beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, isWipeInProgress, wipeRoomStorage } from '../src/lib/appWipe';
-import { saveNotifyPref } from '../src/lib/chatAttention';
 import { RETENTION_CHOICES, acceptWeakBoard, roomPasswordOk, weakBoardAccepted } from '../src/lib/chatRoomSettings';
-import { forgetPushSubscriptionForRoom, storePushRevocationInfo } from '../src/lib/pushClient';
-import { accessChannel, roomSecret } from '../src/lib/roomAccess';
 import { genRoomPassphrase } from '../src/lib/roomPassphrase';
-import { generateVapidKeys } from '../src/lib/webPush';
-import Chat from '../party/chat';
 
 const component = readFileSync(new URL('../src/components/app/MobileApp.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const script = component.slice(component.indexOf('<script lang="ts">') + '<script lang="ts">'.length, component.indexOf('\n</script>'));
@@ -29,10 +24,10 @@ function block(name: string): string {
 const FUNCTIONS = [
   'tabForKind', 'normalizeRoomId', 'labelForRoom', 'withShots', 'pushViewState', 'consumeOverlayGuard', 'endRowInteraction',
   'closeNewRoomSheet', 'closeJoinRoomSheet', 'openNewRoom', 'boardSessionPassword', 'handOffSavedBoard', 'enterRoom', 'openSavedRoom',
-  'savedRoomPassword', 'openBoardInvite', 'confirmDelete', 'releaseRoomPush', 'revokeAtRelay', 'handleCreateRoom', 'syncRoomMode',
+  'savedRoomPassword', 'openBoardInvite', 'confirmDelete', 'handleCreateRoom', 'syncRoomMode',
   'persistRoom', 'noteRoomPassword', 'flushPendingSecrets', 'handleJoinRoom', 'saveLastView', 'showHub', 'endActiveCall', 'showRoom',
   'reopenRoom', 'openLinkedRoom', 'dismissOverlays', 'engageLock', 'tryUnlock', 'wipeLocalSecrets', 'handlePanic',
-  'handlePopState', 'onSwMessage',
+  'handlePopState', 'onSwMessage', 'onWipedElsewhere',
 ];
 
 const compiled = transformSync(FUNCTIONS.map(block).join('\n'), { loader: 'ts' }).code;
@@ -69,8 +64,9 @@ function app(overrides: Sandbox = {}) {
   const done = (name: string, result?: unknown) => (...args: unknown[]) => Promise.resolve(log(name, result)(...args));
   const history = {
     state: null as any,
+    url: '?room=alpha&kind=chat',
     pushState(state: unknown) { this.state = state; calls.push('push'); },
-    replaceState(state: unknown) { this.state = state; calls.push('replace'); },
+    replaceState(state: unknown, _: string, url: string) { this.state = state; this.url = url; calls.push('replace'); },
     back: () => { calls.push('back'); },
     go: () => { calls.push('go'); },
   };
@@ -102,10 +98,10 @@ function app(overrides: Sandbox = {}) {
     unlock: async () => true, warmPasskeyRef: done('warmPasskeyRef'),
     unlockVault: done('unlockVault', true), vaultSessionKey: () => null, revealSecret: async () => null,
     getRoom: done('getRoom', null), saveRoom: done('saveRoom'), renameRoom: done('renameRoom'), touchRoom: done('touchRoom'),
-    setRoomMode: done('setRoomMode'), forgetRoom: done('forgetRoom'), loadRooms: done('loadRooms'),
-    forgetPushSubscriptionForRoom: (id: string) => forgetPushSubscriptionForRoom(id, local),
+    setRoomMode: done('setRoomMode'), forgetRoom: done('forgetRoom', { pushEnded: Promise.resolve(true) }), loadRooms: done('loadRooms'),
+    isWipeInProgress: () => isWipeInProgress(local),
     triggerHaptic: () => {}, showToast: (message: string) => { toasts.push(message); }, restoreHubScroll: () => {},
-    focusFirstInvalid: log('focusFirstInvalid'), RELAY_REVOKE_TIMEOUT_MS: 2000,
+    focusFirstInvalid: log('focusFirstInvalid'), LAST_VIEW_KEY: 'encrypt.click:chat-last-view',
     ...overrides,
   };
   createContext(sandbox);
@@ -320,112 +316,19 @@ test('creating a room in the app needs a password that passes every rule', async
   assert.doesNotMatch(component, /recommended: true/);
 });
 
-const pushInfo = { endpoint: 'https://fcm.googleapis.com/fcm/send/device', tag: 'D'.repeat(22) };
-
-async function relay(password: string, roomId: string) {
-  const { token, channel } = await roomSecret(password, roomId, 'chat');
-  assert.equal(await accessChannel(token), channel);
-  const vapid = await generateVapidKeys();
-  const rooms = new Map<string, ReturnType<typeof open>>();
-  function open(name: string) {
-    const connections: any[] = [];
-    const stored = new Map<string, unknown>();
-    const host = {
-      name,
-      env: { VAPID_PUBLIC_KEY: vapid.publicKey, VAPID_PRIVATE_KEY: vapid.privateKey },
-      getConnections: () => connections.values(),
-      storage: {
-        get: async (key: string) => stored.get(key), put: async (key: string, value: unknown) => { stored.set(key, value); },
-        delete: async (key: string) => stored.delete(key), list: async () => new Map(), deleteAll: async () => stored.clear(),
-        setAlarm: async () => {}, deleteAlarm: async () => {},
-      },
-    } as any;
-    const server = new Chat(host);
-    const connect = (receive: (message: string) => void = () => {}) => {
-      const conn = {
-        id: crypto.randomUUID(), state: null as unknown,
-        setState(value: unknown) { this.state = value; }, send: receive, close() {},
-      };
-      connections.push(conn);
-      server.onConnect(conn);
-      return {
-        send: (message: unknown) => server.onMessage(typeof message === 'string' ? message : JSON.stringify(message), conn),
-        leave: () => { connections.splice(connections.indexOf(conn), 1); server.onClose(conn); },
-      };
-    };
-    return { stored, connect };
+test('removing a chat ends its call and says so when its notifications could not be stopped', async () => {
+  for (const [ended, expected] of [[true, ['app.row.removed']], [false, ['app.row.removed', 'app.row.removedPushLeft']]] as const) {
+    const { s, calls, toasts } = app({
+      actionTarget: { id: 'chat:alpha', kind: 'chat', roomId: 'alpha' }, callRoom: { id: 'alpha', label: 'alpha' },
+      forgetRoom: async () => { assert.ok(calls.includes('hangup'), 'a mounted room would register again'); return { pushEnded: Promise.resolve(ended) }; },
+    });
+    s.pendingSecrets.set('chat:alpha', { kind: 'chat', roomId: 'alpha', password: STRONG });
+    await s.confirmDelete();
+    await settle();
+    assert.deepEqual(toasts, expected);
+    assert.equal(s.callRoom, null);
+    assert.equal(s.pendingSecrets.size, 0);
   }
-  const at = (name: string) => rooms.get(name) ?? rooms.set(name, open(name)).get(name)!;
-  class Socket {
-    private listeners: ((event: { data: string }) => void)[] = [];
-    private link;
-    constructor({ room }: { room: string }) {
-      this.link = at(room).connect((data) => queueMicrotask(() => this.listeners.forEach((listener) => listener({ data }))));
-    }
-    addEventListener(_: string, listener: (event: { data: string }) => void) { this.listeners.push(listener); }
-    send(message: string) { void this.link.send(message); }
-    close() { this.link.leave(); }
-  }
-  const member = at(channel).connect();
-  await member.send({ type: 'join', token, config: { mode: 'live', authMode: 'password', createdAt: 1, v: 3 } });
-  await member.send({ type: 'push-subscribe', endpoint: pushInfo.endpoint, tag: pushInfo.tag });
-  member.leave();
-  const targets = () => (at(channel).stored.get('push-endpoints') as unknown[] | undefined) ?? [];
-  assert.equal(targets().length, 1);
-  return { Socket, targets, rooms, channel };
-}
-
-async function forget(options: { saved: string | null; otherRoom?: boolean }) {
-  const server = await relay(STRONG, 'alpha');
-  const state = app({
-    PartySocket: server.Socket, roomSecret,
-    revealSecret: async () => (options.saved ? { value: options.saved } : null),
-    actionTarget: { id: 'chat:alpha', kind: 'chat', roomId: 'alpha' },
-    callRoom: { id: 'alpha', label: 'alpha' },
-  });
-  if (options.otherRoom !== false) {
-    saveNotifyPref(state.local, 'other', true);
-    state.local.setItem('encrypt.click:chat-push-tag:other', 'O'.repeat(22));
-  }
-  storePushRevocationInfo('alpha', pushInfo, state.local);
-  state.s.pendingSecrets.set('chat:alpha', { kind: 'chat', roomId: 'alpha', password: STRONG });
-  await state.s.confirmDelete();
-  return { ...state, server };
-}
-
-async function until(done: () => boolean) {
-  for (let i = 0; i < 400 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
-}
-
-test('forgetting a room withdraws its wake registration at the relay', async () => {
-  const { s, server, calls, toasts } = await forget({ saved: STRONG });
-  await until(() => server.targets().length === 0);
-  await settle();
-  assert.deepEqual(server.targets(), []);
-  assert.deepEqual(toasts, ['app.row.removed']);
-  assert.ok(calls.includes('forgetRoom'));
-  assert.ok(calls.includes('hangup'));
-  assert.equal(s.callRoom, null);
-  assert.equal(s.pendingSecrets.size, 0);
-});
-
-test('forgetting a room says so when its relay could not be told', async () => {
-  const unknown = await forget({ saved: null });
-  await until(() => unknown.toasts.length > 1);
-  assert.deepEqual(unknown.toasts, ['app.row.removed', 'app.row.removedPushLeft']);
-  assert.equal(unknown.server.targets().length, 1);
-
-  const stale = await forget({ saved: 'a-password-the-room-no-longer-uses' });
-  await until(() => stale.toasts.length > 1);
-  assert.deepEqual(stale.toasts, ['app.row.removed', 'app.row.removedPushLeft']);
-  assert.equal(stale.server.targets().length, 1);
-  for (const [name, room] of stale.server.rooms) {
-    if (name !== stale.server.channel) assert.equal(room.stored.size, 0, 'a wrong password must not create a room');
-  }
-
-  const dropped = await forget({ saved: null, otherRoom: false });
-  await settle();
-  assert.deepEqual(dropped.toasts, ['app.row.removed'], 'the browser subscription itself was dropped');
 });
 
 type Wipe = { push?: () => Promise<boolean>; unconfirmed?: string[]; vault?: () => Promise<unknown> };
@@ -485,4 +388,62 @@ test('the panic wipe never claims success it could not confirm, and still clears
     assert.equal(isWipeInProgress(), false, name);
     assert.ok(!calls.includes('back'), `${name}: the dialog takes over the history entry`);
   }
+});
+
+function wipedElsewhere(overrides: Sandbox = {}) {
+  let boards = 0;
+  const state = app({
+    activeView: 'room', activeRoomId: 'alpha', activeRoomLabel: 'Alpha', rooms: [{ id: 'chat:alpha' }], keysSheetOpen: true,
+    suppressLocalBoards: () => {}, lockVaultSession: () => {}, forgetLocalBoards: async () => { boards++; },
+    clearLock: () => state.local.removeItem('encrypt-app-lock'), resetRememberPasswords: () => state.local.removeItem('encrypt-app-remember'),
+    ...overrides,
+  });
+  state.s.wipeRoomStorage = (local: Storage | null, session: Storage) => wipeRoomStorage(local, session);
+  for (const key of ['encrypt-app-lock', 'encrypt-app-remember', 'encrypt.click:chat-trust:new', 'encrypt.click:nick:new']) state.local.setItem(key, 'x');
+  state.session.setItem('chat-pw:alpha', 'secret');
+  return { ...state, boards: () => boards };
+}
+
+test('a window that had a room open while another one wiped the device reloads without that room', async () => {
+  for (const stage of ['running', 'finished']) {
+    const { s, history, session, calls } = wipedElsewhere();
+    await s.onWipedElsewhere(stage);
+    s.saveLastView();
+    assert.equal(history.url, '?tab=chats', stage);
+    assert.doesNotMatch(JSON.stringify(history.state), /alpha/);
+    assert.equal(s.activeView, 'hub');
+    assert.equal(s.rooms.length, 0);
+    assert.deepEqual(keys(session), []);
+    assert.equal(s.localStorage.getItem('encrypt.click:chat-last-view'), null);
+    assert.ok(!calls.includes('back'), 'no pending history step can bring the room back');
+  }
+});
+
+test('shared storage is cleared while the wipe runs, and left alone once it has finished', async () => {
+  const running = wipedElsewhere({ locked: true });
+  running.local.setItem(PANIC_FLAG, String(Date.now()));
+  await running.s.onWipedElsewhere('running');
+  assert.deepEqual(keys(running.local), [PANIC_FLAG], 'the flag belongs to the window that wipes');
+  assert.equal(running.boards(), 1);
+
+  const late = wipedElsewhere({ locked: true });
+  await late.s.onWipedElsewhere('finished');
+  assert.equal(late.local.length, 4);
+  assert.equal(late.boards(), 0);
+  assert.equal(late.s.locked, true, 'the app lock still covers the page until it reloads');
+});
+
+test('the last open room is not noted down during a wipe', () => {
+  const { s, local } = app({ activeView: 'room', activeRoomId: 'alpha' });
+  local.setItem(PANIC_FLAG, String(Date.now()));
+  s.saveLastView();
+  assert.deepEqual(keys(local), [PANIC_FLAG]);
+  local.clear();
+  s.saveLastView();
+  assert.equal(local.length, 1);
+});
+
+test('the app leaves the flag of another window alone when it starts', () => {
+  assert.equal([...script.matchAll(/removeItem\(PANIC_FLAG\)/g)].length, 1);
+  assert.match(block('handlePanic'), /removeItem\(PANIC_FLAG\)/);
 });

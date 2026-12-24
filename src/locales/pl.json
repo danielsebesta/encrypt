@@ -1219,6 +1219,7 @@
   "rooms.forget": "Zapomnij",
   "rooms.forgetConfirm": "Zapomnieć {name} na tym urządzeniu?",
   "rooms.forgotten": "Usunięto z Moich pokojów.",
+  "rooms.forgottenPushLeft": "Usunięto z Moich pokojów, ale ten pokój może nadal wysyłać powiadomienia na to urządzenie. Otwórz go ponownie, aby je zatrzymać, albo zablokuj je dla tej strony w ustawieniach przeglądarki lub telefonu.",
   "rooms.locked": "Hasła i linki pokojów są zablokowane twoim kluczem dostępu.",
   "rooms.unlock": "Odblokuj kluczem dostępu",
   "rooms.unlockFailed": "Klucz dostępu nie odblokował listy. Spróbuj ponownie albo wpisz hasło lub link samodzielnie.",

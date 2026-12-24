@@ -493,7 +493,7 @@ test('a snapshot sealed across a panic wipe is not written back', async () => {
   await across;
   assert.equal(await loadLocalBoard(channel), null);
 
-  const flags = new Map([[PANIC_FLAG, '1']]);
+  const flags = new Map([[PANIC_FLAG, String(Date.now())]]);
   Object.defineProperty(globalThis, 'localStorage', {
     value: { getItem: (k: string) => flags.get(k) ?? null }, configurable: true,
   });

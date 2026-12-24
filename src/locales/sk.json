@@ -1219,6 +1219,7 @@
   "rooms.forget": "Zabudnúť",
   "rooms.forgetConfirm": "Zabudnúť {name} na tomto zariadení?",
   "rooms.forgotten": "Odstránené z Mojich miestností.",
+  "rooms.forgottenPushLeft": "Odstránené z Mojich miestností, ale táto miestnosť môže na toto zariadenie ďalej posielať oznámenia. Zastavíš ich tým, že ju znova otvoríš, alebo ich pre tento web zablokuj v nastaveniach prehliadača alebo telefónu.",
   "rooms.locked": "Heslá a odkazy miestností sú zamknuté tvojím prístupovým kľúčom.",
   "rooms.unlock": "Odomknúť prístupovým kľúčom",
   "rooms.unlockFailed": "Prístupový kľúč zoznam neodomkol. Skús to znova alebo zadaj heslo či odkaz sám.",

@@ -26,6 +26,7 @@
   let confirmAll = $state(false);
   let now = $state(Date.now());
   let headingEl = $state<HTMLHeadingElement>();
+  let retry: ReturnType<typeof setTimeout> | undefined;
 
   const locked = $derived(vault === 'locked' && rooms.some((room) => room.secret));
   const relative = $derived(new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }));
@@ -40,7 +41,12 @@
     const epoch = getWipeEpoch();
     const stored = (await listRooms()).filter((room) => room.kind === kind);
     const state = await vaultState();
-    if (wipedSince(epoch)) return;
+    clearTimeout(retry);
+    if (wipedSince(epoch)) {
+      // Either the page is about to reload, or the wipe was cut off and its flag expires while the page stays open.
+      retry = setTimeout(() => void refresh(), 5000);
+      return;
+    }
     rooms = stored;
     vault = state;
     now = Date.now();
@@ -66,6 +72,7 @@
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       stopWatching();
+      clearTimeout(retry);
       window.removeEventListener('pageshow', onShow);
       document.removeEventListener('visibilitychange', onVisible);
     };
@@ -148,10 +155,16 @@
   }
 
   async function forget(room: RoomEntry) {
+    error = '';
     try {
-      await forgetRoom(room);
+      const { pushEnded } = await forgetRoom(room);
       rooms = rooms.filter((r) => r.id !== room.id);
       notice = t(dict, 'rooms.forgotten');
+      void pushEnded.then((ended) => {
+        if (ended) return;
+        notice = '';
+        error = t(dict, 'rooms.forgottenPushLeft');
+      });
     } catch {
       error = t(dict, 'rooms.saveFailed');
     }

@@ -1,5 +1,7 @@
+import PartySocket from 'partysocket';
 import { loadNotifyPref, saveNotifyPref } from './chatAttention';
 import { getWipeEpoch, isWipeInProgress, wipedSince } from './appWipe';
+import { roomSecret } from './roomAccess';
 
 const TEXT_CACHE = 'push-text';
 const TEXT_URL = '/push-text';
@@ -7,6 +9,9 @@ export const PUSH_ROOMS_CACHE = 'encrypt-push-rooms';
 const ROOM_URL = '/push-room/';
 const TAG_PREFIX = 'encrypt.click:chat-push-tag:';
 const REVOKE_PREFIX = 'encrypt.click:chat-push-revoke:';
+// A withdrawal the relay has not confirmed yet. An open chat sends it again when it joins.
+const MUTE_PREFIX = 'encrypt.click:chat-push-mute:';
+const RELAY_TIMEOUT_MS = 10_000;
 const TAG_RE = /^[A-Za-z0-9_-]{22}$/;
 
 export type PushSubscriptionInfo = { endpoint: string; keys: { p256dh: string; auth: string } | null };
@@ -110,15 +115,23 @@ export async function forgetPushRooms(): Promise<boolean> {
 }
 
 export function storePushRevocationInfo(roomId: string, info: PushRevocationInfo, storage: Storage = localStorage): void {
+  writeRevocation(`${REVOKE_PREFIX}${roomId}`, info, storage);
+}
+
+function writeRevocation(key: string, info: PushRevocationInfo, storage: Storage): void {
   if (isWipeInProgress(storage)) return;
   try {
-    storage.setItem(`${REVOKE_PREFIX}${roomId}`, JSON.stringify({ endpoint: info.endpoint, tag: info.tag }));
+    storage.setItem(key, JSON.stringify({ endpoint: info.endpoint, tag: info.tag }));
   } catch {}
 }
 
 export function loadPushRevocationInfo(roomId: string, storage: Storage = localStorage): PushRevocationInfo | null {
+  return readRevocation(`${REVOKE_PREFIX}${roomId}`, storage);
+}
+
+function readRevocation(key: string, storage: Storage): PushRevocationInfo | null {
   try {
-    const { endpoint, tag } = JSON.parse(storage.getItem(`${REVOKE_PREFIX}${roomId}`) ?? 'null') ?? {};
+    const { endpoint, tag } = JSON.parse(storage.getItem(key) ?? 'null') ?? {};
     return typeof endpoint === 'string' && endpoint.startsWith('https://') && typeof tag === 'string' && TAG_RE.test(tag) ? { endpoint, tag } : null;
   } catch {
     return null;
@@ -150,15 +163,26 @@ function otherNotifyRooms(storage: Storage): boolean {
   }
 }
 
+function holdsRegistration(roomId: string, storage: Storage): boolean {
+  try {
+    return loadNotifyPref(storage, roomId) || storage.getItem(`${MUTE_PREFIX}${roomId}`) !== null;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Forgets one room's wake capability. All rooms share one browser subscription, so it is dropped only when no other room
- * uses it. Otherwise `unsubscribed` is false and the relay still holds `info` until it is told or the subscription dies.
+ * uses it. Otherwise `unsubscribed` is false and the relay still holds `info` until `withdrawPush` tells it or the
+ * subscription dies. `info` is null when the relay holds nothing, also after a mute it has confirmed.
  */
 export async function forgetPushSubscriptionForRoom(
   roomId: string,
   storage: Storage = localStorage,
 ): Promise<{ info: PushRevocationInfo | null; unsubscribed: boolean }> {
-  const info = loadPushRevocationInfo(roomId, storage);
+  const info = holdsRegistration(roomId, storage)
+    ? loadPushRevocationInfo(roomId, storage) ?? readRevocation(`${MUTE_PREFIX}${roomId}`, storage)
+    : null;
   saveNotifyPref(storage, roomId, false);
   try {
     storage.removeItem(`${TAG_PREFIX}${roomId}`);
@@ -167,6 +191,59 @@ export async function forgetPushSubscriptionForRoom(
   const cached = await dropCachedRoom(roomId);
   const unsubscribed = !cached && !otherNotifyRooms(storage) && (await revokeAllPushSubscriptions());
   return { info, unsubscribed };
+}
+
+/**
+ * Tells the relay to drop what `forgetPushSubscriptionForRoom` returned, with every password the room may have. Resolves with
+ * true once the relay confirms. Until then the withdrawal stays on record, so opening the room again finishes it.
+ */
+export async function withdrawPush(roomId: string, info: PushRevocationInfo, passwords: Iterable<string>, storage: Storage = localStorage): Promise<boolean> {
+  const key = `${MUTE_PREFIX}${roomId}`;
+  writeRevocation(key, info, storage);
+  const told = await Promise.all([...new Set(passwords)].map((password) => withdrawAtRelay(roomId, password, info).catch(() => false)));
+  if (!told.includes(true)) return false;
+  dropWithdrawal(roomId, info, storage);
+  return true;
+}
+
+export function dropWithdrawal(roomId: string, info: PushRevocationInfo, storage: Storage = localStorage): void {
+  const key = `${MUTE_PREFIX}${roomId}`;
+  try {
+    if (readRevocation(key, storage)?.tag === info.tag) storage.removeItem(key);
+  } catch {}
+}
+
+// Proves the room password without joining, so members see nobody come or go and a locked room does not refuse it.
+async function withdrawAtRelay(roomId: string, password: string, info: PushRevocationInfo): Promise<boolean> {
+  const epoch = getWipeEpoch();
+  const { token, channel } = await roomSecret(password, roomId, 'chat');
+  if (wipedSince(epoch)) return false;
+  return new Promise((resolve) => {
+    const socket = new PartySocket({ host: location.host, party: 'main', room: channel, maxRetries: 2, connectionTimeout: 5000 });
+    const finish = (gone: boolean) => {
+      clearTimeout(timer);
+      socket.close();
+      resolve(gone);
+    };
+    const timer = setTimeout(() => finish(false), RELAY_TIMEOUT_MS);
+    socket.addEventListener('message', (event: MessageEvent) => {
+      let data: { type?: string; config?: unknown; tag?: string };
+      try {
+        data = JSON.parse(String(event.data));
+      } catch {
+        return;
+      }
+      if (data.type === 'init') {
+        // A room without a stored config is not the one this device registered in, so the password was a wrong one.
+        if (!data.config) return finish(false);
+        socket.send(JSON.stringify({ type: 'push-unsubscribe', token, endpoint: info.endpoint, tag: info.tag }));
+      } else if (data.type === 'push-unsubscribed' && data.tag === info.tag) {
+        finish(true);
+      } else if (data.type === 'error') {
+        finish(false);
+      }
+    });
+  });
 }
 
 export async function forgetPushRoom(tag: string): Promise<void> {

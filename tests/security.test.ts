@@ -463,6 +463,45 @@ test('push registrations can be revoked by endpoint or tag after a reconnect, wi
   h.leave();
 });
 
+test('a device outside a locked room can withdraw its own push registration without becoming a member', async () => {
+  const h = await pushRoom();
+  const token = 'a'.repeat(64);
+  const device = await h.member('device'), member = await h.member('member');
+  await h.send(device, subscription('mine', 'M'));
+  await h.send(member, subscription('theirs', 'X'));
+  h.server.onClose(device as any);
+  device.close(1000);
+  await h.send(member, { type: 'lock' });
+  member.messages.length = 0;
+
+  const outside = (id: string) => {
+    const c = h.room.conn(id);
+    h.server.onConnect(c as any);
+    c.messages.length = 0;
+    return c;
+  };
+  const mine = { endpoint: pushEndpoint('mine'), tag: pushTag('M') };
+  const stranger = outside('stranger');
+  for (const wrong of [undefined, 'b'.repeat(64), 'A'.repeat(64), 1]) await h.send(stranger, { type: 'push-unsubscribe', token: wrong, ...mine });
+  assert.equal(h.targets().length, 2);
+  assert.deepEqual(stranger.messages, []);
+
+  const back = outside('back');
+  await h.send(back, { type: 'push-unsubscribe', token });
+  await h.send(back, { type: 'push-unsubscribe', token, endpoint: pushEndpoint('guess'), tag: pushTag('G') });
+  assert.equal(h.targets().length, 2, 'the password alone removes nobody');
+  await h.send(back, { type: 'push-unsubscribe', token, ...mine });
+  assert.deepEqual(h.endpoints(), [pushEndpoint('theirs')]);
+  assert.deepEqual(back.messages.at(-1), { type: 'push-unsubscribed', ...mine });
+
+  await h.send(back, { type: 'push-subscribe', ...mine });
+  await h.send(back, { type: 'message', id: 'late', payload: 'A'.repeat(32) });
+  await h.send(back, { type: 'unlock' });
+  assert.deepEqual(h.endpoints(), [pushEndpoint('theirs')]);
+  assert.deepEqual(member.messages, [], 'members notice nothing');
+  h.leave();
+});
+
 test('a push subscribe older than the latest mute is ignored, also after hibernation', async () => {
   const h = await pushRoom();
   const c = await h.member('c');

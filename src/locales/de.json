@@ -1219,6 +1219,7 @@
   "rooms.forget": "Vergessen",
   "rooms.forgetConfirm": "{name} auf diesem Gerät vergessen?",
   "rooms.forgotten": "Aus Meine Räume entfernt.",
+  "rooms.forgottenPushLeft": "Aus Meine Räume entfernt, aber dieser Raum kann weiterhin Benachrichtigungen an dieses Gerät senden. Öffne ihn erneut, um sie zu beenden, oder blockiere sie für diese Website in den Browser- oder Telefoneinstellungen.",
   "rooms.locked": "Passwörter und Raumlinks sind mit deinem Passkey gesperrt.",
   "rooms.unlock": "Mit Passkey entsperren",
   "rooms.unlockFailed": "Der Passkey hat die Liste nicht entsperrt. Versuche es erneut oder gib Passwort oder Link selbst ein.",

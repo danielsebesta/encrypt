@@ -18,6 +18,7 @@
     ready = false,
     variant = 'icon',
     onopen,
+    onforget,
   }: {
     dict: Record<string, string>;
     kind: RoomKind;
@@ -27,6 +28,8 @@
     ready?: boolean;
     variant?: 'icon' | 'menu' | 'konsta';
     onopen?: () => void;
+    /** Runs before a room is forgotten, so an open chat can switch its notifications off first. */
+    onforget?: () => unknown;
   } = $props();
 
   let entry = $state<RoomEntry | null>(null);
@@ -87,13 +90,19 @@
 
   async function forget() {
     if (!entry || busy) return;
+    busy = true;
     try {
-      await forgetRoom(entry);
+      await onforget?.();
+      const { pushEnded } = await forgetRoom(entry, password.trim());
       entry = null;
       [message, tone] = [t(dict, 'rooms.forgotten'), 'ok'];
+      void pushEnded.then((ended) => {
+        if (!ended && !entry) [message, tone] = [t(dict, 'rooms.forgottenPushLeft'), 'warn'];
+      });
     } catch {
       [message, tone] = [tApp(dict, 'rooms.saveFailed', variant === 'konsta'), 'error'];
     }
+    busy = false;
   }
 </script>
 

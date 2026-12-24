@@ -1219,6 +1219,7 @@
   "rooms.forget": "Oublier",
   "rooms.forgetConfirm": "Oublier {name} sur cet appareil ?",
   "rooms.forgotten": "Retiré de Mes salons.",
+  "rooms.forgottenPushLeft": "Retiré de Mes salons, mais ce salon peut encore envoyer des notifications à cet appareil. Rouvrez-le pour les arrêter, ou bloquez-les pour ce site dans les réglages du navigateur ou du téléphone.",
   "rooms.locked": "Les mots de passe et les liens des salons sont verrouillés par votre clé d'accès.",
   "rooms.unlock": "Déverrouiller avec la clé d'accès",
   "rooms.unlockFailed": "La clé d'accès n'a pas déverrouillé la liste. Réessayez, ou saisissez vous-même le mot de passe ou le lien.",

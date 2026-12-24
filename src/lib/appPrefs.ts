@@ -129,19 +129,19 @@ export function prefersReducedMotion(): boolean {
   }
 }
 
+const USER_CONTENT_CACHES = ['share-target-inbox', 'push-text', 'encrypt-push-rooms'];
+
+// The service worker stays registered: without it the next share from another app would be posted to the server, and
+// notifications would stop. The room names it shows in them are not temporary files either.
 export async function clearAppCaches(): Promise<boolean> {
   try {
-    const reg = await navigator.serviceWorker?.getRegistration();
-    await reg?.unregister().catch(() => {});
     const keys = await caches.keys();
-    await Promise.all(keys.filter((key) => key.startsWith('encrypt-')).map((key) => caches.delete(key)));
+    await Promise.all(keys.filter((key) => key.startsWith('encrypt-') && !USER_CONTENT_CACHES.includes(key)).map((key) => caches.delete(key)));
     return true;
   } catch {
     return false;
   }
 }
-
-const USER_CONTENT_CACHES = ['share-target-inbox', 'push-text', 'encrypt-push-rooms'];
 
 export async function clearUserContentCaches(): Promise<void> {
   try {

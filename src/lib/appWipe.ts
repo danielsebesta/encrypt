@@ -14,7 +14,16 @@ let activeWiping = false;
 let deviceMark: string | null = null;
 let leaving = false;
 let stopListening: (() => void) | null = null;
-const wipeCleanups = new Set<() => unknown>();
+let flagTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Why a cleanup runs. `running`: another tab is wiping right now, so the cleanup may clear shared storage as well
+ * (localStorage, IndexedDB, caches). `finished`: the wipe is over, maybe for hours, and what shared storage holds now was
+ * stored after it, so the cleanup may drop only this page's memory and its sessionStorage.
+ */
+export type WipeStage = 'running' | 'finished';
+type WipeCleanup = (stage: WipeStage) => unknown;
+const wipeCleanups = new Set<WipeCleanup>();
 
 export function getWipeEpoch(): number {
   return wipeEpoch;
@@ -31,25 +40,40 @@ export function endWipeEpoch(): void {
   wipeEpoch++;
 }
 
+// A flag older than any wipe was left behind by a tab that never finished one, and must not block this page.
+function flagIsLive(raw: string | null | undefined): boolean {
+  return Boolean(raw) && Math.abs(Date.now() - Number(raw)) <= STALE_FLAG_MS;
+}
+
 function flagged(read: () => Storage | null | undefined): boolean {
   try {
-    return Boolean(read()?.getItem(PANIC_FLAG));
+    return flagIsLive(read()?.getItem(PANIC_FLAG));
   } catch {
     return false;
   }
 }
 
-function adoptDeviceMark(): void {
+function takeDeviceMark(create: boolean): void {
+  if (!wipeCleanups.size || deviceMark !== null) return;
   try {
     let mark = localStorage.getItem(DEVICE_MARK);
-    if (!mark) {
+    if (!mark && create) {
       mark = crypto.getRandomValues(new Uint32Array(4)).join('-');
       localStorage.setItem(DEVICE_MARK, mark);
     }
-    deviceMark = mark;
-  } catch {
-    deviceMark = null;
-  }
+    deviceMark = mark || null;
+  } catch {}
+}
+
+// Two tabs that both find no mark must end up with the same one, or the loser would take the difference for a wipe.
+function adoptDeviceMark(): void {
+  takeDeviceMark(false);
+  if (deviceMark !== null) return;
+  const locks = globalThis.navigator?.locks;
+  if (!locks) return takeDeviceMark(true);
+  locks.request(DEVICE_MARK, async () => {
+    takeDeviceMark(true);
+  }).catch(() => takeDeviceMark(true));
 }
 
 /** A wipe replaces the mark, so a page that slept through the short-lived panic flag still finds out later. */
@@ -70,10 +94,13 @@ function wipedElsewhere(): boolean {
   }
 }
 
-function dropStalePanicFlag(): void {
+function expirePanicFlag(): void {
+  clearTimeout(flagTimer);
   try {
     const raw = localStorage.getItem(PANIC_FLAG);
-    if (raw && Math.abs(Date.now() - Number(raw)) > STALE_FLAG_MS) localStorage.removeItem(PANIC_FLAG);
+    if (raw === null) return;
+    if (flagIsLive(raw)) flagTimer = setTimeout(expirePanicFlag, Number(raw) + STALE_FLAG_MS - Date.now() + 1);
+    else localStorage.removeItem(PANIC_FLAG);
   } catch {}
 }
 
@@ -82,13 +109,16 @@ function leaveWipedPage(): void {
   leaving = true;
   // Stays in progress until the reload, so nothing closing now can write anything back.
   beginWipeEpoch();
-  const cleanups = Promise.allSettled([...wipeCleanups].map(async (cleanup) => cleanup()));
+  // Asked from storage, because the event of a flag that is long gone also reaches a page that was asleep.
+  const stage: WipeStage = flagged(() => localStorage) ? 'running' : 'finished';
+  const cleanups = Promise.allSettled([...wipeCleanups].map(async (cleanup) => cleanup(stage)));
   const timeout = new Promise((resolve) => setTimeout(resolve, CLEANUP_TIMEOUT_MS));
   void Promise.race([cleanups, timeout]).then(() => location.reload());
 }
 
 function listenForWipe(): () => void {
   const check = () => {
+    expirePanicFlag();
     if (wipedElsewhere()) leaveWipedPage();
   };
   const onStorage = (event: StorageEvent) => {
@@ -110,20 +140,24 @@ function listenForWipe(): () => void {
 
 /**
  * For every page that holds device data in memory. When another tab wipes the device, `cleanup` drops the page's
- * copies, writes stay blocked through `wipedSince`, and the page reloads. Returns the function that stops watching.
+ * copies, writes stay blocked through `wipedSince`, and the page reloads. `cleanup` is told the `WipeStage` and must leave
+ * shared storage alone once the wipe has `finished`. If the page's URL or stored state would reopen a room, `cleanup` also
+ * has to change that before the reload. Returns the function that stops watching.
  */
-export function watchDeviceWipe(cleanup: () => unknown): () => void {
-  const entry = () => cleanup();
-  if (!wipeCleanups.size) {
-    dropStalePanicFlag();
+export function watchDeviceWipe(cleanup: WipeCleanup): () => void {
+  const entry: WipeCleanup = (stage) => cleanup(stage);
+  const first = !wipeCleanups.size;
+  wipeCleanups.add(entry);
+  if (first) {
+    expirePanicFlag();
     adoptDeviceMark();
     stopListening = listenForWipe();
   }
-  wipeCleanups.add(entry);
   return () => {
     if (!wipeCleanups.delete(entry) || wipeCleanups.size) return;
     stopListening?.();
     stopListening = null;
+    clearTimeout(flagTimer);
     deviceMark = null;
     leaving = false;
   };
@@ -151,10 +185,11 @@ export function clearRoomPasswordHandoffs(storage?: Storage | null): void {
   } catch {}
 }
 
-export function wipeRoomStorage(local: Storage, session: Storage) {
+/** Pass null for `local` when the wipe has `finished`, see `WipeStage`. */
+export function wipeRoomStorage(local: Storage | null, session: Storage) {
   wipeEpoch++;
   try {
-    sweep(local, (key) => WIPE_LS_PREFIXES.some((p) => key.startsWith(p)));
+    if (local) sweep(local, (key) => WIPE_LS_PREFIXES.some((p) => key.startsWith(p)));
   } catch {}
   try {
     sweep(session, (key) => matches(key, WIPE_SS_KEYS, WIPE_SS_PREFIXES));

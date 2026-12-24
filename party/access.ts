@@ -119,8 +119,11 @@ export class RoomAccess {
     for (const conn of this.room.getConnections()) if (this.has(conn)) { this.patch(conn, { lock: undefined }); conn.send(JSON.stringify({ type: 'unlocked' })); }
   }
   shutOut(conn: RoomConnection, pass: unknown) { const lock = this.lockPass(); return lock !== undefined && !this.has(conn) && pass !== lock; }
+  async proves(token: unknown) {
+    return typeof token === 'string' && /^[0-9a-f]{64}$/.test(token) && await accessChannel(token) === this.room.name;
+  }
   async join(conn: RoomConnection, token: unknown, pass?: unknown) {
-    if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token) || await accessChannel(token) !== this.room.name || this.shutOut(conn, pass) ||
+    if (!await this.proves(token) || this.shutOut(conn, pass) ||
       this.closed(conn) || ![...this.room.getConnections()].some(c => c === conn)) return false;
     this.patch(conn, { joined: true, authDeadline: undefined, lock: this.lockPass() });
     this.disarm(conn);

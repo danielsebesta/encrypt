@@ -1219,6 +1219,7 @@
   "rooms.forget": "Olvidar",
   "rooms.forgetConfirm": "¿Olvidar {name} en este dispositivo?",
   "rooms.forgotten": "Quitada de Mis salas.",
+  "rooms.forgottenPushLeft": "Quitada de Mis salas, pero es posible que esta sala siga enviando notificaciones a este dispositivo. Ábrela de nuevo para detenerlas o bloquéalas para este sitio en los ajustes del navegador o del teléfono.",
   "rooms.locked": "Las contraseñas y los enlaces de las salas están bloqueados con tu llave de acceso.",
   "rooms.unlock": "Desbloquear con llave de acceso",
   "rooms.unlockFailed": "La llave de acceso no desbloqueó la lista. Inténtalo de nuevo o escribe tú la contraseña o el enlace.",

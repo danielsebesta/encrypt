@@ -62,16 +62,14 @@
   } from '../../lib/roomVault';
   import { forgetChatIdentity } from '../../lib/chatIdentity';
   import { loadNotifyPref, saveNotifyPref } from '../../lib/chatAttention';
-  import PartySocket from 'partysocket';
-  import { forgetPushRooms, forgetPushSubscriptionForRoom, type PushRevocationInfo } from '../../lib/pushClient';
-  import { roomSecret } from '../../lib/roomAccess';
+  import { forgetPushRooms } from '../../lib/pushClient';
   import { unconfirmedIdbDeletions } from '../../lib/idbDelete';
   import { forgetLocalBoards, suppressLocalBoards, allowLocalBoards } from '../../lib/whiteboardLocalStore';
   import { forgetSharePasswords } from '../../lib/sharePasswordVault';
   import { forgetIdentity } from '../../lib/identityVault';
   import { forgetContacts } from '../../lib/contacts';
   import KeysPanel from '../keys/KeysPanel.svelte';
-  import { PANIC_FLAG, beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, renewDeviceMark, watchDeviceWipe, wipeRoomStorage } from '../../lib/appWipe';
+  import { PANIC_FLAG, beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, isWipeInProgress, renewDeviceMark, watchDeviceWipe, wipeRoomStorage, type WipeStage } from '../../lib/appWipe';
   import { inviteIntro, inviteText } from '../../lib/inviteText';
   import { takeRoomKeyFromHash } from '../../lib/roomLinkKey';
   import { asButton, asFieldError, asMenu, asSlider, asSwitch } from '../../lib/konstaA11y';
@@ -1095,71 +1093,18 @@
     if (!target) return;
     triggerHaptic('warning');
     try {
-      const withdraw = target.kind === 'chat' ? await releaseRoomPush(target) : null;
+      // A mounted room would register for notifications again on its next reconnect.
+      if (target.kind === 'chat' && callRoom?.id === target.roomId) endActiveCall();
       pendingSecrets.delete(target.id);
-      await forgetRoom(target);
+      const { pushEnded } = await forgetRoom(target);
       showToast(t(dict, 'app.row.removed'), false);
-      void withdraw?.().then((gone) => {
-        if (!gone && !wiping) showToast(t(dict, 'app.row.removedPushLeft'));
+      void pushEnded.then((ended) => {
+        if (!ended && !wiping) showToast(t(dict, 'app.row.removedPushLeft'));
       });
     } catch {
       showToast(t(dict, 'app.error'));
     }
     await loadRooms();
-  }
-
-  /** Drops this device's side of a room's notifications and returns what is left to tell its relay, if anything. */
-  async function releaseRoomPush(room: RoomEntry): Promise<(() => Promise<boolean>) | null> {
-    // A mounted room would register for notifications again on its next reconnect.
-    if (callRoom?.id === room.roomId) endActiveCall();
-    const passwords = new Set<string>();
-    const saved = await revealSecret(room).catch(() => null);
-    if (saved) passwords.add(saved.value);
-    try {
-      const joined = sessionStorage.getItem(`chat-pw:${room.roomId}`);
-      if (joined) passwords.add(joined);
-    } catch {}
-    const { info, unsubscribed } = await forgetPushSubscriptionForRoom(room.roomId);
-    if (!info) return null;
-    return async () => {
-      const told = await Promise.all([...passwords].map((password) => revokeAtRelay(room.roomId, password, info).catch(() => false)));
-      return unsubscribed || told.includes(true);
-    };
-  }
-
-  const RELAY_REVOKE_TIMEOUT_MS = 10_000;
-
-  // The relay drops a wake registration only for a joined connection, so this joins just long enough to withdraw it.
-  async function revokeAtRelay(roomId: string, password: string, info: PushRevocationInfo): Promise<boolean> {
-    const { token, channel } = await roomSecret(password, roomId, 'chat');
-    if (wiping) return false;
-    return new Promise((resolve) => {
-      const socket = new PartySocket({ host: window.location.host, party: 'main', room: channel, maxRetries: 2, connectionTimeout: 5000 });
-      const finish = (gone: boolean) => {
-        clearTimeout(timer);
-        socket.close();
-        resolve(gone);
-      };
-      const timer = setTimeout(() => finish(false), RELAY_REVOKE_TIMEOUT_MS);
-      socket.addEventListener('message', (event: MessageEvent) => {
-        let data: { type?: string; config?: unknown; tag?: string };
-        try {
-          data = JSON.parse(String(event.data));
-        } catch {
-          return;
-        }
-        if (data.type === 'init') {
-          // A room without a stored config holds nothing for this password, and joining would set one up.
-          if (!data.config) return finish(false);
-          socket.send(JSON.stringify({ type: 'join', token }));
-          socket.send(JSON.stringify({ type: 'push-unsubscribe', endpoint: info.endpoint, tag: info.tag }));
-        } else if (data.type === 'push-unsubscribed' && data.tag === info.tag) {
-          finish(true);
-        } else if (data.type === 'error') {
-          finish(false);
-        }
-      });
-    });
   }
 
   function guardLinks(e: MouseEvent) {
@@ -1518,7 +1463,7 @@
   }
 
   function saveLastView() {
-    if (!ready || locked || wiping) return;
+    if (!ready || locked || wiping || isWipeInProgress()) return;
     const entry = activeView === 'hub' ? { tab: activeTab } : { room: activeRoomId, kind: activeView === 'board' ? 'whiteboard' : 'chat' };
     try { localStorage.setItem(LAST_VIEW_KEY, JSON.stringify({ ...entry, at: Date.now() })); } catch {}
   }
@@ -1723,23 +1668,26 @@
     }
   }
 
-  function wipeLocalSecrets() {
+  // Storage shared with other windows is left alone when only this one is behind on a wipe that has finished.
+  function wipeLocalSecrets(shared = true) {
     reportedModes.clear();
     pendingSecrets.clear();
     rememberOfferDue = false;
     rememberOfferOpen = false;
     rememberPasswords = null;
     hasPasskeyRef = false;
-    resetRememberPasswords();
     unlockAbort?.abort();
     unlockAbort = null;
     deferredOpen = null;
-    clearLock();
-    lockEnabled = false;
-    locked = false;
+    if (shared) {
+      resetRememberPasswords();
+      clearLock();
+      lockEnabled = false;
+      locked = false;
+    }
     lockBusy = false;
     lockError = '';
-    try { wipeRoomStorage(localStorage, sessionStorage); } catch {}
+    try { wipeRoomStorage(shared ? localStorage : null, sessionStorage); } catch {}
   }
 
   async function handlePanic() {
@@ -1912,22 +1860,19 @@
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
 
-    const onWipedElsewhere = async () => {
+    const onWipedElsewhere = async (stage: WipeStage) => {
       wiping = true;
       suppressLocalBoards();
+      // The page reloads at its URL, and one that names a room would open and save that room again.
+      window.history.replaceState({ view: 'hub', tab: 'chats' }, '', '?tab=chats');
       endActiveCall();
       showHub();
-      wipeLocalSecrets();
+      wipeLocalSecrets(stage === 'running');
       lockVaultSession();
       rooms = [];
       keysSheetOpen = false;
-      await forgetLocalBoards();
-      try { localStorage.removeItem(PANIC_FLAG); } catch {}
+      if (stage === 'running') await forgetLocalBoards();
     };
-    // Stale panic flag from an older wipe would silently block board-local saves forever.
-    try {
-      if (localStorage.getItem(PANIC_FLAG)) localStorage.removeItem(PANIC_FLAG);
-    } catch {}
     const stopWatchingWipe = watchDeviceWipe(onWipedElsewhere);
 
     const schemeQuery = window.matchMedia('(prefers-color-scheme: light)');

@@ -78,6 +78,11 @@ test('wipeRoomStorage removes room traces and keeps app preferences', () => {
   wipeRoomStorage(local, session);
   assert.deepEqual(keys(local), ['chat-blur-when-away', 'encrypt-app-platform', 'encrypt-app-seed', PANIC_FLAG].sort());
   assert.deepEqual(keys(session), ['encrypt-app-redirect']);
+
+  const kept = memoryStorage({ 'encrypt.click:chat-trust:new-room': '{}' });
+  const tab = memoryStorage({ 'chat-pw:alpha-room': 'secret' });
+  wipeRoomStorage(null, tab);
+  assert.deepEqual([keys(kept).length, tab.length], [1, 0]);
 });
 
 test('the wipe epoch only moves forward and marks earlier captures stale', () => {
@@ -96,11 +101,13 @@ test('the wipe epoch only moves forward and marks earlier captures stale', () =>
   assert.equal(wipedSince(swept), true);
 });
 
-test('the panic flag in any storage counts as a wipe in progress', () => {
+test('a current panic flag in any storage counts as a wipe in progress', () => {
+  const now = String(Date.now());
   assert.equal(isWipeInProgress(memoryStorage({})), false);
-  assert.equal(isWipeInProgress(memoryStorage({ [PANIC_FLAG]: '1' })), true);
+  assert.equal(isWipeInProgress(memoryStorage({ [PANIC_FLAG]: now })), true);
+  for (const old of ['1', 'x', String(Date.now() - 61_000)]) assert.equal(isWipeInProgress(memoryStorage({ [PANIC_FLAG]: old })), false, old);
   for (const name of ['localStorage', 'sessionStorage']) {
-    Object.defineProperty(globalThis, name, { value: memoryStorage({ [PANIC_FLAG]: '1' }), configurable: true });
+    Object.defineProperty(globalThis, name, { value: memoryStorage({ [PANIC_FLAG]: now }), configurable: true });
     assert.equal(isWipeInProgress(), true, name);
     Reflect.deleteProperty(globalThis, name);
   }

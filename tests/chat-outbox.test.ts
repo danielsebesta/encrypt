@@ -85,7 +85,7 @@ test('no outbox is sealed or written while a wipe runs', async () => {
   const captured = getWipeEpoch();
   endWipeEpoch();
   await writeSealedOutbox(storage, 'room', 'chan', fresh, slow.seal, captured);
-  storage.setItem(PANIC_FLAG, '1');
+  storage.setItem(PANIC_FLAG, String(Date.now()));
   await writeSealedOutbox(storage, 'room', 'chan', fresh, slow.seal);
   assert.equal(slow.calls(), 0);
   assert.equal(storage.getItem(outboxStorageKey('room', 'chan')), null);

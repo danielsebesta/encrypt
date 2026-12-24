@@ -160,7 +160,9 @@ export default class ChatRoom {
       }
 
       case "push-unsubscribe": {
-        if (!this.isJoined(sender)) return;
+        // A device that is no longer a member can still withdraw, also from a locked room: the token proves the room
+        // password, as in a join, but grants no membership.
+        if (!this.isJoined(sender) && !await this.access.proves(parsed.token)) return;
         const state = sender.state as ChatConnectionState;
         const epoch = this.safeEpoch(parsed.epoch);
         if (epoch !== undefined) sender.setState({ ...state, pushEpoch: Math.max(epoch, state.pushEpoch ?? 0) });

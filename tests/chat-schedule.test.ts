@@ -98,7 +98,7 @@ test('sealed drafts are never written across a panic wipe', async () => {
   const drafts = [{ id: 'a', text: 'secret later', sendAt: Date.now() + 60_000, once: false }];
   const key = scheduleStorageKey('room', 'channel');
 
-  for (const wipe of [() => wipeRoomStorage(storage, storage), () => { beginWipeEpoch(); }, () => storage.setItem(PANIC_FLAG, '1')]) {
+  for (const wipe of [() => wipeRoomStorage(storage, storage), () => { beginWipeEpoch(); }, () => storage.setItem(PANIC_FLAG, String(Date.now()))]) {
     const gate = Promise.withResolvers<string>();
     const pending = writeSealedDrafts(storage, 'room', 'channel', drafts, () => gate.promise);
     wipe();

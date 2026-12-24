@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 import { transformSync } from 'esbuild';
-import { DEVICE_MARK, PANIC_FLAG, endWipeEpoch, isWipeInProgress, renewDeviceMark, watchDeviceWipe } from '../src/lib/appWipe';
+import { DEVICE_MARK, PANIC_FLAG, endWipeEpoch, isWipeInProgress, renewDeviceMark, watchDeviceWipe, type WipeStage } from '../src/lib/appWipe';
 import { addContact, deleteContact, exportContacts, importContacts, listContacts, updateContact } from '../src/lib/contacts';
 import { forgetIdentityKeys, type Card } from '../src/lib/identity';
 import {
@@ -122,7 +122,7 @@ afterEach(() => {
   dropIdentityCache();
 });
 
-const watch = (cleanup: () => unknown = () => {}) => { stops.push(watchDeviceWipe(cleanup)); };
+const watch = (cleanup: (stage: WipeStage) => unknown = () => {}) => { stops.push(watchDeviceWipe(cleanup)); };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 function storageEvent(key: string | null, newValue: string | null) {
@@ -182,6 +182,48 @@ test('a page that slept through a wipe notices it when it is shown again', async
   }
 });
 
+test('a cleanup is told whether shared storage may still be cleared', async () => {
+  const stages: string[] = [];
+  const again = () => { stops.splice(0).forEach((stop) => stop()); endWipeEpoch(); watch((stage) => { stages.push(stage); }); };
+  again();
+  localStorage.setItem(PANIC_FLAG, String(Date.now()));
+  storageEvent(PANIC_FLAG, localStorage.getItem(PANIC_FLAG));
+  await settle();
+  localStorage.removeItem(PANIC_FLAG);
+
+  again();
+  wipeInAnotherTab();
+  window.dispatchEvent(new Event('pageshow'));
+  await settle();
+
+  again();
+  storageEvent(PANIC_FLAG, String(Date.now()));
+  await settle();
+  assert.deepEqual(stages, ['running', 'finished', 'finished'], 'a late event of a flag that is gone is not a running wipe');
+  assert.equal(reloads, 3);
+});
+
+test('two pages opened together without a mark agree on one, whatever their order', async () => {
+  const waiting: (() => unknown)[] = [];
+  Object.assign(navigator, { locks: { request: (_: string, run: () => unknown) => new Promise((resolve) => { waiting.push(async () => resolve(await run())); }) } });
+  watch();
+  assert.equal(localStorage.getItem(DEVICE_MARK), null, 'nothing is created outside the lock');
+  assert.equal(isWipeInProgress(), false);
+  localStorage.setItem(DEVICE_MARK, 'made-by-the-other-page');
+  storageEvent(DEVICE_MARK, 'made-by-the-other-page');
+  await waiting.shift()!();
+  assert.equal(localStorage.getItem(DEVICE_MARK), 'made-by-the-other-page');
+  assert.equal(isWipeInProgress(), false);
+  await settle();
+  assert.equal(reloads, 0);
+
+  renewDeviceMark();
+  await waiting.shift()!();
+  assert.match(localStorage.getItem(DEVICE_MARK) ?? '', /^\d+(-\d+){3}$/);
+  localStorage.setItem(DEVICE_MARK, 'after a real wipe');
+  assert.equal(isWipeInProgress(), true);
+});
+
 test('the wiping page stays usable and leaves nothing that dates the wipe', () => {
   watch();
   const before = localStorage.getItem(DEVICE_MARK);
@@ -204,6 +246,24 @@ test('a panic flag left by a crashed wipe is dropped, a current one is not', () 
   localStorage.setItem(PANIC_FLAG, String(Date.now()));
   watch();
   assert.equal(isWipeInProgress(), true);
+});
+
+test('a flag whose wipe was cut off stops blocking an open page and is removed when it expires', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 });
+  for (const wake of [() => {}, () => window.dispatchEvent(new Event('pageshow')), () => document.dispatchEvent(new Event('visibilitychange'))]) {
+    localStorage.setItem(PANIC_FLAG, String(Date.now() - 10_000));
+    watch();
+    t.mock.timers.tick(49_000);
+    wake();
+    assert.equal(isWipeInProgress(), true);
+    t.mock.timers.tick(1_002);
+    assert.equal(isWipeInProgress(), false);
+    assert.equal(localStorage.getItem(PANIC_FLAG), null);
+    stops.splice(0).forEach((stop) => stop());
+  }
+  localStorage.setItem(PANIC_FLAG, String(Date.now()));
+  t.mock.timers.setTime(Date.now() + 3_600_000);
+  assert.equal(isWipeInProgress(), false, 'the age counts even before any timer runs');
 });
 
 test('changing a room that is no longer saved does not save it again', async () => {

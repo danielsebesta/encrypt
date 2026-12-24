@@ -1241,6 +1241,7 @@
   "rooms.forget": "Forget",
   "rooms.forgetConfirm": "Forget {name} on this device?",
   "rooms.forgotten": "Removed from My rooms.",
+  "rooms.forgottenPushLeft": "Removed from My rooms, but this room may still send notifications to this device. Open it again to stop them, or block notifications for this site in your browser or phone settings.",
   "rooms.locked": "Passwords and room links are locked behind your passkey.",
   "rooms.unlock": "Unlock with passkey",
   "rooms.unlockFailed": "The passkey did not unlock the list. Try again, or enter the password or link yourself.",
