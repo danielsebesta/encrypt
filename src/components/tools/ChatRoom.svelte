@@ -12,6 +12,8 @@
   import {
     Absences,
     MEMBER_LEAVE_GRACE_MS,
+    PRESENCE_ROUND_MS,
+    RETURN_WORD_MS,
     announcedGone,
     isDuplicateMemberNotice,
     memberEventId,
@@ -54,7 +56,7 @@
   import { uploadFirstParty, sendWithUploadPass } from '../../lib/firstPartyUpload';
   import { decryptSendBlob, downloadFirstSource, downloadSources, isSendUrl, prepareSendUpload } from '../../lib/sendClient';
   import { getWipeEpoch, isWipeInProgress, watchDeviceWipe, wipedSince, wipeRoomStorage, type WipeStage } from '../../lib/appWipe';
-  import { dropRecordsOf, notePasswordFromLink, vouchForPassword, watchRoomForgotten } from '../../lib/roomVault';
+  import { dropForgottenPassword, dropRecordsOf, noteKeptPassword, notePasswordFromLink, vouchForPassword, watchRoomForgotten } from '../../lib/roomVault';
   import { isAppLocked } from '../../lib/appLock';
   import { MAX_SINGLE_UPLOAD_BYTES, FIRST_PARTY_ENVELOPE_LIMIT, SEND_ENVELOPE_LIMIT } from '../../lib/httpLimits';
   import {
@@ -548,6 +550,22 @@
   let heldBurns: StoredBurn[] | null = null;
   let heldPass: string | undefined;
 
+  // Whoever is inside a locked room has to be able to come back, also after the room was forgotten here.
+  function roomPass(): string | undefined {
+    return readLockPass(channelId) ?? heldPass;
+  }
+
+  function keepRoomPass(pass: unknown) {
+    if (typeof pass !== 'string' || !pass) return;
+    heldPass = pass;
+    if (keepsRecords) saveLockPass(channelId, pass);
+  }
+
+  function dropRoomPass() {
+    heldPass = undefined;
+    dropLockPass(channelId);
+  }
+
   function mayStore(): boolean {
     return keepsRecords && !isWipeInProgress();
   }
@@ -559,7 +577,7 @@
     if (notifyOn) void toggleNotifications();
     heldHistory = readLocalHistory();
     heldBurns = readBurned(trustRoom);
-    heldPass = readLockPass(channelId);
+    heldPass = roomPass();
     keepsRecords = false;
     clearTimeout(outboxPersistTimer);
     outboxPersistTimer = undefined;
@@ -580,6 +598,11 @@
     sendPushMute();
   }
 
+  function savedElsewhere() {
+    if (keepsRecords) void noteKeptPassword('chat', roomId);
+    else keepRecordsAgain();
+  }
+
   // The room is saved again, or could not be forgotten: a reload has to find everything this page still knows.
   function keepRecordsAgain() {
     onRoomSaved?.();
@@ -596,13 +619,19 @@
     saveLabel(trustRoom, { alias, nick: nickname });
     storeTrust(trustTable);
     storeVerified();
-    if (burns?.length) writeBurned(trustRoom, burns);
-    if (history?.length) writeLocalHistory(history);
-    if (roomLocked) saveLockPass(channelId, readLockPass(channelId) ?? heldPass);
+    // Another tab with the room open may have stored its own part first.
+    if (burns?.length) writeBurned(trustRoom, [...readBurned(trustRoom).filter(([id]) => !burns.some((entry) => entry[0] === id)), ...burns]);
+    if (history?.length) {
+      const known = new Set(history.map((item) => item.id));
+      const others = readLocalHistory().filter(({ id }) => !known.has(id) && !burnedIds.has(id) && !takenBack.has(id));
+      writeLocalHistory([...others, ...history].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)));
+    }
+    if (roomLocked) saveLockPass(channelId, roomPass());
     try {
       if (acceptedPassword) sessionStorage.setItem(`chat-pw:${roomId}`, acceptedPassword);
       if (keyConfig) localStorage.setItem(`${MODE_PREFIX}${channelId}`, configStamp(keyConfig));
     } catch {}
+    void noteKeptPassword('chat', roomId);
     persistOutboxNow();
     void persistScheduledDrafts();
   }
@@ -2633,8 +2662,12 @@
   // Without a connection nobody can be told apart from someone who left, so presence is learnt again after rejoining.
   function resetPresence() {
     connectionClients.clear();
-    for (const [pk, ids] of liveClients) if (ids.size) absences.gone(pk);
+    const present = [...liveClients].flatMap(([pk, ids]) => (ids.size && pk !== mySignerId ? [pk] : []));
     liveClients.clear();
+    for (const pk of present) {
+      absences.lost(pk);
+      awaitReturn(pk, MEMBER_LEAVE_GRACE_MS);
+    }
     onlineUsers = [];
     typers = [];
     liveSync.rejoined();
@@ -2753,6 +2786,8 @@
       return;
     }
     const linked = takeRoomKeyFromHash();
+    if (!linked) await dropForgottenPassword('chat', roomId);
+    if (destroyed) return;
     // The app lock covers the app screens only, so the standalone page must not let a kept password in behind it.
     const kept = !appMode && isAppLocked() ? null : sessionStorage.getItem(`chat-pw:${roomId}`);
     const storedConfig = sessionStorage.getItem('chat-room-config');
@@ -2883,7 +2918,8 @@
 
     joinedRoom = true;
     absences.joined();
-    ws.send(JSON.stringify({ type: 'join', token: accessToken, pass: readLockPass(channelId), config: pendingRoomConfig || roomConfig }));
+    for (const pk of new Set([...absences.missing(), ...heldNotices.keys()])) awaitReturn(pk, PRESENCE_ROUND_MS);
+    ws.send(JSON.stringify({ type: 'join', token: accessToken, pass: roomPass(), config: pendingRoomConfig || roomConfig }));
     sendPushMute();
     void syncPush();
     queueOwedBurns();
@@ -2912,6 +2948,15 @@
     onPasswordAccepted?.(acceptedPassword);
   }
 
+  // Another password leads to another room, which must hear nothing about who was missed in this one.
+  function forgetChannel() {
+    heldPass = undefined;
+    for (const timer of leaveTimers.values()) clearTimeout(timer);
+    leaveTimers.clear();
+    heldNotices.clear();
+    absences.clear();
+  }
+
   async function enterWithPassword(pwd: string) {
     try {
       const epoch = getWipeEpoch();
@@ -2923,6 +2968,7 @@
         needsPassword = true;
         return;
       }
+      if (channelId && channelId !== secret.channel) forgetChannel();
       accessToken = secret.token; channelId = secret.channel;
       if (!(await setupIdentity(`chat:${channelId}`, pwd))) return;
       if (destroyed || wipedSince(epoch)) return;
@@ -2930,6 +2976,7 @@
       acceptedPassword = pwd;
       needsPassword = false;
       try { if (keepsRecords) sessionStorage.setItem(`chat-pw:${roomId}`, pwd); } catch {}
+      void noteKeptPassword('chat', roomId);
       checkingRoom = true;
       // The mode this device last saw for the room keys its local history, so it outranks a saved entry that says otherwise.
       const remembered = rememberedMode()?.split(':')[1];
@@ -3178,7 +3225,7 @@
   }
 
   function shutOut() {
-    dropLockPass(channelId);
+    dropRoomPass();
     roomLocked = false;
     lockedOut = true;
     checkingRoom = false;
@@ -3187,8 +3234,8 @@
   }
 
   function setRoomLocked(locked: boolean, pass?: unknown) {
-    if (locked) saveLockPass(channelId, pass);
-    else dropLockPass(channelId);
+    if (locked) keepRoomPass(pass);
+    else dropRoomPass();
     if (roomLocked === locked) return;
     roomLocked = locked;
     addSystemMessage(t(dict, locked ? 'common.roomLock.on' : 'common.roomLock.off'), 0);
@@ -3221,7 +3268,7 @@
       return;
     }
     if (data.type === 'init') {
-      if (data.locked === true && !readLockPass(channelId)) {
+      if (data.locked === true && !roomPass()) {
         shutOut();
         return;
       }
@@ -5995,6 +6042,12 @@
   const recentMemberNotices: { kind: string; subject: string; time: number }[] = [];
   const absences = new Absences();
   const takenBack = new Set<string>();
+  type HeldNotice = { id: string; parsed: any; signer: string; signed?: string; via?: string; at: number; until: number };
+  // By the member they are about: notices that nothing here can confirm or refute yet.
+  const heldNotices = new Map<string, HeldNotice>();
+  const MAX_HELD_STRANGERS = 64;
+  const doubtTimers = new Set<ReturnType<typeof setTimeout>>();
+  const LEAVE_TURN_MS = 5000;
   const openedAt = Date.now();
 
   function clientArrived(signer: string, clientId: unknown) {
@@ -6008,11 +6061,31 @@
       clearTimeout(pending);
       leaveTimers.delete(signer);
     }
-    takeBackNotices(signer, absences.returned(signer));
+    const { wrong, doubtful, brief } = absences.returned(signer);
+    const held = heldNotices.get(signer);
+    if (brief) heldNotices.delete(signer);
+    else if (held) held.until = Math.min(held.until, Date.now() + RETURN_WORD_MS);
+    takeBackNotices(signer, wrong, !brief);
+    if (!doubtful.length) return;
+    const timer = setTimeout(() => {
+      doubtTimers.delete(timer);
+      takeBackNotices(signer, doubtful);
+    }, RETURN_WORD_MS);
+    doubtTimers.add(timer);
   }
 
-  function takeBackNotices(subject: string, ids: string[]) {
+  // A member who announces a return was gone for the whole grace period by their own account.
+  function saidJoined(subject: string, leftAt: number): boolean {
+    return messages.some(({ notice, time }) => notice?.kind === 'joined' && notice.who === subject && time > leftAt - MEMBER_LEAVE_GRACE_MS / 2);
+  }
+
+  function takeBackNotices(subject: string, noted: string[], mayStand = false) {
+    const rows = messages.filter((msg) => msg.notice && noted.includes(msg.id) && !saidJoined(subject, msg.time));
+    const ids = rows.map((msg) => msg.id);
     if (!ids.length) return;
+    for (const { id, pk, signed, via, time } of rows) {
+      if (mayStand && pk && signed) holdNotice(subject, { id, parsed: JSON.parse(signed), signer: pk, signed, via, at: time, until: Date.now() + RETURN_WORD_MS });
+    }
     for (const id of ids) {
       takenBack.add(`member-event:${id}`);
       forgetLocalMessage(`member-event:${id}`);
@@ -6029,22 +6102,70 @@
     refreshOnline();
     if (set.size) return;
     absences.gone(signer);
+    heldNotices.delete(signer);
     awaitReturn(signer, MEMBER_LEAVE_GRACE_MS);
   }
 
-  function awaitReturn(signer: string, wait: number) {
+  function holdNotice(subject: string, held: HeldNotice) {
+    const known = heldNotices.get(subject);
+    if (known && known.until > Date.now() && known.at >= held.at) return;
+    if (!known && !members.has(subject) && heldNotices.size >= MAX_HELD_STRANGERS) return;
+    heldNotices.set(subject, held);
+  }
+
+  function showHeldNotice(subject: string): boolean {
+    const held = heldNotices.get(subject);
+    heldNotices.delete(subject);
+    if (!held || Date.now() > held.until || !showNotice(held.id, held.parsed, held.signer, held.signed, held.via)) return false;
+    const key = `member-event:${held.id}`;
+    takenBack.delete(key);
+    if (held.signed && !messageTtl(held.parsed.ttl, getRoomTtlSeconds())) void storeLocalSigned(key, held.signed, held.at).catch(() => {});
+    followIncoming(false);
+    return true;
+  }
+
+  // Two notices tell of the same absence unless the member was heard from in between. Clocks may differ, but whatever a
+  // member said before leaving is older than the notice by the whole grace period.
+  function alreadyGone(subject: string, at: number): boolean {
+    return messages.some(({ notice, time }) => {
+      if (notice?.kind !== 'left' || notice.who !== subject) return false;
+      const [from, to] = [Math.min(time, at) - MEMBER_LEAVE_GRACE_MS / 2, Math.max(time, at)];
+      return !absences.seenBetween(subject, from, to) && !messages.some((msg) => msg.pk === subject && msg.time > from && msg.time < to);
+    });
+  }
+
+  function judgeLeave(subject: string, at: number, fromHistory: boolean): 'show' | 'hold' | 'refuse' {
+    if (liveClients.get(subject)?.size) {
+      if (!fromHistory && !absences.mayHaveLeft(subject)) return 'refuse';
+      return saidJoined(subject, at) ? 'show' : 'hold';
+    }
+    if (absences.premature(subject, at, fromHistory)) return 'refuse';
+    return absences.mayReturn(subject, at, fromHistory) ? 'hold' : 'show';
+  }
+
+  function awaitReturn(signer: string, wait: number, turn = 0) {
     clearTimeout(leaveTimers.get(signer));
     leaveTimers.set(signer, setTimeout(() => {
       leaveTimers.delete(signer);
-      // Whoever is still connected knows better, and shares it with the history.
+      // Joining again looks after everyone who is still missing.
       if (!joinedRoom || liveClients.get(signer)?.size) return;
-      // Right after this client reconnected, the member may be back without having been heard yet.
-      const settling = absences.settling();
-      if (settling) return awaitReturn(signer, settling);
+      const unsure = absences.unsureFor(signer);
+      if (unsure) return awaitReturn(signer, unsure);
+      if (showHeldNotice(signer) || !members.has(signer) || alreadyGone(signer, Date.now())) return absences.recorded(signer);
+      const proven = absences.provenIn(signer);
+      if (proven === undefined) return;
+      if (proven) return awaitReturn(signer, proven);
       liveClients.delete(signer);
-      const present = [...liveClients.keys(), mySignerId].filter(Boolean).sort();
-      if (members.has(signer) && present[0] === mySignerId) void sendMemberEvent('left', { name: signer });
+      // One member speaks for all. The next in line takes over when that one never knew the member or stays silent.
+      const present = [...new Set([...liveClients].flatMap(([pk, ids]) => (ids.size ? [pk] : [])).concat(mySignerId))].filter(Boolean).sort();
+      if (present.indexOf(mySignerId) > turn) return awaitReturn(signer, LEAVE_TURN_MS, turn + 1);
+      void announceLeave(signer, turn);
     }, wait));
+  }
+
+  async function announceLeave(signer: string, turn: number) {
+    if (await sendMemberEvent('left', { name: signer })) absences.recorded(signer);
+    else if (!destroyed && !leaveTimers.has(signer)) awaitReturn(signer, LEAVE_TURN_MS, turn);
   }
 
   function sentLabel(): string {
@@ -6068,7 +6189,7 @@
         return { text: t(dict, 'chat.leftRoom').replace('{name}', identity.name), notice: { kind: 'left', who: mySignerId, key: myLabelKey() } };
       }
       const member = members.get(parsed.name);
-      if (!member || member.pk === signer || liveClients.get(member.pk)?.size || absences.mayReturn(member.pk, at, fromHistory)) return null;
+      if (!member || member.pk === signer) return null;
       return { text: t(dict, 'chat.leftRoom').replace('{name}', member.name), notice: { kind: 'left', who: member.pk, key: member.key } };
     }
     const who = senderInfo(parsed);
@@ -6086,6 +6207,25 @@
   }
 
   function applyMemberEvent(id: string, parsed: any, signer: string, signed?: string, fromHistory = false, via?: string): boolean {
+    const subject = memberEventSubject(parsed, signer);
+    const at = messageTime(parsed.createdAt || parsed._sentAt);
+    if (parsed.kind === 'left' && subject !== mySignerId) {
+      if (subject === signer || alreadyGone(subject, at)) return false;
+      const verdict = judgeLeave(subject, at, fromHistory);
+      if (verdict === 'hold') {
+        const present = Boolean(liveClients.get(subject)?.size);
+        holdNotice(subject, { id, parsed, signer, signed, via, at, until: present ? Date.now() + RETURN_WORD_MS : Infinity });
+        if (!present && heldNotices.has(subject)) awaitReturn(subject, absences.unsureFor(subject));
+      }
+      if (verdict !== 'show') return false;
+    }
+    if (!showNotice(id, parsed, signer, signed, via, fromHistory)) return false;
+    const held = parsed.kind === 'joined' ? heldNotices.get(signer) : undefined;
+    if (held && saidJoined(signer, held.at)) showHeldNotice(signer);
+    return true;
+  }
+
+  function showNotice(id: string, parsed: any, signer: string, signed?: string, via?: string, fromHistory = false): boolean {
     const described = describeMemberEvent(parsed, signer, fromHistory);
     if (!described) return false;
     // Members who notice the same change each announce it under an id of their own.
@@ -6100,7 +6240,7 @@
       ...(signed ? { signed } : {}),
     };
     messages = keepRows([...messages, msg].sort((x, y) => x.time - y.time));
-    if (parsed.kind === 'left' && subject !== mySignerId) absences.noted(subject, id, at);
+    if (parsed.kind === 'left' && subject !== mySignerId && !liveClients.get(subject)?.size) absences.noted(subject, id, at);
     return true;
   }
 
@@ -6110,6 +6250,7 @@
     const createdAt = Date.now();
     const subject = memberEventSubject({ kind, ...extra }, mySignerId);
     const id = ownedId(mySignerId, await memberEventId(roomId, kind, subject, createdAt));
+    if (kind === 'left' && alreadyGone(subject, createdAt)) return true;
     if (seenMessageIds.has(seenKey(mySignerId, id)) || recentMemberNotices.some((n) => isDuplicateMemberNotice(n, kind, subject, createdAt))) return true;
     const payload: ChatPayload = { type: 'member-event', id, kind, ...extra, alias: aliasWire(alias), nick: nickname || undefined, ttl, createdAt };
     try {
@@ -6471,7 +6612,7 @@
       userAgent: navigator.userAgent,
     });
     blurred = document.hidden || !document.hasFocus();
-    stopWatchingForgotten = watchRoomForgotten('chat', roomId, forgottenElsewhere);
+    stopWatchingForgotten = watchRoomForgotten('chat', roomId, forgottenElsewhere, savedElsewhere);
     stopWatchingWipe = watchDeviceWipe(dropRoom);
     void initChat();
     tickInterval = setInterval(tick, 200);
@@ -6530,6 +6671,8 @@
     for (const abort of previewAborts.values()) abort.abort();
     for (const id of [...heldPreviews.keys()]) releasePreview(id);
     messages = [];
+    heldNotices.clear();
+    heldPass = undefined;
     heldHistory = heldBurns = null;
     reactionLog.length = 0;
     burnLog = [];
@@ -6553,6 +6696,8 @@
     slowTimers.clear();
     for (const timer of leaveTimers.values()) clearTimeout(timer);
     leaveTimers.clear();
+    for (const timer of doubtTimers) clearTimeout(timer);
+    doubtTimers.clear();
     if (ackWatch) clearInterval(ackWatch);
     if (outboxPersistTimer && cryptoKey && channelId && typeof sessionStorage !== 'undefined') {
       clearTimeout(outboxPersistTimer);

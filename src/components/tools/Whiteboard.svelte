@@ -22,7 +22,7 @@
   import { keepRoomIdentity, loadRoomIdentity, loadTrustTable, saveTrustTable, type TrustTable } from '../../lib/chatIdentity';
   import { getWipeEpoch, isWipeInProgress, watchDeviceWipe, wipedSince, wipeRoomStorage, type WipeStage } from '../../lib/appWipe';
   import { forgetLocalBoards } from '../../lib/whiteboardLocalStore';
-  import { dropRecordsOf, notePasswordFromLink, vouchForPassword, watchRoomForgotten } from '../../lib/roomVault';
+  import { dropForgottenPassword, dropRecordsOf, noteKeptPassword, notePasswordFromLink, vouchForPassword, watchRoomForgotten } from '../../lib/roomVault';
   import { parseMarkdown, revealSpoilers } from '../../lib/chatMarkdown';
   import { acceptWeakBoard, checkRoomPassword, parseBurnSuffix, roomPasswordOk, weakBoardAccepted } from '../../lib/chatRoomSettings';
   import {
@@ -172,10 +172,26 @@
   let keepsRecords = true;
   let heldPass: string | undefined;
 
+  // Whoever is inside a locked board has to be able to come back, also after the board was forgotten here.
+  function roomPass(): string | undefined {
+    return readLockPass(channelId) ?? heldPass;
+  }
+
+  function keepRoomPass(pass: unknown) {
+    if (typeof pass !== 'string' || !pass) return;
+    heldPass = pass;
+    if (keepsRecords) saveLockPass(channelId, pass);
+  }
+
+  function dropRoomPass() {
+    heldPass = undefined;
+    dropLockPass(channelId);
+  }
+
   // The board stays open after it is forgotten, but nothing it does from then on may be stored for it again.
   function stopKeepingRecords() {
     keepsRecords = false;
-    heldPass = readLockPass(channelId) ?? heldPass;
+    heldPass = roomPass();
     if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
     snapshot?.invalidate();
     snapshot = null;
@@ -189,6 +205,10 @@
     await dropRecordsOf('whiteboard', roomId, channelId ? [channelId] : []);
   }
 
+  function savedElsewhere() {
+    return keepsRecords ? noteKeptPassword('whiteboard', roomId) : keepRecordsAgain();
+  }
+
   // The board is saved again, or could not be forgotten: a reload has to find everything this page still knows.
   async function keepRecordsAgain() {
     onRoomSaved?.();
@@ -199,11 +219,12 @@
     void keepRoomIdentity(identityRoom, boardKey).catch(() => {});
     saveLabel(identityRoom, { alias, nick: me.nick ?? null });
     saveTrustTable(identityRoom, trustTable);
-    if (roomLocked) saveLockPass(channelId, readLockPass(channelId) ?? heldPass);
+    if (roomLocked) saveLockPass(channelId, roomPass());
     try {
       sessionStorage.setItem(`wb-pw:${roomId}`, acceptedPassword);
       if (canCreate && !roomPasswordOk(acceptedPassword, roomId)) acceptWeakBoard(sessionStorage, roomId);
     } catch {}
+    void noteKeptPassword('whiteboard', roomId);
     const localKey = await boardLocalKey(cryptoKey);
     if (destroyed || run !== entryRun || !keepsRecords || snapshot) return;
     snapshot = new BoardSnapshot(localKey, channelId);
@@ -348,8 +369,11 @@
   async function initRoom() {
     if (typeof window === 'undefined') return;
     const linked = takeRoomKeyFromHash();
+    const run = entryRun;
+    const forgotten = linked ? '' : await dropForgottenPassword('whiteboard', roomId);
+    if (destroyed || run !== entryRun) return;
     const { password, share } = takeBoardPassword(sessionStorage, roomId, {
-      given: initialPassword.trim(),
+      given: forgotten && initialPassword === forgotten ? '' : initialPassword.trim(),
       appMode,
       locked: !appMode && isAppLocked(),
       linkKey: () => linked,
@@ -463,6 +487,7 @@
     try {
       const access = await deriveBoardAccess(pwd, roomId);
       if (run !== entryRun) return;
+      if (channelId !== access.channel) heldPass = undefined;
       accessToken = access.token; channelId = access.channel;
       cryptoKey = access.key;
       const localKey = await boardLocalKey(access.key);
@@ -474,6 +499,7 @@
       needsPassword = false;
       acceptedPassword = pwd;
       try { if (keepsRecords) sessionStorage.setItem(`wb-pw:${roomId}`, pwd); } catch {}
+      void noteKeptPassword('whiteboard', roomId);
       snapshot = keepsRecords ? new BoardSnapshot(localKey, access.channel) : null;
       setupYjs();
       await restoreLocalBoard();
@@ -1000,7 +1026,7 @@
       joiningUntil = Date.now() + JOIN_SYNC_MS;
       connected = true;
       const rejoin = verified;
-      socketSend(JSON.stringify({ type: 'join', token: accessToken, pass: readLockPass(channelId) }), true);
+      socketSend(JSON.stringify({ type: 'join', token: accessToken, pass: roomPass() }), true);
       const verifyPayload = await seal('verify', me);
       if (verifyPayload) socketSend(JSON.stringify({ type: 'envelope', kind: 'verify', payload: verifyPayload, id: 'verify-' + genId() }), true);
       if (rejoin && docUsed()) boardSync.request('');
@@ -1013,7 +1039,7 @@
         try { ws?.close(); } catch {}
       }
       if (event.code === 4001) {
-        dropLockPass(channelId);
+        dropRoomPass();
         lockedOut = true;
         verifying = false;
         try { ws?.close(); } catch {}
@@ -1051,7 +1077,7 @@
       serverPresence = data.presence;
       roomLocked = !!data.locked;
       lockedOut = false;
-      if (!roomLocked) dropLockPass(channelId);
+      if (!roomLocked) dropRoomPass();
       if (verifying && serverPresence <= 1) {
         if (!canCreate && !boardHasContent()) {
           verifying = false;
@@ -1070,8 +1096,8 @@
       return;
     }
     if (data.type === 'presence') { serverPresence = data.count; return; }
-    if (data.type === 'locked') { roomLocked = true; settled('lock'); readyOpen = false; saveLockPass(channelId, data.pass); return; }
-    if (data.type === 'unlocked') { roomLocked = false; settled('unlock'); dropLockPass(channelId); return; }
+    if (data.type === 'locked') { roomLocked = true; settled('lock'); readyOpen = false; keepRoomPass(data.pass); return; }
+    if (data.type === 'unlocked') { roomLocked = false; settled('unlock'); dropRoomPass(); return; }
     if (data.type === 'peer-leave') {
       session.leave(data.id);
       boardSync.cancel(data.id);
@@ -1814,6 +1840,7 @@
     linkedPassword = '';
     sharePassword = '';
     acceptedPassword = '';
+    heldPass = undefined;
     backupPassword = '';
     backupPasswordConfirm = '';
     pendingEncryptedImport = '';
@@ -1837,7 +1864,7 @@
   }
 
   onMount(() => {
-    stopWatchingForgotten = watchRoomForgotten('whiteboard', roomId, forgottenElsewhere);
+    stopWatchingForgotten = watchRoomForgotten('whiteboard', roomId, forgottenElsewhere, savedElsewhere);
     stopWatchingWipe = watchDeviceWipe(dropBoard);
     initRoom();
     fullscreenSupported = !!document.fullscreenEnabled;

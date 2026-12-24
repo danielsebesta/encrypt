@@ -43,6 +43,7 @@ const ROOMS = 'rooms';
 const META = 'meta';
 const PASSKEY = 'passkey';
 const NAMES_ONLY = 'names-only';
+const FORGOTTEN = 'forgotten';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -179,6 +180,8 @@ export function roomPath(kind: RoomKind, roomId: string): string {
 type TabStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 const passwordKey = (kind: RoomKind, roomId: string) => `${kind === 'chat' ? 'chat-pw' : 'wb-pw'}:${roomId}`;
 const linkMark = (kind: RoomKind, roomId: string) => `room-link:${entryId(kind, roomId)}`;
+// Under the prefix that the app lock and a wipe clear along with the passwords.
+const keptMark = (kind: RoomKind, roomId: string) => `room-link:kept:${entryId(kind, roomId)}`;
 
 /** Leaves a password the user chose, typed or saved for the room of this name that opens next in the tab. */
 export function handOffPassword(kind: RoomKind, roomId: string, password: string, storage: TabStorage = sessionStorage): void {
@@ -187,7 +190,10 @@ export function handOffPassword(kind: RoomKind, roomId: string, password: string
 }
 
 export function vouchForPassword(kind: RoomKind, roomId: string, storage: TabStorage = sessionStorage): void {
-  try { storage.removeItem(linkMark(kind, roomId)); } catch {}
+  try {
+    storage.removeItem(linkMark(kind, roomId));
+    storage.removeItem(keptMark(kind, roomId));
+  } catch {}
 }
 
 /**
@@ -196,6 +202,7 @@ export function vouchForPassword(kind: RoomKind, roomId: string, storage: TabSto
  */
 export async function notePasswordFromLink(kind: RoomKind, roomId: string, password: string, storage: TabStorage = sessionStorage): Promise<void> {
   try {
+    storage.removeItem(keptMark(kind, roomId));
     if (isWipeInProgress() || storage.getItem(passwordKey(kind, roomId)) === password) return;
     storage.setItem(linkMark(kind, roomId), '1');
     if (!(await getRoom(kind, roomId))) storage.removeItem(linkMark(kind, roomId));
@@ -211,6 +218,7 @@ export function dropPasswordFromLink(kind: RoomKind, roomId: string, storage: Ta
   try {
     storage.removeItem(passwordKey(kind, roomId));
     storage.removeItem(linkMark(kind, roomId));
+    storage.removeItem(keptMark(kind, roomId));
   } catch {}
 }
 
@@ -365,12 +373,53 @@ export async function listRooms(): Promise<RoomEntry[]> {
   }
 }
 
-export async function getRoom(kind: RoomKind, roomId: string): Promise<RoomEntry | null> {
+async function readRoom(kind: RoomKind, roomId: string): Promise<RoomEntry | null> {
   if (!validRoomId(roomId) || !(await vaultExists())) return null;
+  return validEntry(await withStore(ROOMS, 'readonly', (s) => s.get(entryId(kind, roomId))));
+}
+
+export async function getRoom(kind: RoomKind, roomId: string): Promise<RoomEntry | null> {
+  return readRoom(kind, roomId).catch(() => null);
+}
+
+/** When the newest of the rooms forgotten so far had been saved. Says nothing about which rooms they were. */
+async function lastForgotten(): Promise<number> {
+  const at = (await vaultExists()) ? await withStore(META, 'readonly', (s) => s.get(FORGOTTEN)) : 0;
+  return typeof at === 'number' ? at : 0;
+}
+
+/**
+ * Call when a room opens with a password this tab keeps, and when it is saved. A page that is discarded or left hears nothing
+ * of a room being forgotten, so the tab notes which saved entry its password belonged to, for `dropForgottenPassword`.
+ */
+export async function noteKeptPassword(kind: RoomKind, roomId: string): Promise<void> {
+  const epoch = getWipeEpoch();
+  const now = Date.now();
+  const entry = await getRoom(kind, roomId);
   try {
-    return validEntry(await withStore(ROOMS, 'readonly', (s) => s.get(entryId(kind, roomId))));
+    if (wipedSince(epoch) || sessionStorage.getItem(passwordKey(kind, roomId)) === null) return;
+    sessionStorage.setItem(keptMark(kind, roomId), JSON.stringify([entry?.createdAt ?? 0, now]));
+  } catch {}
+}
+
+/** Call before a room opens with the password this tab kept. Drops the password, and returns it, when the room was forgotten since. */
+export async function dropForgottenPassword(kind: RoomKind, roomId: string): Promise<string> {
+  try {
+    const password = sessionStorage.getItem(passwordKey(kind, roomId));
+    const mark = sessionStorage.getItem(keptMark(kind, roomId));
+    if (!password || !mark) return '';
+    const [saved, noted] = JSON.parse(mark) as [number, number];
+    const entry = await readRoom(kind, roomId);
+    const forgotten = await lastForgotten();
+    // A room that was not saved when the tab last had it open may have been saved and forgotten since.
+    if (saved ? entry?.createdAt === saved : entry || forgotten <= noted) return '';
+    if (sessionStorage.getItem(passwordKey(kind, roomId)) !== password || sessionStorage.getItem(keptMark(kind, roomId)) !== mark) return '';
+    sessionStorage.removeItem(passwordKey(kind, roomId));
+    sessionStorage.removeItem(keptMark(kind, roomId));
+    if (saved && !entry && forgotten >= saved) await dropChannelRecords({ kind, roomId }, [password]);
+    return password;
   } catch {
-    return null;
+    return '';
   }
 }
 
@@ -437,25 +486,30 @@ async function knownPasswords(entry: RoomEntry, given: string): Promise<string[]
 
 const FORGOTTEN_CHANNEL = 'encrypt.click:room-forgotten';
 
-function announceForgotten({ kind, roomId }: RoomEntry): void {
+function announce(message: { kind: RoomKind; roomId: string; saved?: true }): void {
   try {
     const channel = new BroadcastChannel(FORGOTTEN_CHANNEL);
-    channel.postMessage({ kind, roomId });
+    channel.postMessage(message);
     channel.close();
   } catch {}
 }
 
 /**
  * For a page that has the room open: `onForgotten` runs when the room is forgotten anywhere else in this browser. A page that
- * was asleep hears it late, so a room that is saved again by then is left alone. Returns the function that stops watching.
+ * was asleep hears it late, so a room that is saved again by then is left alone. `onSaved` runs when the room is saved, also
+ * by this page. One finishes before the next starts. Returns the function that stops watching.
  */
-export function watchRoomForgotten(kind: RoomKind, roomId: string, onForgotten: () => unknown): () => void {
+export function watchRoomForgotten(kind: RoomKind, roomId: string, onForgotten: () => unknown, onSaved?: () => unknown): () => void {
   if (typeof BroadcastChannel === 'undefined') return () => {};
   const channel = new BroadcastChannel(FORGOTTEN_CHANNEL);
   let watching = true;
-  channel.onmessage = async ({ data }: MessageEvent) => {
-    if (data?.kind !== kind || data.roomId !== roomId || await getRoom(kind, roomId) || !watching) return;
-    onForgotten();
+  let handled: Promise<unknown> = Promise.resolve();
+  channel.onmessage = ({ data }: MessageEvent) => {
+    if (data?.kind !== kind || data.roomId !== roomId) return;
+    handled = handled.then(async () => {
+      const saved = Boolean(await getRoom(kind, roomId));
+      if (watching && saved === (data.saved === true)) await (saved ? onSaved?.() : onForgotten());
+    }).catch(() => {});
   };
   return () => {
     watching = false;
@@ -464,7 +518,10 @@ export function watchRoomForgotten(kind: RoomKind, roomId: string, onForgotten: 
 }
 
 function dropRecords(kind: RoomKind, roomId: string, channels: string[] = []): void {
-  try { dropRoomRecords(kind, roomId, channels, localStorage, sessionStorage); } catch {}
+  try {
+    dropRoomRecords(kind, roomId, channels, localStorage, sessionStorage);
+    sessionStorage.removeItem(keptMark(kind, roomId));
+  } catch {}
 }
 
 /** Drops what this device keeps for a room under its name and under the channels given. */
@@ -477,7 +534,7 @@ export async function dropRecordsOf(kind: RoomKind, roomId: string, channels: st
 }
 
 /** What a room keeps under its password-derived channel can be found only while a password for it is known. */
-async function dropChannelRecords(entry: RoomEntry, passwords: string[]): Promise<void> {
+async function dropChannelRecords(entry: Pick<RoomEntry, 'kind' | 'roomId'>, passwords: string[]): Promise<void> {
   const epoch = getWipeEpoch();
   const channels: string[] = [];
   for (const password of new Set(passwords)) {
@@ -494,8 +551,13 @@ async function dropChannelRecords(entry: RoomEntry, passwords: string[]): Promis
  */
 export async function forgetRoom(entry: RoomEntry, password = ''): Promise<{ pushEnded: Promise<boolean>; cleared: Promise<void> }> {
   const passwords = await knownPasswords(entry, password);
-  if (await vaultExists()) await withStore(ROOMS, 'readwrite', (s) => s.delete(entry.id));
-  announceForgotten(entry);
+  if (await vaultExists()) {
+    await withStore(ROOMS, 'readwrite', (s) => s.delete(entry.id));
+    try {
+      if (entry.createdAt > await lastForgotten()) await withStore(META, 'readwrite', (s) => s.put(entry.createdAt, FORGOTTEN));
+    } catch {}
+  }
+  announce({ kind: entry.kind, roomId: entry.roomId });
   dropRecords(entry.kind, entry.roomId);
   const cleared = dropChannelRecords(entry, passwords);
   if (entry.kind !== 'chat') return { pushEnded: Promise.resolve(true), cleared };
@@ -680,6 +742,7 @@ export async function saveRoom(
     const stored = await sealEntry(entry, result === 'saved' ? secret : null, sessionKey);
     const keepSecret = !stored.secret && options.preserveSecret !== false;
     await mutateRoom(stored.id, (current) => (keepSecret && current.secret ? { ...stored, secret: current.secret } : stored), epoch, stored);
+    announce({ kind: stored.kind, roomId: stored.roomId, saved: true });
     void globalThis.navigator?.storage?.persist?.().catch(() => false);
     return result;
   } catch {
@@ -785,6 +848,7 @@ export async function importVaultRows(rows: VaultBackupRow[]): Promise<number> {
       const sealed = await sealEntry(entry, secret, key);
       // A backup may add a secret but never replace one, checked in the same transaction as the write.
       await mutateRoom(entry.id, (current) => (current.secret ? { ...sealed, secret: current.secret } : sealed), epoch, sealed);
+      announce({ kind: entry.kind, roomId: entry.roomId, saved: true });
       stored++;
     } catch {}
   }

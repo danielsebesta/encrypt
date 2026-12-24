@@ -149,7 +149,7 @@ test('a password in the link wins over one handed to a board that never opened, 
       window: {}, roomId: 'team', initialPassword: '', appMode: false, isAppLocked: () => false, takeRoomKeyFromHash, takeBoardPassword,
       sessionStorage: { getItem: (key: string) => stored.get(key) ?? null, removeItem: (key: string) => { stored.delete(key); } },
       sharePassword: '', readyOpen: false, passwordInput: '', needsPassword: false, enterWithPassword: async (password: string) => { entered.push(password); },
-      notePasswordFromLink: async () => {},
+      notePasswordFromLink: async () => {}, entryRun: 0, destroyed: false,
     };
     await functions('tools/Whiteboard.svelte', ['initRoom'], scope).initRoom();
     assert.equal(address.hash, '');

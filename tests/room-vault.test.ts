@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   VAULT_LABEL, buildEntry, cleanLabel, compareRooms, deriveVaultKey, entryId, roomPath, relativeTime, sealEntry, unwrapSecret,
-  validEntry, validSecret, vaultState, vaultStateFor, wrapSecret, createPasskey, forgetEverything, forgetRoom, getRoom, importVaultRows, watchRoomForgotten,
+  validEntry, validSecret, vaultState, vaultStateFor, wrapSecret, createPasskey, forgetEverything, forgetRoom, getRoom, importVaultRows, saveRoom, watchRoomForgotten, noteKeptPassword, dropForgottenPassword,
   handOffPassword, lockVaultSession, notePasswordFromLink, passwordFromLink, dropPasswordFromLink, openRoom, revealSecret, type RoomEntry, type RoomSecret,
 } from '../src/lib/roomVault';
 import {
@@ -11,7 +11,7 @@ import {
 } from '../src/lib/pushClient';
 import { loadNotifyPref, saveNotifyPref } from '../src/lib/chatAttention';
 import { forgetRoomIdentity } from '../src/lib/roomForgotten';
-import { beginWipeEpoch, endWipeEpoch } from '../src/lib/appWipe';
+import { beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, wipeRoomStorage } from '../src/lib/appWipe';
 import { roomSecret } from '../src/lib/roomAccess';
 
 const KEY = 'A'.repeat(43);
@@ -443,7 +443,7 @@ test('forgetting a room is announced to the pages that have it open, and to nobo
     await (await forgetRoom(saved, 'pw')).cleared;
     await until(() => heard.length > 0 && seen.length > 0);
     assert.deepEqual(heard, ['chat alpha']);
-    assert.deepEqual(seen, [{ kind: 'chat', roomId: 'alpha' }], 'nothing but the kind and the name');
+    assert.deepEqual(seen, [{ kind: 'chat', roomId: 'alpha', saved: true }, { kind: 'chat', roomId: 'alpha' }], 'nothing but the kind and the name');
 
     await importVaultRows([{ kind: 'chat', roomId: 'alpha', mode: 'live', label: 'Alpha', secret: null }]);
     for (const data of [{ kind: 'chat', roomId: 'alpha' }, null, 'chat', { kind: 'chat' }]) wire.postMessage(data);
@@ -453,12 +453,121 @@ test('forgetting a room is announced to the pages that have it open, and to nobo
 
     stops.pop()!();
     await (await forgetRoom(entry({ roomId: 'beta', id: 'chat:beta' }))).cleared;
-    await until(() => seen.length > 2);
+    await until(() => seen.length > 4);
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(heard.length, 2);
   } finally {
     stops.forEach((stop) => stop());
     wire.close();
+    uninstall();
+  }
+});
+
+test('saving a room is announced as well, and one announcement is dealt with before the next', async () => {
+  const heard: string[] = [];
+  const until = async (done: () => boolean) => { for (let i = 0; i < 200 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 5)); };
+  let release = () => {};
+  const stop = watchRoomForgotten('chat', 'alpha', async () => {
+    heard.push('forgotten');
+    await new Promise<void>((resolve) => { release = resolve; });
+    heard.push('cleaned');
+  }, () => { heard.push('saved'); });
+  try {
+    installVaultIdb();
+    installPush();
+    install('sessionStorage', memoryStorage());
+    const save = () => saveRoom({ kind: 'chat', roomId: 'alpha', mode: 'live', label: 'Alpha' }, null, { withSecret: false, passkeyName: '' });
+    assert.equal(await save(), 'saved-name');
+    await until(() => heard.length > 0);
+    await (await forgetRoom((await getRoom('chat', 'alpha'))!, 'pw')).cleared;
+    await until(() => heard.length > 1);
+    await save();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(heard, ['saved', 'forgotten']);
+    release();
+    await until(() => heard.length > 3);
+    assert.deepEqual(heard, ['saved', 'forgotten', 'cleaned', 'saved']);
+  } finally {
+    stop();
+    uninstall();
+  }
+});
+
+test('a tab that missed a room being forgotten drops the password it kept', async (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const later = () => context.mock.timers.tick(1000);
+  const row = (roomId: string, kind: 'chat' | 'whiteboard' = 'chat') => ({ kind, roomId, mode: 'live', label: roomId, secret: null });
+  try {
+    const stores = installVaultIdb();
+    installPush();
+    for (const kind of ['chat', 'whiteboard'] as const) {
+      const key = `${kind === 'chat' ? 'chat-pw' : 'wb-pw'}:alpha`;
+      const tab = memoryStorage();
+      const other = memoryStorage();
+      const inOther = async (run: () => Promise<unknown>) => {
+        install('sessionStorage', other);
+        try { await run(); } finally { install('sessionStorage', tab); }
+      };
+      const forget = async (roomId: string) => { await (await forgetRoom((await getRoom(kind, roomId))!, 'pw')).cleared; };
+      const enter = async () => { later(); tab.setItem(key, 'pw'); await noteKeptPassword(kind, 'alpha'); later(); };
+      install('sessionStorage', tab);
+
+      await importVaultRows([row('alpha', kind), row('beta', kind)]);
+      await enter();
+      assert.equal(await dropForgottenPassword(kind, 'alpha'), '', 'still saved');
+      await inOther(() => forget('beta'));
+      assert.equal(await dropForgottenPassword(kind, 'alpha'), '', 'another room was forgotten');
+      const { channel } = await roomSecret('pw', 'alpha', kind);
+      tab.setItem(`room-lock:${channel}`, 'pass');
+      await inOther(() => forget('alpha'));
+      assert.equal(await dropForgottenPassword(kind, 'alpha'), 'pw');
+      assert.equal(tab.length, 0, 'with everything else this tab kept for the room');
+
+      await enter();
+      assert.equal(await dropForgottenPassword(kind, 'alpha'), '', 'opened again on purpose, without saving it');
+      await inOther(async () => { await importVaultRows([row('alpha', kind)]); });
+      assert.equal(await dropForgottenPassword(kind, 'alpha'), '', 'saved elsewhere since');
+      await inOther(() => forget('alpha'));
+      assert.equal(await dropForgottenPassword(kind, 'alpha'), 'pw', 'saved and forgotten while the tab was away');
+
+      await importVaultRows([row('alpha', kind)]);
+      await enter();
+      await inOther(async () => { await forget('alpha'); later(); await importVaultRows([row('alpha', kind)]); });
+      assert.equal(await dropForgottenPassword(kind, 'alpha'), 'pw', 'an entry made after it was forgotten does not bring the password back');
+
+      await enter();
+      await inOther(() => forget('alpha'));
+      later();
+      handOffPassword(kind, 'alpha', 'pw', tab as unknown as Storage);
+      assert.equal(await dropForgottenPassword(kind, 'alpha'), '', 'typed again for this visit');
+      await enter();
+      await notePasswordFromLink(kind, 'alpha', 'pw', tab as unknown as Storage);
+      assert.equal([...Array(tab.length)].some((_, i) => tab.key(i)!.includes('kept')), false, 'a link opens the room by choice');
+      tab.removeItem(key);
+      await noteKeptPassword(kind, 'alpha');
+      assert.equal(tab.length, 0, 'nothing is noted without a password');
+    }
+    assert.deepEqual([...stores.get('rooms')!.keys()], []);
+    assert.equal(typeof stores.get('meta')!.get('forgotten'), 'number', 'what stays names no room');
+    assert.equal(stores.get('meta')!.size, 1);
+  } finally {
+    uninstall();
+  }
+});
+
+test('the note about a kept password goes with the password when the app locks or the device is wiped', async () => {
+  try {
+    installVaultIdb();
+    for (const clear of [clearRoomPasswordHandoffs, (tab: Storage) => wipeRoomStorage(null, tab)]) {
+      const tab = memoryStorage() as unknown as Storage;
+      install('sessionStorage', tab);
+      tab.setItem('chat-pw:alpha', 'pw');
+      await noteKeptPassword('chat', 'alpha');
+      assert.equal(tab.length, 2);
+      clear(tab);
+      assert.equal(tab.length, 0);
+    }
+  } finally {
     uninstall();
   }
 });
