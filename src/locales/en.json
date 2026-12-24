@@ -1196,6 +1196,8 @@
   "whiteboard.noticeClose": "Dismiss",
   "whiteboard.imageUnreadable": "This picture could not be read or made small enough for the board.",
   "whiteboard.imageBoardFull": "The board already holds close to {size} MB of pictures. Delete some before you add more.",
+  "whiteboard.boardFull": "This board has reached its limit of {size} MB. New changes can get lost, and this device may not keep a copy. Delete something to make room.",
+  "whiteboard.importNoRoom": "This import does not fit: a board holds at most {size} MB. Delete something first.",
   "whiteboard.exportEncrypted": "Export encrypted backup",
   "whiteboard.importEncrypted": "Import encrypted backup",
   "whiteboard.passwordPrompt": "The backup file is protected with its own password.",

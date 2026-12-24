@@ -1174,6 +1174,8 @@
   "whiteboard.noticeClose": "Zamknij",
   "whiteboard.imageUnreadable": "Nie udało się odczytać tego obrazu ani zmniejszyć go na tyle, by zmieścił się na tablicy.",
   "whiteboard.imageBoardFull": "Tablica zawiera już prawie {size} MB obrazów. Usuń część, zanim dodasz kolejne.",
+  "whiteboard.boardFull": "Tablica osiągnęła limit {size} MB. Nowe zmiany mogą przepaść, a to urządzenie może nie zachować kopii. Usuń coś, żeby zrobić miejsce.",
+  "whiteboard.importNoRoom": "Ten import się nie zmieści: tablica mieści najwyżej {size} MB. Najpierw coś usuń.",
   "whiteboard.exportEncrypted": "Eksportuj zaszyfrowaną kopię",
   "whiteboard.importEncrypted": "Importuj zaszyfrowaną kopię",
   "whiteboard.passwordPrompt": "Plik kopii zapasowej jest chroniony własnym hasłem.",

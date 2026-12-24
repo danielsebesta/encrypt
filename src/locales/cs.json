@@ -1174,6 +1174,8 @@
   "whiteboard.noticeClose": "Zavřít",
   "whiteboard.imageUnreadable": "Tento obrázek se nepodařilo načíst ani zmenšit natolik, aby se na tabuli vešel.",
   "whiteboard.imageBoardFull": "Tabule už obsahuje téměř {size} MB obrázků. Než přidáš další, některé smaž.",
+  "whiteboard.boardFull": "Tabule dosáhla limitu {size} MB. Nové změny se můžou ztratit a kopie v tomto zařízení se nemusí uložit. Něco smaž, ať je zase místo.",
+  "whiteboard.importNoRoom": "Tenhle import se nevejde, tabule pojme nejvýš {size} MB. Nejdřív něco smaž.",
   "whiteboard.exportEncrypted": "Exportovat šifrovanou zálohu",
   "whiteboard.importEncrypted": "Importovat šifrovanou zálohu",
   "whiteboard.passwordPrompt": "Záloha je chráněna vlastním heslem.",

@@ -12,6 +12,8 @@ import { getWipeEpoch, wipedSince } from './appWipe';
 // Doc updates travel encrypted and double base64 encoded (about 1.8x), so 360 kB parts stay under the relay's 720k-character cap.
 export const DOC_PART_BYTES = 360_000;
 export const MAX_DOC_PARTS = 64;
+/** One limit for the live document, the copy on this device and exports: what a full sync can still carry. */
+export const BOARD_DOC_MAX_BYTES = MAX_DOC_PARTS * DOC_PART_BYTES;
 const HEADER = 13;
 const VERSION = 1;
 const MAX_ASSEMBLIES = 8;
@@ -41,7 +43,7 @@ type Assembly = { parts: (Uint8Array | undefined)[]; got: number; bytes: number;
 export class DocPartAssembler {
   private assemblies = new Map<string, Assembly>();
 
-  constructor(private maxBytes = MAX_DOC_PARTS * DOC_PART_BYTES, private now = () => Date.now()) {}
+  constructor(private maxBytes = BOARD_DOC_MAX_BYTES, private now = () => Date.now()) {}
 
   accept(from: string, part: Uint8Array): { update?: Uint8Array; received: number; total: number } | null {
     if (part.length <= HEADER || part[0] !== VERSION) return null;
@@ -97,7 +99,7 @@ export class DocPartAssembler {
 
 export const BOARD_BACKUP_FORMAT = 'encrypt-click-board';
 export const BOARD_BACKUP_VERSION = 1;
-export const BOARD_BACKUP_MAX_BYTES = 16 * 1024 * 1024;
+export const BOARD_BACKUP_MAX_BYTES = BOARD_DOC_MAX_BYTES;
 const BACKUP_MAX_CHARS = Math.ceil(BOARD_BACKUP_MAX_BYTES / 3) * 4 + 1024;
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
@@ -176,6 +178,15 @@ export function removeBoardChat(chat: Y.Array<unknown>, entries: readonly unknow
   }
 }
 
+/** Entries that sit in the document where the board never reads: under another root, or in the wrong shape under its own. */
+function strayItems(type: Y.AbstractType<any>, kind: 'map' | 'list' | null): Y.Item[] {
+  const stray: Y.Item[] = [];
+  if (kind !== 'map') for (const item of type._map.values()) stray.push(item);
+  if (kind !== 'list') for (let item = type._start; item; item = item.right) stray.push(item);
+  else for (let item = type._start; item; item = item.right) if (!item.countable) stray.push(item);
+  return stray.filter((item) => !item.deleted);
+}
+
 /**
  * Drops what an applied update added but the board does not admit, before anything else reads it, so register it
  * ahead of other observers. The removal is not sent on: every client applies the same rules to what it receives.
@@ -201,6 +212,54 @@ export function guardBoardDoc(doc: Y.Doc, origins: { local: unknown; prune: unkn
     const excess = event.changes.delta.flatMap((change) => (Array.isArray(change.insert) ? change.insert : [])).slice(0, -BOARD_CHAT_KEEP);
     if (excess.length) doc.transact(() => removeBoardChat(chat, excess), origins.prune);
   });
+  doc.on('afterTransaction', (tr: Y.Transaction) => {
+    if (own(tr.origin)) return;
+    const stray: Y.Item[] = [];
+    for (const type of tr.changed.keys()) {
+      if (type._item) continue;
+      const root: unknown = type;
+      stray.push(...strayItems(type, root === records || root === assets ? 'map' : root === chat ? 'list' : null));
+    }
+    if (stray.length) doc.transact((prune) => stray.forEach((item) => item.delete(prune)), origins.prune);
+  });
+}
+
+// Updates that refer to something not received yet wait inside the document, where neither the guard nor clearing the board reaches them.
+const WAITING_MAX_BYTES = BOARD_DOC_MAX_BYTES / 4;
+
+/** Merges remote updates only while the document stays within what can be saved and sent in full. */
+export class BoardDocLimit {
+  private bound = 0;
+  private applying = false;
+
+  constructor(private doc: Y.Doc, readonly maxBytes = BOARD_DOC_MAX_BYTES, private maxWaiting = WAITING_MAX_BYTES) {
+    doc.on('update', (update: Uint8Array) => { if (!this.applying) this.bound += update.length; });
+  }
+
+  /** Whether that many more bytes fit. The size is kept as an upper bound and measured only when the bound would refuse. */
+  fits(bytes: number): boolean {
+    if (this.bound + bytes <= this.maxBytes) return true;
+    this.bound = Y.encodeStateAsUpdate(this.doc).length;
+    return this.bound + bytes <= this.maxBytes;
+  }
+
+  /** False when some of the update was left out. Deletions always pass, or a full board could not be emptied. */
+  apply(update: Uint8Array, origin: unknown): boolean {
+    const fresh = Y.diffUpdate(update, Y.encodeStateVector(this.doc));
+    if (!this.fits(fresh.length) && Y.decodeUpdate(fresh).structs.length) return false;
+    this.applying = true;
+    try {
+      Y.applyUpdate(this.doc, update, origin);
+    } finally {
+      this.applying = false;
+      this.bound += fresh.length;
+    }
+    const { store } = this.doc;
+    if ((store.pendingStructs?.update.length ?? 0) + (store.pendingDs?.length ?? 0) <= this.maxWaiting) return true;
+    store.pendingStructs = null;
+    store.pendingDs = null;
+    return false;
+  }
 }
 
 export type SignedChat = { item: BoardChatItem; signer: string };
@@ -262,14 +321,36 @@ export async function readBoardImport(update: Uint8Array, room: string): Promise
   }
 }
 
+function freshImport(doc: Y.Doc, content: BoardImport) {
+  const records = doc.getMap<unknown>('records');
+  const assets = doc.getMap<unknown>('assets');
+  const fresh = content.records.filter((record) => !records.has(record.id));
+  const used = new Set([...records.values(), ...fresh].map((record) => (record as ShapeRecord | null)?.props?.assetId));
+  return { fresh, pictures: content.assets.filter(([key]) => used.has(key) && !assets.has(key)) };
+}
+
+/** What merging this import would add to the document, in bytes. */
+export function boardImportBytes(doc: Y.Doc, content: BoardImport): number {
+  const { fresh, pictures } = freshImport(doc, content);
+  const probe = new Y.Doc();
+  try {
+    probe.transact(() => {
+      for (const record of fresh) probe.getMap('records').set(record.id, record);
+      for (const [key, asset] of pictures) probe.getMap('assets').set(key, asset);
+      probe.getArray('chat').push(content.chat);
+    });
+    return Y.encodeStateAsUpdate(probe).length;
+  } finally {
+    probe.destroy();
+  }
+}
+
 /** Adds what the board does not hold yet and overwrites nothing. False when the pictures would not fit. */
 export function mergeBoardImport(doc: Y.Doc, content: BoardImport, origin: unknown): boolean {
   const records = doc.getMap<unknown>('records');
   const assets = doc.getMap<unknown>('assets');
   const chat = doc.getArray<unknown>('chat');
-  const fresh = content.records.filter((record) => !records.has(record.id));
-  const used = new Set([...records.values(), ...fresh].map((record) => (record as ShapeRecord | null)?.props?.assetId));
-  const pictures = content.assets.filter(([key]) => used.has(key) && !assets.has(key));
+  const { fresh, pictures } = freshImport(doc, content);
   const added = pictures.reduce((sum, [, asset]) => sum + assetBytes(asset.data), 0);
   if (pictureBytes(assets) + added > BOARD_ASSET_BYTES) return false;
   doc.transact(() => {
@@ -352,7 +433,7 @@ export class BoardSnapshot {
     try {
       const record = await loadLocalBoard(this.channel);
       const update = record ? await openLocalBoard(this.key, this.channel, record.sealed) : null;
-      return update && update.length <= BOARD_BACKUP_MAX_BYTES ? update : null;
+      return update && update.length <= BOARD_DOC_MAX_BYTES ? update : null;
     } finally {
       this.loading = false;
     }
@@ -380,12 +461,18 @@ export class BoardSnapshot {
     return clearLocalBoard(this.channel);
   }
 
-  async save(update: Uint8Array): Promise<void> {
+  /** False when the board is too large to keep. The older copy goes then, as it may hold what was deleted since. */
+  async save(update: Uint8Array): Promise<boolean> {
+    if (update.length > BOARD_DOC_MAX_BYTES) {
+      await this.clear();
+      return false;
+    }
     const revision = ++this.revision;
     const wipeEpoch = getWipeEpoch();
     const stale = () => revision !== this.revision || wipedSince(wipeEpoch);
-    if (stale()) return;
+    if (stale()) return true;
     const sealed = await sealLocalBoard(this.key, this.channel, update);
     if (!stale()) await saveLocalBoard(this.channel, sealed, wipeEpoch);
+    return true;
   }
 }

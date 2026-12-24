@@ -10,13 +10,14 @@ import {
   BoardItemSigners, BoardTrust, PeerSession, freshEnvelope, signBoardItem, stampEnvelope, LIVE_MAX_AGE_MS,
 } from '../src/lib/whiteboardProtocol';
 import {
-  BoardSnapshot, BoardSyncQueue, admitBoardChat, guardBoardDoc, mergeBoardImport, readBoardImport, refusedAssets, takeBoardPassword,
+  BOARD_DOC_MAX_BYTES, BoardDocLimit, BoardSnapshot, BoardSyncQueue, admitBoardChat, boardImportBytes, encodeBoardBackup, guardBoardDoc, parseBoardBackup, splitDocUpdate, mergeBoardImport, readBoardImport, refusedAssets, takeBoardPassword,
 } from '../src/lib/whiteboardSync';
 import { BOARD_ASSET_BYTES, BOARD_CHAT_KEEP, assetBytes, type BoardChatItem } from '../src/lib/whiteboardRecords';
 import { boardLocalKey, openLocalBoard } from '../src/lib/whiteboardCrypto';
 import { allowLocalBoards, forgetLocalBoards, loadLocalBoard, suppressLocalBoards } from '../src/lib/whiteboardLocalStore';
 import { PANIC_FLAG, beginWipeEpoch, endWipeEpoch } from '../src/lib/appWipe';
 import { hkdfKey } from '../src/lib/kdf';
+import { webpPicture } from './boardPictures';
 
 const ROOM = 'channel-a';
 const ORIGINS = { local: 'local', prune: 'prune' };
@@ -49,8 +50,8 @@ const shape = (id: string, type = 'text', props: Record<string, unknown> = { tex
   ({ id, typeName: 'shape', type, x: 0, y: 0, rot: 0, z: 1, props });
 const image = (id: string, assetId: string) => shape(id, 'image', { w: 10, h: 10, assetId });
 // 500 000 bytes of "picture", so 25 fit the 12 MiB budget and the 26th does not.
-const PICTURE_DATA = 'UklGR' + 'A'.repeat(666_663);
-const picture = () => ({ mime: 'image/webp', width: 100, height: 100, data: PICTURE_DATA });
+const PICTURE_DATA = webpPicture(100, 100, 500_001);
+const picture = (width = 100) => ({ mime: 'image/webp', width, height: 100, data: width === 100 ? PICTURE_DATA : webpPicture(width, 100, 500_001) });
 const FITTING = Math.floor(BOARD_ASSET_BYTES / assetBytes(PICTURE_DATA));
 const alias = [1, 2, 3] as [number, number, number];
 
@@ -213,6 +214,90 @@ test('remote entries that are not board content leave the document, local writes
   assert.equal(doc.getMap('records').has('shape:mine'), true);
 });
 
+test('content where the board never reads leaves the document', () => {
+  const doc = guarded();
+  const marker = 'hidden-payload'.repeat(20);
+  receive(doc, (source) => {
+    source.getMap('records').set('shape:ok', shape('shape:ok'));
+    source.getMap('other').set('a', marker);
+    source.getText('text').insert(0, marker);
+    source.getText('text').format(0, 5, { note: marker });
+    source.getArray('list').push([new Y.Map([['a', marker]])]);
+  });
+  for (const root of ['records', 'assets']) receive(doc, (source) => {
+    const shadow = new Y.Doc();
+    shadow.getArray(root).push([marker]);
+    Y.applyUpdate(source, Y.encodeStateAsUpdate(shadow));
+  });
+  receive(doc, (source) => {
+    const shadow = new Y.Doc();
+    shadow.getMap('chat').set('a', marker);
+    shadow.getText('chat2');
+    Y.applyUpdate(source, Y.encodeStateAsUpdate(shadow));
+  });
+  receive(doc, (source) => {
+    const shadow = new Y.Doc();
+    shadow.getText('chat').insert(0, 'abc');
+    shadow.getText('chat').format(0, 2, { note: marker });
+    Y.applyUpdate(source, Y.encodeStateAsUpdate(shadow));
+  });
+  assert.doesNotMatch(Buffer.from(Y.encodeStateAsUpdate(doc)).toString('latin1'), /hidden-payload/);
+  assert.deepEqual([...doc.getMap('records').keys()], ['shape:ok']);
+});
+
+const bulky = (id: string) => shape(id, 'text', { text: 'x'.repeat(10_000), color: 'black', size: 'm' });
+const updateOf = (target: Y.Doc, write: (doc: Y.Doc) => void) => {
+  const source = new Y.Doc();
+  Y.applyUpdate(source, Y.encodeStateAsUpdate(target));
+  const before = Y.encodeStateVector(source);
+  write(source);
+  return Y.encodeStateAsUpdate(source, before);
+};
+
+test('remote updates cannot grow the document past its limit, and a full board can be emptied', () => {
+  const doc = guarded();
+  const limit = new BoardDocLimit(doc, 50_000, 5000);
+  const add = (key: string) => updateOf(doc, (source) => source.getMap('records').set(key, bulky(key)));
+  for (let i = 0; i < 4; i++) assert.equal(limit.apply(add(`shape:${i}`), 'remote'), true);
+  assert.equal(limit.apply(add('shape:big'), 'remote'), false);
+  assert.equal(doc.getMap('records').size, 4);
+  assert.ok(Y.encodeStateAsUpdate(doc).length <= 50_000);
+  assert.equal(limit.apply(Y.encodeStateAsUpdate(doc), 'remote'), true, 'a full sync of what is already here is not counted twice');
+
+  doc.transact(() => { for (let i = 4; i < 9; i++) doc.getMap('records').set(`shape:${i}`, bulky(`shape:${i}`)); }, 'local');
+  const clear = updateOf(doc, (source) => { for (const key of [...source.getMap('records').keys()]) source.getMap('records').delete(key); });
+  assert.equal(limit.apply(clear, 'remote'), true, 'deletions pass even over the limit');
+  assert.equal(doc.getMap('records').size, 0);
+  assert.equal(limit.apply(add('shape:again'), 'remote'), true, 'the freed room is used again');
+});
+
+test('updates that wait for something missing cannot pile up in the document', () => {
+  const doc = guarded();
+  const limit = new BoardDocLimit(doc, 1_000_000, 25_000);
+  const source = new Y.Doc();
+  source.getMap('records').set('shape:first', shape('shape:first'));
+  let last = true;
+  for (let i = 0; i < 3; i++) {
+    const before = Y.encodeStateVector(source);
+    source.getMap('records').set(`shape:${i}`, bulky(`shape:${i}`));
+    last = limit.apply(Y.encodeStateAsUpdate(source, before), 'remote');
+    assert.equal(last, i < 2);
+  }
+  assert.ok(Y.encodeStateAsUpdate(doc).length < 100);
+  assert.equal(limit.apply(Y.encodeStateAsUpdate(source), 'remote'), true);
+  assert.equal(doc.getMap('records').size, 4, 'a full sync brings back what was dropped');
+});
+
+test('a board with a full picture budget still syncs, saves and exports', async () => {
+  const doc = guarded();
+  receive(doc, (source) => { for (let i = 0; i < FITTING; i++) source.getMap('assets').set(`asset:${i}`, picture()); });
+  const update = Y.encodeStateAsUpdate(doc);
+  assert.ok(update.length > 16 * 1024 * 1024 - 700_000);
+  assert.ok(update.length < BOARD_DOC_MAX_BYTES * 0.8, 'with room left for drawings');
+  assert.ok(splitDocUpdate(new Uint8Array(BOARD_DOC_MAX_BYTES)), 'a document at the limit still fits a full sync');
+  assert.ok('update' in parseBoardBackup(encodeBoardBackup(update)));
+});
+
 test('one update cannot push more saved messages to the signature check than the board keeps', async () => {
   const me = await generateSigningIdentity();
   const doc = guarded();
@@ -280,12 +365,30 @@ test('an import reads only admitted board content out of a hostile backup', asyn
   assert.equal(await readBoardImport(new Uint8Array([9, 9, 9, 9]), ROOM), null);
 });
 
+test('a backup keeps its good shapes next to one the board refuses, and its size is known before it is merged', async () => {
+  const source = new Y.Doc();
+  source.getMap('records').set('shape:good', shape('shape:good'));
+  for (const name of ['toString', 'valueOf', 'hasOwnProperty']) {
+    source.getMap('records').set(`shape:${name}`, shape(`shape:${name}`, 'text', { text: '', color: 'black', size: 'm', [name]: 'x' }));
+  }
+  source.getMap('records').set('shape:big', bulky('shape:big'));
+  const content = await readBoardImport(Y.encodeStateAsUpdate(source), ROOM);
+  assert.deepEqual(content?.records.map((r) => r.id).sort(), ['shape:big', 'shape:good']);
+
+  const board = guarded();
+  const bytes = boardImportBytes(board, content!);
+  const before = Y.encodeStateAsUpdate(board).length;
+  mergeBoardImport(board, content!, 'import');
+  assert.ok(Y.encodeStateAsUpdate(board).length - before <= bytes);
+  assert.ok(boardImportBytes(board, content!) < 100, 'what is already on the board is not counted');
+});
+
 test('an import overwrites nothing, counts replaced pictures once and respects the board limits', async () => {
   const me = await generateSigningIdentity();
   const source = new Y.Doc();
   source.getMap('records').set('shape:a', image('shape:a', 'asset:0'));
   source.getMap('records').set('shape:b', image('shape:b', 'asset:new'));
-  source.getMap('assets').set('asset:0', { ...picture(), width: 7 });
+  source.getMap('assets').set('asset:0', picture(7));
   source.getMap('assets').set('asset:new', picture());
   source.getArray('chat').push([await savedItem(me, 'old')]);
   const content = (await readBoardImport(Y.encodeStateAsUpdate(source), ROOM))!;
@@ -342,6 +445,20 @@ test('emptying the board drops the stored copy, an empty board before its first 
   await settle();
   assert.equal(await loadLocalBoard(channel), null);
   assert.equal(await new BoardSnapshot(key, channel).load(), null, 'an offline reopen brings nothing back');
+});
+
+test('a board too large to keep takes its older copy with it', async () => {
+  const key = await localKey();
+  const channel = 'd'.repeat(64);
+  const snapshot = new BoardSnapshot(key, channel);
+  snapshot.follow(true);
+  assert.equal(await snapshot.save(new Uint8Array([1, 2, 3])), true);
+  assert.ok(await loadLocalBoard(channel));
+  assert.equal(await snapshot.save(new Uint8Array(BOARD_DOC_MAX_BYTES + 1)), false);
+  assert.equal(await loadLocalBoard(channel), null);
+  assert.equal(await new BoardSnapshot(key, channel).load(), null, 'deleted content does not return with the older copy');
+  assert.equal(await snapshot.save(new Uint8Array([4])), true);
+  assert.deepEqual(await new BoardSnapshot(key, channel).load(), new Uint8Array([4]), 'saving resumes once it fits again');
 });
 
 test('clearing, emptying or leaving cancels a snapshot that is still being sealed', async () => {
@@ -437,6 +554,11 @@ test('the board component routes untrusted input through the guarded paths', () 
   assert.match(component, /mergeBoardImport\(doc, content, IMPORT_ORIGIN\)/);
   assert.doesNotMatch(component, /Y\.applyUpdate\(ydoc, update, IMPORT_ORIGIN\)/);
   assert.match(component, /admitBoardChat\(ychat, \(item\) => itemSigners\.of\(item, room\), PRUNE_ORIGIN\)/);
+  assert.doesNotMatch(component, /Y\.applyUpdate\(/, 'every update passes the size limit');
+  assert.match(component, /if \(await target\.save\(update\)\) noteBoardSize\(update\.length\);\s+else noteBoardFull\(\);/);
+  assert.match(component, /const parts = docParts\(update\);\s+if \(!parts\) \{\s+noteBoardFull\(\);/, 'a sync that cannot be sent is not silent');
+  assert.equal(component.match(/const entry = burningEntry\(item\);/g)?.length, 2);
+  assert.doesNotMatch(component, /Date\.now\(\) \+ (?:item|burn)\.ttl/);
   assert.match(component, /flushLocalBoardOnLeave\(\);\s+destroyed = true;/);
   assert.doesNotMatch(component, /saveLocalBoard|sealLocalBoard/, 'snapshots are written only through BoardSnapshot');
 });

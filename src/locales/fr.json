@@ -1174,6 +1174,8 @@
   "whiteboard.noticeClose": "Fermer",
   "whiteboard.imageUnreadable": "Impossible de lire cette image ou de la réduire assez pour le tableau.",
   "whiteboard.imageBoardFull": "Le tableau contient déjà près de {size} Mo d’images. Supprimez-en avant d’en ajouter d’autres.",
+  "whiteboard.boardFull": "Le tableau a atteint sa limite de {size} Mo. Les nouvelles modifications peuvent être perdues et cet appareil risque de ne pas garder de copie. Supprimez quelque chose pour faire de la place.",
+  "whiteboard.importNoRoom": "Cet import est trop volumineux : un tableau contient au maximum {size} Mo. Supprimez d’abord quelque chose.",
   "whiteboard.exportEncrypted": "Exporter une sauvegarde chiffrée",
   "whiteboard.importEncrypted": "Importer une sauvegarde chiffrée",
   "whiteboard.passwordPrompt": "Le fichier de sauvegarde est protégé par son propre mot de passe.",

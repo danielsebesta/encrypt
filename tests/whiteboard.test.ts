@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validShapeRecord, validAssetRecord, assetBytes, sanitizeScribbles, validBoardChatItem, IMAGE_MAX_EDGE } from '../src/lib/whiteboardRecords';
+import { validShapeRecord, validAssetRecord, assetBytes, burningEntry, sanitizeScribbles, validBoardChatItem, IMAGE_MAX_EDGE, type BoardChatItem } from '../src/lib/whiteboardRecords';
 import * as Y from 'yjs';
 import { splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES } from '../src/lib/whiteboardSync';
 import {
@@ -11,6 +11,7 @@ import {
 } from '../src/lib/whiteboardBackupCrypto';
 import { boardLocalKey, sealLocalBoard, openLocalBoard } from '../src/lib/whiteboardCrypto';
 import { hkdfKey } from '../src/lib/kdf';
+import { jpegPicture, pngPicture, webpPicture } from './boardPictures';
 
 const FAST = { memory: 8192, iterations: 1, parallelism: 1 };
 
@@ -52,6 +53,52 @@ test('rejects records that could break rendering or leak data', () => {
     [null, 'shape:abc123'],
   ];
   for (const [rec, key] of bad) assert.equal(validShapeRecord(rec, key), false, JSON.stringify(rec)?.slice(0, 80));
+});
+
+test('every prop has to hold the type its shape draws with', () => {
+  const style = { color: 'black', size: 'm' };
+  const geo = { geo: 'rectangle', w: 10, h: 10, dash: 'draw', fill: 'none', ...style };
+  const arrow = { dx: 1, dy: 1, dash: 'solid', ...style };
+  const bad: [string, Record<string, unknown>][] = [
+    ['text', { text: 5, ...style }],
+    ['note', { text: true, ...style }],
+    ['geo', { ...geo, label: 5 }],
+    ['geo', { ...geo, labelScale: -1 }],
+    ['geo', { ...geo, w: '5' }],
+    ['geo', { ...geo, h: true }],
+    ['arrow', { ...arrow, dx: 'x' }],
+    ['line', { ...arrow, dy: null }],
+    ['line', { ...arrow, bend: 'x' }],
+    ['text', { text: '', ...style, scale: '2' }],
+    ['text', { text: '', ...style, scale: true }],
+    ['text', { text: '', ...style, scale: 0 }],
+    ['text', { text: '', ...style, autosize: 1 }],
+    ['text', { text: '', ...style, w: -1 }],
+    ['draw', { pts: [0, 0, 0.5], ...style, done: 'yes' }],
+    ['draw', { pts: [0, 0, 0.5], ...style, note: 'not a prop of a stroke' }],
+    ['image', { w: '10', h: 10, assetId: 'asset:x' }],
+  ];
+  for (const [type, props] of bad) assert.equal(validShapeRecord(shape(type, props), 'shape:abc123'), false, JSON.stringify(props));
+});
+
+test('a prop named after an inherited method is refused without throwing', () => {
+  for (const name of [...Object.getOwnPropertyNames(Object.prototype), 'prototype']) {
+    const props = JSON.parse(`{"text":"","color":"black","size":"m",${JSON.stringify(name)}:"x"}`);
+    assert.equal(validShapeRecord(shape('text', props), 'shape:abc123'), false, name);
+  }
+  assert.equal(validAssetRecord({ mime: 'toString', width: 1, height: 1, data: 'AAAA' }, 'asset:abc'), false);
+});
+
+test('a disappearing message counts from its signed send time', () => {
+  const item = (at: number) => ({ id: 'abc', text: 'x', alias: [1, 2, 3], at, ttl: 10, _pk: 'key', _pq: '', _sig: '', _pqsig: '' }) as BoardChatItem;
+  const now = 1_760_000_000_000;
+  assert.equal(burningEntry(item(now), now)?.expiresAt, now + 10_000);
+  assert.equal(burningEntry(item(now - 4000), now)?.expiresAt, now + 6000, 'a late delivery gets what is left');
+  assert.equal(burningEntry(item(now - 10_000), now), null, 'an expired message does not come back');
+  assert.equal(burningEntry(item(now + 60_000), now)?.expiresAt, now + 10_000, 'a future stamp does not extend it');
+  const id = burningEntry(item(now), now)!.id;
+  assert.equal(validBoardChatItem({ ...item(now), id }), false, 'no saved message can carry the id it is listed under');
+  assert.notEqual(burningEntry({ ...item(now), _pk: 'other' }, now)!.id, id, 'nor can another author');
 });
 
 test('laser trails are trimmed and cleaned for the wire', () => {
@@ -210,11 +257,11 @@ test('board backups with the wrong format, version or encoding are refused', () 
 });
 
 test('embedded pictures must be small raster images whose bytes match their type', () => {
-  const webp = 'UklGR' + 'A'.repeat(1019);
+  const webp = webpPicture(1600, 900, 1024);
   const ok = { mime: 'image/webp', width: 1600, height: 900, data: webp };
   assert.equal(validAssetRecord(ok, 'asset:abc'), true);
-  assert.equal(validAssetRecord({ ...ok, mime: 'image/jpeg', data: '/9j/' + 'A'.repeat(1020) }, 'asset:abc'), true);
-  assert.equal(validAssetRecord({ ...ok, mime: 'image/png', data: 'iVBORw0KGgo' + 'A'.repeat(1013) }, 'asset:abc'), true);
+  assert.equal(validAssetRecord({ ...ok, mime: 'image/jpeg', data: jpegPicture(1600, 900) }, 'asset:abc'), true);
+  assert.equal(validAssetRecord({ ...ok, mime: 'image/png', data: pngPicture(1600, 900) }, 'asset:abc'), true);
   assert.equal(validAssetRecord(ok, 'bad key!'), false);
   assert.equal(validAssetRecord({ ...ok, mime: 'image/svg+xml' }, 'asset:abc'), false);
   assert.equal(validAssetRecord({ ...ok, mime: 'image/jpeg' }, 'asset:abc'), false);
@@ -223,10 +270,34 @@ test('embedded pictures must be small raster images whose bytes match their type
   assert.equal(validAssetRecord({ ...ok, width: 1.5 }, 'asset:abc'), false);
   assert.equal(validAssetRecord({ ...ok, data: webp.slice(0, -1) }, 'asset:abc'), false);
   assert.equal(validAssetRecord({ ...ok, data: webp.slice(0, -4) + '!!!!' }, 'asset:abc'), false);
-  assert.equal(validAssetRecord({ ...ok, data: 'UklGR' + 'A'.repeat(700_003) }, 'asset:abc'), false);
+  assert.equal(validAssetRecord({ ...ok, data: webpPicture(1600, 900, 525_006) }, 'asset:abc'), false);
   assert.equal(validAssetRecord({ ...ok, src: 'data:image/webp;base64,' }, 'asset:abc'), false);
   assert.equal(validAssetRecord(null, 'asset:abc'), false);
   assert.equal(assetBytes('AAAA'), 3);
   assert.equal(assetBytes('AA=='), 1);
   assert.equal(assetBytes('AAA='), 2);
+});
+
+test('the size a picture declares is the size it decodes at', () => {
+  // Encoded by a browser canvas of 37 by 23 pixels, without the colour profile.
+  const lossy = 'UklGRkwAAABXRUJQVlA4IEAAAADQAwCdASolABcAPm02l0ikIyIhJWgAgA2JZwB2AABX74bgAP7zaZf/FAKRw53/6+AKeJAAAAAA';
+  const lossless = 'UklGRjAAAABXRUJQVlA4TCMAAAAvJIAFEA8QEfMfQiCQZLK/6QgR/Y/gAQAAAAAAAAAAAAAAAAA=';
+  const samples: [string, string][] = [
+    ['image/webp', lossy], ['image/webp', lossless], ['image/webp', webpPicture(37, 23)],
+    ['image/png', pngPicture(37, 23)], ['image/jpeg', jpegPicture(37, 23)],
+  ];
+  for (const [mime, data] of samples) {
+    assert.equal(validAssetRecord({ mime, width: 37, height: 23, data }, 'asset:abc'), true, `${mime} ${data.slice(16, 24)}`);
+    assert.equal(validAssetRecord({ mime, width: 1, height: 1, data }, 'asset:abc'), false);
+    assert.equal(validAssetRecord({ mime, width: 23, height: 37, data }, 'asset:abc'), false);
+  }
+  for (const [mime, data] of [['image/webp', webpPicture(16000, 16000)], ['image/png', pngPicture(20000, 20000)], ['image/jpeg', jpegPicture(20000, 20000)]]) {
+    assert.equal(validAssetRecord({ mime, width: 1600, height: 1600, data }, 'asset:abc'), false, mime);
+  }
+  for (const [mime, data] of [
+    ['image/png', 'iVBORw0KGgo' + 'A'.repeat(1013)],
+    ['image/webp', 'UklGR' + 'A'.repeat(1019)],
+    ['image/jpeg', '/9j/' + 'A'.repeat(1020)],
+    ['image/jpeg', '/9j/'],
+  ]) assert.equal(validAssetRecord({ mime, width: 1, height: 1, data }, 'asset:abc'), false, 'no readable header');
 });

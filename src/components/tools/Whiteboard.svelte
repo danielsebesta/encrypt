@@ -14,7 +14,7 @@
   import type { Diff, ShapeRecord, AssetRecord, ScribbleStroke, ToolId, GeoId, Styles } from '@quickdrawjs/core';
   import '@quickdrawjs/core/quickdraw.css';
   import { deriveBoardAccess, boardLocalKey, bytesToB64, b64ToBytes } from '../../lib/whiteboardCrypto';
-  import { assetBytes, sanitizeScribbles, validBoardChatItem, BOARD_CHAT_MAX_TEXT, BOARD_CHAT_KEEP, BOARD_ASSET_BYTES, type BoardAsset, type BoardChatItem, type UnsignedBoardChatItem } from '../../lib/whiteboardRecords';
+  import { assetBytes, burningEntry, sanitizeScribbles, validBoardChatItem, BOARD_CHAT_MAX_TEXT, BOARD_CHAT_KEEP, BOARD_ASSET_BYTES, type BoardAsset, type BoardChatItem, type UnsignedBoardChatItem } from '../../lib/whiteboardRecords';
   import { encodeBoardImage } from '../../lib/whiteboardImages';
   import { sealEnvelope, openEnvelope, freshEnvelope, signBoardItem, verifyBoardItem, BoardItemSigners, ConnectionKeys, LatestFrames, PeerSession, BoardTrust, type WhiteboardKind, type BoardMember } from '../../lib/whiteboardProtocol';
   import { safetyNumber, keyCode } from '../../lib/chatCrypto';
@@ -23,8 +23,8 @@
   import { parseMarkdown, revealSpoilers } from '../../lib/chatMarkdown';
   import { parseBurnSuffix, roomPasswordOk, weakBoardAccepted } from '../../lib/chatRoomSettings';
   import {
-    DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES,
-    admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, mergeBoardImport, takeBoardPassword, BoardSyncQueue, BoardSnapshot,
+    DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES, BOARD_DOC_MAX_BYTES,
+    admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, boardImportBytes, mergeBoardImport, takeBoardPassword, BoardSyncQueue, BoardSnapshot, BoardDocLimit,
   } from '../../lib/whiteboardSync';
   import { encodeEncryptedBoardBackup, decodeEncryptedBoardBackup } from '../../lib/whiteboardBackupCrypto';
   import { isAppLocked } from '../../lib/appLock';
@@ -215,6 +215,7 @@
   let yrecords: Y.Map<ShapeRecord>;
   let yassets: Y.Map<BoardAsset>;
   let ychat: Y.Array<BoardChatItem>;
+  let docLimit: BoardDocLimit;
 
   type ChatView = { id: string; html: string; name: string; color: string; mine: boolean; at: number; expiresAt?: number; pk: string; warn: boolean };
   let chatOpen = false;
@@ -239,6 +240,7 @@
   let camTick = 0;
   let gridOn = true;
   let shapeCount = 0;
+  let entryCount = 0;
   let themeId: 'light' | 'dark' = 'light';
   let styleOpen = false;
   let menuOpen = false;
@@ -369,10 +371,45 @@
     const update = await target.load();
     if (!update || target !== snapshot || destroyed) return;
     try {
-      Y.applyUpdate(ydoc, update, RESTORE_ORIGIN);
+      docLimit.apply(update, RESTORE_ORIGIN);
       if (boardHasContent()) pendingFit = true;
     } catch {}
     target.follow(docHasContent());
+  }
+
+  let boardFull = false;
+  let missedUpdate = false;
+  let refetchTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function boardFullText(): string {
+    return t(dict, 'whiteboard.boardFull').replace('{size}', megabytes(BOARD_DOC_MAX_BYTES));
+  }
+
+  function noteBoardFull() {
+    if (boardFull) return;
+    boardFull = true;
+    showNotice(boardFullText());
+  }
+
+  function megabytes(bytes: number): string {
+    return String(Math.floor(bytes / 1024 / 1024));
+  }
+
+  function applyRemote(update: Uint8Array) {
+    if (docLimit.apply(update, 'remote')) return;
+    missedUpdate = true;
+    noteBoardFull();
+  }
+
+  function noteBoardSize(bytes: number) {
+    if (bytes < BOARD_DOC_MAX_BYTES * 0.9) boardFull = false;
+    // Later edits build on the ones left out, so once there is room again the board has to be fetched whole.
+    if (!missedUpdate || syncProgress || bytes > BOARD_DOC_MAX_BYTES / 2) return;
+    missedUpdate = false;
+    // The deletions that made the room are sent first.
+    refetchTimer = setTimeout(() => {
+      docQueue = docQueue.then(() => { if (!destroyed && !roomFull && !lockedOut) ws?.reconnect(); }).catch(() => {});
+    }, LOCAL_PERSIST_MS);
   }
 
   let persistingLocal = false;
@@ -382,6 +419,7 @@
     if (destroyed || !snapshot || !ydoc) return;
     if (snapshot.follow(docHasContent())) {
       if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+      noteBoardSize(0);
       return;
     }
     if (persistingLocal) {
@@ -397,9 +435,7 @@
     if (!snapshot || !ydoc) return null;
     flushToDoc(true);
     if (!docHasContent()) return null;
-    const update = Y.encodeStateAsUpdate(ydoc);
-    if (!update.length || update.length > BOARD_BACKUP_MAX_BYTES) return null;
-    return update;
+    return Y.encodeStateAsUpdate(ydoc);
   }
 
   async function persistLocalBoard() {
@@ -411,7 +447,8 @@
     persistingLocal = true;
     persistAgain = false;
     try {
-      await target.save(update);
+      if (await target.save(update)) noteBoardSize(update.length);
+      else noteBoardFull();
     } catch {
     } finally {
       persistingLocal = false;
@@ -589,6 +626,7 @@
     yrecords = ydoc.getMap('records');
     yassets = ydoc.getMap('assets');
     ychat = ydoc.getArray('chat');
+    docLimit = new BoardDocLimit(ydoc);
     guardBoardDoc(ydoc, { local: LOCAL_ORIGIN, prune: PRUNE_ORIGIN });
     ychat.observe((_event, tr) => {
       void refreshSavedChat(tr.origin !== LOCAL_ORIGIN && tr.origin !== RESTORE_ORIGIN && tr.origin !== PRUNE_ORIGIN);
@@ -600,6 +638,10 @@
       for (const id of Object.keys(diff.removed)) dirty.add(id);
       scheduleFlush();
     }, { source: 'user' });
+
+    const countEntries = () => { entryCount = yrecords.size + yassets.size; };
+    yrecords.observe(countEntries);
+    yassets.observe(countEntries);
 
     yrecords.observe((event, tr) => {
       if (tr.origin === LOCAL_ORIGIN) return;
@@ -705,7 +747,10 @@
   async function sendDocUpdate(update: Uint8Array, to?: string) {
     if (!cryptoKey || !ws || !verified) return;
     const parts = docParts(update);
-    if (!parts) return;
+    if (!parts) {
+      noteBoardFull();
+      return;
+    }
     const kind = parts.length === 1 ? 'doc' : 'doc-part';
     for (const part of parts) {
       if (to && peers.left(to)) return;
@@ -876,15 +921,17 @@
       }
 
       if (data.kind === 'doc') {
-        Y.applyUpdate(ydoc, b64ToBytes(body.data as string), 'remote');
+        applyRemote(b64ToBytes(body.data as string));
         return;
       }
 
       if (data.kind === 'chat') {
         const item = body.item;
-        if (!validBoardChatItem(item) || !item.ttl || item._pk !== signer || chatBurning.some((m) => m.id === item.id)) return;
+        if (!validBoardChatItem(item) || !item.ttl || item._pk !== signer) return;
         if (await verifyBoardItem(item, channelId) !== signer) return;
-        chatBurning = [...chatBurning, { ...toChatView(item, signer), expiresAt: Date.now() + item.ttl * 1000 }].slice(-BOARD_CHAT_KEEP);
+        const entry = burningEntry(item);
+        if (!entry || chatBurning.some((m) => m.id === entry.id)) return;
+        chatBurning = [...chatBurning, { ...toChatView(item, signer), ...entry }].slice(-BOARD_CHAT_KEEP);
         noteIncomingChat(1);
         return;
       }
@@ -893,7 +940,7 @@
         const result = assembler.accept(from, b64ToBytes(body.data as string));
         if (!result) return;
         syncProgress = result.update ? null : { received: result.received, total: result.total };
-        if (result.update) Y.applyUpdate(ydoc, result.update, 'remote');
+        if (result.update) applyRemote(result.update);
         return;
       }
 
@@ -1210,7 +1257,7 @@
 
   function clearAll() {
     menuOpen = false;
-    if (!editor || !store.size) return;
+    if (!editor || !(store.size || entryCount)) return;
     const doClear = () => {
       onHaptic?.('medium');
       editor?.clearBoard();
@@ -1259,8 +1306,13 @@
     menuOpen = false;
     if (!ydoc) return;
     flushToDoc();
+    const update = Y.encodeStateAsUpdate(ydoc);
+    if (update.length > BOARD_BACKUP_MAX_BYTES) {
+      showNotice(boardFullText());
+      return;
+    }
     const name = roomId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'whiteboard';
-    saveFile(new Blob([encodeBoardBackup(Y.encodeStateAsUpdate(ydoc))], { type: 'application/json' }), `${name}.board.json`);
+    saveFile(new Blob([encodeBoardBackup(update)], { type: 'application/json' }), `${name}.board.json`);
   }
 
   function chooseImport() {
@@ -1306,7 +1358,7 @@
     const file = encryptedImportInput?.files?.[0];
     if (encryptedImportInput) encryptedImportInput.value = '';
     if (!file || !ydoc) return;
-    const tooLarge = t(dict, 'whiteboard.importTooLarge').replace('{size}', String(BOARD_BACKUP_MAX_BYTES / 1024 / 1024));
+    const tooLarge = t(dict, 'whiteboard.importTooLarge').replace('{size}', megabytes(BOARD_BACKUP_MAX_BYTES));
     if (file.size > BOARD_BACKUP_MAX_BYTES * 3) { showNotice(tooLarge); return; }
     pendingEncryptedImport = await file.text();
     openBackupDialog('import');
@@ -1315,12 +1367,16 @@
   async function applyBoardUpdate(update: Uint8Array) {
     const doc = ydoc;
     if (!doc) return;
-    const tooLarge = t(dict, 'whiteboard.importTooLarge').replace('{size}', String(BOARD_BACKUP_MAX_BYTES / 1024 / 1024));
+    const tooLarge = t(dict, 'whiteboard.importTooLarge').replace('{size}', megabytes(BOARD_BACKUP_MAX_BYTES));
     if (update.length > BOARD_BACKUP_MAX_BYTES) { showNotice(tooLarge); return; }
     const content = await readBoardImport(update, channelId);
     if (doc !== ydoc || destroyed) return;
     if (!content) { showNotice(t(dict, 'whiteboard.importInvalid')); return; }
     flushToDoc(true);
+    if (!docLimit.fits(boardImportBytes(doc, content))) {
+      showNotice(t(dict, 'whiteboard.importNoRoom').replace('{size}', megabytes(BOARD_DOC_MAX_BYTES)));
+      return;
+    }
     if (!mergeBoardImport(doc, content, IMPORT_ORIGIN)) { boardFullNotice(); return; }
     editor?.fitContent({ animate: 200 });
     showNotice(t(dict, 'whiteboard.importDone'), false);
@@ -1330,7 +1386,7 @@
     const file = importInput?.files?.[0];
     if (importInput) importInput.value = '';
     if (!file || !ydoc) return;
-    const tooLarge = t(dict, 'whiteboard.importTooLarge').replace('{size}', String(BOARD_BACKUP_MAX_BYTES / 1024 / 1024));
+    const tooLarge = t(dict, 'whiteboard.importTooLarge').replace('{size}', megabytes(BOARD_BACKUP_MAX_BYTES));
     if (file.size > BOARD_BACKUP_MAX_BYTES * 2) { showNotice(tooLarge); return; }
     const parsed = parseBoardBackup(await file.text());
     if ('error' in parsed) { showNotice(parsed.error === 'too-large' ? tooLarge : t(dict, 'whiteboard.importInvalid')); return; }
@@ -1376,7 +1432,7 @@
     } catch (err) {
       const message = err instanceof Error ? err.message : '';
       if (message === 'too-large') {
-        backupError = t(dict, 'whiteboard.importTooLarge').replace('{size}', String(BOARD_BACKUP_MAX_BYTES / 1024 / 1024));
+        backupError = t(dict, 'whiteboard.importTooLarge').replace('{size}', megabytes(BOARD_BACKUP_MAX_BYTES));
       } else if (message === 'Wrong password') {
         backupWrongPassword = true;
         void focusFirstInvalid(backupFieldsEl);
@@ -1491,7 +1547,8 @@
     let item: BoardChatItem;
     try { item = await signBoardItem(boardKey, draft, channelId); } catch { return; }
     if (burn) {
-      chatBurning = [...chatBurning, { ...toChatView(item, myPk), expiresAt: Date.now() + burn.ttl * 1000 }];
+      const entry = burningEntry(item);
+      if (entry) chatBurning = [...chatBurning, { ...toChatView(item, myPk), ...entry }];
       try {
         const payload = await seal('chat', { item });
         if (payload) socketSend(JSON.stringify({ type: 'envelope', kind: 'chat', payload, id: 'chat-' + genId() }), true);
@@ -1599,6 +1656,7 @@
     if (laserTimer) clearTimeout(laserTimer);
     if (noticeTimer) clearTimeout(noticeTimer);
     clearTimeout(readyTimer);
+    clearTimeout(refetchTimer);
     ydoc?.destroy();
   });
 </script>
@@ -1872,7 +1930,7 @@
                     {#snippet media()}<Icon name={isFullscreen ? 'minimize-2' : 'maximize-2'} size={20} />{/snippet}
                   </MenuListItem>
                 {/if}
-                <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: shapeCount === 0 }} title={t(dict, 'whiteboard.clear')} colors={{ menuListItemTextIos: 'text-ios-danger', menuListItemTextMaterial: 'text-md-light-error dark:text-md-dark-error' }} onClick={clearAll}>
+                <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: !shapeCount && !entryCount }} title={t(dict, 'whiteboard.clear')} colors={{ menuListItemTextIos: 'text-ios-danger', menuListItemTextMaterial: 'text-md-light-error dark:text-md-dark-error' }} onClick={clearAll}>
                   {#snippet media()}<Icon name="trash" size={20} />{/snippet}
                 </MenuListItem>
               </MenuList>
@@ -1916,7 +1974,7 @@
                   <Icon name={isFullscreen ? 'minimize-2' : 'maximize-2'} />{t(dict, isFullscreen ? 'whiteboard.exitFullscreen' : 'whiteboard.fullscreen')}
                 </button>
               {/if}
-              <button type="button" class="menu__item menu__item--danger" role="menuitem" on:click={clearAll} disabled={shapeCount === 0}>
+              <button type="button" class="menu__item menu__item--danger" role="menuitem" on:click={clearAll} disabled={!shapeCount && !entryCount}>
                 <Icon name="trash" />{t(dict, 'whiteboard.clear')}
               </button>
             </div>

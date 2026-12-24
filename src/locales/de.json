@@ -1174,6 +1174,8 @@
   "whiteboard.noticeClose": "Schließen",
   "whiteboard.imageUnreadable": "Dieses Bild ließ sich nicht lesen oder nicht klein genug für das Board machen.",
   "whiteboard.imageBoardFull": "Das Board enthält schon fast {size} MB an Bildern. Lösche einige, bevor du weitere hinzufügst.",
+  "whiteboard.boardFull": "Das Board hat seine Grenze von {size} MB erreicht. Neue Änderungen können verloren gehen, und dieses Gerät behält eventuell keine Kopie. Lösche etwas, um Platz zu schaffen.",
+  "whiteboard.importNoRoom": "Dieser Import passt nicht: Ein Board fasst höchstens {size} MB. Lösche zuerst etwas.",
   "whiteboard.exportEncrypted": "Verschlüsseltes Backup exportieren",
   "whiteboard.importEncrypted": "Verschlüsseltes Backup importieren",
   "whiteboard.passwordPrompt": "Die Sicherungsdatei ist mit einem eigenen Passwort geschützt.",
