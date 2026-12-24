@@ -20,7 +20,9 @@
   import { safetyNumber, keyCode } from '../../lib/chatCrypto';
   import type { SigningIdentity } from '../../lib/roomSignature';
   import { loadRoomIdentity, loadTrustTable, saveTrustTable } from '../../lib/chatIdentity';
-  import { getWipeEpoch, wipedSince } from '../../lib/appWipe';
+  import { getWipeEpoch, isWipeInProgress, watchDeviceWipe, wipedSince, wipeRoomStorage, type WipeStage } from '../../lib/appWipe';
+  import { forgetLocalBoards } from '../../lib/whiteboardLocalStore';
+  import { notePasswordFromLink, vouchForPassword } from '../../lib/roomVault';
   import { parseMarkdown, revealSpoilers } from '../../lib/chatMarkdown';
   import { checkRoomPassword, parseBurnSuffix, roomPasswordOk, weakBoardAccepted } from '../../lib/chatRoomSettings';
   import {
@@ -54,6 +56,7 @@
   export let appMode = false;
   export let onExitApp: (() => void) | undefined = undefined;
   export let onPasswordAccepted: ((password: string) => void) | undefined = undefined;
+  export let onForgotten: (() => void) | undefined = undefined;
   export let onClearRequest: ((doClear: () => void) => void) | undefined = undefined;
   export let onConnStatus: ((status: 'connected' | 'connecting' | 'loading' | 'offline') => void) | undefined = undefined;
   export let onHaptic: ((type: 'light' | 'medium' | 'success' | 'warning') => void) | undefined = undefined;
@@ -162,6 +165,17 @@
   let snapshot: BoardSnapshot | null = null;
   let persistTimer: ReturnType<typeof setTimeout> | null = null;
   let destroyed = false;
+  let dropped = false;
+  let keepsRecords = true;
+
+  // The board stays open after it is forgotten, but nothing it does from then on may be stored for it again.
+  function stopKeepingRecords() {
+    keepsRecords = false;
+    if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+    snapshot?.invalidate();
+    snapshot = null;
+    onForgotten?.();
+  }
 
   let connected = false;
   let netOffline = false;
@@ -312,12 +326,15 @@
     sharePassword = share;
     readyOpen = !!share;
     if (password) {
+      if (password === linked) void notePasswordFromLink('whiteboard', roomId, linked);
       passwordInput = password;
       await enterWithPassword(password);
     } else {
       needsPassword = true;
     }
   }
+
+  let linkedPassword = '';
 
   // An invite pasted into a tab that already shows this board changes only the fragment and loads nothing.
   function onHashChange() {
@@ -332,6 +349,7 @@
       leaveUnconfirmedBoard();
     }
     entryRun++;
+    linkedPassword = linked.trim();
     passwordInput = linked;
     passwordError = '';
   }
@@ -366,7 +384,10 @@
       passwordEl?.focus();
       return;
     }
-    await enterWithPassword(passwordInput.trim());
+    const typed = passwordInput.trim();
+    if (typed === linkedPassword) void notePasswordFromLink('whiteboard', roomId, typed);
+    else vouchForPassword('whiteboard', roomId);
+    await enterWithPassword(typed);
   }
 
   // The board name alone would mix groups that only share a name, so everything about who is who hangs on the channel.
@@ -383,7 +404,7 @@
     myPk = key.publicKey;
     memberList = [];
     memberCodes = {};
-    trust = new BoardTrust(loadTrustTable(room), { pk: myPk, key: identity.key, name: identity.name }, (table) => saveTrustTable(room, table), onTrustChange, labelName);
+    trust = new BoardTrust(loadTrustTable(room), { pk: myPk, key: identity.key, name: identity.name }, (table) => { if (keepsRecords && !isWipeInProgress()) saveTrustTable(room, table); }, onTrustChange, labelName);
     myKeyCode = await keyCode(myPk);
     return true;
   }
@@ -1732,7 +1753,7 @@
   }
 
   $: if (typeof window !== 'undefined') {
-    if (verified) window.addEventListener('beforeunload', beforeUnloadHandler);
+    if (verified && !dropped) window.addEventListener('beforeunload', beforeUnloadHandler);
     else window.removeEventListener('beforeunload', beforeUnloadHandler);
   }
 
@@ -1750,7 +1771,54 @@
   let chatTimer: ReturnType<typeof setInterval>;
   let themeObserver: MutationObserver | null = null;
 
+  let stopWatchingWipe: (() => void) | undefined;
+
+  // Another tab wiped the device: this page forgets the board before it reloads.
+  function dropBoard(stage: WipeStage) {
+    dropped = true;
+    destroyed = true;
+    entryRun++;
+    window.removeEventListener('beforeunload', beforeUnloadHandler);
+    // The reload would open the board this address names. In the app, the shell changes the address.
+    if (!appMode) history.replaceState(null, '', '/whiteboard');
+    if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+    if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+    snapshot?.invalidate();
+    snapshot = null;
+    boardSync.clear();
+    ws?.close();
+    ws = null;
+    cryptoKey = null;
+    boardKey = null;
+    accessToken = '';
+    passwordInput = '';
+    linkedPassword = '';
+    sharePassword = '';
+    acceptedPassword = '';
+    backupPassword = '';
+    backupPasswordConfirm = '';
+    pendingEncryptedImport = '';
+    chatInput = '';
+    connected = false;
+    verified = false;
+    verifying = true;
+    needsPassword = false;
+    if (ydoc) openDoc();
+    store.remove(store.all().map((r) => r.id), 'remote');
+    dirty.clear();
+    chatSaved = [];
+    chatBurning = [];
+    cursors = [];
+    onlineUsers = [];
+    memberList = [];
+    memberCodes = {};
+    trust = null;
+    wipeRoomStorage(stage === 'running' ? localStorage : null, sessionStorage);
+    if (stage === 'running') return forgetLocalBoards();
+  }
+
   onMount(() => {
+    stopWatchingWipe = watchDeviceWipe(dropBoard);
     initRoom();
     fullscreenSupported = !!document.fullscreenEnabled;
     document.addEventListener('visibilitychange', handleVisibility);
@@ -1783,6 +1851,7 @@
   });
 
   onDestroy(() => {
+    stopWatchingWipe?.();
     flushLocalBoardOnLeave();
     destroyed = true;
     boardSync.clear();
@@ -2069,7 +2138,7 @@
                 </MenuListItem>
                 <ListItem text={t(dict, 'whiteboard.backupHint')} />
                 <div on:click={() => { menuOpen = false; }} role="presentation">
-                  <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} variant="konsta" />
+                  <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} variant="konsta" onforget={stopKeepingRecords} />
                 </div>
                 <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: shapeCount === 0 }} title={t(dict, 'whiteboard.zoomFit')} onClick={zoomFit}>
                   {#snippet media()}<Icon name="maximize" size={20} />{/snippet}
@@ -2114,7 +2183,7 @@
                 <Icon name="upload" />{t(dict, 'whiteboard.importEncrypted')}
               </button>
               <p id="wb-backup-hint" class="hint wb-menu-hint" role="presentation">{t(dict, 'whiteboard.backupHint')}</p>
-              <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} variant="menu" />
+              <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} variant="menu" onforget={stopKeepingRecords} />
               <button type="button" class="menu__item" role="menuitem" on:click={zoomFit} disabled={shapeCount === 0}>
                 <Icon name="maximize" />{t(dict, 'whiteboard.zoomFit')}
               </button>

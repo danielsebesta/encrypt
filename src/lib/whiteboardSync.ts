@@ -523,7 +523,7 @@ export function takeBoardPassword(
   }
   const handed = from.locked ? '' : take('whiteboard-password');
   const share = from.locked ? '' : take('whiteboard-share-password');
-  const password = (from.appMode ? '' : handed) || from.linkKey() || (from.locked ? '' : storage.getItem(`wb-pw:${room}`)) || '';
+  const password = from.linkKey() || (from.appMode ? '' : handed) || (from.locked ? '' : storage.getItem(`wb-pw:${room}`)) || '';
   // The invite card only ever shows the password this board is opened with.
   return { password, share: share === password ? share : '' };
 }

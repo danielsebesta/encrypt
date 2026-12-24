@@ -3,7 +3,8 @@
   import Icon from '../Icon.svelte';
   import { t } from '../../lib/t';
   import { listContacts, type Contact } from '../../lib/contacts';
-  import { identityState, warmIdentity, type IdentityKind } from '../../lib/identityVault';
+  import { dropIdentityCache, identityState, warmIdentity, type IdentityKind } from '../../lib/identityVault';
+  import { getWipeEpoch, watchDeviceWipe, wipedSince } from '../../lib/appWipe';
   import { RECIPIENT_SLOTS } from '../../lib/recipientEnvelope';
   import type { Card } from '../../lib/identity';
 
@@ -19,19 +20,33 @@
   let loaded = false;
 
   async function load() {
+    const epoch = getWipeEpoch();
     await warmIdentity();
     const [state, list] = await Promise.all([identityState(), listContacts()]);
+    if (wipedSince(epoch)) return;
     own = state.state === 'ready' ? { kind: state.kind, card: state.card } : null;
     contacts = list;
     selected = selected.filter((id) => list.some((c) => c.id === id));
     loaded = true;
   }
 
+  function dropKeys() {
+    dropIdentityCache();
+    contacts = [];
+    own = null;
+    selected = [];
+    keyPassword = '';
+  }
+
   onMount(() => {
+    const stopWatching = watchDeviceWipe(dropKeys);
     void load();
     const onVisible = () => { if (document.visibilityState === 'visible') void load(); };
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
+    return () => {
+      stopWatching();
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   });
 
   $: count = selected.length + (own && includeSelf ? 1 : 0);

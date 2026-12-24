@@ -157,7 +157,8 @@
   async function forget(room: RoomEntry) {
     error = '';
     try {
-      const { pushEnded } = await forgetRoom(room);
+      const { pushEnded, cleared } = await forgetRoom(room);
+      await cleared;
       rooms = rooms.filter((r) => r.id !== room.id);
       notice = t(dict, 'rooms.forgotten');
       void pushEnded.then((ended) => {
@@ -288,6 +289,7 @@
                 {#if confirming === room.id}
                   <div class="grid basis-full gap-2">
                     <p class="text-sm text-text">{t(dict, 'rooms.forgetConfirm').replace('{name}', room.label)}</p>
+                    <p class="hint">{t(dict, room.kind === 'whiteboard' ? 'rooms.forgetBoardNote' : 'rooms.forgetNote')}</p>
                     <div class="actions">
                       <button type="button" class="btn-secondary btn-sm" onclick={() => { confirming = null; }}>{t(dict, 'rooms.cancel')}</button>
                       <button type="button" class="btn-secondary btn-sm text-danger" onclick={() => forget(room)}>{t(dict, 'rooms.forget')}</button>

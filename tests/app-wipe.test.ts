@@ -116,7 +116,7 @@ test('a current panic flag in any storage counts as a wipe in progress', () => {
 
 test('clearing password handoffs leaves sealed drafts and room config alone', () => {
   const session = memoryStorage({
-    'chat-pw:alpha': 'x', 'wb-pw:board': 'x', 'chat-password': 'x', 'chat-share-password': 'x', 'whiteboard-password': 'x',
+    'chat-pw:alpha': 'x', 'wb-pw:board': 'x', 'room-link:chat:alpha': '1', 'whiteboard-password': 'x',
     'whiteboard-share-password': 'x', 'chat-room-config': '{}', 'encrypt.click:chat-schedule:v1:alpha:main': 'sealed',
   });
   clearRoomPasswordHandoffs(session);

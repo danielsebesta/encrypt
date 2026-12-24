@@ -42,7 +42,14 @@ const board = readFileSync(new URL('../src/components/tools/Whiteboard.svelte', 
 const boardDeclarations = declared(ts.createSourceFile('Whiteboard.ts', /<script lang="ts">([\s\S]*?)<\/script>/.exec(board)![1], ts.ScriptTarget.ES2022, true));
 
 /** Runs the component's own declarations. Everything they refer to but `names` omits comes from `scope`. */
-const load = (names: string[], scope: Record<string, unknown>) => loadFrom(declarations, names, scope);
+const load = (names: string[], scope: Record<string, any>) => {
+  const usual: Record<string, unknown> = {
+    destroyed: false, keepsRecords: true, mayStore: () => scope.keepsRecords && !isWipeInProgress(),
+    storeTrust: (table: unknown) => scope.saveTrustTable?.(scope.trustRoom, table), notePasswordFromLink: async () => {}, vouchForPassword: noop,
+  };
+  for (const [name, value] of Object.entries(usual)) if (!(name in scope) && !names.includes(name)) scope[name] = value;
+  return loadFrom(declarations, names, scope);
+};
 
 function loadFrom(source: Map<string, string>, names: string[], scope: Record<string, unknown>): Record<string, any> {
   const code = names.map((name) => {
@@ -56,6 +63,7 @@ function loadFrom(source: Map<string, string>, names: string[], scope: Record<st
 }
 
 const noop = () => {};
+const BOARD = `chat-${'0f'.repeat(16)}`;
 const hex = (name: string) => Buffer.from(name).toString('hex').padEnd(16, '0').slice(0, 16);
 const own = (signer: string, name: string) => ownedId(signer, hex(name));
 function gate() {
@@ -106,7 +114,7 @@ function inbox() {
   };
   const fns = load([
     'processSigned', 'seenKey', ...BURNS, 'removeBurnedMessage',
-    'normalizeWhiteboardInvite', 'addWhiteboardInviteMessage',
+    'INVITED_BOARD_RE', 'normalizeWhiteboardInvite', 'addWhiteboardInviteMessage',
   ], scope);
   const deliver = (signer: string, value: Record<string, unknown>, conn?: string) => {
     const parsed = { ...JSON.parse(stampPayload(JSON.stringify({ nick: signer, conn, ...value }), 'room')), _pk: signer };
@@ -528,6 +536,18 @@ test('a rename notice speaks only for its signer, from a name that key held', ()
   assert.equal(scope.messages[2].text, 'Quiet Otter is now Mallory');
 });
 
+test('a member who tried many names can still announce a rename, and earlier notices stay unmarked', () => {
+  const { scope, applyMemberEvent, noteMember, noticeFlagged } = people();
+  noteMember('alice-key', named('Alice'));
+  assert.equal(applyMemberEvent(own('alice-key', 'j'), { kind: 'joined', nick: 'Alice', createdAt: Date.now() }, 'alice-key'), true);
+  for (let i = 0; i < 7; i++) noteMember('alice-key', named(`Try-${i}x`));
+  noteMember('alice-key', named('Alice'));
+  noteMember('alice-key', named('Zoe'));
+  assert.equal(applyMemberEvent(own('alice-key', 'r'), { kind: 'renamed', from: 'Alice', to: 'Zoe', nick: 'Zoe', createdAt: Date.now() }, 'alice-key'), true);
+  assert.deepEqual(scope.messages.map((msg: any) => [msg.text, noticeFlagged(msg.notice, [])]), [['Alice joined', false], ['Alice is now Zoe', false]]);
+  assert.equal(noteMember('mallory-key', named('Alice')), false);
+});
+
 test('a refused notice is not stored and cannot return with the history', async () => {
   const { scope, stored, deliver } = inbox();
   const alice = `${'A'.repeat(43)}.${'A'.repeat(43)}`;
@@ -591,7 +611,7 @@ for (const file of ['ChatRoom', 'Whiteboard']) {
     const tables = new Map<string, any>();
     const onBoard = file === 'Whiteboard';
     const scope: any = {
-      roomId: 'party', sharePassword: 'pw-a', dict: {}, destroyed: false, getWipeEpoch, wipedSince, loadLabel, takeChosenLabel, bindLabel, aliasName, aliasColor, aliasWire, aliasKey, nicknameKey,
+      roomId: 'party', sharePassword: 'pw-a', dict: {}, destroyed: false, keepsRecords: true, isWipeInProgress, getWipeEpoch, wipedSince, loadLabel, takeChosenLabel, bindLabel, aliasName, aliasColor, aliasWire, aliasKey, nicknameKey,
       loadRoomIdentity: async (room: string) => ({ publicKey: `key of ${room}` }), loadTrustTable: (room: string) => tables.get(room) ?? {},
       saveTrustTable: (room: string, table: unknown) => { tables.set(room, table); }, keyCode: async () => '', loadVerified: () => new Set(), loadBurned: noop, genId: () => hex('g'), ownedId,
       alias: newAlias(), nickname: null, identity: {}, me: {}, boardKey: null, identityRoom: '', roomIdentity: null, mySignerId: '', myPk: '', memberList: [], memberCodes: {}, trust: null, onTrustChange: noop,
@@ -630,7 +650,7 @@ for (const file of ['ChatRoom', 'Whiteboard']) {
 
 test('a board invite names its signer and flags an unknown key', async () => {
   const { scope, deliver } = inbox();
-  await deliver('mallory', { type: 'whiteboard-invite', id: own('mallory', 'w'), roomId: 'chat-board', password: 'secret' });
+  await deliver('mallory', { type: 'whiteboard-invite', id: own('mallory', 'w'), roomId: BOARD, password: 'secret' });
   assert.equal(scope.messages[0].pk, 'mallory');
   assert.equal(scope.messages[0].keyWarning, true);
 });
@@ -638,7 +658,7 @@ test('a board invite names its signer and flags an unknown key', async () => {
 test('a rename from an untrusted key flags its messages and leaves the member list alone', async () => {
   const { scope, deliver } = inbox();
   await deliver('mallory', says('mallory', 'm', 'hi'));
-  await deliver('mallory', { type: 'whiteboard-invite', id: own('mallory', 'w'), roomId: 'chat-board', password: 'secret' });
+  await deliver('mallory', { type: 'whiteboard-invite', id: own('mallory', 'w'), roomId: BOARD, password: 'secret' });
   scope.onlineUsers = [{ key: 'alice', name: 'alice' }];
   await deliver('mallory', { type: 'rename', nick: 'alice' });
   assert.deepEqual(scope.onlineUsers, [{ key: 'alice', name: 'alice' }]);
@@ -1579,13 +1599,116 @@ test('the standalone page does not enter with a kept password while the app is l
   }
 });
 
-test('opening a board from the app hands its password to that board only', () => {
+test('an invite to a board under any name but a generated one is dropped', async () => {
+  const { scope, deliver } = inbox();
+  for (const roomId of ['team-board', 'chat-board', `${BOARD}0`, BOARD.toUpperCase(), ` ${BOARD}`, '../chat', 7]) {
+    await deliver('mallory', { type: 'whiteboard-invite', id: own('mallory', `w${roomId}`), roomId, password: 'secret' });
+  }
+  assert.equal(scope.messages.length, 0);
+  const { genWhiteboardRoomId } = load(['genWhiteboardRoomId'], { genId: () => hex('g') });
+  await deliver('mallory', { type: 'whiteboard-invite', id: own('mallory', 'ok'), roomId: genWhiteboardRoomId(), password: 'secret' });
+  assert.equal(scope.messages.length, 1, 'the names this app makes are accepted');
+});
+
+test('settings left by a room that never opened reach no other room', async () => {
+  const start = async (roomId: string, stored: Record<string, string>, link: string | null = null, appMode = false) => {
+    const storage = memoryStorage();
+    for (const [key, value] of Object.entries(stored)) storage.setItem(key, value);
+    const entered: string[] = [];
+    const noted: string[] = [];
+    const scope: any = {
+      window: {}, appShotsEnabled: () => false, sessionStorage: storage, roomId, takeRoomKeyFromHash: () => link, isAppLocked: () => false, appMode, savedPasswordReady: false,
+      checkingRoom: false, needsPassword: false, passwordInput: '', sharePassword: '', weakOk: false, pendingRoomConfig: null, roomConfig: { mode: 'live' }, normalizeChatMode,
+      notePasswordFromLink: async (...args: string[]) => { noted.push(args.join(' ')); }, enterWithPassword: async (password: string) => { entered.push(password); },
+    };
+    await load(['initChat', 'normalizeRoomConfig'], scope).initChat();
+    assert.equal(storage.data.has('chat-room-config'), false);
+    return { entered, noted, share: scope.sharePassword, weakOk: scope.weakOk, mode: scope.pendingRoomConfig?.mode ?? null };
+  };
+  const config = JSON.stringify({ room: 'a', created: true, mode: 'ttl-3600', authMode: 'password', createdAt: 1, v: 3, weakOk: true });
+  const left = { 'chat-pw:a': 'dummy-a', 'chat-room-config': config };
+  const none = { share: '', weakOk: false, mode: null, noted: [] };
+  assert.deepEqual(await start('a', left), { entered: ['dummy-a'], share: 'dummy-a', weakOk: true, mode: 'ttl-3600', noted: [] });
+  for (const appMode of [false, true]) {
+    assert.deepEqual(await start('b', { ...left, 'chat-pw:b': 'dummy-b' }, null, appMode), { ...none, entered: ['dummy-b'] });
+    assert.deepEqual(await start('b', left, null, appMode), { ...none, entered: [] });
+  }
+  assert.deepEqual(await start('b', left, 'linked'), { ...none, entered: ['linked'], noted: ['chat b linked'] });
+  assert.deepEqual(await start('a', left, 'linked'), { ...none, entered: ['linked'], noted: ['chat a linked'] });
+});
+
+test('a chat that is closed while it opens does not connect', async () => {
+  for (const stage of ['none', 'history', 'outbox', 'keys']) {
+    const sockets: string[] = [];
+    const local = memoryStorage();
+    let closedSession = 0;
+    const scope: any = {
+      destroyed: false, ws: null, pendingSecret: { base: {} }, cryptoKey: null, localKey: null, fsSession: null, channelId: 'c', clientId: 'me', roomIdentity: { publicKey: 'me' }, roomId: 'r',
+      keyConfig: null, roomConfig: {}, localHistoryKey: '', localHistoryLoaded: false, needsPassword: false, checkingRoom: true, verifying: false, serverConnectStartedAt: 0, partyHost: 'relay',
+      roomMessageKey: async () => ({}), roomForwardSecret: async () => new Uint8Array(32), forwardLocalKey: async () => ({}), localStorage: local, configStamp: () => 'live', MODE_PREFIX: 'mode:', LOCAL_HISTORY_PREFIX: 'h:',
+      ForwardSecrecySession: { create: async () => { if (stage === 'keys') scope.destroyed = true; return { destroy: () => { closedSession++; } }; } },
+      onRoomMode: noop, wantTimer: undefined, serverPresence: 0, announceJoined: noop, restoreScheduledDrafts: noop,
+      restoreLocalHistory: async () => { if (stage === 'history') scope.destroyed = true; }, restoreOutbox: async () => { if (stage === 'outbox') scope.destroyed = true; },
+      PartySocket: class { constructor() { sockets.push('open'); } addEventListener() {} }, heartbeatInterval: undefined, setInterval: () => 0,
+    };
+    await load(['unlockRoom', 'connectWs', 'dropForwardSecrecy'], scope).unlockRoom({ mode: 'live' });
+    assert.equal(sockets.length, stage === 'none' ? 1 : 0, stage);
+    if (stage === 'keys') assert.deepEqual([closedSession, scope.cryptoKey, local.data.size], [1, null, 0]);
+  }
+});
+
+test('a chat forgotten while it is open stores nothing more', async () => {
+  const local = memoryStorage();
+  const session = memoryStorage();
+  const scope: any = {
+    ...burnScope(), localStorage: local, sessionStorage: session, isWipeInProgress, keepsRecords: true, verifiedPks: new Set(), trustRoom: 'chat:c', trustTable: {}, safetyPrompt: null,
+    saveTrustTable: (room: string) => local.setItem(`trust:${room}`, '{}'), localHistoryKey: 'k', localKey: {}, burnedIds: new BurnedIds(10), LOCAL_HISTORY_LIMIT: 10, getWipeEpoch, wipedSince,
+    sealLocal: async () => 'sealed', outboxPersistTimer: undefined, onForgotten: () => session.setItem('told', '1'), roomId: 'r', channelId: 'c', cryptoKey: {}, scheduledDrafts: [{}],
+    writeSealedOutbox: async () => session.setItem('outbox', 'x'), writeSealedDrafts: async () => session.setItem('drafts', 'x'), unsentEntries: () => [{}], sealMessage: noop, outboxRestoredFor: 'c',
+  };
+  const fns = load([
+    ...HISTORY.filter((name) => name !== 'forgetLocalMessage'), 'mayStore', 'stopKeepingRecords', 'VERIFIED_PREFIX', 'setVerified', 'storeTrust', 'BURNED_PREFIX', 'MAX_STORED_BURNS', 'readBurned', 'rememberBurned', 'burnLasts',
+    'outboxWrite', 'writeOutbox', 'persistOutboxNow', 'persistScheduledDrafts',
+  ], scope);
+  const act = async () => {
+    fns.setVerified('alice', true);
+    fns.storeTrust({});
+    fns.rememberBurned(own('me', 'x'), true);
+    fns.persistOutboxNow();
+    await fns.persistScheduledDrafts();
+    await fns.storeLocalSigned('id', 'signed', 1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  await act();
+  assert.equal(local.data.size, 4);
+  assert.equal(session.data.size, 2);
+  const late = fns.storeLocalSigned('id-2', 'signed', 1);
+  await fns.stopKeepingRecords();
+  local.data.clear();
+  session.data.clear();
+  await late;
+  await act();
+  assert.deepEqual([local.data.size, session.data.size], [0, 0]);
+});
+
+test('opening a board from the app leaves its password to the app', () => {
   const storage = memoryStorage();
   const opened: string[] = [];
   load(['openWhiteboardNewTab'], { composerMenuOpen: true, appMode: true, onOpenBoardApp: (id: string) => opened.push(id), sessionStorage: storage })
     .openWhiteboardNewTab({ roomId: 'chat-board', password: 'pw' });
-  assert.deepEqual([...storage.data], [['wb-pw:chat-board', 'pw']]);
+  assert.deepEqual([...storage.data], [], 'the app checks its saved boards before it stores anything');
   assert.deepEqual(opened, ['chat-board']);
+});
+
+test('a board opened in its own tab gets the password under its own name before the tab moves on', async () => {
+  const order: string[] = [];
+  const storage = memoryStorage();
+  const tab = { sessionStorage: storage, location: { set href(url: string) { order.push(`${url} ${[...storage.data].join()}`); } } };
+  await load(['openWhiteboardNewTab'], {
+    composerMenuOpen: true, appMode: false, getWhiteboardUrl: () => 'board-url', sessionStorage: memoryStorage(),
+    notePasswordFromLink: async (_: string, __: string, ___: string, given: unknown) => { await Promise.resolve(); order.push(given === storage ? 'noted' : 'wrong tab'); },
+  }).openWhiteboardNewTab({ roomId: BOARD, password: 'pw' }, tab);
+  assert.deepEqual(order, ['noted', `board-url wb-pw:${BOARD},pw`]);
 });
 
 test('every variable the loaded declarations assign was provided to them', () => {

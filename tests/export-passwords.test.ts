@@ -141,7 +141,7 @@ test('a board key pasted into an open tab leaves the address bar and is asked ab
   assert.match(board, /window\.removeEventListener\('hashchange', onHashChange\)/);
 });
 
-test('a board opened with a handed-over password still clears a key from the address bar', async () => {
+test('a password in the link wins over one handed to a board that never opened, and leaves the address bar', async () => {
   const stored = new Map([['whiteboard-password', 'handed']]);
   const entered: string[] = [];
   await withAddress(withRoomKey('https://x.test/whiteboard/team', 'from link'), async (address) => {
@@ -149,9 +149,11 @@ test('a board opened with a handed-over password still clears a key from the add
       window: {}, roomId: 'team', initialPassword: '', appMode: false, isAppLocked: () => false, takeRoomKeyFromHash, takeBoardPassword,
       sessionStorage: { getItem: (key: string) => stored.get(key) ?? null, removeItem: (key: string) => { stored.delete(key); } },
       sharePassword: '', readyOpen: false, passwordInput: '', needsPassword: false, enterWithPassword: async (password: string) => { entered.push(password); },
+      notePasswordFromLink: async () => {},
     };
     await functions('tools/Whiteboard.svelte', ['initRoom'], scope).initRoom();
     assert.equal(address.hash, '');
   });
-  assert.deepEqual(entered, ['handed']);
+  assert.deepEqual(entered, ['from link']);
+  assert.equal(stored.size, 0);
 });

@@ -51,7 +51,8 @@
   import { isKeyEnvelope } from '../../lib/keyEnvelope';
   import { uploadFirstParty, sendWithUploadPass } from '../../lib/firstPartyUpload';
   import { decryptSendBlob, downloadFirstSource, downloadSources, isSendUrl, prepareSendUpload } from '../../lib/sendClient';
-  import { getWipeEpoch, isWipeInProgress, wipedSince } from '../../lib/appWipe';
+  import { getWipeEpoch, isWipeInProgress, watchDeviceWipe, wipedSince, wipeRoomStorage, type WipeStage } from '../../lib/appWipe';
+  import { notePasswordFromLink, vouchForPassword } from '../../lib/roomVault';
   import { isAppLocked } from '../../lib/appLock';
   import { MAX_SINGLE_UPLOAD_BYTES, FIRST_PARTY_ENVELOPE_LIMIT, SEND_ENVELOPE_LIMIT } from '../../lib/httpLimits';
   import {
@@ -125,6 +126,7 @@
   export let onSavedPassword: (() => Promise<string | null>) | undefined = undefined;
   export let savedPasswordReady = false;
   export let onPasswordAccepted: ((password: string) => void) | undefined = undefined;
+  export let onForgotten: (() => void) | undefined = undefined;
   export let onNotice: ((message: string) => void) | undefined = undefined;
   export let onConnStatus: ((status: 'connected' | 'connecting' | 'loading' | 'offline') => void) | undefined = undefined;
   export let requestReconnect = () => {};
@@ -532,6 +534,21 @@
   let localHistoryLoaded = false;
   const seenMessageIds = new CappedSet<string>(50_000);
   let destroyed = false;
+  let dropped = false;
+  let keepsRecords = true;
+
+  function mayStore(): boolean {
+    return keepsRecords && !isWipeInProgress();
+  }
+
+  // The room stays open after it is forgotten, but nothing it does from then on may be stored for it again.
+  function stopKeepingRecords(): Promise<void> {
+    keepsRecords = false;
+    clearTimeout(outboxPersistTimer);
+    outboxPersistTimer = undefined;
+    onForgotten?.();
+    return outboxWrite;
+  }
   let onlineUsers: { key: string; name: string; initials: string; color: string; alias?: Alias }[] = [];
   let uploading = false;
   let uploadSnap: TransferSnapshot | null = null;
@@ -859,7 +876,7 @@
     const next = new Set(verifiedPks);
     if (ok) next.add(pk); else next.delete(pk);
     verifiedPks = next;
-    try { localStorage.setItem(`${VERIFIED_PREFIX}${trustRoom}`, JSON.stringify([...next])); } catch {}
+    try { if (mayStore()) localStorage.setItem(`${VERIFIED_PREFIX}${trustRoom}`, JSON.stringify([...next])); } catch {}
     if (ok && safetyPrompt?.pk === pk) dismissSafetyPrompt();
   }
 
@@ -2119,7 +2136,7 @@
     const historyKey = localHistoryKey;
     const sealed = await sealLocal(localKey, id, signed);
     // Sealing takes a moment, in which the message can be burned or the app wiped.
-    if (burnedIds.has(id) || historyKey !== localHistoryKey || wipedSince(epoch)) return;
+    if (burnedIds.has(id) || historyKey !== localHistoryKey || !mayStore() || wipedSince(epoch)) return;
     const items = readLocalHistory();
     if (items.some((item) => item.id === id)) return;
     items.push({ type: 'message', id, v: 3, sealed, createdAt });
@@ -2147,9 +2164,12 @@
     return `${origin}${getLocalePrefix()}/whiteboard/${encodeURIComponent(invite.roomId)}`;
   }
 
+  // Every invite names a new board. Any other name could be one the reader already keeps under a password of its own.
+  const INVITED_BOARD_RE = /^chat-[0-9a-f]{32}$/;
+
   function normalizeWhiteboardInvite(parsed: any): WhiteboardInvite | null {
     if (!parsed || typeof parsed.roomId !== 'string' || typeof parsed.password !== 'string') return null;
-    if (!parsed.roomId.trim() || !parsed.password.trim()) return null;
+    if (!INVITED_BOARD_RE.test(parsed.roomId) || !parsed.password.trim()) return null;
     const who = senderInfo(parsed);
     return {
       roomId: parsed.roomId,
@@ -2530,20 +2550,22 @@
     return true;
   }
 
-  function openWhiteboardNewTab(invite: WhiteboardInvite, opened?: Window | null) {
+  async function openWhiteboardNewTab(invite: WhiteboardInvite, opened?: Window | null) {
     composerMenuOpen = false;
     if (appMode && onOpenBoardApp) {
-      try {
-        sessionStorage.setItem(`wb-pw:${invite.roomId}`, invite.password);
-      } catch {}
       onOpenBoardApp(invite.roomId, invite.password);
       return;
     }
     const url = getWhiteboardUrl(invite);
+    // Awaited before the tab moves on, because its storage cannot be reached from here afterwards.
+    const leaveInvite = async (storage: Storage) => {
+      await notePasswordFromLink('whiteboard', invite.roomId, invite.password, storage);
+      storage.setItem(`wb-pw:${invite.roomId}`, invite.password);
+    };
     const child = opened !== undefined ? opened : typeof window !== 'undefined' ? window.open('about:blank', '_blank') : null;
     if (child) {
       try {
-        child.sessionStorage.setItem('whiteboard-password', invite.password);
+        await leaveInvite(child.sessionStorage);
         child.location.href = url;
         return;
       } catch {
@@ -2551,7 +2573,7 @@
       }
     }
     if (typeof window !== 'undefined') {
-      sessionStorage.setItem('whiteboard-password', invite.password);
+      await leaveInvite(sessionStorage);
       window.location.href = url;
     }
   }
@@ -2586,27 +2608,25 @@
       reportConn();
       return;
     }
+    const linked = takeRoomKeyFromHash();
+    // The app lock covers the app screens only, so the standalone page must not let a kept password in behind it.
+    const kept = !appMode && isAppLocked() ? null : sessionStorage.getItem(`chat-pw:${roomId}`);
     const storedConfig = sessionStorage.getItem('chat-room-config');
     if (storedConfig) {
       sessionStorage.removeItem('chat-room-config');
       try {
         const stored = JSON.parse(storedConfig);
-        weakOk = stored?.weakOk === true;
-        pendingRoomConfig = normalizeRoomConfig(stored);
-        if (pendingRoomConfig) roomConfig = pendingRoomConfig;
+        // One left by a room that never opened, or older than the link used now, says nothing about this room.
+        if (stored?.room === roomId && !linked) {
+          weakOk = stored.weakOk === true;
+          pendingRoomConfig = normalizeRoomConfig(stored);
+          if (pendingRoomConfig) roomConfig = pendingRoomConfig;
+          if (stored.created === true && kept) sharePassword = kept;
+        }
       } catch {}
     }
-    const sharePass = sessionStorage.getItem('chat-share-password');
-    if (sharePass) {
-      sharePassword = sharePass;
-      sessionStorage.removeItem('chat-share-password');
-    }
-    const stored = sessionStorage.getItem('chat-password');
-    const linked = takeRoomKeyFromHash();
-    if (stored) sessionStorage.removeItem('chat-password');
-    // The app lock covers the app screens only, so the standalone page must not let a kept password in behind it.
-    const kept = !appMode && isAppLocked() ? null : stored || sessionStorage.getItem(`chat-pw:${roomId}`);
-    const remembered = stored && kept ? kept : linked || kept;
+    if (linked) void notePasswordFromLink('chat', roomId, linked);
+    const remembered = linked || kept;
     if (remembered) {
       passwordInput = remembered;
       await enterWithPassword(remembered);
@@ -2640,6 +2660,7 @@
       return false;
     }
     passwordInput = saved;
+    vouchForPassword('chat', roomId);
     await enterWithPassword(saved);
     return true;
   }
@@ -2647,6 +2668,7 @@
   async function submitPassword() {
     passwordError = '';
     if (!passwordInput.trim()) { passwordError = t(dict, 'chat.errorEnterPassword'); return; }
+    vouchForPassword('chat', roomId);
     await enterWithPassword(passwordInput.trim());
   }
 
@@ -2655,6 +2677,7 @@
     needsPassword = false;
     checkingRoom = true;
     passwordInput = '';
+    sharePassword = '';
     try { sessionStorage.removeItem(`chat-pw:${roomId}`); } catch {}
     pendingSecret = null;
     cryptoKey = null;
@@ -2832,13 +2855,15 @@
       send: async (payload) => { await sendEncryptedControl(payload); },
     });
     fsSecret.fill(0);
-    try { localStorage.setItem(`${MODE_PREFIX}${channelId}`, configStamp(config)); } catch {}
+    if (destroyed) { cryptoKey = null; dropForwardSecrecy(); return; }
+    try { if (mayStore()) localStorage.setItem(`${MODE_PREFIX}${channelId}`, configStamp(config)); } catch {}
     onRoomMode?.(config.mode);
     localHistoryKey = `${LOCAL_HISTORY_PREFIX}${roomId}:${channelId}`;
     localHistoryLoaded = false;
     needsPassword = false;
     checkingRoom = false;
     await restoreLocalHistory();
+    if (destroyed) return;
     void restoreScheduledDrafts();
     await restoreOutbox();
     if (ws && ws.readyState === 1) {
@@ -2868,6 +2893,10 @@
     ws = null;
   }
 
+  function storeTrust(table: TrustTable) {
+    if (mayStore()) saveTrustTable(trustRoom, table);
+  }
+
   async function setupIdentity(room: string, pwd: string): Promise<boolean> {
     const epoch = getWipeEpoch();
     try {
@@ -2890,7 +2919,7 @@
     const mine = myLabelKey();
     if (!trustTable[mine]?.includes(mySignerId)) {
       bindLabel(trustTable, mine, mySignerId);
-      saveTrustTable(trustRoom, trustTable);
+      storeTrust(trustTable);
     }
     myKeyCode = await keyCode(mySignerId);
     return true;
@@ -2922,6 +2951,8 @@
   let verificationTimeout: ReturnType<typeof setTimeout> | undefined;
 
   function connectWs() {
+    // Nothing would ever close a socket opened after the component is gone.
+    if (destroyed) return;
     verifying = true;
     serverConnectStartedAt = Date.now();
     ws = new PartySocket({
@@ -3608,7 +3639,7 @@
 
   /** Without `lasting`, a burn that is already remembered keeps its time. */
   function rememberBurned(id: string, lasting?: boolean, owed?: boolean) {
-    if (!trustRoom || isWipeInProgress()) return;
+    if (!trustRoom || !mayStore()) return;
     const entries = readBurned(trustRoom);
     const known = entries.find((entry) => entry[0] === id);
     const until = known && (lasting === undefined || known[1] === 0) ? known[1]
@@ -3779,7 +3810,7 @@
   }
 
   async function persistScheduledDrafts() {
-    if (typeof sessionStorage === 'undefined' || !channelId || !cryptoKey) return;
+    if (typeof sessionStorage === 'undefined' || !channelId || !cryptoKey || !mayStore()) return;
     const key = cryptoKey;
     await writeSealedDrafts(sessionStorage, roomId, channelId, scheduledDrafts, (text) => sealMessage(key, text), getWipeEpoch());
   }
@@ -3808,6 +3839,7 @@
 
   // Writes run one after another, each with what is unsent by then, so an older one cannot bring a burned message back.
   function writeOutbox(channel: string, key: CryptoKey, epoch: number) {
+    if (!keepsRecords) return;
     const write = () => writeSealedOutbox(sessionStorage, roomId, channel, unsentEntries(), (text) => sealMessage(key, text), epoch);
     if (!unsentEntries().length) void write();
     outboxWrite = outboxWrite.then(write);
@@ -5867,7 +5899,7 @@
     joinAfterAbsence = false;
     if (!afterAbsence && stillAnnounced(messages.flatMap((m) => (m.notice ? [m.notice] : [])), mySignerId)) return;
     if (await sendMemberEvent('joined')) {
-      try { localStorage.setItem(key, String(Date.now())); } catch {}
+      try { if (mayStore()) localStorage.setItem(key, String(Date.now())); } catch {}
     } else {
       setTimeout(() => { joinAnnounced = false; }, 3000);
     }
@@ -5890,7 +5922,7 @@
   function noteMember(pk: string, who: { key: string; name: string; initials: string; color: string; alias?: Alias; nick?: string }): boolean {
     const known = [...members.values()].filter((m) => m.trusted);
     const self = mySignerId ? [{ pk: mySignerId, key: myLabelKey(), name: identity.name }] : [];
-    return recordMember(pk, who, noteLabel(trustTable, { pk, key: who.key, name: who.name }, [...known, ...self], labelName, (table) => saveTrustTable(trustRoom, table)));
+    return recordMember(pk, who, noteLabel(trustTable, { pk, key: who.key, name: who.name }, [...known, ...self], labelName, storeTrust));
   }
 
   function recordMember(pk: string, who: { key: string; name: string; initials: string; color: string; alias?: Alias; nick?: string }, trusted: boolean): boolean {
@@ -6048,13 +6080,13 @@
     const oldName = identity.name;
     alias = previewAlias;
     nickname = next || null;
-    saveLabel(trustRoom, { alias, nick: nickname });
+    if (mayStore()) saveLabel(trustRoom, { alias, nick: nickname });
     identity = { name: nickname || aliasName(dict, alias), color: aliasColor(alias) };
     if (mySignerId) {
       const mine = myLabelKey();
       if (!trustTable[mine]?.includes(mySignerId)) {
         bindLabel(trustTable, mine, mySignerId);
-        saveTrustTable(trustRoom, trustTable);
+        storeTrust(trustTable);
       }
       const who = { key: mine, name: identity.name, initials: getInitials(identity.name), color: identity.color, alias, nick: nickname || undefined };
       noteMember(mySignerId, who);
@@ -6107,7 +6139,7 @@
     const member = members.get(pk);
     if (!member || !labelSettled(member)) return;
     bindLabel(trustTable, member.key, pk);
-    saveTrustTable(trustRoom, trustTable);
+    storeTrust(trustTable);
     member.trusted = true;
     memberList = [...members.values()];
     messages = messages.map((msg) => msg.pk === pk ? { ...msg, keyWarning: false } : msg);
@@ -6189,6 +6221,7 @@
       userAgent: navigator.userAgent,
     });
     blurred = document.hidden || !document.hasFocus();
+    stopWatchingWipe = watchDeviceWipe(dropRoom);
     void initChat();
     tickInterval = setInterval(tick, 200);
     document.addEventListener('visibilitychange', handleVisibility);
@@ -6205,7 +6238,58 @@
     window.visualViewport?.addEventListener('resize', onViewportResize);
   });
 
+  let stopWatchingWipe: (() => void) | undefined;
+
+  // Another tab wiped the device: this page forgets the room before it reloads.
+  function dropRoom(stage: WipeStage) {
+    dropped = true;
+    destroyed = true;
+    window.removeEventListener('beforeunload', chatBeforeUnload);
+    // The reload would open the room this address names. In the app, the shell changes the address.
+    if (!appMode) history.replaceState(null, '', '/chat');
+    clearTimeout(outboxPersistTimer);
+    outboxPersistTimer = undefined;
+    for (const timer of scheduleTimers.values()) clearTimeout(timer);
+    scheduleTimers.clear();
+    cleanupCall();
+    ws?.close();
+    ws = null;
+    dropForwardSecrecy();
+    cryptoKey = null;
+    pendingSecret = null;
+    roomIdentity = null;
+    accessToken = '';
+    localHistoryKey = '';
+    passwordInput = '';
+    sharePassword = '';
+    acceptedPassword = '';
+    connected = false;
+    verified = false;
+    verifying = false;
+    needsPassword = false;
+    checkingRoom = true;
+    outbox = [];
+    inflight.clear();
+    failedPayloads.clear();
+    scheduledDrafts = [];
+    inputText = '';
+    nickInput = '';
+    lightbox = null;
+    for (const abort of previewAborts.values()) abort.abort();
+    for (const id of [...heldPreviews.keys()]) releasePreview(id);
+    messages = [];
+    reactionLog.length = 0;
+    burnLog = [];
+    trustTable = {};
+    verifiedPks = new Set();
+    members.clear();
+    memberList = [];
+    onlineUsers = [];
+    wipeRoomStorage(stage === 'running' ? localStorage : null, sessionStorage);
+  }
+
   onDestroy(() => {
+    stopWatchingWipe?.();
     destroyed = true;
     closeCallPip();
     setupCallMediaSession(false);
@@ -6261,7 +6345,7 @@
   }
 
   $: if (typeof window !== 'undefined') {
-    if (verified || uploading) window.addEventListener('beforeunload', chatBeforeUnload);
+    if (!dropped && (verified || uploading)) window.addEventListener('beforeunload', chatBeforeUnload);
     else window.removeEventListener('beforeunload', chatBeforeUnload);
   }
 </script>
@@ -6507,7 +6591,7 @@
               {shareCopiedLink ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyInvite')}
             </button>
             <div role="none" on:click={closeHeaderMenu}>
-              <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="menu" />
+              <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="menu" onforget={stopKeepingRecords} />
             </div>
             <button type="button" class="menu__item" role="menuitemcheckbox" aria-checked={roomLocked} title={t(dict, roomLocked ? 'common.roomLock.unlockHint' : 'common.roomLock.lockHint')} disabled={!connected || !verified} on:click={() => { toggleRoomLock(); closeHeaderMenu(); }}>
               <LockIcon locked={roomLocked} />
@@ -6558,7 +6642,7 @@
               <Icon name="link" size={20} />
             {/snippet}
           </MenuListItem>
-          <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="konsta" onopen={closeHeaderMenu} />
+          <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="konsta" onopen={closeHeaderMenu} onforget={stopKeepingRecords} />
           <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'switch', 'aria-checked': roomLocked, disabled: !connected || !verified }} title={t(dict, 'common.roomLock.lock')} onClick={() => { toggleRoomLock(); closeHeaderMenu(); }}>
             {#snippet media()}
               <LockIcon locked={roomLocked} size={20} />

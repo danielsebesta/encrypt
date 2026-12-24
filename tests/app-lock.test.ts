@@ -91,8 +91,7 @@ describe('engaging the app lock', () => {
       const session = memoryStorage({
         'chat-pw:alpha': 'secret',
         'wb-pw:board': 'secret',
-        'chat-password': 'secret',
-        'chat-share-password': 'secret',
+        'room-link:chat:alpha': '1',
         'whiteboard-password': 'secret',
         'whiteboard-share-password': 'secret',
         'encrypt.click:chat-outbox:v1:alpha:main': 'sealed',

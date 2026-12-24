@@ -1,5 +1,5 @@
-const PASSWORD_SS_PREFIXES: readonly string[] = ['chat-pw:', 'wb-pw:'];
-const PASSWORD_SS_KEYS: readonly string[] = ['chat-password', 'chat-share-password', 'whiteboard-password', 'whiteboard-share-password'];
+const PASSWORD_SS_PREFIXES: readonly string[] = ['chat-pw:', 'wb-pw:', 'room-link:'];
+const PASSWORD_SS_KEYS: readonly string[] = ['whiteboard-password', 'whiteboard-share-password'];
 
 export const WIPE_LS_PREFIXES: readonly string[] = ['encrypt.click:chat-', 'encrypt.click:alias:', 'encrypt.click:nick:', 'encrypt:joined:'];
 export const WIPE_SS_PREFIXES: readonly string[] = [...PASSWORD_SS_PREFIXES, 'encrypt-click:once:', 'encrypt.click:chat-', 'wb-weak-ok:', 'room-lock:'];
@@ -62,7 +62,16 @@ function takeDeviceMark(create: boolean): void {
       localStorage.setItem(DEVICE_MARK, mark);
     }
     deviceMark = mark || null;
+    if (deviceMark) settleSession(deviceMark);
   } catch {}
+}
+
+// A tab keeps its sessionStorage while it shows a page that watches nothing, so it notes the mark its passwords were stored under.
+function settleSession(mark: string): void {
+  const seen = sessionStorage.getItem(DEVICE_MARK);
+  if (seen === mark) return;
+  if (seen) sweep(sessionStorage, (key) => matches(key, WIPE_SS_KEYS, WIPE_SS_PREFIXES));
+  sessionStorage.setItem(DEVICE_MARK, mark);
 }
 
 // Two tabs that both find no mark must end up with the same one, or the loser would take the difference for a wipe.
@@ -81,6 +90,7 @@ export function renewDeviceMark(): void {
   deviceMark = null;
   try {
     localStorage.removeItem(DEVICE_MARK);
+    sessionStorage.removeItem(DEVICE_MARK);
   } catch {}
   if (wipeCleanups.size) adoptDeviceMark();
 }
@@ -182,6 +192,36 @@ export function clearRoomPasswordHandoffs(storage?: Storage | null): void {
   try {
     const target = storage === undefined ? globalThis.sessionStorage : storage;
     if (target) sweep(target, (key) => matches(key, PASSWORD_SS_KEYS, PASSWORD_SS_PREFIXES));
+  } catch {}
+}
+
+const LAST_VIEW_KEY = 'encrypt.click:chat-last-view';
+
+function names(raw: string | null, field: string, roomId: string): boolean {
+  try {
+    return JSON.parse(raw ?? 'null')?.[field] === roomId;
+  } catch {
+    return false;
+  }
+}
+
+/** Drops what this device keeps under the name of one room, and under the channels its known passwords lead to. */
+export function dropRoomRecords(kind: 'chat' | 'whiteboard', roomId: string, channels: readonly string[], local: Storage, session: Storage): void {
+  const chat = kind === 'chat';
+  const scopes = channels.map((channel) => `${kind}:${channel}`);
+  const under = (key: string, prefixes: readonly string[], values: readonly string[]) => prefixes.some((p) => key.startsWith(p) && values.includes(key.slice(p.length)));
+  const ofRoom = (key: string, prefix: string) => key.startsWith(`${prefix}${roomId}:`);
+  try {
+    sweep(local, (key) => under(key, ['encrypt.click:chat-trust:', 'encrypt.click:chat-verified:', 'encrypt.click:chat-burned:', 'encrypt.click:alias:', 'encrypt.click:nick:'], scopes)
+      || (key === LAST_VIEW_KEY && names(local.getItem(key), 'room', roomId))
+      || (chat && (key === `encrypt:joined:${roomId}` || ofRoom(key, 'encrypt.click:chat-history:v3:') || under(key, ['encrypt.click:chat-mode:'], channels))));
+  } catch {}
+  try {
+    sweep(session, (key) => under(key, [chat ? 'chat-pw:' : 'wb-pw:', `room-link:${kind}:`, 'encrypt.click:chat-alias:', 'encrypt.click:chat-nick:'], [roomId])
+      || under(key, ['room-lock:'], channels)
+      || (chat
+        ? ofRoom(key, 'encrypt.click:chat-outbox:v1:') || ofRoom(key, 'encrypt.click:chat-schedule:v1:') || (key === 'chat-room-config' && names(session.getItem(key), 'room', roomId))
+        : key === `wb-weak-ok:${roomId}`));
   } catch {}
 }
 

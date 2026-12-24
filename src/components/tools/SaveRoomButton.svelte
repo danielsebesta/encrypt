@@ -28,7 +28,7 @@
     ready?: boolean;
     variant?: 'icon' | 'menu' | 'konsta';
     onopen?: () => void;
-    /** Runs before a room is forgotten, so an open chat can switch its notifications off first. */
+    /** Runs before a room is forgotten, so an open one can stop storing anything for it first. */
     onforget?: () => unknown;
   } = $props();
 
@@ -93,7 +93,8 @@
     busy = true;
     try {
       await onforget?.();
-      const { pushEnded } = await forgetRoom(entry, password.trim());
+      const { pushEnded, cleared } = await forgetRoom(entry, password.trim());
+      await cleared;
       entry = null;
       [message, tone] = [t(dict, 'rooms.forgotten'), 'ok'];
       void pushEnded.then((ended) => {

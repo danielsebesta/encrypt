@@ -16,6 +16,7 @@
   import { newAlias, saveAlias, saveNickname } from '../../lib/alias';
   import { copyText } from '../../lib/clipboard';
   import { withRoomKey } from '../../lib/roomLinkKey';
+  import { handOffPassword } from '../../lib/roomVault';
   import { inviteText } from '../../lib/inviteText';
   import Field from '../ui/Field.svelte';
   import { roving } from '../ui/roving';
@@ -120,9 +121,8 @@
     if (!strong && !(weakOk && password.trim())) return;
     const typedPassword = password.trim();
     const mode: ChatMode = keep === 'ttl' ? `ttl-${retentionSeconds}` : 'live';
-    sessionStorage.setItem('chat-password', typedPassword);
-    sessionStorage.setItem('chat-room-config', JSON.stringify({ mode, authMode: 'password', createdAt: Date.now(), v: 3, weakOk: !strong }));
-    sessionStorage.setItem('chat-share-password', typedPassword);
+    handOffPassword('chat', roomId, typedPassword);
+    sessionStorage.setItem('chat-room-config', JSON.stringify({ room: roomId, created: true, mode, authMode: 'password', createdAt: Date.now(), v: 3, weakOk: !strong }));
     window.location.href = `${window.location.origin}/chat/${roomId}`;
   }
 </script>

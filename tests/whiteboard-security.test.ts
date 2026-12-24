@@ -710,6 +710,10 @@ test('a password handed over for one board never opens another', () => {
   assert.deepEqual(takeBoardPassword(created, 'c', from()), { password: 'new', share: 'new' });
   assert.equal(takeBoardPassword(created, 'd', from()).password, '');
 
+  const link = session({ 'whiteboard-password': 'for-a', 'whiteboard-share-password': 'for-a' });
+  assert.deepEqual(takeBoardPassword(link, 'b', from({ linkKey: () => 'from-link' })), { password: 'from-link', share: '' }, 'a board that was set up and never opened does not get in the way of a link');
+  assert.equal(link.data.size, 0);
+
   const stale = session({ 'whiteboard-share-password': 'other', 'wb-pw:e': 'mine' });
   assert.deepEqual(takeBoardPassword(stale, 'e', from()), { password: 'mine', share: '' });
 });
@@ -723,6 +727,11 @@ test('stored board passwords stay put while the app lock is engaged', () => {
 });
 
 const component = readFileSync(new URL('../src/components/tools/Whiteboard.svelte', import.meta.url), 'utf8');
+
+test('a board forgotten while it is open keeps no copy and no list of who is who', () => {
+  assert.match(component, /function stopKeepingRecords\(\) \{\s+keepsRecords = false;[\s\S]*?snapshot\?\.invalidate\(\);\s+snapshot = null;/);
+  assert.equal(component.match(/onforget=\{stopKeepingRecords\}/g)?.length, 2);
+});
 
 test('the board component routes untrusted input through the guarded paths', () => {
   assert.match(component, /takeBoardPassword\(sessionStorage, roomId, \{[\s\S]*?locked: !appMode && isAppLocked\(\),/);

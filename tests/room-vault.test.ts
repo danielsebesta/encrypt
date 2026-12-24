@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  VAULT_LABEL, buildEntry, cleanLabel, compareRooms, deriveVaultKey, entryId, openTarget, relativeTime, sealEntry, unwrapSecret,
+  VAULT_LABEL, buildEntry, cleanLabel, compareRooms, deriveVaultKey, entryId, roomPath, relativeTime, sealEntry, unwrapSecret,
   validEntry, validSecret, vaultState, vaultStateFor, wrapSecret, createPasskey, forgetEverything, forgetRoom, getRoom, importVaultRows,
-  lockVaultSession, revealSecret, type RoomEntry, type RoomSecret,
+  handOffPassword, lockVaultSession, notePasswordFromLink, passwordFromLink, dropPasswordFromLink, openRoom, revealSecret, type RoomEntry, type RoomSecret,
 } from '../src/lib/roomVault';
 import {
   PUSH_ROOMS_CACHE, forgetPushSubscriptionForRoom, loadPushRevocationInfo, pushTagFor, rememberPushRoom, revokeAllPushSubscriptions,
@@ -11,6 +11,7 @@ import {
 } from '../src/lib/pushClient';
 import { loadNotifyPref, saveNotifyPref } from '../src/lib/chatAttention';
 import { beginWipeEpoch, endWipeEpoch } from '../src/lib/appWipe';
+import { roomSecret } from '../src/lib/roomAccess';
 
 const KEY = 'A'.repeat(43);
 const prf = () => crypto.getRandomValues(new Uint8Array(32));
@@ -153,10 +154,11 @@ test('the vault falls back to names only without WebAuthn or PRF', async () => {
 });
 
 test('opening hands secrets over outside the address bar', () => {
-  assert.deepEqual(openTarget('chat', 'team-room', { type: 'password', value: 'pw' }), { href: '/chat/team-room', handoff: ['chat-password', 'pw'] });
-  assert.deepEqual(openTarget('chat', 'abc', { type: 'password', value: 'pw' }), { href: '/chat/abc', handoff: ['chat-password', 'pw'] });
-  assert.deepEqual(openTarget('whiteboard', 'b1', { type: 'password', value: 'pw' }), { href: '/whiteboard/b1', handoff: ['whiteboard-password', 'pw'] });
-  assert.deepEqual(openTarget('whiteboard', 'b1', null), { href: '/whiteboard/b1', handoff: null });
+  assert.deepEqual([roomPath('chat', 'team-room'), roomPath('whiteboard', 'b1')], ['/chat/team-room', '/whiteboard/b1']);
+  const tab = memoryStorage();
+  handOffPassword('chat', 'team-room', 'pw', tab);
+  handOffPassword('whiteboard', 'b1', 'pw', tab);
+  assert.deepEqual([tab.getItem('chat-pw:team-room'), tab.getItem('wb-pw:b1'), tab.length], ['pw', 'pw', 2]);
 });
 
 test('relative visit times pick the largest whole unit', () => {
@@ -177,7 +179,7 @@ function uninstall() {
 }
 
 function installVaultIdb() {
-  const stores = new Map([['rooms', new Map<string, unknown>()], ['meta', new Map<string, unknown>()]]);
+  const stores = new Map([['rooms', new Map<string, unknown>()], ['meta', new Map<string, unknown>()], ['docs', new Map<string, unknown>()]]);
   const open = () => {
     const request = {} as { result: unknown; onsuccess?: () => void };
     queueMicrotask(() => {
@@ -219,6 +221,7 @@ function installVaultIdb() {
       return request;
     },
   });
+  return stores;
 }
 
 function memoryStorage(): Storage {
@@ -317,6 +320,84 @@ test('forgetting a room drops its push traces and keeps the subscription other r
     assert.equal((await forgetPushSubscriptionForRoom('gamma', push.storage)).unsubscribed, false);
     assert.equal((await forgetPushSubscriptionForRoom('beta', push.storage)).unsubscribed, true);
     assert.equal(push.state.unsubscribes, 1);
+  } finally {
+    uninstall();
+  }
+});
+
+test('a link password that meets a saved room of the same name is not used to open that room', async () => {
+  try {
+    installVaultIdb();
+    const opened: string[] = [];
+    install('location', { hostname: 'localhost', assign: (href: string) => { opened.push(href); } });
+    const tab = memoryStorage();
+    install('sessionStorage', tab);
+    const visit = async (password: string) => {
+      const noted = notePasswordFromLink('chat', 'team-room', password);
+      tab.setItem('chat-pw:team-room', password);
+      await noted;
+    };
+    await visit('mine');
+    assert.equal(passwordFromLink('chat', 'team-room'), false, 'no room of that name is saved yet');
+    assert.equal(await importVaultRows([{ kind: 'chat', roomId: 'team-room', mode: 'live', label: 'Team', secret: null }]), 1);
+    const saved = (await getRoom('chat', 'team-room'))!;
+    await visit('mine');
+    assert.equal(passwordFromLink('chat', 'team-room'), false, 'the password already in use says nothing new');
+    await openRoom(saved);
+    assert.equal(tab.getItem('chat-pw:team-room'), 'mine');
+
+    await visit('of somebody else');
+    assert.equal(passwordFromLink('chat', 'team-room'), true);
+    tab.setItem('whiteboard-password', 'left');
+    await openRoom(saved);
+    assert.equal(tab.length, 0, 'the page asks for the password');
+    assert.deepEqual(opened, ['/chat/team-room', '/chat/team-room']);
+
+    await visit('of somebody else');
+    handOffPassword('chat', 'team-room', 'typed');
+    dropPasswordFromLink('chat', 'team-room');
+    assert.equal(tab.getItem('chat-pw:team-room'), 'typed');
+  } finally {
+    uninstall();
+  }
+});
+
+test('forgetting a room removes its password and records and leaves other rooms alone', async () => {
+  try {
+    const boards = installVaultIdb().get('docs')!;
+    installPush();
+    for (const kind of ['chat', 'whiteboard'] as const) {
+      const local = memoryStorage();
+      const tab = memoryStorage();
+      install('localStorage', local);
+      install('sessionStorage', tab);
+      const channels = await Promise.all(['alpha', 'alpha-2'].map(async (roomId) => (await roomSecret('pw', roomId, kind)).channel));
+      const fill = (roomId: string, channel: string) => {
+        for (const name of ['chat-trust', 'chat-verified', 'chat-burned', 'alias', 'nick']) local.setItem(`encrypt.click:${name}:${kind}:${channel}`, 'x');
+        tab.setItem(`${kind === 'chat' ? 'chat-pw' : 'wb-pw'}:${roomId}`, 'pw');
+        tab.setItem(`room-link:${kind}:${roomId}`, '1');
+        tab.setItem(`room-lock:${channel}`, 'x');
+        if (kind === 'whiteboard') return void tab.setItem(`wb-weak-ok:${roomId}`, '1');
+        local.setItem(`encrypt:joined:${roomId}`, '1');
+        local.setItem(`encrypt.click:chat-mode:${channel}`, 'x');
+        local.setItem(`encrypt.click:chat-history:v3:${roomId}:${channel}`, '[]');
+        for (const name of ['outbox', 'schedule']) tab.setItem(`encrypt.click:chat-${name}:v1:${roomId}:${channel}`, 'x');
+      };
+      fill('alpha-2', channels[1]);
+      const others = [local.length, tab.length];
+      fill('alpha', channels[0]);
+      boards.clear();
+      for (const channel of channels) boards.set(channel, {});
+      local.setItem('encrypt.click:chat-last-view', JSON.stringify({ room: 'alpha', kind }));
+      if (kind === 'chat') tab.setItem('chat-room-config', JSON.stringify({ room: 'alpha' }));
+      const pending = forgetRoom(entry({ roomId: 'alpha', id: `${kind}:alpha`, kind }));
+      const { cleared } = await pending;
+      assert.equal([...Array(tab.length)].some((_, i) => /-pw:alpha$/.test(tab.key(i)!)), false, 'the password goes first');
+      await cleared;
+      assert.deepEqual([local.length, tab.length], others, kind);
+      assert.deepEqual([...boards.keys()], kind === 'whiteboard' ? [channels[1]] : channels, 'the sealed copy of a board goes when its password is known');
+      assert.equal(tab.getItem(`${kind === 'chat' ? 'chat-pw' : 'wb-pw'}:alpha-2`), 'pw');
+    }
   } finally {
     uninstall();
   }

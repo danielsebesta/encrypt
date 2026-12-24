@@ -4,7 +4,9 @@ import { sealPassword, openPassword } from './passwordEnvelope';
 import { deleteIdbDatabase, type IdbDeleteResult } from './idbDelete';
 import { dropWithdrawal, forgetPushRooms, forgetPushSubscriptionForRoom, withdrawPush } from './pushClient';
 import { trimTrailing } from './trailing';
-import { getWipeEpoch, isWipeInProgress, wipedSince } from './appWipe';
+import { dropRoomRecords, getWipeEpoch, isWipeInProgress, wipedSince } from './appWipe';
+import { roomSecret } from './roomAccess';
+import { clearLocalBoard } from './whiteboardLocalStore';
 
 export type RoomKind = 'chat' | 'whiteboard';
 export type RoomSecret = { type: 'password'; value: string };
@@ -168,10 +170,47 @@ export function vaultStateFor(input: { webauthn: boolean; namesOnly: boolean; re
   return input.unlocked ? 'unlocked' : 'locked';
 }
 
-export function openTarget(kind: RoomKind, roomId: string, secret: RoomSecret | null): { href: string; handoff: [string, string] | null } {
-  const path = `/${kind}/${encodeURIComponent(roomId)}`;
-  if (!secret) return { href: path, handoff: null };
-  return { href: path, handoff: [kind === 'chat' ? 'chat-password' : 'whiteboard-password', secret.value] };
+/** Never carries the password, which `handOffPassword` passes on outside the address bar. */
+export function roomPath(kind: RoomKind, roomId: string): string {
+  return `/${kind}/${encodeURIComponent(roomId)}`;
+}
+
+type TabStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+const passwordKey = (kind: RoomKind, roomId: string) => `${kind === 'chat' ? 'chat-pw' : 'wb-pw'}:${roomId}`;
+const linkMark = (kind: RoomKind, roomId: string) => `room-link:${entryId(kind, roomId)}`;
+
+/** Leaves a password the user chose, typed or saved for the room of this name that opens next in the tab. */
+export function handOffPassword(kind: RoomKind, roomId: string, password: string, storage: TabStorage = sessionStorage): void {
+  storage.setItem(passwordKey(kind, roomId), password);
+  vouchForPassword(kind, roomId, storage);
+}
+
+export function vouchForPassword(kind: RoomKind, roomId: string, storage: TabStorage = sessionStorage): void {
+  try { storage.removeItem(linkMark(kind, roomId)); } catch {}
+}
+
+/**
+ * Call before a password from a link or an invite is stored. Name and password together are the room, so one that meets a
+ * saved room of the same name may lead to another group. It is marked then, and opening the saved room does not use it.
+ */
+export async function notePasswordFromLink(kind: RoomKind, roomId: string, password: string, storage: TabStorage = sessionStorage): Promise<void> {
+  try {
+    if (isWipeInProgress() || storage.getItem(passwordKey(kind, roomId)) === password) return;
+    storage.setItem(linkMark(kind, roomId), '1');
+    if (!(await getRoom(kind, roomId))) storage.removeItem(linkMark(kind, roomId));
+  } catch {}
+}
+
+export function passwordFromLink(kind: RoomKind, roomId: string, storage: TabStorage = sessionStorage): boolean {
+  try { return storage.getItem(linkMark(kind, roomId)) !== null; } catch { return false; }
+}
+
+export function dropPasswordFromLink(kind: RoomKind, roomId: string, storage: TabStorage = sessionStorage): void {
+  if (!passwordFromLink(kind, roomId, storage)) return;
+  try {
+    storage.removeItem(passwordKey(kind, roomId));
+    storage.removeItem(linkMark(kind, roomId));
+  } catch {}
 }
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60]];
@@ -391,18 +430,41 @@ export async function setRoomPinned(entry: RoomEntry, pinned: boolean): Promise<
 async function knownPasswords(entry: RoomEntry, given: string): Promise<string[]> {
   const saved = await revealSecret(entry).catch(() => null);
   let joined: string | null = null;
-  try { joined = sessionStorage.getItem(`chat-pw:${entry.roomId}`); } catch {}
+  try { joined = sessionStorage.getItem(passwordKey(entry.kind, entry.roomId)); } catch {}
   return [given, saved?.value, joined].filter((value): value is string => Boolean(value));
 }
 
+function dropRecords(entry: RoomEntry, channels: string[] = []): void {
+  try { dropRoomRecords(entry.kind, entry.roomId, channels, localStorage, sessionStorage); } catch {}
+}
+
+/** What a room keeps under its password-derived channel can be found only while a password for it is known. */
+async function dropChannelRecords(entry: RoomEntry, passwords: string[]): Promise<void> {
+  const epoch = getWipeEpoch();
+  const channels: string[] = [];
+  for (const password of new Set(passwords)) {
+    try { channels.push((await roomSecret(password, entry.roomId, entry.kind)).channel); } catch {}
+  }
+  if (wipedSince(epoch)) return;
+  if (entry.kind === 'whiteboard') for (const channel of channels) await clearLocalBoard(channel);
+  dropRecords(entry, channels);
+}
+
 /**
- * Removes a room from this device's list. Withdrawing its notifications can take the relay a while, so `pushEnded` settles
- * later, with false when the room may still send some to this device: callers have to say so.
+ * Removes a room from this device's list, with the password this tab holds for it and its local records, which are gone
+ * once `cleared` settles. Withdrawing its notifications can take the relay a while, so `pushEnded` settles later, with false
+ * when the room may still send some to this device: callers have to say so.
  */
-export async function forgetRoom(entry: RoomEntry, password = ''): Promise<{ pushEnded: Promise<boolean> }> {
-  const passwords = entry.kind === 'chat' ? await knownPasswords(entry, password) : [];
+export async function forgetRoom(entry: RoomEntry, password = ''): Promise<{ pushEnded: Promise<boolean>; cleared: Promise<void> }> {
+  const passwords = await knownPasswords(entry, password);
   if (await vaultExists()) await withStore(ROOMS, 'readwrite', (s) => s.delete(entry.id));
-  if (entry.kind !== 'chat') return { pushEnded: Promise.resolve(true) };
+  dropRecords(entry);
+  const cleared = dropChannelRecords(entry, passwords);
+  if (entry.kind !== 'chat') return { pushEnded: Promise.resolve(true), cleared };
+  return { ...(await endPush(entry, passwords)), cleared };
+}
+
+async function endPush(entry: RoomEntry, passwords: string[]): Promise<{ pushEnded: Promise<boolean> }> {
   try {
     const { info, unsubscribed } = await forgetPushSubscriptionForRoom(entry.roomId);
     if (!info) return { pushEnded: Promise.resolve(true) };
@@ -546,11 +608,14 @@ export async function openRoom(entry: RoomEntry): Promise<OpenResult> {
     if (!secret) return 'locked';
   }
   if (wipedSince(epoch)) return 'gone';
-  const target = openTarget(entry.kind, entry.roomId, secret);
-  if (target.handoff) {
-    try { sessionStorage.setItem(target.handoff[0], target.handoff[1]); } catch {}
-  }
-  location.assign(target.href);
+  try {
+    // Left by a board that was set up here and never opened.
+    sessionStorage.removeItem('whiteboard-password');
+    sessionStorage.removeItem('whiteboard-share-password');
+    if (secret) handOffPassword(entry.kind, entry.roomId, secret.value);
+    else dropPasswordFromLink(entry.kind, entry.roomId);
+  } catch {}
+  location.assign(roomPath(entry.kind, entry.roomId));
   return 'opened';
 }
 

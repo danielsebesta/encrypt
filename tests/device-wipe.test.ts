@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 import { transformSync } from 'esbuild';
-import { DEVICE_MARK, PANIC_FLAG, endWipeEpoch, isWipeInProgress, renewDeviceMark, watchDeviceWipe, type WipeStage } from '../src/lib/appWipe';
+import { DEVICE_MARK, PANIC_FLAG, endWipeEpoch, isWipeInProgress, renewDeviceMark, watchDeviceWipe, wipeRoomStorage, type WipeStage } from '../src/lib/appWipe';
 import { addContact, deleteContact, exportContacts, importContacts, listContacts, updateContact } from '../src/lib/contacts';
 import { forgetIdentityKeys, type Card } from '../src/lib/identity';
 import {
@@ -289,7 +289,7 @@ test('changing a room that is no longer saved does not save it again', async () 
 test('an unlocked list opens saved rooms, but none that was removed in another tab', async () => {
   const { sealed, named } = await savedRooms();
   assert.equal(await openRoom(sealed), 'opened');
-  assert.equal(sessionStorage.getItem('chat-password'), 'room-password');
+  assert.equal(sessionStorage.getItem('chat-pw:sealed'), 'room-password');
   sessionStorage.clear();
   opened = [];
   databases.delete(VAULT);
@@ -457,6 +457,96 @@ test('the room list drops a row whose room was removed elsewhere, and everything
   assert.deepEqual([state.rooms.length, state.renameValue, state.locked], [0, '', true]);
 });
 
+test('a tab that showed another page during a wipe does not bring its room password back', () => {
+  const visit = (work: () => void) => { watch(); work(); stops.splice(0).forEach((stop) => stop()); };
+  visit(() => sessionStorage.setItem('chat-pw:team', 'secret'));
+  visit(() => assert.equal(sessionStorage.getItem('chat-pw:team'), 'secret'));
+  sessionStorage.setItem('unrelated', 'x');
+  localStorage.setItem(DEVICE_MARK, 'made-by-another-tab');
+  visit(() => assert.equal(sessionStorage.getItem('chat-pw:team'), null, 'gone before the page reads it'));
+  assert.equal(sessionStorage.getItem('unrelated'), 'x');
+  visit(() => sessionStorage.setItem('chat-pw:new', 'secret'));
+  visit(() => assert.equal(sessionStorage.getItem('chat-pw:new'), 'secret'));
+
+  watch();
+  renewDeviceMark();
+  sessionStorage.setItem('chat-pw:after', 'secret');
+  stops.splice(0).forEach((stop) => stop());
+  visit(() => assert.equal(sessionStorage.getItem('chat-pw:after'), 'secret', 'the page that wiped keeps what comes later'));
+});
+
+/** Runs the wipe cleanup of an open room page. Whatever it touches and `known` leaves out does nothing. */
+function roomPage(path: string, drop: string, known: Record<string, unknown> = {}) {
+  const { text, fn } = component(path);
+  const gone: string[] = [];
+  const urls: string[] = [];
+  let boards = 0;
+  const quiet: any = new Proxy(function () {}, { get: (_, key) => (key === Symbol.iterator ? [][Symbol.iterator] : key === Symbol.toPrimitive ? () => '' : quiet), apply: () => quiet });
+  const state: Record<string, any> = {
+    window: { removeEventListener: (name: string) => gone.push(name) }, history: { replaceState: (_: unknown, __: string, url: string) => urls.push(url) },
+    localStorage, sessionStorage, wipeRoomStorage, forgetLocalBoards: async () => { boards++; }, appMode: false,
+    ws: { close: () => gone.push('socket') }, cryptoKey: {}, passwordInput: 'secret', sharePassword: 'secret', acceptedPassword: 'secret', accessToken: 'token', destroyed: false, dropped: false, verified: true,
+    clearTimeout, Set, ...known,
+  };
+  const scope = new Proxy(state, { has: () => true, get: (target, key) => (key === Symbol.unscopables ? undefined : key in target ? target[key as string] : quiet) });
+  const code = transformSync(fn(drop), { loader: 'ts' }).code;
+  const run = new Function('scope', `with (scope) { return (${code.trim().replace(/;$/, '')}); }`)(scope) as (stage: WipeStage) => unknown;
+  return { text, state, gone, urls, run, boards: () => boards };
+}
+
+const ROOM_PAGES = [['../src/components/tools/ChatRoom.svelte', 'dropRoom', '/chat'], ['../src/components/tools/Whiteboard.svelte', 'dropBoard', '/whiteboard']] as const;
+
+test('an open chat or board tab forgets its room when another tab wipes the device, and reloads elsewhere', async () => {
+  for (const [path, drop, start] of ROOM_PAGES) {
+    for (const stage of ['running', 'finished'] as const) {
+      localStorage.clear();
+      sessionStorage.clear();
+      reloads = 0;
+      const page = roomPage(path, drop);
+      watch((given) => page.run(given));
+      for (const key of ['chat-pw:team', 'wb-pw:team', 'chat-room-config']) sessionStorage.setItem(key, 'secret');
+      localStorage.setItem('encrypt.click:chat-trust:new', '{}');
+      if (stage === 'running') {
+        localStorage.setItem(PANIC_FLAG, String(Date.now()));
+        storageEvent(PANIC_FLAG, localStorage.getItem(PANIC_FLAG));
+      } else {
+        wipeInAnotherTab();
+        window.dispatchEvent(new Event('pageshow'));
+      }
+      await settle();
+      assert.equal(reloads, 1);
+      assert.deepEqual(page.urls, [start], 'the reload does not open the room again');
+      for (const name of ['beforeunload', 'socket']) assert.ok(page.gone.includes(name), name);
+      const { cryptoKey, passwordInput, sharePassword, acceptedPassword, accessToken, destroyed, dropped, verified } = page.state;
+      assert.deepEqual([cryptoKey, passwordInput, sharePassword, acceptedPassword, accessToken, destroyed, dropped, verified], [null, '', '', '', '', true, true, false]);
+      for (const key of ['chat-pw:team', 'wb-pw:team', 'chat-room-config']) assert.equal(sessionStorage.getItem(key), null);
+      assert.equal(localStorage.getItem('encrypt.click:chat-trust:new'), stage === 'running' ? null : '{}', 'what was stored after the wipe stays');
+      assert.equal(page.boards(), drop === 'dropBoard' && stage === 'running' ? 1 : 0);
+      localStorage.removeItem(PANIC_FLAG);
+      assert.equal(isWipeInProgress(), true, 'nothing can be written until the page is gone');
+      stops.splice(0).forEach((stop) => stop());
+      endWipeEpoch();
+    }
+    const inApp = roomPage(path, drop, { appMode: true });
+    inApp.run('finished');
+    assert.deepEqual(inApp.urls, [], 'the app shell owns the address');
+  }
+});
+
+test('a room page asks for no confirmation on the reload and watches from before it reads a password', () => {
+  for (const [path, drop] of ROOM_PAGES) {
+    const { text } = component(path);
+    assert.match(text, new RegExp(`stopWatchingWipe = watchDeviceWipe\\(${drop}\\);\\s+(?:void )?init(?:Chat|Room)\\(\\);`));
+    assert.match(text, /onDestroy\(\(\) => \{\n    stopWatchingWipe\?\.\(\);/);
+    assert.match(text, /if \((?:!dropped && \(verified \|\| uploading\)|verified && !dropped)\) window\.addEventListener\('beforeunload'/);
+    assert.equal([...text.matchAll(/addEventListener\('beforeunload'/g)].length, 1);
+  }
+  assert.match(component(ROOM_PAGES[1][0]).text, /\(table\) => \{ if \(keepsRecords && !isWipeInProgress\(\)\) saveTrustTable\(room, table\); \}/);
+  const chat = component(ROOM_PAGES[0][0]).text;
+  assert.equal([...chat.matchAll(/saveTrustTable\(/g)].length, 1, 'only storeTrust writes the table');
+  assert.match(chat, /if \(mayStore\(\)\) saveTrustTable\(/);
+});
+
 test('every page part that keeps device data in memory watches for a wipe', () => {
   assert.match(component('../src/components/tools/MyRooms.svelte').text, /watchDeviceWipe\(dropRooms\)/);
   const keys = component('../src/components/keys/KeysPanel.svelte');
@@ -464,5 +554,11 @@ test('every page part that keeps device data in memory watches for a wipe', () =
   assert.match(keys.fn('dropKeys'), /dropIdentityCache\(\);[\s\S]*wiped = true;/);
   assert.match(keys.text, /\{#if !wiped\}\s*<MyKey\b[^\n]*\s*<Contacts\b[^\n]*\s*\{\/if\}/);
   assert.match(component('../src/components/app/MobileApp.svelte').text, /watchDeviceWipe\(onWipedElsewhere\)/);
+  for (const path of ['../src/components/share/RecipientPicker.svelte', '../src/components/tools/DecryptForm.svelte']) {
+    const form = component(path);
+    assert.match(form.text, /const stopWatching = watchDeviceWipe\(dropKeys\);/);
+    assert.match(form.fn('dropKeys'), /dropIdentityCache\(\);[\s\S]*keyPassword = '';/);
+  }
+  assert.match(component('../src/components/tools/DecryptForm.svelte').fn('dropKeys'), /activeKemSecret\?\.fill\(0\);/);
   assert.match(component('../src/components/keys/MyKey.svelte').fn('deleteKey'), /if \(!\(await forgetIdentity\(\)\)\.ok\) \{\s*error = t\(dict, 'keys\.error\.deleteUnconfirmed'\);\s*return;/);
 });

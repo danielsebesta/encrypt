@@ -7,7 +7,8 @@
   import { decryptData } from '../../lib/fileCrypto';
   import { decryptForRecipient, isRecipientEnvelope } from '../../lib/fileCrypto';
   import { NotForThisKey } from '../../lib/recipientEnvelope';
-  import { identityState, unlockIdentity, warmIdentity, type IdentityState } from '../../lib/identityVault';
+  import { dropIdentityCache, identityState, unlockIdentity, warmIdentity, type IdentityState } from '../../lib/identityVault';
+  import { getWipeEpoch, watchDeviceWipe, wipedSince } from '../../lib/appWipe';
   import { findContact, type Contact } from '../../lib/contacts';
   import { cardToText, fingerprint, sameKeys, type Card } from '../../lib/identity';
   import { keyErrorText } from '../keys/keysUi';
@@ -624,9 +625,26 @@
   $: keyReady = keyState?.state === 'ready' ? keyState : null;
   $: void sniffKeyFile(encryptedFile ?? stegoFile);
 
-  onMount(async () => {
+  function dropKeys() {
+    dropIdentityCache();
+    keyState = null;
+    keyPassword = '';
+    openedSender = null;
+    activeKemSecret?.fill(0);
+    activeKemSecret = null;
+  }
+
+  async function loadKeyState() {
+    const epoch = getWipeEpoch();
     await warmIdentity();
-    keyState = await identityState();
+    const state = await identityState();
+    if (!wipedSince(epoch)) keyState = state;
+  }
+
+  onMount(() => {
+    const stopWatching = watchDeviceWipe(dropKeys);
+    void loadKeyState();
+    return stopWatching;
   });
 
   async function sniffKeyFile(file: File | null) {

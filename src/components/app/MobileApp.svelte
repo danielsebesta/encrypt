@@ -48,6 +48,10 @@
     forgetRoom,
     touchRoom,
     validRoomId,
+    handOffPassword,
+    notePasswordFromLink,
+    passwordFromLink,
+    dropPasswordFromLink,
     encodeVaultBackup,
     decodeVaultBackup,
     importVaultRows,
@@ -541,7 +545,7 @@
     try {
       const room = await getRoom('whiteboard', roomId);
       const secret = room?.secret ? await revealSecret(room) : null;
-      if (secret && !locked && !wiping) sessionStorage.setItem(`wb-pw:${roomId}`, secret.value);
+      if (secret && !locked && !wiping) handOffPassword('whiteboard', roomId, secret.value);
     } catch {}
   }
 
@@ -584,6 +588,7 @@
     if (!keepCall) {
       roomConn = 'loading';
       roomReconnect = null;
+      forgottenRoom = '';
     }
     activeRoomId = id;
     activeRoomLabel = label;
@@ -605,9 +610,10 @@
     if (locked || wiping) return;
     try {
       if (room.kind !== 'whiteboard') {
-        sessionStorage.setItem('chat-room-config', JSON.stringify({ mode: room.mode, authMode: 'password', createdAt: Date.now(), v: 3 }));
+        sessionStorage.setItem('chat-room-config', JSON.stringify({ room: room.roomId, mode: room.mode, authMode: 'password', createdAt: Date.now(), v: 3 }));
       }
-      if (secret) sessionStorage.setItem(`${room.kind === 'whiteboard' ? 'wb-pw' : 'chat-pw'}:${room.roomId}`, secret.value);
+      if (secret) handOffPassword(room.kind, room.roomId, secret.value);
+      else dropPasswordFromLink(room.kind, room.roomId);
     } catch {}
     enterRoom(room.roomId, room.kind, room.label);
   }
@@ -622,21 +628,27 @@
     return (await revealSecret(room))?.value ?? null;
   }
 
-  function openBoardInvite(roomId: string, password: string) {
+  async function openBoardInvite(roomId: string, password: string) {
     if (locked || wiping) return;
+    const from = `${activeView}:${activeRoomId}`;
+    const saved = await getRoom('whiteboard', roomId);
+    const held = passwordFromLink('whiteboard', roomId) ? '' : boardSessionPassword(roomId);
+    const own = saved ? held || (await revealSecret(saved).catch(() => null))?.value : '';
+    if (locked || wiping || `${activeView}:${activeRoomId}` !== from) return;
+    if (own && own !== password) {
+      showToast(t(dict, 'app.boardInviteTaken'), 'warning');
+      return;
+    }
     boardReturnRoom = activeView === 'room' ? activeRoomId : null;
     roomConn = 'loading';
     roomReconnect = null;
     activeRoomId = roomId;
-    activeRoomLabel = labelForRoom(roomId, '', 'whiteboard');
+    // The name of a saved board is shown only for a password known to be its own.
+    activeRoomLabel = own ? labelForRoom(roomId, '', 'whiteboard') : roomId;
     activeView = 'board';
     roomEnteredViaPush = true;
-    if (password) {
-      try {
-        sessionStorage.setItem(`wb-pw:${roomId}`, password);
-      } catch {}
-    }
-    persistRoom('whiteboard', roomId, roomId);
+    void notePasswordFromLink('whiteboard', roomId, password).then(() => persistRoom('whiteboard', roomId, roomId));
+    try { sessionStorage.setItem(`wb-pw:${roomId}`, password); } catch {}
     pushViewState({ view: 'board', roomId, kind: 'whiteboard', label: activeRoomLabel }, `?room=${encodeURIComponent(roomId)}&kind=whiteboard`);
   }
 
@@ -1094,9 +1106,14 @@
     triggerHaptic('warning');
     try {
       // A mounted room would register for notifications again on its next reconnect.
-      if (target.kind === 'chat' && callRoom?.id === target.roomId) endActiveCall();
+      if (target.kind === 'chat' && callRoom?.id === target.roomId) {
+        endActiveCall();
+        // It writes down what is unsent while it closes, which has to come before the records are removed.
+        await tick();
+      }
       pendingSecrets.delete(target.id);
-      const { pushEnded } = await forgetRoom(target);
+      const { pushEnded, cleared } = await forgetRoom(target);
+      await cleared;
       showToast(t(dict, 'app.row.removed'), false);
       void pushEnded.then((ended) => {
         if (!ended && !wiping) showToast(t(dict, 'app.row.removedPushLeft'));
@@ -1173,12 +1190,11 @@
     const mode: ChatMode = newRoomKind === 'chat' && newRoomMode === 'ttl' ? `ttl-${retentionSeconds}` : 'live';
     try {
       if (newRoomKind === 'whiteboard') {
-        sessionStorage.setItem(`wb-pw:${id}`, password);
+        handOffPassword('whiteboard', id, password);
         if (!strong) acceptWeakBoard(sessionStorage, id);
       } else {
-        sessionStorage.setItem('chat-room-config', JSON.stringify({ mode, authMode: 'password', createdAt: Date.now(), v: 3, weakOk: !strong }));
-        sessionStorage.setItem('chat-share-password', password);
-        sessionStorage.setItem(`chat-pw:${id}`, password);
+        sessionStorage.setItem('chat-room-config', JSON.stringify({ room: id, created: true, mode, authMode: 'password', createdAt: Date.now(), v: 3, weakOk: !strong }));
+        handOffPassword('chat', id, password);
       }
     } catch {}
     const label = newRoomName.trim() || id;
@@ -1251,10 +1267,16 @@
 
   function noteRoomPassword(kind: 'chat' | 'whiteboard', roomId: string, password: string) {
     if (wiping || locked || shotsMode || !password || !validRoomId(roomId) || rememberPasswords === false) return;
-    if (savedSecretIds.has(`${kind}:${roomId}`)) return;
+    if (savedSecretIds.has(`${kind}:${roomId}`) || passwordFromLink(kind, roomId)) return;
     pendingSecrets.set(`${kind}:${roomId}`, { kind, roomId, password });
     if (rememberPasswords && vaultSessionKey()) void flushPendingSecrets();
     else rememberOfferDue = true;
+  }
+
+  // Forgotten while it is still open: nothing here may save the room again or reopen it later.
+  function noteForgotten(kind: 'chat' | 'whiteboard', roomId: string) {
+    pendingSecrets.delete(`${kind}:${roomId}`);
+    forgottenRoom = `${kind}:${roomId}`;
   }
 
   async function flushPendingSecrets() {
@@ -1374,9 +1396,10 @@
     joiningRoom = true;
     if (joinRoomPassword) {
       try {
-        sessionStorage.setItem(`chat-pw:${id}`, joinRoomPassword);
+        sessionStorage.removeItem('chat-room-config');
+        handOffPassword('chat', id, joinRoomPassword);
       } catch {}
-    }
+    } else dropPasswordFromLink('chat', id);
     closeJoinRoomSheet(false);
     persistRoom('chat', id, id);
     enterRoom(id, 'chat', labelForRoom(id, id, 'chat'), false);
@@ -1445,6 +1468,7 @@
 
   let wiping = false;
   let wipeEpoch = 0;
+  let forgottenRoom = '';
 
   const LAST_VIEW_KEY = 'encrypt.click:chat-last-view';
   const LAST_VIEW_TTL_MS = 2 * 60 * 60 * 1000;
@@ -1464,7 +1488,8 @@
 
   function saveLastView() {
     if (!ready || locked || wiping || isWipeInProgress()) return;
-    const entry = activeView === 'hub' ? { tab: activeTab } : { room: activeRoomId, kind: activeView === 'board' ? 'whiteboard' : 'chat' };
+    const kind = activeView === 'board' ? 'whiteboard' : 'chat';
+    const entry = activeView === 'hub' || forgottenRoom === `${kind}:${activeRoomId}` ? { tab: activeTab } : { room: activeRoomId, kind };
     try { localStorage.setItem(LAST_VIEW_KEY, JSON.stringify({ ...entry, at: Date.now() })); } catch {}
   }
 
@@ -1538,12 +1563,17 @@
     if (kind === 'whiteboard' && !linkKey && vaultSessionKey()) await handOffSavedBoard(roomId);
     if (locked) { deferredOpen = () => void openLinkedRoom(kind, roomId, linkKey); return; }
     if (wiping) return;
+    let noted = Promise.resolve();
     if (linkKey) {
-      try { sessionStorage.setItem(`${kind === 'whiteboard' ? 'wb-pw' : 'chat-pw'}:${roomId}`, linkKey); } catch {}
+      noted = notePasswordFromLink(kind, roomId, linkKey);
+      try {
+        sessionStorage.removeItem('chat-room-config');
+        sessionStorage.setItem(`${kind === 'whiteboard' ? 'wb-pw' : 'chat-pw'}:${roomId}`, linkKey);
+      } catch {}
     }
     window.history.replaceState({ view: 'hub', tab: tabForKind(kind) }, '', withShots(`?tab=${tabForKind(kind)}`));
     enterRoom(roomId, kind, labelForRoom(roomId, roomId, kind), false);
-    if (!shotsMode) persistRoom(kind, roomId, roomId);
+    if (!shotsMode) void noted.then(() => persistRoom(kind, roomId, roomId));
   }
 
   function dismissOverlays() {
@@ -1823,12 +1853,6 @@
     rememberPasswords = loadRememberPasswords();
     refreshNotifPermission();
 
-    // A handoff left over from a standalone chat page names no room, so no room opened here may pick it up.
-    try {
-      sessionStorage.removeItem('chat-password');
-      sessionStorage.removeItem('chat-share-password');
-    } catch {}
-
     lockEnabled = storedLock() !== null;
     if (lockEnabled) engageLock();
     ready = true;
@@ -1985,6 +2009,7 @@
       const data = e.data as { type?: string; roomId?: unknown } | null;
       if (data?.type !== 'encrypt-open-room' || typeof data.roomId !== 'string' || !validRoomId(data.roomId) || wiping) return;
       if (activeView === 'room' && activeRoomId === data.roomId) return;
+      dropPasswordFromLink('chat', data.roomId);
       enterRoom(data.roomId, 'chat', labelForRoom(data.roomId, '', 'chat'));
     };
     navigator.serviceWorker?.addEventListener('message', onSwMessage);
@@ -2312,6 +2337,7 @@
             appMode={true}
             initialPassword={boardSessionPassword(activeRoomId)}
             onPasswordAccepted={(password) => noteRoomPassword('whiteboard', activeRoomId, password)}
+            onForgotten={() => noteForgotten('whiteboard', activeRoomId)}
             onExitApp={leaveRoom}
             onConnStatus={(s) => (roomConn = s)}
             onHaptic={triggerHaptic}
@@ -2839,6 +2865,7 @@
             onSavedPassword={savedRoomPassword}
             savedPasswordReady={savedSecretIds.has(`chat:${mountedRoomId}`)}
             onPasswordAccepted={(password) => noteRoomPassword('chat', mountedRoomId, password)}
+            onForgotten={() => noteForgotten('chat', mountedRoomId)}
             onNotice={showToast}
             onConnStatus={(s) => (roomConn = s)}
             bind:requestReconnect={roomReconnect}
@@ -3402,7 +3429,7 @@
       tabindex="-1"
     >
       {#snippet title()}<span id="app-delete-title">{t(dict, 'app.remove.title')}</span>{/snippet}
-      {t(dict, 'app.remove.body')}
+      {t(dict, actionTarget?.kind === 'whiteboard' ? 'rooms.forgetBoardNote' : 'rooms.forgetNote')}
       {#snippet buttons()}
         <DialogButton
           class="app-dialog-cancel"

@@ -5,6 +5,7 @@ import { createContext, runInContext } from 'node:vm';
 import { transformSync } from 'esbuild';
 import { PANIC_FLAG, beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, isWipeInProgress, wipeRoomStorage } from '../src/lib/appWipe';
 import { RETENTION_CHOICES, acceptWeakBoard, roomPasswordOk, weakBoardAccepted } from '../src/lib/chatRoomSettings';
+import { dropPasswordFromLink, handOffPassword, passwordFromLink } from '../src/lib/roomVault';
 import { genRoomPassphrase } from '../src/lib/roomPassphrase';
 
 const component = readFileSync(new URL('../src/components/app/MobileApp.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -25,7 +26,7 @@ const FUNCTIONS = [
   'tabForKind', 'normalizeRoomId', 'labelForRoom', 'withShots', 'pushViewState', 'consumeOverlayGuard', 'endRowInteraction',
   'closeNewRoomSheet', 'closeJoinRoomSheet', 'openNewRoom', 'boardSessionPassword', 'handOffSavedBoard', 'enterRoom', 'openSavedRoom',
   'savedRoomPassword', 'openBoardInvite', 'confirmDelete', 'handleCreateRoom', 'syncRoomMode',
-  'persistRoom', 'noteRoomPassword', 'flushPendingSecrets', 'handleJoinRoom', 'saveLastView', 'showHub', 'endActiveCall', 'showRoom',
+  'persistRoom', 'noteRoomPassword', 'noteForgotten', 'flushPendingSecrets', 'handleJoinRoom', 'saveLastView', 'showHub', 'endActiveCall', 'showRoom',
   'reopenRoom', 'openLinkedRoom', 'dismissOverlays', 'engageLock', 'tryUnlock', 'wipeLocalSecrets', 'handlePanic',
   'handlePopState', 'onSwMessage', 'onWipedElsewhere',
 ];
@@ -92,6 +93,16 @@ function app(overrides: Sandbox = {}) {
     defaultRoomMode: 'live', creatingRoom: false, joiningRoom: false, joinRoomId: '', joinRoomPassword: '', joinAttempted: false,
     reportedModes: new Map(), pendingSecrets: new Map(), savedSecretIds: new Set(),
 
+    forgottenRoom: '', tick: async () => {},
+    handOffPassword: (kind: 'chat', id: string, password: string) => handOffPassword(kind, id, password, session),
+    passwordFromLink: (kind: 'chat', id: string) => passwordFromLink(kind, id, session),
+    dropPasswordFromLink: (kind: 'chat', id: string) => dropPasswordFromLink(kind, id, session),
+    // As in the vault: the mark goes up at once and comes down when no room of that name is saved.
+    notePasswordFromLink: async (kind: string, id: string, password: string) => {
+      if (session.getItem(`${kind === 'chat' ? 'chat-pw' : 'wb-pw'}:${id}`) === password) return;
+      session.setItem(`room-link:${kind}:${id}`, '1');
+      if (!(await sandbox.getRoom(kind, id))) session.removeItem(`room-link:${kind}:${id}`);
+    },
     RETENTION_CHOICES, acceptWeakBoard, roomPasswordOk, validRoomId: (id: string) => /^[A-Za-z0-9_-]{1,64}$/.test(id),
     prepareLockScreen: () => clearRoomPasswordHandoffs(session),
     clearRoomPasswordHandoffs: () => clearRoomPasswordHandoffs(session),
@@ -116,7 +127,7 @@ test('nothing writes a handoff, stores a room or opens one while locked', async 
   await s.openSavedRoom({ id: 'chat:alpha', kind: 'chat', roomId: 'alpha', mode: 'live', label: 'alpha', secret: {} });
   await s.handleCreateRoom();
   s.handleJoinRoom();
-  s.openBoardInvite('board', 'secret');
+  await s.openBoardInvite('board', 'secret');
   s.persistRoom('chat', 'alpha', 'alpha');
   s.syncRoomMode('alpha', 'live');
   s.noteRoomPassword('chat', 'alpha', 'secret');
@@ -168,7 +179,7 @@ test('locking closes the open room, ends its call and brings it back only after 
     activeView: 'room', activeRoomId: 'alpha', activeRoomLabel: 'Alpha', roomEnteredViaPush: true,
     callRoom: { id: 'alpha', label: 'Alpha' }, roomCallState: { ready: true, joining: false, active: true },
   });
-  for (const key of ['chat-pw:alpha', 'wb-pw:board', 'chat-password', 'chat-share-password', 'chat-room-config', 'whiteboard-password', 'whiteboard-share-password']) session.setItem(key, 'secret');
+  for (const key of ['chat-pw:alpha', 'wb-pw:board', 'room-link:chat:alpha', 'chat-room-config', 'whiteboard-password', 'whiteboard-share-password']) session.setItem(key, 'secret');
   s.engageLock();
   assert.deepEqual(keys(session), []);
   assert.equal(s.locked, true);
@@ -287,19 +298,90 @@ test('a board only ever receives its own password', () => {
 
 test('the app never writes a password under a key that is not scoped to a room', async () => {
   assert.doesNotMatch(script, /setItem\('(?:chat|whiteboard|whiteboard-share)-password'/);
-  assert.match(script, /removeItem\('chat-password'\);\n {6}sessionStorage\.removeItem\('chat-share-password'\);[\s\S]*?ready = true;/, 'leftovers are dropped before any room can mount');
   for (const kind of ['chat', 'whiteboard']) {
     const { s, session } = app({ newRoomKind: kind, newRoomName: 'alpha', newRoomPassword: STRONG, revealSecret: async () => ({ value: 'saved' }) });
     await s.handleCreateRoom();
     await s.openSavedRoom({ id: `${kind}:beta`, kind, roomId: 'beta', mode: 'live', label: 'beta', secret: {} });
-    s.openBoardInvite('gamma', 'invited');
+    await s.openBoardInvite('gamma', 'invited');
     const written = keys(session).filter((key) => /password/.test(key));
-    assert.deepEqual(written, kind === 'chat' ? ['chat-share-password'] : []);
+    assert.deepEqual(written, []);
+    if (kind === 'chat') assert.equal(JSON.parse(session.getItem('chat-room-config')!).room, 'beta', 'the settings name their room');
     const prefix = kind === 'chat' ? 'chat-pw' : 'wb-pw';
     assert.equal(session.getItem(`${prefix}:alpha`), STRONG);
     assert.equal(session.getItem(`${prefix}:beta`), 'saved');
     assert.equal(session.getItem('wb-pw:gamma'), 'invited');
   }
+});
+
+test('a board invite never replaces the password or borrows the name of a board that is already saved', async () => {
+  const saved = { id: 'whiteboard:gamma', kind: 'whiteboard', roomId: 'gamma', label: 'Mine', secret: {} };
+  const open = async (held: string | null, vault: string | null) => {
+    const state = app({ activeView: 'room', activeRoomId: 'alpha', rooms: [saved], getRoom: async () => saved, revealSecret: async () => (vault ? { value: vault } : null) });
+    if (held) state.session.setItem('wb-pw:gamma', held);
+    await state.s.openBoardInvite('gamma', 'invited');
+    await settle();
+    return state;
+  };
+  for (const [held, vault] of [['mine', null], [null, 'mine'], ['mine', 'invited']] as const) {
+    const { s, session, toasts } = await open(held, vault);
+    assert.equal(session.getItem('wb-pw:gamma'), held);
+    assert.equal(s.activeView, 'room');
+    assert.deepEqual(toasts, ['app.boardInviteTaken']);
+  }
+  const same = await open('invited', null);
+  assert.deepEqual([same.s.activeView, same.s.activeRoomLabel], ['board', 'Mine']);
+
+  const unknown = await open(null, null);
+  assert.deepEqual([unknown.s.activeView, unknown.s.activeRoomLabel], ['board', 'gamma'], 'the saved name is not shown for a board that may be another one');
+  unknown.s.noteRoomPassword('whiteboard', 'gamma', 'invited');
+  assert.equal(unknown.s.pendingSecrets.size, 0, 'and its password is not saved into the entry');
+  await unknown.s.openSavedRoom({ ...saved, secret: undefined });
+  assert.equal(unknown.session.getItem('wb-pw:gamma'), null, 'the saved board asks for its own password');
+});
+
+test('a second tap or a lock while the saved boards are checked opens nothing', async () => {
+  for (const change of [{ locked: true }, { activeRoomId: 'beta' }]) {
+    const { s, session } = app({ activeView: 'room', activeRoomId: 'alpha' });
+    const opening = s.openBoardInvite('gamma', 'invited');
+    Object.assign(s, change);
+    await opening;
+    assert.equal(s.activeView, 'room');
+    assert.deepEqual(keys(session), []);
+  }
+});
+
+test('a link password stays out of a saved room that only shares the name', async () => {
+  const saved = { id: 'chat:team', kind: 'chat', roomId: 'team', mode: 'live', label: 'Team' };
+  const { s, session } = app({ rooms: [saved], getRoom: async () => saved, vaultSessionKey: () => ({}) });
+  session.setItem('chat-room-config', JSON.stringify({ room: 'team', created: true }));
+  await s.openLinkedRoom('chat', 'team', 'of-the-link');
+  await settle();
+  assert.equal(session.getItem('chat-pw:team'), 'of-the-link');
+  assert.equal(session.getItem('chat-room-config'), null, 'settings from before the link are dropped');
+  s.noteRoomPassword('chat', 'team', 'of-the-link');
+  assert.equal(s.pendingSecrets.size, 0);
+  s.showHub();
+  s.onSwMessage({ data: { type: 'encrypt-open-room', roomId: 'team' } });
+  assert.equal(session.getItem('chat-pw:team'), null);
+
+  await s.openLinkedRoom('chat', 'team', 'of-the-link');
+  await s.openSavedRoom(saved);
+  assert.equal(session.getItem('chat-pw:team'), null);
+
+  const fresh = app({ vaultSessionKey: () => null });
+  await fresh.s.openLinkedRoom('chat', 'team', 'of-the-link');
+  await settle();
+  await fresh.s.openSavedRoom(saved);
+  assert.equal(fresh.session.getItem('chat-pw:team'), 'of-the-link', 'a room saved from the link keeps its password');
+});
+
+test('a room forgotten while it is open is neither saved again nor reopened later', () => {
+  const { s, local } = app({ activeView: 'room', activeRoomId: 'alpha' });
+  s.pendingSecrets.set('chat:alpha', {});
+  s.noteForgotten('chat', 'alpha');
+  assert.equal(s.pendingSecrets.size, 0);
+  s.saveLastView();
+  assert.doesNotMatch(local.getItem('encrypt.click:chat-last-view')!, /alpha/);
 });
 
 test('creating a room in the app needs a password that passes every rule', async () => {
