@@ -22,7 +22,7 @@ import {
   type Retention,
 } from '../lib/retention';
 import { siteName } from '../lib/siteBrand';
-import { PASS_HEADER, browserFetch, issuePass, verifyPass } from '../lib/uploadPass';
+import { PASS_HEADER, browserFetch, issuePass, issueReceipt, verifyPass, verifyReceipt } from '../lib/uploadPass';
 import type { PendingUpload, Platform, UploadLimits } from '../platform/types';
 import { clientNetwork, type DueUpload, type Reservation, type UploadStatus } from './budget';
 import { createChallenge, parseSolution, powDifficulty, verifySolution } from './pow';
@@ -214,10 +214,11 @@ async function reserveUpload(
   const prefix = clientPrefix(platform.clientIp(request));
   const client = await clientId(platform, prefix);
   const network = await clientId(platform, clientNetwork(prefix));
-  const pass = await verifyPass(request.headers.get(PASS_HEADER), challengeSecret(platform.env) || undefined, prefix);
+  const secret = challengeSecret(platform.env);
+  const pass = await verifyPass(request.headers.get(PASS_HEADER), secret || undefined, prefix);
   const browser = browserFetch(request.headers, ['same-origin']);
   const bytes = pending.size * retentionDays(retention);
-  const reservation = await platform.budget<Reservation>(UPLOAD_SCOPE, { ...pending, op: 'reserve', client, network, bytes, browser, pass, limits });
+  const reservation = await platform.budget<Reservation>(UPLOAD_SCOPE, { ...pending, op: 'reserve', client, network, bytes, browser, pass, passes: secret !== '', limits });
   if (reservation === 'full') return json({ error: 'Upload storage is full. Try again later.' }, 507);
   if (reservation === 'relay') return json({ success: true, mode: 'relay' });
   if (reservation === 'client') return json({ error: 'Daily upload limit reached.' }, 429, { 'Retry-After': secondsUntilTomorrow() });
@@ -257,17 +258,20 @@ async function directUpload(request: Request, platform: Platform): Promise<Respo
   // Short-lived objects get a shorter URL, so they can still be looked up before they expire.
   const presignSeconds = Math.min(PRESIGN_MAX_SECONDS, RETENTION_MS[options.retention] / 2000);
 
+  // Half as long again as the URL lives, for a PUT that started just in time.
+  const closesIn = presignSeconds * 1500;
+
   let uploadUrl: string;
+  let receipt: string;
   try {
     uploadUrl = await signR2PutUrl({ ...storage, key: objectKey, expiresInSeconds: presignSeconds, headers: signedHeaders });
+    receipt = await issueReceipt(storage.secretAccessKey, id, expires);
   } catch {
     return json({ error: 'Storage presign error' }, 500);
   }
 
   const refused = await reserveUpload(request, platform, options.retention, {
-    id, direct: true, size: length, burn: options.burn, expires,
-    // Half as long again as the URL lives, for a PUT that started just in time.
-    closes: Date.now() + presignSeconds * 1500,
+    id, direct: true, size: length, burn: options.burn, expires, closes: Date.now() + closesIn,
   });
   if (refused) return refused;
 
@@ -277,23 +281,38 @@ async function directUpload(request: Request, platform: Platform): Promise<Respo
     uploadUrl,
     headers: metaHeaders,
     id,
+    receipt,
+    closesIn,
     expires,
     burn: options.burn,
   });
 }
 
-// Tells the server that a presigned PUT went through, so its charge no longer counts as one for an unused URL. The answer
-// is always the same: whether an upload exists, and whose it is, stays between the server and the client that reserved it.
+/** Settles a presigned upload whose PUT went through. False when it is not kept: it came too late, or is not what was reserved. */
+async function settleDirect(platform: Platform, id: string): Promise<boolean> {
+  const entry = await platform.budget<DueUpload | null>(UPLOAD_SCOPE, { op: 'open', id });
+  // Settled already. Looking for the object instead would tell whether a one-time upload has been taken.
+  if (!entry) return true;
+  return entry.charged > 0
+    && await storedAsReserved(platform, entry) === true
+    && await platform.budget<boolean>(UPLOAD_SCOPE, { op: 'settle', id, outcome: 'commit' });
+}
+
+// The client asks here whether its presigned upload counts before it hands out a link. Only the receipt that came with the
+// URL gets an answer; without it every id is refused alike, before anything is looked up.
 async function confirmUpload(request: Request, platform: Platform): Promise<Response> {
-  let id: unknown;
-  try { id = (await readJsonLimited(request, 256))?.id; } catch {}
+  let body: any;
+  try { body = await readJsonLimited(request, 256); } catch {}
+  const id = body?.id;
   if (typeof id !== 'string' || !BLOB_ID_RE.test(id)) return json({ error: 'Invalid request' }, 400);
+  const storage = directStorage(platform.env);
+  const expires = storage && await verifyReceipt(body.receipt, storage.secretAccessKey, id);
+  if (expires === null) return json({ error: 'Forbidden' }, 403);
   try {
-    const client = await clientId(platform, clientPrefix(platform.clientIp(request)));
-    const entry = await platform.budget<DueUpload | null>(UPLOAD_SCOPE, { op: 'open', id, client });
-    if (entry && await storedAsReserved(platform, entry)) await platform.budget(UPLOAD_SCOPE, { op: 'settle', id, outcome: 'commit' });
-  } catch {}
-  return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+    return json({ stored: Date.now() < expires && await settleDirect(platform, id) });
+  } catch {
+    return json({ error: 'Try again later.' }, 503);
+  }
 }
 
 async function upload(request: Request, platform: Platform): Promise<Response> {

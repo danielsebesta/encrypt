@@ -51,6 +51,25 @@ export async function verifyPass(pass: string | null, secret: string | undefined
   return valid ? nonce : null;
 }
 
+const receiptKey = (secret: string) =>
+  crypto.subtle.importKey('raw', enc.encode(`upload-receipt:${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+const receipted = (id: string, expires: number) => enc.encode(`v1:${expires}:${id}`);
+
+/** Shows that its holder was granted the presigned upload `id`, also from another address or on another day. */
+export async function issueReceipt(secret: string, id: string, expires: number): Promise<string> {
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', await receiptKey(secret), receipted(id, expires)));
+  return `${expires}.${toBase64Url(mac)}`;
+}
+
+/** When the upload expires, or `null` for a receipt that was not issued for it. */
+export async function verifyReceipt(receipt: unknown, secret: string, id: string): Promise<number | null> {
+  const [, expires, mac] = (typeof receipt === 'string' && /^(\d{1,16})\.([\w-]{43})$/.exec(receipt)) || [];
+  const signature = fromBase64Url(mac ?? '');
+  if (signature?.length !== 32) return null;
+  const valid = await crypto.subtle.verify('HMAC', await receiptKey(secret), signature as BufferSource, receipted(id, Number(expires)));
+  return valid ? Number(expires) : null;
+}
+
 // Scripts can forge these headers, but a request without them did not come from a current browser running our page.
 export function browserFetch(headers: Headers, sites: string[]): boolean {
   const site = headers.get('Sec-Fetch-Site');
@@ -84,6 +103,8 @@ export interface ChargeRequest {
   now?: number;
   globalDayBytes?: number;
   globalDayCap?: number;
+  /** Asks for a pass however unsuspicious the client is. */
+  needsPass?: boolean;
 }
 
 export interface SqlLike {
@@ -101,7 +122,7 @@ export class ClientLedger {
   }
 
   check(request: ChargeRequest): Charge {
-    const { client, bytes, browser, pass, now = Date.now(), globalDayBytes, globalDayCap } = request;
+    const { client, bytes, browser, pass, now = Date.now(), globalDayBytes, globalDayCap, needsPass = false } = request;
     this.prune(now);
     const dayBytes = this.dayBytes(dayOf(now), client);
     if (dayBytes + bytes > this.dailyCap) return 'client';
@@ -109,7 +130,7 @@ export class ClientLedger {
       const used = this.sql.exec('SELECT uploads, bytes FROM upload_passes WHERE nonce = ?', pass).toArray()[0] ?? { uploads: 0, bytes: 0 };
       if (used.uploads < PASS_ALLOWANCE.uploads && used.bytes + bytes <= PASS_ALLOWANCE.bytes) return 'ok';
     }
-    return suspicious({ browser, hourUploads: this.hourUploads(client, now), dayBytes, globalDayBytes, globalDayCap }, bytes) ? 'challenge' : 'ok';
+    return needsPass || suspicious({ browser, hourUploads: this.hourUploads(client, now), dayBytes, globalDayBytes, globalDayCap }, bytes) ? 'challenge' : 'ok';
   }
 
   charge(request: ChargeRequest): Charge {

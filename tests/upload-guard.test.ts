@@ -2,7 +2,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { ClientLedger, PASS_ALLOWANCE, PASS_TTL_MS, SUSPICION, browserFetch, issuePass, suspicious, verifyPass, type SqlLike } from '../src/lib/uploadPass';
+import { ClientLedger, PASS_ALLOWANCE, PASS_TTL_MS, SUSPICION, browserFetch, issuePass, issueReceipt, suspicious, verifyPass, verifyReceipt, type SqlLike } from '../src/lib/uploadPass';
 import { POST as sendRelay } from '../src/pages/api/send/upload';
 import { createApp } from '../src/server/app';
 import { clientNetwork, runBudgetCommand, type UploadStatus } from '../src/server/budget';
@@ -337,7 +337,7 @@ test('one pass has a single allowance across the relay and the upload routes', a
   assert.equal((await scripted(pass)).status, 200);
   const nonce = pass.split('.')[2];
   await value.budget('uploads', {
-    op: 'reserve', client: 'other', network: 'elsewhere', bytes: PASS_ALLOWANCE.bytes - 3000, browser: false, pass: nonce, limits: uploadLimits(value.env),
+    op: 'reserve', passes: true, client: 'other', network: 'elsewhere', bytes: PASS_ALLOWANCE.bytes - 3000, browser: false, pass: nonce, limits: uploadLimits(value.env),
     id: 'other', direct: false, size: 1, burn: false, closes: Date.now() + 60_000, expires: Date.now() + 120_000,
   });
   assert.equal((await relay(pass, 2000)).status, 428);
@@ -471,7 +471,7 @@ const R2_ENV = {
 };
 const MINUTE = 60_000;
 
-type Presign = { id: string; uploadUrl: string; expires: number; burn: boolean };
+type Presign = { id: string; uploadUrl: string; receipt: string; closesIn: number; expires: number; burn: boolean };
 
 function directSetup(t: TestContext, start = Date.UTC(2026, 11, 1, 12)) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
@@ -683,7 +683,7 @@ function reserveDirectly(sql: SqlLike, ip: string, bytes: number, now: number) {
   const id = `r${reservations++}`;
   const result = runBudgetCommand(sql, {
     op: 'reserve', id, direct: false, client: prefix, network: clientNetwork(prefix), bytes, size: bytes, burn: false,
-    closes: now + 10 * MINUTE, expires: now + 60 * MINUTE, browser: true, pass: id, limits: uploadLimits({}),
+    closes: now + 10 * MINUTE, expires: now + 60 * MINUTE, browser: true, pass: id, passes: true, limits: uploadLimits({}),
   }, now);
   return { id, result };
 }
@@ -891,8 +891,8 @@ const directMode = async (app: ReturnType<typeof createApp>, ip: string, size: n
   }), render);
   return { status: res.status, ...await res.json() as Presign & { mode: string } };
 };
-const confirm = (app: ReturnType<typeof createApp>, id: unknown, headers: Record<string, string> = {}) => app.fetch(new Request('https://example.test/upload/confirm', {
-  method: 'POST', body: JSON.stringify({ id }), headers: { 'Content-Type': 'application/json', ...browser, ...headers },
+const confirm = (app: ReturnType<typeof createApp>, { id, receipt }: { id: unknown; receipt?: unknown }, headers: Record<string, string> = {}) => app.fetch(new Request('https://example.test/upload/confirm', {
+  method: 'POST', body: JSON.stringify({ id, receipt }), headers: { 'Content-Type': 'application/json', ...browser, ...headers },
 }), render);
 
 test('one network cannot take every open presigned upload', async (t) => {
@@ -924,7 +924,7 @@ test('a confirmed presigned upload keeps its charge and frees its place at once'
   const first = await directMode(app, ip, MAX_BYTES, '7d');
   assert.equal((await directMode(app, ip, MAX_BYTES, '7d')).mode, 'relay');
   put(first, envelope(MAX_BYTES));
-  assert.equal((await confirm(app, first.id, { 'X-Test-IP': ip })).status, 204);
+  for (let i = 0; i < 2; i++) assert.deepEqual(await (await confirm(app, first, { 'X-Test-IP': ip })).json(), { stored: true });
   assert.equal((await directMode(app, ip, MAX_BYTES, '7d')).mode, 'r2-direct');
   assert.equal((await today(value)).today.bytes, 14 * MAX_BYTES);
   tick(91 * MINUTE);
@@ -934,32 +934,36 @@ test('a confirmed presigned upload keeps its charge and frees its place at once'
   await res.body?.cancel();
 });
 
-test('confirming tells nothing and settles only a stored upload of the client that asks', async (t) => {
-  const { app, value, blobs, presign, put, reconcile, tick } = directSetup(t);
-  const [missing, short, foreign] = [await presign(500), await presign(600), await presign(700)];
+test('only the receipt of an upload gets an answer about it, and every other id is refused alike', async (t) => {
+  const { app, blobs, presign, put, reconcile, tick } = directSetup(t);
+  const [missing, short, stored] = [await presign(500), await presign(600), await presign(700)];
   put(short, envelope(599));
-  put(foreign, envelope(700));
+  put(stored, envelope(700));
   const lookups: string[] = [];
   const get = blobs.get;
   blobs.get = (id, past) => { lookups.push(id); return get(id, past); };
-  const answers = [
-    await confirm(app, missing.id), await confirm(app, short.id), await confirm(app, crypto.randomUUID()),
-    await confirm(app, foreign.id, { 'X-Test-IP': '198.51.100.1' }),
-  ];
-  for (const res of answers) assert.deepEqual([res.status, await res.text()], [204, '']);
+  const forged = `${stored.expires}.${'A'.repeat(43)}`;
+  const answers = [];
+  for (const receipt of [undefined, null, 5, '', forged, missing.receipt, `${stored.expires + 1}${stored.receipt.slice(stored.receipt.indexOf('.'))}`]) {
+    answers.push(await confirm(app, { id: stored.id, receipt }));
+  }
+  answers.push(await confirm(app, { id: crypto.randomUUID(), receipt: stored.receipt }));
+  for (const res of answers) assert.deepEqual([res.status, await res.json()], [403, { error: 'Forbidden' }]);
+  assert.deepEqual(lookups, []);
+
+  assert.deepEqual(await (await confirm(app, missing)).json(), { stored: false });
+  assert.deepEqual(await (await confirm(app, short)).json(), { stored: false });
   assert.deepEqual(lookups, [missing.id, short.id]);
-  assert.equal(await value.budget('uploads', { op: 'open', id: foreign.id, client: '' }), null);
-  assert.equal(blobs.stored.size, 2);
-  await blobs.delete(foreign.id);
+  await blobs.delete(stored.id);
   tick(91 * MINUTE);
   assert.deepEqual((await reconcile()).month, { bytes: 0, uploads: 0 });
 
-  assert.equal((await confirm(app, 'nonsense')).status, 400);
-  assert.equal((await confirm(app, 5)).status, 400);
-  assert.equal((await confirm(app, missing.id, { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  assert.equal((await confirm(app, { id: 'nonsense' })).status, 400);
+  assert.equal((await confirm(app, { id: 5 })).status, 400);
+  assert.equal((await confirm(app, missing, { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
   assert.equal((await app.fetch(new Request('https://example.test/upload/confirm', { headers: browser }), render)).status, 405);
   let last = 0;
-  for (let i = 0; i < 21; i++) last = (await confirm(app, missing.id)).status;
+  for (let i = 0; i < 21; i++) last = (await confirm(app, missing)).status;
   assert.equal(last, 429);
 });
 
@@ -1004,7 +1008,7 @@ test('uploads count as unavailable once a new client would be refused, and that 
   const { app, value } = platform();
   const available = async () => (await today(value)).available;
   const fill = (bytes: number, id: string) => value.budget('uploads', {
-    op: 'reserve', id, direct: false, client: id, network: id, bytes, size: bytes, burn: false, browser: true, pass: id,
+    op: 'reserve', passes: true, id, direct: false, client: id, network: id, bytes, size: bytes, burn: false, browser: true, pass: id,
     closes: now + 60_000, expires: now + 120_000, limits: { ...uploadLimits({}), dailyBytesPerClient: 100 * GB },
   });
   for (let i = 0; i < 48; i++) assert.equal(await fill(2 * GB, `a${i}`), 'ok');
@@ -1062,4 +1066,113 @@ test('who made an upload is forgotten with its refund, and at the latest the nex
   runBudgetCommand(sql, { op: 'salt' }, now + 10 * MINUTE);
   assert.deepEqual(owners(), ['|', '|']);
   assert.equal((runBudgetCommand(sql, { op: 'status', limits: uploadLimits({}) }, now) as UploadStatus).today.bytes, GB);
+});
+
+test('a presigned upload that arrives after its refund is answered as not kept', async (t) => {
+  const { app, blobs, presign, put, get, reconcile, tick } = directSetup(t);
+  for (const [retention, minutes] of [['1d', 91], ['1h', 46]] as const) {
+    const grant = await presign(500, { 'X-Upload-Retention': retention });
+    assert.equal(grant.closesIn, (minutes - 1) * MINUTE);
+    tick(minutes * MINUTE);
+    await reconcile();
+    put(grant, envelope(500));
+    assert.deepEqual(await (await confirm(app, grant)).json(), { stored: false }, retention);
+    assert.equal((await get(grant.id)).status, 404);
+    tick(11 * MINUTE);
+    assert.deepEqual((await reconcile()).month, { bytes: 0, uploads: 0 });
+    assert.equal(blobs.stored.size, 0);
+  }
+});
+
+test('a late presigned upload that was not refunded yet is kept, one that expired meanwhile is not', async (t) => {
+  const { app, presign, put, get, reconcile, tick } = directSetup(t);
+  const day = await presign(500);
+  const hour = await presign(600, { 'X-Upload-Retention': '1h' });
+  tick(91 * MINUTE);
+  put(day, envelope(500));
+  put(hour, envelope(600));
+  assert.deepEqual(await (await confirm(app, day)).json(), { stored: true });
+  assert.deepEqual(await (await confirm(app, hour)).json(), { stored: false });
+  await reconcile();
+  assert.equal((await get(day.id)).status, 200);
+  assert.equal((await get(hour.id)).status, 404);
+});
+
+test('an upload is confirmed from another address and after midnight, and never tells whether it was taken', async (t) => {
+  const { app, presign, put, get, tick } = directSetup(t, Date.UTC(2026, 11, 1, 23, 50));
+  const grant = await presign(500, { 'X-Upload-Burn': '1' });
+  tick(20 * MINUTE);
+  await presign(600);
+  put(grant, envelope(500));
+  const elsewhere = { 'X-Test-IP': '198.51.100.1' };
+  assert.deepEqual(await (await confirm(app, grant, elsewhere)).json(), { stored: true });
+  const res = await get(grant.id);
+  assert.equal(res.status, 200);
+  await res.arrayBuffer();
+  assert.equal((await get(grant.id)).status, 404);
+  assert.deepEqual(await (await confirm(app, grant, elsewhere)).json(), { stored: true });
+});
+
+test('a confirmation the server cannot check is not answered as a loss', async (t) => {
+  const { app, blobs, presign, put } = directSetup(t);
+  const grant = await presign(500);
+  put(grant, envelope(500));
+  const get = blobs.get;
+  blobs.get = async () => { throw new Error('store down'); };
+  assert.equal((await confirm(app, grant)).status, 503);
+  blobs.get = get;
+  assert.deepEqual(await (await confirm(app, grant)).json(), { stored: true });
+});
+
+test('a receipt holds only for its upload, expiry and secret', async () => {
+  const receipt = await issueReceipt(SECRET, 'a', 1000);
+  assert.equal(await verifyReceipt(receipt, SECRET, 'a'), 1000);
+  assert.equal(await verifyReceipt(receipt, SECRET, 'b'), null);
+  assert.equal(await verifyReceipt(receipt, 'other', 'a'), null);
+  assert.equal(await verifyReceipt(receipt.replace('1000', '2000'), SECRET, 'a'), null);
+});
+
+test('declared sizes alone fill half of the open presigned uploads, and the rest takes proof of work', async (t) => {
+  const { app, value, reconcile, tick } = directSetup(t);
+  const ask = async (ip: string, size: number, pass?: string) => {
+    const res = await app.fetch(new Request('https://example.test/upload/direct', {
+      method: 'POST', body: JSON.stringify({ size }),
+      headers: { 'Content-Type': 'application/json', ...browser, 'X-Upload-Retention': '1d', 'X-Test-IP': ip, ...(pass ? { 'X-Upload-Pass': pass } : {}) },
+    }), render);
+    const body = await res.json() as { mode?: string; challenge?: string };
+    return body.mode ?? body.challenge;
+  };
+  for (let round = 0; round < 3; round++) {
+    const answers: unknown[] = [];
+    for (let network = 0; network < 11; network++) {
+      for (const host of [1, 2]) for (let i = 0; i < 7; i++) answers.push(await ask(`203.0.${network}.${host}`, MAX_BYTES));
+      tick(MINUTE);
+    }
+    assert.ok((await today(value)).today.bytes <= 10 * GB);
+    assert.equal(answers.filter(mode => mode === 'r2-direct').length, 73);
+    assert.equal(answers.at(-1), 'pow');
+    assert.equal(await ask('198.51.100.1', MAX_BYTES), 'pow');
+    assert.equal(await ask('198.51.100.1', 5000), 'r2-direct');
+    assert.equal(await ask('198.51.100.1', MAX_BYTES, (await issuePass(SECRET, '198.51.100.1')).pass), 'r2-direct');
+    tick(103 * MINUTE);
+    for (let i = 0; i < 10; i++) await reconcile();
+    assert.equal((await today(value)).today.bytes, 0);
+  }
+});
+
+test('refunds do not give a pass its allowance back, and an instance that cannot issue passes asks for none', () => {
+  const now = Date.UTC(2026, 11, 1, 12);
+  const sql = sqlite();
+  const ask = (i: number, passes: boolean, pass: string | null = null) => runBudgetCommand(sql, {
+    op: 'reserve', id: `n${i}`, direct: true, client: `c${i}`, network: `c${i}`, bytes: MAX_BYTES, size: MAX_BYTES, burn: false,
+    closes: now + 90 * MINUTE, expires: now + 1440 * MINUTE, browser: true, pass, passes, limits: uploadLimits({}),
+  }, now);
+  for (let i = 0; i < 100; i++) assert.equal(ask(i, false), 'ok');
+  assert.equal(ask(100, true), 'challenge');
+  for (let i = 0; i < 14; i++) {
+    assert.equal(ask(100, true, 'pass'), 'ok');
+    runBudgetCommand(sql, { op: 'release', id: 'n100' }, now);
+  }
+  assert.equal(ask(100, true, 'pass'), 'challenge');
+  assert.equal(ask(100, false), 'ok');
 });

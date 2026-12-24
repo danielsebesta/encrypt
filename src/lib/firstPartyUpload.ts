@@ -8,6 +8,9 @@ type Dict = Record<string, string>;
 
 const TRANSIENT_RETRIES = 6;
 const CONFIRM_TIMEOUT_MS = 5000;
+const CONFIRM_RETRIES = 4;
+const CLOSING_MARGIN_MS = 60_000;
+const PACE_SAMPLE_MS = 120_000;
 
 let held: { pass: string; expires: number } | null = null;
 let challenging: Promise<string | null> | null = null;
@@ -69,13 +72,14 @@ function sleep(ms: number): Promise<void> {
 
 async function requestOnce(
   url: string,
-  init: { method: string; body?: BodyInit | null; headers?: Record<string, string> },
+  init: { method: string; body?: BodyInit | null; headers?: Record<string, string>; signal?: AbortSignal },
   onUploadProgress?: ByteProgress,
 ): Promise<Response> {
   if (onUploadProgress && hasUploadBody(init.body)) {
     try {
-      return await xhrRequest(url, { method: init.method, headers: init.headers, body: init.body }, onUploadProgress);
-    } catch {
+      return await xhrRequest(url, { method: init.method, headers: init.headers, body: init.body, signal: init.signal }, onUploadProgress);
+    } catch (error) {
+      if (init.signal?.aborted) throw error;
       return fetch(url, init);
     }
   }
@@ -114,14 +118,56 @@ export async function sendWithUploadPass(
   }
 }
 
-async function confirmUpload(id: string): Promise<void> {
-  await fetch('/upload/confirm', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id }),
-    keepalive: true,
-    signal: AbortSignal.timeout(CONFIRM_TIMEOUT_MS),
-  }).catch(() => {});
+type DirectGrant = { uploadUrl: string; headers?: Record<string, string>; id: string; receipt: string; closesIn: number; expires?: number; burn?: boolean };
+
+function isDirectGrant(data: any): data is DirectGrant {
+  return Boolean(data?.success && data.mode === 'r2-direct' && data.uploadUrl)
+    && typeof data.id === 'string' && BLOB_ID_RE.test(data.id)
+    && typeof data.receipt === 'string' && Number.isSafeInteger(data.closesIn);
+}
+
+// The server decides whether the upload counts. Only when it cannot be reached does our own clock, and then only for an
+// upload that was surely in time.
+async function confirmUpload({ id, receipt }: DirectGrant, inTime: boolean): Promise<boolean> {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch('/upload/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, receipt }),
+      keepalive: true,
+      signal: AbortSignal.timeout(CONFIRM_TIMEOUT_MS),
+    }).catch(() => null);
+    const answer = res?.ok ? await res.json().catch(() => null) as any : null;
+    const stored = answer?.stored;
+    if (typeof stored === 'boolean') return stored;
+    if (inTime || attempt >= CONFIRM_RETRIES) return inTime;
+    await sleep(Math.min(60_000, Number(res?.headers.get('Retry-After')) * 1000 || 1000 * 2 ** attempt));
+  }
+}
+
+/** False when the upload is not kept, or cannot be finished before its reservation closes; it then has to go through the server. */
+async function putDirect(grant: DirectGrant, payload: Uint8Array, onProgress?: ByteProgress): Promise<boolean> {
+  const started = Date.now();
+  const deadline = started + grant.closesIn - CLOSING_MARGIN_MS;
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(), Math.max(0, deadline - started));
+  try {
+    const res = await requestOnce(grant.uploadUrl, {
+      method: 'PUT',
+      headers: grant.headers || {},
+      body: payload as BodyInit,
+      signal: late.signal,
+    }, (loaded, total) => {
+      onProgress?.(loaded, total);
+      const now = Date.now();
+      if (loaded > 0 && loaded < total && now - started >= PACE_SAMPLE_MS && now + (now - started) * (total / loaded - 1) > deadline) late.abort();
+    });
+    return res.ok && await confirmUpload(grant, Date.now() < deadline);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export type UploadOptions = {
@@ -153,23 +199,14 @@ export async function uploadFirstParty(body: Uint8Array, dict: Dict, options?: U
 
       if (directRes.status === 507) return null;
       if (directRes.ok) {
-        const directData = await directRes.json().catch(() => null) as any;
-        if (directData?.success && directData.mode === 'r2-direct' && directData.uploadUrl && typeof directData.id === 'string' && BLOB_ID_RE.test(directData.id)) {
-          const putRes = await requestOnce(directData.uploadUrl, {
-            method: 'PUT',
-            headers: directData.headers || {},
-            body: payload as BodyInit,
-          }, options?.onProgress);
-
-          if (putRes.ok) {
-            await confirmUpload(directData.id);
-            return {
-              id: directData.id,
-              url: `${location.origin}/dl/${directData.id}`,
-              expires: Number.isSafeInteger(directData.expires) ? directData.expires : null,
-              burn: directData.burn === true,
-            };
-          }
+        const grant = await directRes.json().catch(() => null);
+        if (isDirectGrant(grant) && await putDirect(grant, payload, options?.onProgress)) {
+          return {
+            id: grant.id,
+            url: `${location.origin}/dl/${grant.id}`,
+            expires: Number.isSafeInteger(grant.expires) ? grant.expires! : null,
+            burn: grant.burn === true,
+          };
         }
       }
     } catch {}

@@ -27,7 +27,8 @@ const RATE_CLIENTS_PER_NETWORK = 3;
 
 const QUOTA_CLIENTS_PER_NETWORK = 2;
 // Presigned uploads are charged before a byte is sent, so they may only ever hold a small part of the quotas.
-const OPEN_DIRECT = { share: 0.2, uploads: 200, uploadsPerClient: 20 };
+// The second half of that part takes a pass, and a refund does not give its allowance back, so holding it over and over costs work.
+const OPEN_DIRECT = { share: 0.2, uploads: 200, uploadsPerClient: 20, freeShare: 0.5 };
 // Cloudflare refuses request bodies over 100 MB on some plans, so uploads the relay can surely carry leave the other half to larger ones.
 const RELAYABLE = { bytes: 90 * 1024 * 1024, share: 0.5 };
 
@@ -107,14 +108,17 @@ function salt(sql: SqlLike, now: number): string {
   return fresh;
 }
 
-function directHasRoom(sql: SqlLike, { client, network, bytes, size, limits }: Reserve): boolean {
+function directRoom(sql: SqlLike, { client, network, bytes, size, limits }: Reserve): 'none' | 'pass' | 'free' {
   const open = (where: string, ...bindings: string[]) =>
     sql.exec(`SELECT COUNT(*) AS uploads, COALESCE(SUM(charged), 0) AS bytes FROM pending WHERE charged > 0 AND direct = 1${where}`, ...bindings).toArray()[0];
   const fits = (held: { uploads: number; bytes: number }, uploads: number, quota: number, share = 1) =>
     held.uploads < uploads * share && held.bytes + bytes <= quota * OPEN_DIRECT.share * share;
-  return fits(open(''), OPEN_DIRECT.uploads, limits.dailyBytes, size <= RELAYABLE.bytes ? RELAYABLE.share : 1)
+  const everyone = open('');
+  const room = fits(everyone, OPEN_DIRECT.uploads, limits.dailyBytes, size <= RELAYABLE.bytes ? RELAYABLE.share : 1)
     && fits(open(' AND client = ?', client), OPEN_DIRECT.uploadsPerClient, limits.dailyBytesPerClient)
     && fits(open(' AND network = ?', network), OPEN_DIRECT.uploadsPerClient * QUOTA_CLIENTS_PER_NETWORK, limits.dailyBytesPerClient * QUOTA_CLIENTS_PER_NETWORK);
+  if (!room) return 'none';
+  return fits(everyone, OPEN_DIRECT.uploads, limits.dailyBytes, OPEN_DIRECT.freeShare) ? 'free' : 'pass';
 }
 
 // Everyone may take the same fraction of what the others left over, so a few heavy clients never use up the whole day.
@@ -132,10 +136,11 @@ function reserve(sql: SqlLike, command: Reserve, now: number): Reservation {
   const { day } = periods(now);
   const used = usage(sql, now);
   if (!hasRoom(used, bytes, limits)) return 'full';
-  if (command.direct && !directHasRoom(sql, command)) return 'relay';
+  const room = command.direct ? directRoom(sql, command) : 'free';
+  if (room === 'none') return 'relay';
 
   const ledger = new ClientLedger(sql, 'clients', limits.dailyBytesPerClient);
-  const request = { ...command, now, globalDayBytes: used.day.bytes, globalDayCap: limits.dailyBytes };
+  const request = { ...command, now, globalDayBytes: used.day.bytes, globalDayCap: limits.dailyBytes, needsPass: room === 'pass' && command.passes };
   const verdict = ledger.check(request);
   if (verdict === 'client') return 'client';
 
@@ -195,7 +200,7 @@ export function runBudgetCommand(sql: SqlLike, command: BudgetCommand, now = Dat
       return rows.map((row): DueUpload => ({ id: row.id, charged: row.charged, size: row.size, burn: row.burn === 1, expires: row.expires }));
     }
     case 'open': {
-      const row = sql.exec('SELECT id, charged, size, burn, expires FROM pending WHERE id = ? AND client = ? AND direct = 1 AND charged > 0', command.id, command.client).toArray()[0];
+      const row = sql.exec('SELECT id, charged, size, burn, expires FROM pending WHERE id = ? AND direct = 1', command.id).toArray()[0];
       return row ? { id: row.id, charged: row.charged, size: row.size, burn: row.burn === 1, expires: row.expires } satisfies DueUpload : null;
     }
     case 'settle': {

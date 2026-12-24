@@ -50,9 +50,10 @@ export type BudgetCommand =
   /** `at` is when the charge was made. Only for a charge this request made itself, and only once. */
   | { op: 'relay-refund'; client: string; bytes: number; at: number }
   | { op: 'salt' }
-  | ({ op: 'reserve'; client: string; network: string; bytes: number; browser: boolean; pass: string | null; limits: UploadLimits } & PendingUpload)
+  /** `passes`: whether clients can earn a pass on this instance. */
+  | ({ op: 'reserve'; client: string; network: string; bytes: number; browser: boolean; pass: string | null; passes: boolean; limits: UploadLimits } & PendingUpload)
   | { op: 'due' }
-  | { op: 'open'; id: string; client: string }
+  | { op: 'open'; id: string }
   | { op: 'settle'; id: string; outcome: 'commit' | 'void' }
   | { op: 'release'; id: string }
   | { op: 'status'; limits: UploadLimits }
