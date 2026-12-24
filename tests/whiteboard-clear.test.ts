@@ -21,7 +21,7 @@ const source = ts.createSourceFile('board.ts', /<script lang="ts">([\s\S]*?)<\/s
 const NAMES = [
   'setupYjs', 'openDoc', 'applyRemote', 'restoreLocalBoard', 'boardHasContent', 'docUsed', 'scheduleSyncAnswer', 'scheduleRefetch', 'noteBoardSize', 'noteBoardFull', 'markFull', 'boardFullText', 'megabytes', 'docHasContent', 'captureLocalUpdate', 'persistLocalBoard', 'exportBoard', 'scheduleLocalPersist', 'clearAll',
   'scheduleFlush', 'flushToDoc', 'shareAsset', 'releaseAsset', 'boardAssetBytes', 'toAssetRecord', 'fromAssetRecord', 'dropRefusedImages', 'queueDocUpdate', 'sendDocUpdate', 'docParts', 'enterBoard',
-  'handleServerMessage', 'queueBoardTransfer', 'dropOffer', 'awaitAnswer', 'offerMissing',
+  'handleServerMessage', 'queueBoardTransfer', 'dropOffer', 'settleOffer', 'resetMembership',
 ];
 // What stands between a document and the socket.
 const WIRE = ['sendDocEnvelope', 'waitForBudget', 'rateUsage', 'socketSend'];
@@ -51,8 +51,8 @@ function client(relay: Set<any>, id: string) {
     LOCAL_ORIGIN: 'local', IMPORT_ORIGIN: 'import', RESTORE_ORIGIN: 'local-restore', PRUNE_ORIGIN: 'prune',
     store, editor: { clearBoard: () => store.clear(), fitContent() {} }, dirty: new Set(), flushTimer: 1, pendingFit: false, snapshot: null, destroyed: false, persistTimer: null, persistingLocal: false, persistAgain: false,
     ydoc: undefined, yrecords: undefined, yassets: undefined, ychat: undefined, docLimit: undefined, stopStoreListener: undefined, entryCount: 0,
-    boardFull: false, boardSpent: false, fullNotice: false, boardUnsent: false, joiningUntil: 0, serverPresence: 2, verifying: false, refetch: new BoardRefetch(), refetchTimer: undefined, refetchLooking: false, docQueue: Promise.resolve(), boardQueue: Promise.resolve(), inbound: Promise.resolve(), offer: null, offerTimer: undefined, BoardOffer, ANSWER_FIRST_MS: 1, ANSWER_NEXT_MS: 2, assembler: new DocPartAssembler(),
-    rateUsage: () => ({ count: 0, bytes: 0 }), showNotice() {}, boardFullNotice() {}, refreshSavedChat() {}, focusBoard() {}, peers: new PeerSession(),
+    boardFull: false, boardSpent: false, fullNotice: false, boardUnsent: false, joiningUntil: 0, serverPresence: 2, verifying: false, refetch: new BoardRefetch(), refetchTimer: undefined, refetchLooking: false, docQueue: Promise.resolve(), boardQueue: Promise.resolve(), inbound: Promise.resolve(), offer: null, offerTimer: undefined, BoardOffer, ANSWERS_MS: 1, assembler: new DocPartAssembler(),
+    rateUsage: () => ({ count: 0, bytes: 0 }), showNotice() {}, boardFullNotice() {}, refreshSavedChat() {}, focusBoard() {}, peers: new PeerSession(), PeerSession, DocPartAssembler, syncProgress: null, cursors: [], remoteScribbles: new Map(), pushRemoteScribbles() {},
     crypto, channelId: 'channel', trust: {}, replay: { accept: () => true }, freshEnvelope: () => true, connectionKeys: { bind: () => true }, b64ToBytes: (bytes: Uint8Array) => bytes, openEnvelope: async (_: unknown, payload: string) => ({ body: JSON.parse(payload, (key, value) => (key === 'data' ? new Uint8Array(Buffer.from(value, 'base64')) : value)), signer: 'pk' }),
     cryptoKey: {}, verified: true, ws: {}, onlineUsers: [], myConnId: id, menuOpen: false, appMode: false, onHaptic: undefined, pendingClear: null, clearConfirmOpen: false, needsPassword: false, roomFull: false, lockedOut: false,
     genId: () => id, clearTimeout: () => {}, setTimeout: () => 1,
@@ -442,6 +442,8 @@ test('a first join with a restored copy brings the others what they lack, togeth
   dave.draw('v', 20);
   dave.draw('new');
   await settle([alice, bob, dave]);
+  dave.scope.settleOffer();
+  await settle([alice, bob, dave]);
   same([alice, bob, dave], ['new', 'one', 'v']);
   assert.equal(alice.scope.yrecords.get('shape:v').props.text.length, 20);
   assert.equal(alice.scope.ydoc.store.pendingStructs, null);
@@ -464,6 +466,8 @@ test('a member who reloads sends nothing when the others have everything, and on
     page.scope.sendDocEnvelope = (kind: string, bytes: Uint8Array, options: unknown) => { sizes.push(bytes.length); return send(kind, bytes, options); };
     await page.enter(stored(from));
     await settle([alice, bob, page]);
+    page.scope.settleOffer();
+    await settle([alice, bob, page]);
     page.leave();
     relay.delete(page.scope);
     return page;
@@ -480,78 +484,50 @@ test('a member who reloads sends nothing when the others have everything, and on
   assert.ok([alice, bob].every((each) => each.shapes().includes('offline')));
 });
 
-test('an offer covers what each answering member lacks of the copy, and nothing that was drawn since', () => {
+test('an offer covers what any answering member lacks, also of what was received since', () => {
   const doc = new Y.Doc();
-  const add = (name: string) => doc.getMap('records').set(name, 1);
   const others = Array.from({ length: 4 }, () => new Y.Doc());
-  const answer = (offer: BoardOffer, i: number) => {
-    const update = offer.missing(String(i), Y.encodeStateAsUpdate(others[i]));
-    if (update) for (const other of others) Y.applyUpdate(other, update);
-    return update;
+  const pass = (to: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(doc));
+  const offer = (heard: Y.Doc[]) => {
+    const answers = new BoardOffer();
+    heard.forEach((other, i) => answers.hear(String(i), Y.encodeStateAsUpdate(other)));
+    return answers;
   };
-  add('one');
-  Y.applyUpdate(others[1], Y.encodeStateAsUpdate(doc));
-  add('two');
-  add('gone');
-  for (const i of [0, 3]) Y.applyUpdate(others[i], Y.encodeStateAsUpdate(doc));
+  const [none, some, undeleted, all] = others;
+  doc.getMap('records').set('one', 1);
+  pass(some);
+  doc.getMap('records').set('gone', 1);
+  pass(undeleted);
   doc.getMap('records').delete('gone');
-  Y.applyUpdate(others[3], Y.encodeStateAsUpdate(doc));
-  const offer = new BoardOffer(doc);
-  add('later');
-  assert.equal(answer(offer, 3), null);
-  assert.ok(answer(offer, 0), 'a deletion is missing');
-  assert.equal(others[0].getMap('records').has('gone'), false);
-  const empty = new Y.Doc();
-  const update = offer.missing('late', Y.encodeStateAsUpdate(empty));
-  Y.applyUpdate(empty, update!);
-  assert.deepEqual([...empty.getMap('records').keys()].sort(), ['later', 'one', 'two'], 'a sender with less gets more than was sent before');
-  assert.equal(offer.missing('late', Y.encodeStateAsUpdate(new Y.Doc())), null);
-  assert.equal(answer(offer, 1), null, 'everyone got that');
+  pass(all);
+  assert.equal(offer([all]).missing(doc), null);
+  assert.ok(offer([all, undeleted]).missing(doc), 'a deletion is missing');
+  Y.applyUpdate(undeleted, offer([undeleted]).missing(doc)!);
+  assert.equal(undeleted.getMap('records').has('gone'), false);
+  const received = new Y.Doc();
+  received.getMap('records').set('received', 1);
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(received));
+  const update = offer([all, some, none]).missing(doc)!;
+  for (const other of others) {
+    Y.applyUpdate(other, update);
+    assert.deepEqual([...other.getMap('records').keys()].sort(), ['one', 'received']);
+  }
 });
 
-test('without an answer the whole restored board is sent, and not before a transfer that has begun can end', async () => {
-  const earlier = client(new Set(), 'e');
-  for (let i = 0; i < 5; i++) earlier.draw(`s${i}`, 500);
-  const copy = Y.encodeStateAsUpdate(earlier.scope.ydoc);
-  const relay = new Set<any>();
-  const alice = client(relay, 'a');
-  const dave = client(relay, 'd');
-  const timers: [(() => void) | null, number][] = [];
-  dave.scope.setTimeout = (run: () => void, wait: number) => timers.push([run, wait]);
-  dave.scope.clearTimeout = (id?: number) => { if (id) timers[id - 1][0] = null; };
-  await dave.enter(stored(copy));
-  await settle([alice, dave]);
-  assert.deepEqual(alice.shapes(), []);
-  const waiting = () => timers.filter(([run]) => run).map(([, wait]) => wait);
-  assert.deepEqual(waiting().filter((wait) => wait < 10), [1]);
-
-  const [first] = splitDocUpdate(new Uint8Array(PART * 3), PART)!;
-  dave.scope.receive('doc-part', first, 'a', false);
-  await settle([dave]);
-  assert.deepEqual(waiting().filter((wait) => wait < 10), [1], 'a large edit is not an answer');
-  dave.scope.receive('doc-part', splitDocUpdate(new Uint8Array(PART * 3), PART)![0], 'a', true);
-  await settle([dave]);
-  assert.deepEqual(waiting().filter((wait) => wait < 10), [2]);
-  timers.find(([run, wait]) => run && wait === 2)![0]!();
-  await settle([alice, dave]);
-  same([alice, dave], ['s0', 's1', 's2', 's3', 's4']);
-
-  const empty = client(relay, 'n');
-  await empty.enter(stored(Y.encodeStateAsUpdate(new Y.Doc())));
-  assert.equal(empty.scope.offer, null, 'nothing to offer');
-});
-
-test('a member whose board claims to hold everything does not keep the difference from the others', async () => {
-  const relay = new Set<any>();
-  const alice = client(relay, 'a');
-  alice.draw('one');
-  const earlier = client(new Set(), 'e');
-  earlier.draw('v');
-  const dave = client(relay, 'd');
-  await dave.enter(stored(Y.encodeStateAsUpdate(earlier.scope.ydoc)));
-  dave.scope.offerMissing('m', Y.encodeStateAsUpdate(dave.scope.ydoc));
-  await settle([alice, dave]);
-  same([alice, dave], ['one', 'v']);
+test('an offer hears each member once, and no more of them than answer a join', () => {
+  const offer = new BoardOffer();
+  const doc = new Y.Doc();
+  doc.getMap('records').set('one', 1);
+  const full = Y.encodeStateAsUpdate(doc);
+  offer.hear('a', new Uint8Array());
+  assert.equal(offer.count, 0, 'a board that could not be sent says nothing');
+  offer.hear('a', full);
+  offer.hear('a', Y.encodeStateAsUpdate(new Y.Doc()));
+  assert.equal(offer.missing(doc), null);
+  for (let i = 0; i < 20; i++) offer.hear(`m${i}`, full);
+  assert.equal(offer.count, 3);
+  offer.forget('a');
+  assert.equal(offer.count, 2);
 });
 
 /** Members whose documents go through the real sending code, on a clock of their own. */
@@ -570,7 +546,7 @@ function timed(...ids: string[]) {
         return timer;
       },
       clearTimeout: (timer: any) => { clock.timers = clock.timers.filter((other) => other !== timer); },
-      DOC_PART_BYTES: 360_000, BOARD_DOC_MAX_BYTES: 64 * 360_000, BOARD_JOIN_MAX_BYTES, ANSWER_FIRST_MS: 8000, ANSWER_NEXT_MS: 25_000, DOC_FLUSH_MS: 100, flushTimer: null, splitDocUpdate, sentLog: [], reservedBytes: 0, transferSentAt: [-Infinity, -Infinity],
+      DOC_PART_BYTES: 360_000, BOARD_DOC_MAX_BYTES: 64 * 360_000, BOARD_JOIN_MAX_BYTES, ANSWERS_MS: 8000, DOC_FLUSH_MS: 100, flushTimer: null, splitDocUpdate, sentLog: [], reservedBytes: 0, transferSentAt: [-Infinity, -Infinity],
       RATE_WINDOW_MS: 10_000, RATE_MAX_MESSAGES: 240, RATE_MAX_BYTES: 2_400_000, RATE_OPTIONAL_SHARE: 0.6, RATE_DOC_HEADROOM: 400_000,
       bytesToB64: (bytes: Uint8Array) => bytes,
       seal: async (kind: string, body: { data: Uint8Array; board?: true }) => `${sealed.push({ kind, body }) - 1}:${'x'.repeat(Math.ceil(body.data.length * 16 / 9))}`,
@@ -585,6 +561,7 @@ function timed(...ids: string[]) {
     } };
     scope.sendDocEnvelope = code.sendDocEnvelope;
     scope.rateUsage = code.rateUsage;
+    scope.socketSend = code.socketSend;
     Object.assign(scope, run(NAMES, scope));
     scope.docLimit = new BoardDocLimit(scope.ydoc);
     return Object.assign(member, { log });
@@ -667,8 +644,10 @@ test('a stroke drawn right after a reload leaves at once, however many pictures 
   dave.draw('first');
   await pass(0);
   assert.deepEqual(dave.log.map(({ at, kind }) => [at, kind]), [[drawn, 'doc']]);
-  await pass(120_000);
-  assert.equal(dave.log.length, 1, 'the others have everything else');
+  await pass(7900);
+  assert.equal(dave.log.length, 1);
+  await pass(200_000);
+  assert.ok(dave.log.filter(({ kind }) => kind === 'doc-part').reduce((sum, { bytes }) => sum + bytes, 0) < 16_000_000, 'the board went out once at most');
   assert.deepEqual(alice.shapes(), ['first']);
 });
 
@@ -744,6 +723,7 @@ test('a member who cleared the board and reloaded can still tell an older copy w
     const joins = [() => back.enter(new BoardSnapshot(key, channel)), () => late.enter(stored(old))];
     if (order.endsWith('first')) joins.reverse();
     for (const join of joins) { await join(); await settle([back, late]); }
+    for (const { scope } of order.endsWith('first') ? [late, back] : [back, late]) { scope.settleOffer(); await settle([back, late]); }
     same([back, late], []);
   }
 });
@@ -826,4 +806,272 @@ test('someone who fills a joining member to the brim cannot keep what that membe
   alice.rejoin();
   await settle([alice, bob]);
   assert.deepEqual(bob.shapes().includes('hers'), true, 'a reconnect brings the strokes to those who are there');
+});
+
+/** A room whose relay reports who is there, for members of `timed` that come and go through the component's own handlers. */
+function meeting(...ids: string[]) {
+  const { clock, members, pass } = timed(...ids);
+  const present: Client[] = [];
+  const all = (from: Client | null, frame: object) => {
+    for (const { scope } of present) {
+      if (scope === from?.scope) continue;
+      const session = scope.peers;
+      scope.inbound = scope.inbound.then(() => scope.handleServerMessage(frame, session));
+    }
+  };
+  const count = () => all(null, { type: 'presence', count: present.length });
+  const boards = new Map<Client, number>();
+  for (const member of members) {
+    const { scope } = member;
+    Object.assign(scope, {
+      syncAnswerDelay, verified: false, verifying: true, me: {}, sharePassword: '', passwordConfirmed: false, serverPresence: 0, joiningUntil: Infinity, canCreate: true,
+      senderInfo: () => ({}), dropRoomPass() {}, trust: { note: () => true }, addOnlineUser: (id: string) => { scope.onlineUsers = [...scope.onlineUsers, { id }]; },
+    });
+    const { ws, seal } = scope;
+    scope.seal = async (kind: string, body: any) => (kind === 'verify-ack' ? kind : seal(kind, body));
+    scope.socket = { readyState: 1, send: (message: string) => {
+      const { payload, to } = JSON.parse(message);
+      if (payload === 'verify-ack') all(member, { type: 'envelope', kind: payload, payload: '{}', from: scope.myConnId });
+      else {
+        if (!to) boards.set(member, (boards.get(member) ?? 0) + message.length);
+        ws.send(message);
+      }
+    } };
+    // The queue waits its turn in line on the real clock.
+    const sync = scope.boardSync;
+    const turns = new Map<string, unknown>();
+    const cancel = (to: string) => { scope.clearTimeout(turns.get(to)); sync.cancel(to); };
+    scope.boardSync = {
+      request: (to: string, delay = 0) => { if (delay) turns.set(to, scope.setTimeout(() => sync.request(to), delay)); else sync.request(to); },
+      cancel, clear: () => { for (const to of turns.keys()) cancel(to); sync.clear(); },
+    };
+    scope.ws = null;
+  }
+  const enter = async (member: Client, copy: Uint8Array | null = null) => {
+    const { scope } = member;
+    scope.snapshot = stored(copy!);
+    await scope.restoreLocalBoard();
+    scope.ws = scope.socket;
+    present.push(member);
+    scope.inbound = scope.inbound.then(() => scope.handleServerMessage({ type: 'init', connId: scope.genId(), presence: present.length }, scope.peers));
+    count();
+    all(member, { type: 'envelope', kind: 'verify', payload: '{}', from: scope.genId() });
+    await pass(0);
+  };
+  const leave = async (member: Client) => {
+    member.scope.ws = null;
+    member.scope.dropOffer();
+    present.splice(present.indexOf(member), 1);
+    all(null, { type: 'peer-leave', id: member.scope.genId() });
+    count();
+    await pass(0);
+  };
+  /** A connection of someone who follows no rules. It counts as present and sends no verify. */
+  const intrude = () => {
+    const ghost = { scope: { peers: null, inbound: Promise.resolve(), handleServerMessage() {} } } as any;
+    present.push(ghost);
+    count();
+    return ghost;
+  };
+  const vanish = (ghost: any, id: string) => {
+    present.splice(present.indexOf(ghost), 1);
+    all(null, { type: 'peer-leave', id });
+    count();
+  };
+  /** The characters a member has sent to everyone so far. */
+  const broadcast = (member: Client) => boards.get(member) ?? 0;
+  return { clock, members, pass, enter, leave, intrude, vanish, broadcast };
+}
+
+function copyWith(...names: string[]): Uint8Array {
+  const earlier = client(new Set(), 'earlier');
+  for (const name of names) earlier.draw(name);
+  return Y.encodeStateAsUpdate(earlier.scope.ydoc);
+}
+
+function agree(members: Client[], shapes: string[]) {
+  same(members, shapes);
+  for (const { scope } of members) assert.equal(scope.ydoc.store.pendingStructs, null);
+}
+
+const OFFER_DONE = 10_000;
+
+test('a member with an empty board gets a restored copy although the one who shared it leaves or reloads', async () => {
+  const copy = copyWith('v', 'w');
+  for (const reloads of [false, true]) {
+    const { members: [alice, bob, dave, again], pass, enter, leave } = meeting('a', 'b', 'd', 'b2');
+    await enter(alice);
+    await pass(5000);
+    await enter(bob, copy);
+    await pass(2000);
+    await enter(dave, copy);
+    await pass(3000);
+    await leave(bob);
+    if (reloads) await enter(again, copy);
+    dave.draw('v', 20);
+    dave.draw('new');
+    await pass(OFFER_DONE);
+    agree(reloads ? [alice, dave, again] : [alice, dave], ['new', 'v', 'w']);
+    assert.equal(alice.scope.yrecords.get('shape:v').props.text.length, 20);
+  }
+});
+
+test('nobody is handed a restored copy alone before everyone gets it', async () => {
+  const { members: [alice, bob, dave], pass, enter, leave } = meeting('a', 'b', 'd');
+  await enter(alice);
+  await pass(5000);
+  await enter(bob, copyWith('v'));
+  await pass(2000);
+  await enter(dave);
+  await pass(3000);
+  agree([alice, dave], []);
+  await leave(bob);
+  await pass(OFFER_DONE);
+  agree([alice, dave], []);
+
+  const second = meeting('a', 'b', 'd');
+  await second.enter(second.members[0]);
+  await second.pass(5000);
+  await second.enter(second.members[1], copyWith('v'));
+  await second.pass(2000);
+  await second.enter(second.members[2]);
+  await second.pass(OFFER_DONE);
+  agree(second.members, ['v']);
+});
+
+test('members who enter in any order, each with a copy of its own or none, end with the same board', async () => {
+  const copies: Record<string, () => Uint8Array | null> = { a: () => null, b: () => shared, c: () => shared, d: () => copyWith('d'), e: () => copyWith('e'), f: () => null };
+  const shared = copyWith('v', 'w');
+  for (const order of ['abcdef', 'fedcba', 'badcfe', 'cafebd', 'dfaceb']) {
+    for (const gap of [0, 1700, 9000]) {
+      const { members, pass, enter } = meeting(...'abcdef');
+      for (const id of order) {
+        await enter(members['abcdef'.indexOf(id)], copies[id]());
+        members['abcdef'.indexOf(id)].draw(`own-${id}`);
+        await pass(gap);
+      }
+      members[1].draw('v', 20);
+      await pass(OFFER_DONE);
+      agree(members, ['d', 'e', ...[...'abcdef'].map((id) => `own-${id}`), 'v', 'w']);
+    }
+  }
+});
+
+test('pictures of a restored copy reach a member with an empty board after another holder of the copy has left', async () => {
+  const { members: [alice, bob, dave], pass, enter, leave } = meeting('a', 'b', 'd');
+  const earlier = client(new Set(), 'earlier');
+  addPictures(earlier, 10);
+  const copy = Y.encodeStateAsUpdate(earlier.scope.ydoc);
+  await enter(alice);
+  await pass(5000);
+  await enter(bob, copy);
+  await pass(2000);
+  await enter(dave, copy);
+  await pass(30_000);
+  await leave(bob);
+  await pass(60_000);
+  assert.equal(alice.scope.yassets.size, 10);
+});
+
+test('false answers cannot keep a restored copy from the others or put it off', async () => {
+  const copy = copyWith('v', 'w');
+  for (const lie of ['everything', 'first parts', 'everything, from two connections, one of which leaves']) {
+    const { members: [alice, dave], pass, enter, intrude, vanish, broadcast } = meeting('a', 'd');
+    await enter(alice);
+    await pass(5000);
+    intrude();
+    await enter(dave, copy);
+    if (lie === 'first parts') {
+      for (let i = 0; i < 8; i++) {
+        dave.scope.receive('doc-part', splitDocUpdate(new Uint8Array(PART * 3), PART)![0], 'm', true);
+        await pass(1000);
+      }
+    } else {
+      dave.scope.receive('doc', copy, 'm', true);
+      if (lie !== 'everything') {
+        const second = intrude();
+        dave.scope.receive('doc', copy, 'm2', true);
+        await pass(1000);
+        vanish(second, 'm2');
+      }
+      await pass(8000);
+    }
+    await pass(500);
+    agree([alice, dave], ['v', 'w']);
+    const sent = broadcast(dave);
+    dave.draw('new');
+    await pass(60_000);
+    agree([alice, dave], ['new', 'v', 'w']);
+    assert.ok(broadcast(dave) - sent < sent * 2, lie);
+  }
+});
+
+test('boards from connection after connection make no member send its own again', async () => {
+  const names = Array.from({ length: 20 }, (_, i) => `s${String(i).padStart(2, '0')}`);
+  const earlier = client(new Set(), 'earlier');
+  const claims = names.map((name) => { earlier.draw(name); return Y.encodeStateAsUpdate(earlier.scope.ydoc); }).reverse();
+  const copy = claims[0];
+  const { members, pass, enter, intrude, vanish, broadcast } = meeting('a', 'b', 'c', 'd', 'e');
+  await enter(members[0]);
+  for (const member of members.slice(1)) await enter(member, copy);
+  const strike = async (i: number) => {
+    const id = `m${i}`;
+    const ghost = intrude();
+    for (const { scope } of members) scope.receive('doc', claims[i % claims.length], id, true);
+    await pass(500);
+    vanish(ghost, id);
+  };
+  for (let i = 0; i < 20; i++) await strike(i);
+  await pass(OFFER_DONE);
+  agree(members, names);
+  const sent = members.map(broadcast);
+  assert.equal(sent[0], 0, 'whoever brought nothing offers nothing');
+  const whole = copy.length * 16 / 9;
+  for (const chars of sent.slice(1)) assert.ok(chars > whole && chars < whole * 1.5 + 1000, `${chars} of ${whole}`);
+  for (let i = 0; i < 180; i++) {
+    await strike(i);
+    await pass(19_500);
+  }
+  assert.deepEqual(members.map(broadcast), sent);
+});
+
+test('a clear stays applied whoever enters afterwards with an older copy', async () => {
+  const older = copyWith('secret', 'plan');
+  const cleared = client(new Set(), 'x');
+  cleared.scope.applyRemote(older);
+  cleared.clear();
+  const emptied = Y.encodeStateAsUpdate(cleared.scope.ydoc);
+  for (const order of ['abcd', 'dcba', 'cbad', 'bdca']) {
+    for (const gap of [0, 3000, 9000]) {
+      const { members, pass, enter } = meeting('a', 'b', 'c', 'd');
+      const copies = [emptied, older, null, older];
+      for (const id of order) {
+        await enter(members['abcd'.indexOf(id)], copies['abcd'.indexOf(id)]);
+        await pass(gap);
+      }
+      await pass(OFFER_DONE);
+      agree(members, []);
+    }
+  }
+});
+
+test('a stroke drawn right after entering leaves at once, before the offer is settled', async () => {
+  const { clock, members: [alice, dave], pass, enter } = meeting('a', 'd');
+  await enter(alice);
+  await pass(5000);
+  const earlier = client(new Set(), 'earlier');
+  addPictures(earlier, 10);
+  await enter(dave, Y.encodeStateAsUpdate(earlier.scope.ydoc));
+  await pass(5000);
+  const drawn = clock.at;
+  dave.draw('first');
+  await pass(0);
+  assert.deepEqual(dave.log.map(({ at, kind }) => [at, kind]), [[drawn, 'doc']]);
+  assert.deepEqual(alice.shapes(), ['first']);
+  await pass(4000);
+  const during = clock.at;
+  dave.draw('second');
+  while (!alice.shapes().includes('second')) await pass(250);
+  assert.ok(clock.at - during <= 4000, String(clock.at - during));
+  assert.equal(alice.scope.yassets.size, 0, 'the board is still on its way');
 });

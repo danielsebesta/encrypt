@@ -89,9 +89,8 @@
   const LOCAL_PERSIST_MS = 800;
   // A board at its limit takes over three minutes to arrive, and the member sending it may be serving others first.
   const JOIN_SYNC_MS = 600_000;
-  // The last member in line starts to answer a join after three seconds, and parts of a board can be ten seconds apart.
-  const ANSWER_FIRST_MS = 8000;
-  const ANSWER_NEXT_MS = 25_000;
+  // The last member in line starts to answer a join after three seconds.
+  const ANSWERS_MS = 8000;
   const NOTICE_MS = 6000;
 
   const TOOL_ICONS: Record<Exclude<ToolId, 'geo'>, IconName> = {
@@ -927,21 +926,19 @@
     offer = null;
   }
 
-  // Without an answer nobody here is known to have a board, so they get the whole one.
-  function awaitAnswer(wait: number) {
-    clearTimeout(offerTimer);
-    offerTimer = setTimeout(() => {
-      dropOffer();
-      if (serverPresence > 1) boardSync.request('');
-    }, wait);
-  }
-
-  /** What was restored from this device, the others may never have received. A board that answers the join tells what they lack. */
-  function offerMissing(from: string, board: Uint8Array) {
-    if (!offer || !board.length || peers.joinedLater(from)) return;
-    clearTimeout(offerTimer);
-    offerTimer = undefined;
-    const update = offer.missing(from, board);
+  /**
+   * What was restored from this device, the others may never have received. When the time for answers is over, they get what those
+   * who answered lack, or the whole board unless everyone present has answered. Nothing a member sends moves that moment or repeats it.
+   */
+  function settleOffer() {
+    const answers = offer;
+    dropOffer();
+    if (!answers || serverPresence <= 1) return;
+    if (answers.count < serverPresence - 1) {
+      boardSync.request('');
+      return;
+    }
+    const update = answers.missing(ydoc);
     if (update) queueBoardTransfer(() => sendDocUpdate(update, {}));
   }
 
@@ -1060,14 +1057,16 @@
   }
 
   function scheduleSyncAnswer(newcomer: string) {
+    // Someone who joins while the offer is open gets the board together with everyone else. Alone, they could build on what the others never receive.
+    if (offer) return;
     const delay = syncAnswerDelay(myConnId, newcomer, onlineUsers.map(u => u.id), docUsed());
     if (delay !== null) boardSync.request(newcomer, delay);
   }
 
   function enterBoard() {
     if (!verified && serverPresence > 1 && docUsed()) {
-      offer = new BoardOffer(ydoc);
-      awaitAnswer(ANSWER_FIRST_MS);
+      offer = new BoardOffer();
+      offerTimer = setTimeout(settleOffer, ANSWERS_MS);
     }
     verified = true;
     verifying = false;
@@ -1167,6 +1166,7 @@
     if (data.type === 'unlocked') { roomLocked = false; settled('unlock'); dropRoomPass(); return; }
     if (data.type === 'peer-leave') {
       session.leave(data.id);
+      offer?.forget(data.id);
       boardSync.cancel(data.id);
       onlineUsers = onlineUsers.filter(u => u.id !== data.id);
       cursors = cursors.filter(c => c.id !== data.id);
@@ -1204,7 +1204,7 @@
       if (data.kind === 'doc') {
         const update = b64ToBytes(body.data as string);
         applyRemote(update, body.board === true);
-        if (body.board && session === peers) offerMissing(from, update);
+        if (body.board && present()) offer?.hear(from, update);
         return;
       }
 
@@ -1224,9 +1224,7 @@
         if (!result) return;
         syncProgress = result.update ? null : { received: result.received, total: result.total };
         if (result.update) applyRemote(result.update, body.board === true);
-        if (!body.board || session !== peers) return;
-        if (result.update) offerMissing(from, result.update);
-        else if (offerTimer && Date.now() < joiningUntil) awaitAnswer(ANSWER_NEXT_MS);
+        if (result.update && body.board && present()) offer?.hear(from, result.update);
         return;
       }
 

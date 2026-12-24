@@ -8,6 +8,7 @@ import {
 import { verifyBoardItem } from './whiteboardProtocol';
 import { clearLocalBoard, loadLocalBoard, saveLocalBoard } from './whiteboardLocalStore';
 import { getWipeEpoch, wipedSince } from './appWipe';
+import { SYNC_BACKUP_SLOTS } from './whiteboardSyncElection';
 
 // Doc updates travel encrypted and double base64 encoded (about 1.8x), so 360 kB parts stay under the relay's 720k-character cap.
 export const DOC_PART_BYTES = 360_000;
@@ -605,40 +606,41 @@ export function takeBoardPassword(
   return { password, share: created && !from.appMode ? password : '' };
 }
 
-const stateOf = (doc: Y.Doc) => Y.decodeStateVector(Y.encodeStateVector(doc));
-
 /**
- * What a member who joins with a board of its own brought along and the others lack. Everyone who answers the join with a board
- * shows by it what they have. What came later reached them as it was drawn. Every sender is heard once.
+ * What the others have shown of their boards since this member entered with one of its own. Each speaks only for itself, and no more
+ * are heard than answer a join.
  */
 export class BoardOffer {
-  private heard = new Set<string>();
-  /** For each client whose entries were brought along, from which clock on the others still have to show that they have them. */
-  private open: Map<number, number>;
-  private deleted: DeleteSet | null;
+  private boards = new Map<string, { state: Map<number, number>; deleted: DeleteSet }>();
 
-  constructor(private doc: Y.Doc) {
-    this.open = stateOf(doc);
-    this.deleted = Y.createDeleteSetFromStructStore(doc.store);
+  get count(): number {
+    return this.boards.size;
   }
 
-  /** Call after that board was merged. Null when its sender lacks nothing. */
-  missing(from: string, board: Uint8Array): Uint8Array | null {
-    if (this.heard.has(from)) return null;
-    this.heard.add(from);
-    const theirs = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(board));
-    const known = stateOf(this.doc);
-    let lacking = this.deleted !== null && !holdsDeletions(Y.decodeUpdate(board).ds, this.deleted);
-    for (const [client, clock] of this.open) {
-      const have = theirs.get(client) ?? 0;
-      if (have >= clock) continue;
-      lacking = true;
-      known.set(client, have);
-      this.open.set(client, have);
+  hear(from: string, board: Uint8Array) {
+    if (!board.length || this.boards.has(from) || this.boards.size > SYNC_BACKUP_SLOTS) return;
+    this.boards.set(from, { state: Y.decodeStateVector(Y.encodeStateVectorFromUpdate(board)), deleted: Y.decodeUpdate(board).ds });
+  }
+
+  forget(from: string) {
+    this.boards.delete(from);
+  }
+
+  /** What at least one of them lacks, null when nobody lacks anything. */
+  missing(doc: Y.Doc): Uint8Array | null {
+    const known = Y.decodeStateVector(Y.encodeStateVector(doc));
+    const deleted = Y.createDeleteSetFromStructStore(doc.store);
+    let lacking = false;
+    for (const theirs of this.boards.values()) {
+      if (!holdsDeletions(theirs.deleted, deleted)) lacking = true;
+      for (const [client, clock] of known) {
+        const have = theirs.state.get(client) ?? 0;
+        if (have >= clock) continue;
+        lacking = true;
+        known.set(client, have);
+      }
     }
-    if (!lacking) return null;
-    this.deleted = null;
-    return Y.encodeStateAsUpdate(this.doc, Y.encodeStateVector(known));
+    return lacking ? Y.encodeStateAsUpdate(doc, Y.encodeStateVector(known)) : null;
   }
 }
 

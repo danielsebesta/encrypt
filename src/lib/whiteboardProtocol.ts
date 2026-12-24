@@ -121,11 +121,6 @@ export class PeerSession {
     return true;
   }
 
-  /** Whether that connection joined after this client did. */
-  joinedLater(id: string): boolean {
-    return this.greeted.has(id);
-  }
-
   leave(id: string) {
     this.gone.add(id);
   }
