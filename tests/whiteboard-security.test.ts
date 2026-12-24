@@ -12,7 +12,7 @@ import {
   BoardItemSigners, BoardTrust, PeerSession, freshEnvelope, signBoardItem, stampEnvelope, LIVE_MAX_AGE_MS,
 } from '../src/lib/whiteboardProtocol';
 import {
-  BOARD_DOC_MAX_BYTES, BoardDocLimit, BoardRefetch, liveBoard, BoardSnapshot, BoardSyncQueue, admitBoardChat, boardImportBytes, encodeBoardBackup, guardBoardDoc, parseBoardBackup, splitDocUpdate, mergeBoardImport, readBoardImport, refusedAssets, takeBoardPassword,
+  BOARD_DOC_MAX_BYTES, BOARD_SYNC_MAX_BYTES, BoardDocLimit, BoardRefetch, liveBoard, BoardSnapshot, BoardSyncQueue, admitBoardChat, boardImportBytes, encodeBoardBackup, guardBoardDoc, parseBoardBackup, splitDocUpdate, mergeBoardImport, readBoardImport, refusedAssets, takeBoardPassword,
 } from '../src/lib/whiteboardSync';
 import { BOARD_ASSET_BYTES, BOARD_CHAT_KEEP, assetBytes, type BoardChatItem } from '../src/lib/whiteboardRecords';
 import { boardLocalKey, openLocalBoard, sealLocalBoard } from '../src/lib/whiteboardCrypto';
@@ -273,6 +273,74 @@ test('remote updates cannot grow the document past its limit, and a full board c
   assert.equal(limit.apply(add('shape:again'), 'remote'), true, 'the freed room is used again');
 });
 
+/** A limit on a clock of its own, where encoding the document takes `cost` milliseconds. */
+function counted(doc: Y.Doc, maxBytes: number, cost: number) {
+  const clock = { at: 0, cost: 0, encodings: 0 };
+  class Counted extends BoardDocLimit {
+    encode() {
+      clock.encodings++;
+      clock.cost = cost;
+      return super.encode();
+    }
+  }
+  const limit = new Counted(doc, maxBytes, undefined, () => {
+    const { at } = clock;
+    clock.at += clock.cost;
+    clock.cost = 0;
+    return at;
+  });
+  return { limit, clock };
+}
+
+test('refused updates do not measure a full board again while nothing changed', () => {
+  const doc = guarded();
+  const { limit, clock } = counted(doc, 42_000, 200);
+  const refetch = new BoardRefetch();
+  const add = (key: string) => updateOf(doc, (source) => source.getMap('records').set(key, bulky(key)));
+  for (let i = 0; i < 4; i++) limit.apply(add(`shape:${i}`), 'remote');
+  const before = clock.encodings;
+  const refused = add('shape:more');
+  const nothing = Y.encodeStateAsUpdate(new Y.Doc());
+  for (let i = 0; i < 300; i++) {
+    assert.equal(limit.apply(refused, 'remote'), false);
+    refetch.miss(limit.refused);
+    assert.equal(refetch.due(limit), null);
+    limit.apply(nothing, 'remote');
+    limit.apply(Y.encodeStateAsUpdate(doc), 'remote');
+  }
+  assert.ok(clock.encodings - before <= 1, String(clock.encodings - before));
+
+  limit.encode();
+  const saved = clock.encodings;
+  assert.equal(limit.apply(refused, 'remote'), false);
+  assert.equal(clock.encodings, saved, 'encoding the board for another reason tells its size as well');
+});
+
+test('changes that keep coming in on a full board cannot make measuring take all the time', () => {
+  const doc = guarded();
+  const { limit, clock } = counted(doc, 50_000, 200);
+  doc.transact(() => { for (let i = 0; i < 500; i++) doc.getMap('records').set(`shape:${i}`, shape(`shape:${i}`)); }, 'local');
+  doc.transact(() => { for (let i = 0; i < 6; i++) doc.getMap('records').set(`shape:big${i}`, bulky(`shape:big${i}`)); }, 'local');
+  const refused = updateOf(doc, (source) => source.getMap('records').set('shape:more', bulky('shape:more')));
+  const start = clock.at;
+  for (let i = 0; i < 500; i++) {
+    clock.at += 100;
+    assert.equal(limit.apply(updateOf(doc, (source) => source.getMap('records').delete(`shape:${i}`)), 'remote'), true);
+    assert.equal(limit.apply(refused, 'remote'), false);
+  }
+  const elapsed = clock.at - start;
+  assert.ok(clock.encodings * 200 <= 1200 + elapsed * 0.05 + 200, `${clock.encodings} measurements in ${elapsed} ms`);
+
+  doc.transact(() => { for (let i = 0; i < 6; i++) doc.getMap('records').delete(`shape:big${i}`); }, 'local');
+  assert.equal(limit.settle(), false);
+  const wait = limit.settlesIn;
+  assert.ok(wait > 0 && wait <= 5000, String(wait));
+  clock.at += wait;
+  assert.equal(limit.settle(), true);
+  assert.equal(limit.size, sizeOf(doc));
+  assert.equal(limit.apply(refused, 'remote'), true, 'the freed room is found once the size is known');
+});
+
 test('updates that wait for something missing cannot pile up in the document', () => {
   const doc = guarded();
   const limit = new BoardDocLimit(doc, 1_000_000, 25_000);
@@ -435,7 +503,8 @@ test('a board with a full picture budget still syncs, saves and exports', async 
   const update = Y.encodeStateAsUpdate(doc);
   assert.ok(update.length > 16 * 1024 * 1024 - 700_000);
   assert.ok(update.length < BOARD_DOC_MAX_BYTES * 0.8, 'with room left for drawings');
-  assert.ok(splitDocUpdate(new Uint8Array(BOARD_DOC_MAX_BYTES)), 'a document at the limit still fits a full sync');
+  assert.ok(splitDocUpdate(new Uint8Array(BOARD_SYNC_MAX_BYTES)));
+  assert.ok(BOARD_SYNC_MAX_BYTES - BOARD_DOC_MAX_BYTES > 2_000_000, 'a document the others filled still fits a full sync with own drawings on top');
   assert.ok('update' in parseBoardBackup(encodeBoardBackup(update)));
 });
 
@@ -603,18 +672,17 @@ test('a stored copy that names an edition in front of its update still opens and
   assert.deepEqual(await new BoardSnapshot(key, channel).load(), update);
 });
 
-test('a board too large to keep takes its older copy with it', async () => {
+test('a board past every limit still replaces its older copy and opens again', async () => {
   const key = await localKey();
   const channel = 'd'.repeat(64);
   const snapshot = new BoardSnapshot(key, channel);
   snapshot.follow(true);
-  assert.equal(await snapshot.save(new Uint8Array([1, 2, 3])), true);
+  await snapshot.save(new Uint8Array([1, 2, 3]));
   assert.ok(await loadLocalBoard(channel));
-  assert.equal(await snapshot.save(new Uint8Array(BOARD_DOC_MAX_BYTES + 1)), false);
-  assert.equal(await loadLocalBoard(channel), null);
-  assert.equal(await new BoardSnapshot(key, channel).load(), null, 'deleted content does not return with the older copy');
-  assert.equal(await snapshot.save(new Uint8Array([4])), true);
-  assert.deepEqual(await new BoardSnapshot(key, channel).load(), new Uint8Array([4]), 'saving resumes once it fits again');
+  const large = new Uint8Array(BOARD_SYNC_MAX_BYTES + 1).fill(7);
+  await snapshot.save(large);
+  const kept = await new BoardSnapshot(key, channel).load();
+  assert.ok(kept && Buffer.from(kept).equals(large), 'deleted content does not return with the older copy, and nothing else is lost');
 });
 
 test('clearing, emptying or leaving cancels a snapshot that is still being sealed', async () => {
@@ -737,7 +805,7 @@ test('the board component routes untrusted input through the guarded paths', () 
   assert.doesNotMatch(component, /Y\.applyUpdate\(ydoc, update, IMPORT_ORIGIN\)/);
   assert.match(component, /admitBoardChat\(ychat, \(item\) => itemSigners\.of\(item, room\), PRUNE_ORIGIN\)/);
   assert.doesNotMatch(component, /Y\.applyUpdate\(/, 'every update passes the size limit');
-  assert.match(component, /if \(await target\.save\(update\)\) noteBoardSize\(update\.length\);\s+else noteBoardFull\(\);/);
+  assert.match(component, /await target\.save\(update\);\s+noteBoardSize\(update\.length\);/);
   assert.match(component, /const parts = docParts\(update\);\s+if \(!parts\) \{\s+noteBoardFull\(\);/, 'a sync that cannot be sent is not silent');
   assert.equal(component.match(/const entry = burningEntry\(item\);/g)?.length, 2);
   assert.doesNotMatch(component, /Date\.now\(\) \+ (?:item|burn)\.ttl/);

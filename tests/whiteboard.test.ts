@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validShapeRecord, validAssetRecord, assetBytes, burningEntry, sanitizeScribbles, validBoardChatItem, IMAGE_MAX_EDGE, type BoardChatItem } from '../src/lib/whiteboardRecords';
 import * as Y from 'yjs';
-import { splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES } from '../src/lib/whiteboardSync';
+import { MAX_DOC_PARTS, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES } from '../src/lib/whiteboardSync';
 import {
   SEALED_BOARD_BACKUP_FORMAT,
   SEALED_BOARD_BACKUP_VERSION,
@@ -128,7 +128,7 @@ test('large doc updates split into parts and reassemble in any order', () => {
   const done = asm.accept('peer', parts[1]);
   assert.deepEqual(done?.update, update);
   assert.equal(splitDocUpdate(new Uint8Array(10), 300), null);
-  assert.equal(splitDocUpdate(new Uint8Array(300 * 65), 300), null);
+  assert.equal(splitDocUpdate(new Uint8Array(300 * MAX_DOC_PARTS + 1), 300), null);
 });
 
 test('part assembly is kept per sender, bounded and expires', () => {

@@ -11,9 +11,11 @@ import { getWipeEpoch, wipedSince } from './appWipe';
 
 // Doc updates travel encrypted and double base64 encoded (about 1.8x), so 360 kB parts stay under the relay's 720k-character cap.
 export const DOC_PART_BYTES = 360_000;
-export const MAX_DOC_PARTS = 64;
-/** One limit for the live document, the copy on this device and exports: what a full sync can still carry. */
-export const BOARD_DOC_MAX_BYTES = MAX_DOC_PARTS * DOC_PART_BYTES;
+export const MAX_DOC_PARTS = 72;
+/** What a full sync and an export can carry. */
+export const BOARD_SYNC_MAX_BYTES = MAX_DOC_PARTS * DOC_PART_BYTES;
+/** How far the others can fill the document. The rest up to a full sync stays free for what this member draws on a full board. */
+export const BOARD_DOC_MAX_BYTES = 64 * DOC_PART_BYTES;
 const HEADER = 13;
 const VERSION = 1;
 const MAX_ASSEMBLIES = 8;
@@ -43,7 +45,7 @@ type Assembly = { parts: (Uint8Array | undefined)[]; got: number; bytes: number;
 export class DocPartAssembler {
   private assemblies = new Map<string, Assembly>();
 
-  constructor(private maxBytes = BOARD_DOC_MAX_BYTES, private now = () => Date.now()) {}
+  constructor(private maxBytes = BOARD_SYNC_MAX_BYTES, private now = () => Date.now()) {}
 
   accept(from: string, part: Uint8Array): { update?: Uint8Array; received: number; total: number } | null {
     if (part.length <= HEADER || part[0] !== VERSION) return null;
@@ -99,7 +101,7 @@ export class DocPartAssembler {
 
 export const BOARD_BACKUP_FORMAT = 'encrypt-click-board';
 export const BOARD_BACKUP_VERSION = 1;
-export const BOARD_BACKUP_MAX_BYTES = BOARD_DOC_MAX_BYTES;
+export const BOARD_BACKUP_MAX_BYTES = BOARD_SYNC_MAX_BYTES;
 const BACKUP_MAX_CHARS = Math.ceil(BOARD_BACKUP_MAX_BYTES / 3) * 4 + 1024;
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
@@ -277,25 +279,70 @@ export function admitBoardUpdate(update: Uint8Array): { update: Uint8Array; adds
 // Updates that refer to something not received yet wait inside the document, where neither the guard nor clearing the board reaches them.
 const WAITING_MAX_BYTES = BOARD_DOC_MAX_BYTES / 4;
 
-/** Merges remote updates only while the document stays within what can be saved and sent in full. */
+// Measuring encodes the whole document on the main thread, so after a short burst it may take only this share of the time.
+const MEASURE_BURST_MS = 1000;
+const MEASURE_SHARE = 0.05;
+
+/** Merges remote updates only while the document stays within what can be sent in full. */
 export class BoardDocLimit {
   private bound = 0;
-  private applying = false;
+  private exact = false;
+  private load = 0;
+  private loadAt = 0;
   /** The size of what the last `apply` left out. */
   refused = 0;
 
-  constructor(private doc: Y.Doc, readonly maxBytes = BOARD_DOC_MAX_BYTES, private maxWaiting = WAITING_MAX_BYTES) {
-    doc.on('update', (update: Uint8Array) => { if (!this.applying) this.bound += update.length; });
+  constructor(private doc: Y.Doc, readonly maxBytes = BOARD_DOC_MAX_BYTES, private maxWaiting = WAITING_MAX_BYTES, private now = () => performance.now()) {
+    doc.on('update', (update: Uint8Array) => this.grew(update.length));
   }
 
-  /** Whether that many more bytes fit. The size is kept as an upper bound and measured only when the bound would refuse. */
-  fits(bytes: number): boolean {
-    return this.bound + bytes <= this.maxBytes || this.measure() + bytes <= this.maxBytes;
+  private grew(bytes: number) {
+    this.bound += bytes;
+    this.exact = false;
+  }
+
+  /** The size of the document, or an upper bound of it until it is settled. */
+  get size(): number {
+    return this.bound;
+  }
+
+  /** Milliseconds until the size may be measured, 0 when it is known or can be measured now. */
+  get settlesIn(): number {
+    if (this.exact) return 0;
+    return Math.max(0, (this.load - MEASURE_BURST_MS) / MEASURE_SHARE - (this.now() - this.loadAt));
+  }
+
+  /** Measures the document if it changed since the last time. False when that has to wait. */
+  settle(): boolean {
+    if (this.settlesIn > 0) return false;
+    if (!this.exact) this.encode();
+    return true;
+  }
+
+  /** Whether that many more bytes fit. The size is measured only when the bound would refuse. */
+  fits(bytes: number, maxBytes = this.maxBytes): boolean {
+    return this.bound + bytes <= maxBytes || (this.settle() && this.bound + bytes <= maxBytes);
+  }
+
+  /** The whole document as one update, which also tells its size. */
+  encode(): Uint8Array {
+    const start = this.now();
+    const update = Y.encodeStateAsUpdate(this.doc);
+    const end = this.now();
+    this.load = Math.max(0, this.load - (start - this.loadAt) * MEASURE_SHARE) + end - start;
+    this.loadAt = end;
+    this.bound = update.length;
+    this.exact = true;
+    return update;
   }
 
   measure(): number {
-    this.bound = Y.encodeStateAsUpdate(this.doc).length;
-    return this.bound;
+    return this.exact ? this.bound : this.encode().length;
+  }
+
+  private waiting(): number {
+    const { pendingStructs, pendingDs } = this.doc.store;
+    return (pendingStructs?.update.length ?? 0) + (pendingDs?.length ?? 0);
   }
 
   /** Whether deleted entries alone fill the document. Yjs never lets go of them entirely, so clearing the board makes no room. */
@@ -304,26 +351,24 @@ export class BoardDocLimit {
   }
 
   /** False when some of the update was left out. Deletions always pass, or a full board could not be emptied. */
-  apply(update: Uint8Array, origin: unknown): boolean {
+  apply(update: Uint8Array, origin: unknown, maxBytes = this.maxBytes): boolean {
     const { update: fresh, adds } = admitBoardUpdate(Y.diffUpdate(update, Y.encodeStateVector(this.doc)));
     this.refused = 0;
-    if (adds && !this.fits(fresh.length)) {
+    if (adds && !this.fits(fresh.length, maxBytes)) {
       this.refused = fresh.length;
       return false;
     }
-    this.applying = true;
+    const before = this.waiting();
     try {
       Y.applyUpdate(this.doc, fresh, origin);
     } finally {
-      this.applying = false;
-      this.bound += fresh.length;
+      if (this.waiting() !== before) this.grew(Math.max(0, this.waiting() - before));
     }
-    const { store } = this.doc;
-    const waiting = (store.pendingStructs?.update.length ?? 0) + (store.pendingDs?.length ?? 0);
+    const waiting = this.waiting();
     if (waiting <= this.maxWaiting) return true;
     this.refused = waiting;
-    store.pendingStructs = null;
-    store.pendingDs = null;
+    this.doc.store.pendingStructs = null;
+    this.doc.store.pendingDs = null;
     return false;
   }
 }
@@ -547,8 +592,7 @@ export class BoardSnapshot {
     try {
       const record = await loadLocalBoard(this.channel);
       const opened = record ? await openLocalBoard(this.key, this.channel, record.sealed) : null;
-      const update = opened && copyUpdate(opened);
-      return update && update.length <= BOARD_DOC_MAX_BYTES ? update : null;
+      return opened && copyUpdate(opened);
     } finally {
       this.loading = false;
     }
@@ -576,18 +620,13 @@ export class BoardSnapshot {
     return clearLocalBoard(this.channel);
   }
 
-  /** False when the board is too large to keep. The older copy goes then, as it may hold what was deleted since. */
-  async save(update: Uint8Array): Promise<boolean> {
-    if (update.length > BOARD_DOC_MAX_BYTES) {
-      await this.clear();
-      return false;
-    }
+  /** A copy has no size limit of its own: on a full board it may be all that is left of what this member drew. */
+  async save(update: Uint8Array): Promise<void> {
     const revision = ++this.revision;
     const wipeEpoch = getWipeEpoch();
     const stale = () => revision !== this.revision || wipedSince(wipeEpoch);
-    if (stale()) return true;
+    if (stale()) return;
     const sealed = await sealLocalBoard(this.key, this.channel, update);
     if (!stale()) await saveLocalBoard(this.channel, sealed, wipeEpoch);
-    return true;
   }
 }

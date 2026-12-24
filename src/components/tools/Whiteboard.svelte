@@ -26,7 +26,7 @@
   import { parseMarkdown, revealSpoilers } from '../../lib/chatMarkdown';
   import { acceptWeakBoard, checkRoomPassword, parseBurnSuffix, roomPasswordOk, weakBoardAccepted } from '../../lib/chatRoomSettings';
   import {
-    DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES, BOARD_DOC_MAX_BYTES,
+    DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES, BOARD_DOC_MAX_BYTES, BOARD_SYNC_MAX_BYTES,
     admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, boardImportBytes, mergeBoardImport, takeBoardPassword, BoardSyncQueue, BoardSnapshot, BoardDocLimit,
     BoardRefetch, liveBoard,
   } from '../../lib/whiteboardSync';
@@ -87,6 +87,8 @@
   const RESTORE_ORIGIN = 'local-restore';
   const PRUNE_ORIGIN = 'prune';
   const LOCAL_PERSIST_MS = 800;
+  // A board at its limit takes over three minutes to arrive, and the member sending it may be serving others first.
+  const JOIN_SYNC_MS = 600_000;
   const NOTICE_MS = 6000;
 
   const TOOL_ICONS: Record<Exclude<ToolId, 'geo'>, IconName> = {
@@ -498,7 +500,7 @@
     const update = await target.load();
     if (!update || target !== snapshot || destroyed) return;
     try {
-      docLimit.apply(update, RESTORE_ORIGIN);
+      docLimit.apply(update, RESTORE_ORIGIN, Infinity);
       if (boardHasContent()) pendingFit = true;
     } catch {}
     target.follow(docHasContent());
@@ -508,6 +510,9 @@
   // Deleted entries alone fill the board, so only a new one helps.
   let boardSpent = false;
   let fullNotice = false;
+  // Someone holds a board that is too large to be sent here.
+  let boardUnsent = false;
+  let joiningUntil = 0;
   const refetch = new BoardRefetch();
   let refetchTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -515,7 +520,7 @@
     return t(dict, spent ? 'whiteboard.boardSpent' : 'whiteboard.boardFull').replace('{size}', megabytes(BOARD_DOC_MAX_BYTES));
   }
 
-  $: shownNotice = notice ?? (fullNotice ? { text: boardFullText(boardSpent), error: true } : null);
+  $: shownNotice = notice ?? (fullNotice ? { text: boardUnsent && !boardSpent ? t(dict, 'whiteboard.boardUnsent') : boardFullText(boardSpent), error: true } : null);
 
   function markFull(): boolean {
     if (boardFull && (boardSpent || entryCount)) return false;
@@ -533,8 +538,17 @@
     return String(Math.floor(bytes / 1024 / 1024));
   }
 
-  function applyRemote(update: Uint8Array) {
-    if (docLimit.apply(update, 'remote')) return;
+  /** An empty update stands for a board that is too large to be sent. */
+  function applyRemote(update: Uint8Array, whole = false) {
+    if (!update.length) {
+      if (!boardUnsent) boardUnsent = fullNotice = true;
+      return;
+    }
+    // What the others drew on a full board lies past the limit, and a newcomer still has to get it.
+    if (docLimit.apply(update, 'remote', whole && Date.now() < joiningUntil ? BOARD_SYNC_MAX_BYTES : BOARD_DOC_MAX_BYTES)) {
+      if (whole && docLimit.settle() && docLimit.size > BOARD_DOC_MAX_BYTES) noteBoardFull();
+      return;
+    }
     if (docLimit.refused) {
       if (!refetch.pending) fullNotice = true;
       markFull();
@@ -544,14 +558,16 @@
   }
 
   function scheduleRefetch() {
-    const wait = refetchTimer ? null : refetch.due(docLimit);
-    if (wait === null) return;
+    if (refetchTimer) return;
+    const due = refetch.due(docLimit);
+    // While the board cannot be measured, it is looked at again later instead of being fetched.
+    const wait = due ?? (refetch.pending ? docLimit.settlesIn : 0);
+    if (!wait) return;
     refetchTimer = setTimeout(() => {
       refetchTimer = undefined;
-      if (assembler.pending) return scheduleRefetch();
-      if (refetch.due(docLimit) === null) return;
+      if (due === null || assembler.pending || refetch.due(docLimit) === null) return scheduleRefetch();
       refetch.start();
-      fullNotice = false;
+      fullNotice = boardUnsent = false;
       // The deletions that made the room are sent first.
       docQueue = docQueue.then(() => { if (!destroyed && !needsPassword && !roomFull && !lockedOut) ws?.reconnect(); }).catch(() => {});
     }, wait);
@@ -559,7 +575,7 @@
 
   function noteBoardSize(bytes: number) {
     if (bytes < BOARD_DOC_MAX_BYTES * 0.9) boardFull = boardSpent = false;
-    else if (boardFull && !entryCount) noteBoardFull();
+    else if (bytes > BOARD_DOC_MAX_BYTES || (boardFull && !entryCount)) noteBoardFull();
     scheduleRefetch();
   }
 
@@ -570,7 +586,7 @@
     if (destroyed || !snapshot || !ydoc) return;
     if (snapshot.follow(docHasContent())) {
       if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
-      noteBoardSize(docLimit.measure());
+      if (docLimit.settle()) noteBoardSize(docLimit.size);
       return;
     }
     if (persistingLocal) {
@@ -586,7 +602,7 @@
     if (!snapshot || !ydoc) return null;
     flushToDoc(true);
     if (!docHasContent()) return null;
-    return Y.encodeStateAsUpdate(ydoc);
+    return docLimit.encode();
   }
 
   async function persistLocalBoard() {
@@ -598,8 +614,8 @@
     persistingLocal = true;
     persistAgain = false;
     try {
-      if (await target.save(update)) noteBoardSize(update.length);
-      else noteBoardFull();
+      await target.save(update);
+      noteBoardSize(update.length);
     } catch {
     } finally {
       persistingLocal = false;
@@ -776,6 +792,7 @@
     boardFull = false;
     boardSpent = false;
     fullNotice = false;
+    boardUnsent = false;
     refetch.forget();
     openDoc();
     stopStoreListener?.();
@@ -856,7 +873,7 @@
     async (to) => {
       if (!ws || !verified || !ydoc) return;
       flushToDoc();
-      await sendDocUpdate(Y.encodeStateAsUpdate(ydoc), to || undefined);
+      await sendDocUpdate(docLimit.encode(), to || undefined);
     },
   );
 
@@ -910,6 +927,7 @@
     const parts = docParts(update);
     if (!parts) {
       noteBoardFull();
+      await sendDocEnvelope('doc', new Uint8Array(), to);
       return;
     }
     const kind = parts.length === 1 ? 'doc' : 'doc-part';
@@ -955,6 +973,13 @@
     if (delay !== null) boardSync.request(newcomer, delay);
   }
 
+  function enterBoard() {
+    // What was restored from this device, the others may never have received.
+    if (!verified && serverPresence > 1 && docUsed()) boardSync.request('');
+    verified = true;
+    verifying = false;
+  }
+
   let heartbeatInterval: ReturnType<typeof setInterval> | undefined;
 
   function connectWs() {
@@ -972,6 +997,7 @@
 
     ws.addEventListener('open', async () => {
       resetMembership();
+      joiningUntil = Date.now() + JOIN_SYNC_MS;
       connected = true;
       const rejoin = verified;
       socketSend(JSON.stringify({ type: 'join', token: accessToken, pass: readLockPass(channelId) }), true);
@@ -1035,14 +1061,10 @@
           return;
         }
         if (sharePassword || boardHasContent()) passwordConfirmed = true;
-        verified = true;
-        verifying = false;
+        enterBoard();
       } else if (verifying && serverPresence > 1) {
         setTimeout(() => {
-          if (verifying && !verified) {
-            verified = true;
-            verifying = false;
-          }
+          if (verifying && !verified) enterBoard();
         }, 4000);
       }
       return;
@@ -1070,7 +1092,7 @@
     const { body, signer } = opened;
     const from: string = data.from;
     passwordConfirmed = true;
-    if (verifying) { verified = true; verifying = false; }
+    if (verifying) enterBoard();
     const present = () => session === peers && !session.left(from);
 
     try {
@@ -1106,7 +1128,7 @@
         const result = assembler.accept(from, b64ToBytes(body.data as string));
         if (!result) return;
         syncProgress = result.update ? null : { received: result.received, total: result.total };
-        if (result.update) applyRemote(result.update);
+        if (result.update) applyRemote(result.update, true);
         return;
       }
 
