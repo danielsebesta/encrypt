@@ -143,7 +143,7 @@ const server = createServer({ requestTimeout: MAX_UPLOAD_MS, headersTimeout: 60_
     if (abort.signal.aborted) return;
     console.error('Request failed:', error instanceof Error ? error.stack ?? error.message : error);
     if (!res.headersSent) {
-      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close' });
       res.end('Internal Server Error');
     } else {
       res.destroy();

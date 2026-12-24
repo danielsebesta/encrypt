@@ -177,6 +177,9 @@ export function runBudgetCommand(sql: SqlLike, command: BudgetCommand, now = Dat
       return rate(sql, command, now);
     case 'relay':
       return new ClientLedger(sql, 'relay', command.dailyCap).charge({ ...command, now });
+    case 'relay-refund':
+      new ClientLedger(sql, 'relay', 0).release(command.client, command.bytes, command.at);
+      return true;
     case 'salt':
       return salt(sql, now);
     case 'reserve':

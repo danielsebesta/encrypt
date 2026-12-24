@@ -441,6 +441,7 @@ test('a body nobody finished reading does not hold up the next request on the co
     '/read': async request => new Response(String((await request.arrayBuffer()).byteLength)),
     '/cancelled': async request => { await request.body?.cancel(); return refused; },
     '/half-cancelled': async request => { const reader = request.body!.getReader(); await reader.read(); await reader.cancel(); return new Response('half'); },
+    '/gave-up': async request => { const reader = request.body!.getReader(); void reader.read(); await new Promise(resolve => setTimeout(resolve, 50)); await reader.cancel(); return new Response('late', { status: 400 }); },
     '/half': async request => { await request.body!.getReader().read(); return new Response('half'); },
   };
   const server = createServer({ keepAliveTimeout: 65_000 }, async (req, res) => {
@@ -475,13 +476,29 @@ test('a body nobody finished reading does not hold up the next request on the co
     assert.match(received, /next/, pathname);
   }
 
-  const stalled = connect(port, '127.0.0.1');
-  let received = '';
-  let closed = false;
-  stalled.on('data', data => { received += data; });
-  stalled.on('close', () => { closed = true; });
-  stalled.write(`POST /half HTTP/1.1\r\nHost: local\r\nContent-Length: ${size}\r\n\r\n`);
-  stalled.write(Buffer.alloc(1024));
-  await until(() => closed, 5000);
-  assert.match(received, /^HTTP\/1\.1 200 [\s\S]*connection: close/i);
+  const late = connect(port, '127.0.0.1');
+  let answered = '';
+  late.on('data', data => { answered += data; });
+  late.on('error', () => {});
+  late.write('POST /gave-up HTTP/1.1\r\nHost: local\r\nTransfer-Encoding: chunked\r\n\r\n');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  late.write(`${size.toString(16)}\r\n`);
+  late.write(Buffer.alloc(size));
+  late.write('\r\n0\r\n\r\nGET /next HTTP/1.1\r\nHost: local\r\n\r\n');
+  await until(() => answered.includes('next'));
+  assert.match(answered, /^HTTP\/1\.1 400 [\s\S]*late[\s\S]*HTTP\/1\.1 200 /);
+  late.destroy();
+
+  for (const [pathname, status, sent] of [['/half', 200, 1024], ['/gave-up', 400, 0]] as const) {
+    const stalled = connect(port, '127.0.0.1');
+    let received = '';
+    let closed = false;
+    stalled.on('data', data => { received += data; });
+    stalled.on('error', () => {});
+    stalled.on('close', () => { closed = true; });
+    stalled.write(`POST ${pathname} HTTP/1.1\r\nHost: local\r\nContent-Length: ${size}\r\n\r\n`);
+    stalled.write(Buffer.alloc(sent));
+    await until(() => closed, 5000);
+    assert.match(received, new RegExp(`^HTTP/1\\.1 ${status} [\\s\\S]*connection: close`, 'i'), pathname);
+  }
 });

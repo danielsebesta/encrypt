@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { ClientLedger, PASS_ALLOWANCE, PASS_TTL_MS, SUSPICION, browserFetch, issuePass, suspicious, verifyPass, type SqlLike } from '../src/lib/uploadPass';
+import { POST as sendRelay } from '../src/pages/api/send/upload';
 import { createApp } from '../src/server/app';
 import { clientNetwork, runBudgetCommand, type UploadStatus } from '../src/server/budget';
 import { MAX_UPLOAD_MS, reconcileUploads, uploadLimits } from '../src/server/upload';
@@ -347,6 +348,100 @@ test('one pass has a single allowance across the relay and the upload routes', a
   const fresh = await issuePass(SECRET, clientPrefix('2001:db8:0:1::5'));
   assert.equal((await relay(fresh.pass, 2000)).status, 200);
   assert.equal((await scripted(fresh.pass)).status, 200);
+});
+
+const relayed = (bytes: number, headers: Record<string, string> = {}, body: BodyInit | null = null) => new Request('https://example.test/api/send/upload', {
+  method: 'POST', body, duplex: 'half', headers: { ...browser, 'Content-Length': String(bytes), ...headers },
+} as RequestInit);
+const relayedBytes = (value: Platform) => {
+  const totals = new Map<string, number>();
+  const run = value.budget;
+  value.budget = async <T>(scope: string, command: any) => {
+    const result = await run<T>(scope, command);
+    if (command.op === 'relay' && result === 'ok') totals.set(command.client, (totals.get(command.client) ?? 0) + command.bytes);
+    if (command.op === 'relay-refund') totals.set(command.client, totals.get(command.client)! - command.bytes);
+    return result;
+  };
+  return () => [...totals.values()];
+};
+const busy = (headers: Record<string, string> = {}, status = 503) => async () => new Response('busy', { status, headers: { 'Retry-After': '20', ...headers } });
+
+test('a relay upload refused before its body was read does not use up the daily allowance', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 10, 30, 12) });
+  const { app, value } = platform();
+  const size = 50 * 1024 * 1024;
+  const send = async (answer: () => Promise<Response>, headers: Record<string, string> = {}) => {
+    const { pass } = await issuePass(SECRET, clientPrefix('2001:db8:0:1::5'));
+    t.mock.timers.tick(MINUTE);
+    return app.fetch(relayed(size, { 'X-Upload-Pass': pass, ...headers }), answer);
+  };
+  const fits = Math.floor(2 * GB / size);
+  for (let i = 0; i < fits + 5; i++) {
+    const res = await send(busy({ 'X-Relay-Unread': '1' }), i % 2 ? { Accept: 'text/markdown' } : {});
+    assert.deepEqual([res.status, res.headers.get('X-Relay-Unread'), res.headers.get('Retry-After'), await res.text()], [503, null, '20', 'busy']);
+  }
+  const charged: [() => Promise<Response>, Record<string, string>, number][] = [
+    [busy(), {}, 503], [busy(), { 'X-Relay-Unread': '1' }, 503], [busy({ 'X-Relay-Unread': '0' }), {}, 503], [busy({ 'X-Relay-Unread': '1' }, 200), {}, 200],
+  ];
+  for (let i = 0; i < fits; i++) {
+    const [answer, headers, status] = charged[i % charged.length];
+    const res = await send(answer, headers);
+    assert.deepEqual([res.status, res.headers.get('X-Relay-Unread')], [status, null]);
+  }
+  assert.equal((await send(render)).status, 429);
+});
+
+test('a refund that fails leaves the refusal as it is', async () => {
+  const { app, value } = platform();
+  const run = value.budget;
+  value.budget = async <T>(scope: string, command: any) => {
+    if (command.op === 'relay-refund') throw new Error('unavailable');
+    return run<T>(scope, command);
+  };
+  const res = await app.fetch(relayed(1000), busy({ 'X-Relay-Unread': '1' }));
+  assert.deepEqual([res.status, res.headers.get('X-Relay-Unread')], [503, null]);
+});
+
+test('a relay refund takes back bytes only from its own client and day, and still counts the upload', () => {
+  const sql = sqlite();
+  const noon = Date.UTC(2026, 10, 30, 12);
+  const dailyCap = 1000;
+  const charge = (client: string, bytes: number, now: number) => runBudgetCommand(sql, { op: 'relay', client, bytes, browser: true, pass: null, dailyCap }, now);
+  const refund = (client: string, bytes: number, at: number, now = at) => runBudgetCommand(sql, { op: 'relay-refund', client, bytes, at }, now);
+  assert.deepEqual([charge('a', 600, noon), charge('b', 1000, noon)], ['ok', 'ok']);
+  refund('a', 600, noon);
+  assert.deepEqual([charge('a', 1000, noon), charge('b', 1, noon)], ['ok', 'client']);
+  refund('a', 5000, noon);
+  assert.deepEqual([charge('a', 1001, noon), charge('a', 1000, noon)], ['client', 'ok']);
+
+  const nextDay = noon + 24 * 60 * MINUTE;
+  assert.equal(charge('a', 1000, nextDay), 'ok');
+  refund('a', 1000, noon, nextDay);
+  assert.equal(charge('a', 1, nextDay), 'client');
+
+  for (let i = 0; i < SUSPICION.hourlyUploads; i++) {
+    assert.equal(charge('c', 10, nextDay), 'ok');
+    refund('c', 10, nextDay);
+  }
+  assert.equal(charge('c', 10, nextDay), 'challenge');
+});
+
+test('the relay endpoint gives back the allowance only while it has taken nothing of the body', async () => {
+  const { app, value } = platform();
+  const allowance = relayedBytes(value);
+  const relay = async (request: Request) => await sendRelay({ request } as any) as Response;
+  const send = { 'X-Send-Metadata': 'A'.repeat(120), 'X-Send-Auth': `send-v1 ${'A'.repeat(86)}` };
+  const size = 50 * 1024 * 1024;
+  let source!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({ start(controller) { source = controller; } });
+  const holding = app.fetch(relayed(size, send, body), relay);
+  source.enqueue(new Uint8Array(size - 1024));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const refused = await app.fetch(relayed(size, send, new Uint8Array(16)), relay);
+  assert.deepEqual([refused.status, refused.headers.get('X-Relay-Unread'), allowance()], [503, null, [size]]);
+  source.error(new Error('connection reset'));
+  assert.equal((await holding).status, 502);
+  assert.deepEqual(allowance(), [size]);
 });
 
 const today = (value: Platform) => value.budget<UploadStatus>('uploads', { op: 'status', limits: uploadLimits(value.env) });

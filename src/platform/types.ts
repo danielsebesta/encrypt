@@ -47,6 +47,8 @@ export interface PendingUpload {
 export type BudgetCommand =
   | { op: 'rate'; key: string; network: string; limit: number; globalLimit: number; ceiling: number }
   | { op: 'relay'; client: string; bytes: number; browser: boolean; pass: string | null; dailyCap: number }
+  /** `at` is when the charge was made. Only for a charge this request made itself, and only once. */
+  | { op: 'relay-refund'; client: string; bytes: number; at: number }
   | { op: 'salt' }
   | ({ op: 'reserve'; client: string; network: string; bytes: number; browser: boolean; pass: string | null; limits: UploadLimits } & PendingUpload)
   | { op: 'due' }

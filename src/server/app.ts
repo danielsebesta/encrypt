@@ -19,6 +19,8 @@ const LIMITS: Record<string, [number, number, number?]> = {
 };
 
 const SHARE_TARGET = /^\/share-target\/?$/i;
+// Set by the relay endpoint on a refusal that took no byte of the body.
+const RELAY_UNREAD_HEADER = 'X-Relay-Unread';
 const enc = new TextEncoder();
 const hex = (buffer: ArrayBuffer) => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, '0')).join('');
 
@@ -37,6 +39,8 @@ function ensureHtmlCharset(response: Response): Response {
   headers.set('Content-Type', 'text/html; charset=utf-8');
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
+
+type RelayCharge = { client: string; bytes: number; at: number };
 
 const BASELINE_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
@@ -101,22 +105,32 @@ export function createApp(platform: Platform) {
     return null;
   }
 
-  async function relayAllowance(request: Request): Promise<Response | null> {
+  async function relayAllowance(request: Request): Promise<Response | RelayCharge> {
     const bytes = Number(request.headers.get('Content-Length'));
     if (!request.headers.get('Content-Length') || !Number.isSafeInteger(bytes) || bytes <= 0) return new Response('Length required', { status: 411 });
     if (bytes > MAX_TRANSFER_BYTES) return new Response('Payload too large', { status: 413 });
     try {
       const prefix = prefixOf(request);
       const pass = await verifyPass(request.headers.get(PASS_HEADER), challengeSecret(env) || undefined, prefix);
-      const client = await clientKey(`relay:${new Date().toISOString().slice(0, 10)}`, prefix);
+      const at = Date.now();
+      const client = await clientKey(`relay:${new Date(at).toISOString().slice(0, 10)}`, prefix);
       // Charged in the upload scope, so a pass spends the same allowance here as on /upload.
       const result = await platform.budget<Charge>(UPLOAD_SCOPE, {
         op: 'relay', client, bytes, browser: browserFetch(request.headers, ['same-origin']), pass, dailyCap: RELAY_DAILY_BYTES_PER_CLIENT,
       });
-      if (result === 'ok') return null;
+      if (result === 'ok') return { client, bytes, at };
       if (result === 'challenge') return challengeResponse(env);
       return Response.json({ error: 'Too many uploads' }, { status: 429, headers: { 'Retry-After': String(Math.ceil((86_400_000 - (Date.now() % 86_400_000)) / 1000)), 'Cache-Control': 'no-store' } });
     } catch { return new Response('Security budget unavailable', { status: 503 }); }
+  }
+
+  async function settleRelay(charge: RelayCharge, response: Response): Promise<Response> {
+    const unread = response.headers.get(RELAY_UNREAD_HEADER);
+    if (unread === null) return response;
+    if (response.status === 503 && unread === '1') await platform.budget(UPLOAD_SCOPE, { op: 'relay-refund', ...charge }).catch(() => {});
+    const headers = new Headers(response.headers);
+    headers.delete(RELAY_UNREAD_HEADER);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   }
 
   return {
@@ -142,8 +156,10 @@ export function createApp(platform: Platform) {
         if (route === '/parties') return platform.realtime(request);
         if (route === '/status') return hardened(await handleStatus(request, platform));
         if (route === '/api/send/upload' && request.method === 'POST') {
-          const held = await relayAllowance(request);
-          if (held) return hardened(held);
+          const charge = await relayAllowance(request);
+          if (charge instanceof Response) return hardened(charge);
+          const answer = render;
+          render = async relayed => settleRelay(charge, await answer(relayed));
         }
         const handled = await handleUploadRoute(request, path, platform);
         if (handled) return hardened(handled);

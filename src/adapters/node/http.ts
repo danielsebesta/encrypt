@@ -37,9 +37,11 @@ export async function sendResponse(req: IncomingMessage, res: ServerResponse, re
   });
   const cookies = response.headers.getSetCookie();
   if (cookies.length) headers['set-cookie'] = cookies;
-  if (req.readableDidRead && !req.readableEnded) await discardRest(req);
+  // A reader still waiting for the first byte also keeps Node from discarding the body.
+  const started = req.readableDidRead || req.listenerCount('readable') > 0;
+  if (started && !req.readableEnded) await discardRest(req);
   // A proxy would hand a connection with a half-read body to another visitor.
-  if (req.readableDidRead && !req.readableEnded) headers.connection = 'close';
+  if (started && !req.readableEnded) headers.connection = 'close';
   res.writeHead(response.status, response.statusText || undefined, headers);
   if (!response.body || req.method === 'HEAD') {
     await response.body?.cancel().catch(() => {});
