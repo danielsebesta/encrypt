@@ -797,6 +797,44 @@ test('a false leave notice is not shown, whether it comes early, during a short 
   assert.equal(told(mallory, 'alice'), 0);
 });
 
+test('an earlier join does not vouch for a leave notice about a member who is here', async (context) => {
+  const { open, join, cut, pass, forge, told } = relayRoom(context);
+  const bob = await open('bob');
+  await open('mallory');
+  const alice = await open('alice');
+  const joinedAt = Date.now();
+  await alice.sendMemberEvent('joined');
+  await pass(20);
+  cut('bob');
+  await pass(2);
+  await join('bob');
+  await pass(1);
+  forge('mallory', 'alice');
+  forge('mallory', 'alice', joinedAt);
+  await pass(300);
+  assert.deepEqual(bob.rows(), ['alice joined'], 'right after the reader reconnected');
+  assert.equal(told(bob, 'alice'), 0);
+
+  await pass(300);
+  const event = (kind: string, at: number, signer: string) => JSON.stringify({ type: 'member-event', id: own(signer, `${kind}${at}`), kind, ...(kind === 'left' ? { name: 'alice' } : {}), nick: signer, createdAt: at });
+  for (const seconds of [0, 3, 50]) {
+    for (const [when, early] of [['late', false], ['early', true]] as const) {
+      const dan = await open(`dan-${when}-${seconds}`);
+      if (early) {
+        dan.scope.liveClients.clear();
+        dan.scope.absences.clear();
+        dan.scope.absences.joined();
+      }
+      dan.hear('alice', event('joined', joinedAt, 'alice'), true);
+      dan.hear('mallory', event('left', joinedAt + seconds * 1000, 'mallory'), true);
+      if (early) dan.clientArrived('alice', 'again');
+      await pass(60);
+      assert.deepEqual(dan.rows(), ['alice joined'], `${seconds} s after the join, from a history that came ${early ? 'before' : 'after'} her presence`);
+      assert.equal(told(dan, 'alice'), 0);
+    }
+  }
+});
+
 test('a notice stands when the member says to have been away, however long this browser had missed them', async (context) => {
   const { open, join, drop, notice, pass, told } = relayRoom(context);
   const bob = await open('bob');

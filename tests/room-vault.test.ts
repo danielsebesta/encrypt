@@ -528,7 +528,7 @@ test('a tab that missed a room being forgotten drops the password it kept', asyn
       await inOther(async () => { await importVaultRows([row('alpha', kind)]); });
       assert.equal(await dropForgottenPassword(kind, 'alpha'), '', 'saved elsewhere since');
       await inOther(() => forget('alpha'));
-      assert.equal(await dropForgottenPassword(kind, 'alpha'), 'pw', 'saved and forgotten while the tab was away');
+      assert.equal(await dropForgottenPassword(kind, 'alpha'), '', 'this tab had never opened it as a saved room');
 
       await importVaultRows([row('alpha', kind)]);
       await enter();
@@ -550,6 +550,33 @@ test('a tab that missed a room being forgotten drops the password it kept', asyn
     assert.deepEqual([...stores.get('rooms')!.keys()], []);
     assert.equal(typeof stores.get('meta')!.get('forgotten'), 'number', 'what stays names no room');
     assert.equal(stores.get('meta')!.size, 1);
+  } finally {
+    uninstall();
+  }
+});
+
+test('forgetting a room does not take the password of another one that was never saved', async (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  try {
+    installVaultIdb();
+    installPush();
+    for (const [kind, key, other] of [['chat', 'chat-pw:mine', 'whiteboard'], ['whiteboard', 'wb-pw:mine', 'chat']] as const) {
+      const tab = memoryStorage();
+      install('sessionStorage', tab);
+      tab.setItem(key, 'generated');
+      await noteKeptPassword(kind, 'mine');
+      context.mock.timers.tick(1000);
+      install('sessionStorage', memoryStorage());
+      await importVaultRows([{ kind: other, roomId: 'unrelated', mode: 'live', label: 'Unrelated', secret: null }]);
+      context.mock.timers.tick(1000);
+      await (await forgetRoom((await getRoom(other, 'unrelated'))!, 'pw')).cleared;
+      install('sessionStorage', tab);
+      for (let reload = 0; reload < 2; reload++) {
+        assert.equal(await dropForgottenPassword(kind, 'mine'), '');
+        assert.equal(tab.getItem(key), 'generated');
+        await noteKeptPassword(kind, 'mine');
+      }
+    }
   } finally {
     uninstall();
   }

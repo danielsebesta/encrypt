@@ -6077,9 +6077,10 @@
     doubtTimers.add(timer);
   }
 
-  // A member who announces a return was gone for the whole grace period by their own account.
+  // A member who announces a return was gone for the whole grace period by their own account. A join from before the
+  // departure proves nothing: an ordinary one would then vouch for any notice about a member who is here.
   function saidJoined(subject: string, leftAt: number): boolean {
-    return messages.some(({ notice, time }) => notice?.kind === 'joined' && notice.who === subject && time > leftAt - MEMBER_LEAVE_GRACE_MS / 2);
+    return messages.some(({ notice, time }) => notice?.kind === 'joined' && notice.who === subject && time > leftAt);
   }
 
   function takeBackNotices(subject: string, noted: string[], mayStand = false) {

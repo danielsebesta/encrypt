@@ -394,29 +394,29 @@ async function lastForgotten(): Promise<number> {
  */
 export async function noteKeptPassword(kind: RoomKind, roomId: string): Promise<void> {
   const epoch = getWipeEpoch();
-  const now = Date.now();
   const entry = await getRoom(kind, roomId);
   try {
     if (wipedSince(epoch) || sessionStorage.getItem(passwordKey(kind, roomId)) === null) return;
-    sessionStorage.setItem(keptMark(kind, roomId), JSON.stringify([entry?.createdAt ?? 0, now]));
+    sessionStorage.setItem(keptMark(kind, roomId), String(entry?.createdAt ?? 0));
   } catch {}
 }
 
-/** Call before a room opens with the password this tab kept. Drops the password, and returns it, when the room was forgotten since. */
+/** Call before a room opens with the password this tab kept. Drops the password, and returns it, when the saved room was forgotten since. */
 export async function dropForgottenPassword(kind: RoomKind, roomId: string): Promise<string> {
   try {
     const password = sessionStorage.getItem(passwordKey(kind, roomId));
     const mark = sessionStorage.getItem(keptMark(kind, roomId));
     if (!password || !mark) return '';
-    const [saved, noted] = JSON.parse(mark) as [number, number];
+    const saved = Number(mark);
+    // This tab may hold the only copy of the password of a room that was not saved, and nothing tells whether that one was forgotten.
+    if (!saved) return '';
     const entry = await readRoom(kind, roomId);
+    if (entry?.createdAt === saved) return '';
     const forgotten = await lastForgotten();
-    // A room that was not saved when the tab last had it open may have been saved and forgotten since.
-    if (saved ? entry?.createdAt === saved : entry || forgotten <= noted) return '';
     if (sessionStorage.getItem(passwordKey(kind, roomId)) !== password || sessionStorage.getItem(keptMark(kind, roomId)) !== mark) return '';
     sessionStorage.removeItem(passwordKey(kind, roomId));
     sessionStorage.removeItem(keptMark(kind, roomId));
-    if (saved && !entry && forgotten >= saved) await dropChannelRecords({ kind, roomId }, [password]);
+    if (!entry && forgotten >= saved) await dropChannelRecords({ kind, roomId }, [password]);
     return password;
   } catch {
     return '';
