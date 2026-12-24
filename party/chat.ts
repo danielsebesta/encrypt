@@ -65,7 +65,6 @@ export default class ChatRoom {
 
   onConnect(conn: RoomConnection, client?: string) {
     if (!this.access.admit(conn, client)) return;
-    this.pushBackCleanup();
     const tag = crypto.randomUUID();
     conn.setState({ joined: false, tag });
     this.access.open(conn);
@@ -106,6 +105,7 @@ export default class ChatRoom {
           else this.access.revoke(sender, 4003, "FORBIDDEN");
           return;
         }
+        this.pushBackCleanup();
         const hadConfig = Boolean(this.state.config);
         if (!this.state.config) {
           await this.setRoomConfig(parsed.config);
@@ -116,6 +116,8 @@ export default class ChatRoom {
           this.broadcastPresence();
         }
         sender.send(configMessage);
+        // A pass means this member still takes the room for locked, and an unlock since its init only reached members.
+        if (parsed.pass !== undefined && !this.access.locked()) sender.send(JSON.stringify({ type: "unlocked" }));
         if (!hadConfig) {
           this.broadcast(configMessage, [sender.id], true);
         }
@@ -207,10 +209,11 @@ export default class ChatRoom {
     const tag = this.tagOf(conn);
     this.access.remove(conn);
     if (wasJoined) this.broadcastPresence(tag, [conn.id]);
-    if (this.getConnectionCount([conn.id]) === 0) this.pushBackCleanup();
+    if (wasJoined && this.getJoinedConnectionCount() === 0) this.pushBackCleanup();
   }
 
-  // The cleanup alarm stays scheduled even while people are connected, so a crash or a restart that never runs
+  // Only members schedule or move the cleanup alarm; a socket that never joins leaves the stored room as it was.
+  // The alarm stays scheduled even while people are connected, so a crash or a restart that never runs
   // onClose still deletes the room once it has been idle long enough.
   // Moving a week-long deadline by minutes is pointless, so the alarm is rewritten at most once an hour.
   private pushBackCleanup(force = false) {
@@ -222,11 +225,12 @@ export default class ChatRoom {
 
   async onAlarm() {
     this.access.enforceDeadlines();
-    if (this.getConnectionCount() > 0) {
+    if (this.getJoinedConnectionCount() > 0) {
       this.pushBackCleanup(true);
       return;
     }
     this.state = { config: null };
+    this.lastAlarmAt = 0;
     await this.host.storage.deleteAll();
   }
 
@@ -315,12 +319,6 @@ export default class ChatRoom {
   private safeTimestamp(value: unknown): number | undefined {
     if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
     return Math.round(value);
-  }
-
-  private getConnectionCount(exclude: string[] = []): number {
-    let count = 0;
-    for (const conn of this.host.getConnections()) if (!exclude.includes(conn.id)) count++;
-    return count;
   }
 
   private getJoinedConnectionCount(): number {

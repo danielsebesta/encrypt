@@ -37,8 +37,10 @@ export type Room = {
 
 export const ROOM_ROUTE_RE = /^\/parties\/(main|whiteboard)\/([0-9a-f]{64})$/;
 
+// The Workers target keeps this URL next to the access state in an attachment of limited size, so the caller's query must not reach it.
 export function connectionRequest(request: Request): Request {
   const url = new URL(request.url);
+  url.search = '';
   url.searchParams.set('_pk', crypto.randomUUID());
   return new Request(url, request);
 }
@@ -75,10 +77,10 @@ export class RoomAccess {
       else if (!this.deadlines.has(conn)) this.arm(conn, authDeadline - Date.now());
     }
   }
-  // Membership ends before the close handshake, which the peer may never finish.
+  // Membership ends before the close handshake, which the peer may never finish. A state that cannot be stored must not keep the socket open.
   revoke(conn: RoomConnection, code: number, reason: string) {
     this.disarm(conn);
-    this.patch(conn, { revoked: true });
+    try { this.patch(conn, { revoked: true }); } catch {}
     conn.close(code, reason);
   }
   joinedCount(exclude?: RoomConnection) {

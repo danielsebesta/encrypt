@@ -14,6 +14,8 @@ export { ROOM_ROUTE_RE };
 const MAX_PAYLOAD_BYTES = 1024 * 1024;
 const HEARTBEAT_MS = 30_000;
 const IDLE_EVICT_MS = 30_000;
+// A receiver that reads too slowly is dropped at the first limit; the second bounds what all of them hold together.
+const SEND_LIMITS = { socketBytes: 16 * 1024 * 1024, totalBytes: 256 * 1024 * 1024 };
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export const PARTIES: Record<string, (host: RoomHost) => Room> = {
@@ -102,8 +104,10 @@ export class RealtimeRooms {
   private readonly instances = new Map<string, RoomInstance>();
   private alarmTimer: ReturnType<typeof setTimeout> | undefined;
   private closing = false;
+  private readonly unsent = new Map<WebSocket, number>();
+  private unsentTotal = 0;
 
-  constructor(private readonly db: RoomDatabase, private readonly env: Record<string, unknown>, private readonly evictAfterMs = IDLE_EVICT_MS) {
+  constructor(private readonly db: RoomDatabase, private readonly env: Record<string, unknown>, private readonly evictAfterMs = IDLE_EVICT_MS, private readonly sendLimits = SEND_LIMITS) {
     db.setAlarmListener(() => this.armAlarms());
     this.armAlarms();
   }
@@ -146,8 +150,13 @@ export class RealtimeRooms {
   }
 
   attach(party: string, name: string, ws: WebSocket, client?: string) {
+    this.unsent.set(ws, 0);
     const peer = this.connect(party, name, {
-      send: data => ws.send(data),
+      send: data => {
+        ws.send(data, () => this.trackUnsent(ws));
+        this.trackUnsent(ws);
+        this.dropSlowReceivers(ws);
+      },
       close: (code, reason) => {
         try { ws.close(code, reason); } catch { ws.terminate(); }
       },
@@ -166,8 +175,28 @@ export class RealtimeRooms {
     ws.on('error', () => ws.terminate());
     ws.on('close', () => {
       clearInterval(heartbeat);
+      this.trackUnsent(ws, true);
       peer.closed();
     });
+  }
+
+  private trackUnsent(ws: WebSocket, gone = false) {
+    const before = this.unsent.get(ws);
+    if (before === undefined) return;
+    const now = gone ? 0 : ws.bufferedAmount;
+    this.unsentTotal += now - before;
+    if (gone) this.unsent.delete(ws);
+    else this.unsent.set(ws, now);
+  }
+
+  // A close frame would wait behind the unsent data, so these sockets are cut off without one.
+  private dropSlowReceivers(ws: WebSocket) {
+    const drop = (slow: WebSocket) => {
+      this.trackUnsent(slow, true);
+      slow.terminate();
+    };
+    if ((this.unsent.get(ws) ?? 0) > this.sendLimits.socketBytes) drop(ws);
+    while (this.unsentTotal > this.sendLimits.totalBytes) drop([...this.unsent].reduce((a, b) => b[1] > a[1] ? b : a)[0]);
   }
 
   listen(server: Server, toRequest: (req: IncomingMessage) => Request, guard: (request: Request) => Promise<Response | null>) {

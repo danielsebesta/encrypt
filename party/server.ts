@@ -38,7 +38,16 @@ export abstract class RoomServer extends Server<RealtimeEnv> {
   onMessage(conn: Connection, message: string | ArrayBuffer | ArrayBufferView): Promise<void> | void {
     if (typeof message === 'string') return this.room.onMessage(message, conn);
   }
-  onClose(conn: Connection): void { this.room.onClose(conn); }
+  async onClose(conn: Connection): Promise<void> {
+    this.room.onClose(conn);
+    await this.clearUnused(conn);
+  }
+  // PartyServer stores the room name as soon as anyone connects. A room without a cleanup alarm holds nothing else, so
+  // that record goes with the last socket.
+  private async clearUnused(closing: Connection): Promise<void> {
+    const empty = () => [...this.getConnections()].every(conn => conn === closing);
+    if (empty() && await this.ctx.storage.getAlarm() === null && empty()) await this.ctx.storage.deleteAll();
+  }
   onAlarm(): Promise<void> | void { return this.room.onAlarm?.(); }
 }
 

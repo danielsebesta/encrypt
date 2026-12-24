@@ -174,6 +174,19 @@ for (const [label, make] of [
     assert.equal(member.closed, null);
   }));
 
+  test(`${label}: an overdue socket is closed even when its state can no longer be stored`, () => asleep(async h => {
+    const unwritable = (conn: Conn) => { conn.setState = () => { throw new Error('attachment too large'); }; };
+    const idle = h.connect();
+    unwritable(idle);
+    mock.timers.tick(AUTH_TIMEOUT_MS);
+    assert.deepEqual(idle.closed, { code: 4003, reason: 'AUTH_TIMEOUT' });
+    const overdue = [h.connect(), h.connect()];
+    overdue.forEach(unwritable);
+    evict(2 * AUTH_TIMEOUT_MS);
+    await h.rebuild();
+    assert.ok(overdue.every(c => c.closed?.reason === 'AUTH_TIMEOUT'));
+  }));
+
   test(`${label}: an overdue socket cannot join even without a timer`, () => asleep(async h => {
     const late = h.connect();
     evict(AUTH_TIMEOUT_MS);

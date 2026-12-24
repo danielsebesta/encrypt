@@ -106,6 +106,29 @@ for (const Server of [Chat, Whiteboard]) test(`${Server.name}: unauthorized lock
   server.onClose(bad as any); server.onClose(waiting as any); server.onClose(good as any);
 });
 
+test('chat: a returning member learns on joining that the room was unlocked in the meantime', async () => {
+  const token = 'a'.repeat(64);
+  const join = (pass?: string) => JSON.stringify({ type: 'join', token, pass, config: { mode: 'live', authMode: 'password', v: 3 } });
+  for (const ending of ['unlock', 'leave', 'none']) {
+    const room = fakeRoom(await accessChannel(token));
+    const server = new Chat(room.host);
+    const member = room.conn('member');
+    server.onConnect(member as any);
+    await server.onMessage(join(), member as any);
+    await server.onMessage(JSON.stringify({ type: 'lock' }), member as any);
+    const { pass } = member.messages.find(m => m.type === 'locked');
+    const returning = room.conn('returning');
+    server.onConnect(returning as any);
+    assert.equal(returning.messages[0].locked, true);
+    if (ending === 'unlock') await server.onMessage(JSON.stringify({ type: 'unlock' }), member as any);
+    if (ending === 'leave') { room.drop(member); server.onClose(member as any); }
+    await server.onMessage(join(pass), returning as any);
+    assert.equal(returning.closed, 0);
+    assert.equal(returning.messages.some(m => m.type === 'unlocked'), ending !== 'none', ending);
+    server.onClose(returning as any); server.onClose(member as any);
+  }
+});
+
 test('chat rooms always keep a cleanup alarm that moves with activity and only deletes an empty room', async () => {
   const token = 'a'.repeat(64);
   const room = fakeRoom(await accessChannel(token));
@@ -119,12 +142,50 @@ test('chat rooms always keep a cleanup alarm that moves with activity and only d
   assert.equal(room.alarms.length, 1);
   const again = room.conn('again');
   server.onConnect(again as any);
+  await server.onMessage(JSON.stringify({ type: 'join', token }), again as any);
   await server.onAlarm();
   assert.equal(room.stored.size, 1);
   assert.equal(room.alarms.length, 1);
   room.drop(again); server.onClose(again as any);
   await server.onAlarm();
   assert.equal(room.stored.size, 0);
+  room.alarms.length = 0;
+  const next = room.conn('next');
+  server.onConnect(next as any);
+  await server.onMessage(JSON.stringify({ type: 'join', token }), next as any);
+  assert.equal(room.alarms.length, 1);
+  room.drop(next); server.onClose(next as any);
+});
+
+test('chat: a socket that never joins neither schedules nor moves the cleanup alarm and does not hold up deletion', async () => {
+  const token = 'a'.repeat(64);
+  const room = fakeRoom(await accessChannel(token));
+  const visit = async (server: Chat, id: string, message?: object) => {
+    const c = room.conn(id);
+    server.onConnect(c as any);
+    if (message) await server.onMessage(JSON.stringify(message), c as any);
+    return c;
+  };
+  const leave = (server: Chat, c: any) => { room.drop(c); server.onClose(c); };
+  const stranger = new Chat(room.host);
+  leave(stranger, await visit(stranger, 'idle'));
+  leave(stranger, await visit(stranger, 'guess', { type: 'join', token: 'b'.repeat(64) }));
+  assert.equal(room.alarms.length, 0);
+  assert.equal(room.stored.size, 0);
+
+  const owner = new Chat(room.host);
+  leave(owner, await visit(owner, 'owner', { type: 'join', token }));
+  assert.equal(room.alarms.length, 1);
+  room.alarms[0] = 1234;
+  const later = new Chat(room.host);
+  await later.onStart();
+  leave(later, await visit(later, 'idle'));
+  assert.deepEqual(room.alarms, [1234]);
+  const waiting = await visit(later, 'waiting');
+  await later.onAlarm();
+  assert.equal(room.stored.size, 0);
+  assert.deepEqual(room.alarms, [1234]);
+  leave(later, waiting);
 });
 
 test('TURN grants reject tampering, missing secret and expired grants', async () => {
@@ -151,6 +212,9 @@ test('client-selected duplicate connection IDs do not inherit authorization', as
   const first = connectionRequest(request), second = connectionRequest(request);
   assert.notEqual(new URL(first.url).searchParams.get('_pk'), 'chosen');
   assert.notEqual(first.url, second.url);
+  const padded = new URL(connectionRequest(new Request(`https://relay.test/parties/main/room?a=${'x'.repeat(16_000)}&_pk=chosen&b`)).url);
+  assert.deepEqual([...padded.searchParams.keys()], ['_pk']);
+  assert.equal(padded.pathname, '/parties/main/room');
 });
 
 test('CSS declaration injection and repeated ciphertext are rejected', () => {

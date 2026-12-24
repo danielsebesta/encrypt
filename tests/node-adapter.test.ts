@@ -1,8 +1,9 @@
 import { after, test } from 'node:test';
+import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
@@ -11,6 +12,7 @@ import { accessChannel } from '../src/lib/roomAccess';
 import { RoomDatabase, sqlLike } from '../src/adapters/node/sqlite';
 import { RealtimeRooms } from '../src/adapters/node/realtime';
 import { BLOB_TTL_MS, FileBlobStore } from '../src/adapters/node/blobs';
+import { requestBody, sendResponse } from '../src/adapters/node/http';
 import { StaticSite, htmlErrorStatus, matchHeaders, matchRedirect, parseHeaders, parseRedirects, resolveAsset } from '../src/adapters/node/static';
 
 const token = 'c'.repeat(64);
@@ -204,6 +206,68 @@ test('WebSocket upgrades pass the guard and the route check before reaching a ro
   assert.equal(await open('/parties/other/abc'), 404);
 });
 
+test('receivers that do not read are dropped at the limit for one socket and at the limit for all of them', async t => {
+  const db = new RoomDatabase(path.join(tempDir(), 'rooms.sqlite'));
+  t.after(() => db.close());
+  const rooms = new RealtimeRooms(db, {}, 0, { socketBytes: 5000, totalBytes: 12_000 });
+  const name = await accessChannel(token);
+  class Socket extends EventEmitter {
+    bufferedAmount = 0;
+    dropped = false;
+    joined = false;
+    waiting: (() => void)[] = [];
+    constructor(public reads: boolean) { super(); }
+    send(data: string, done: () => void) {
+      this.joined ||= data.includes('room-config');
+      this.bufferedAmount += data.length;
+      this.waiting.push(() => { this.bufferedAmount -= data.length; done(); });
+      if (this.reads) setImmediate(() => this.flush());
+    }
+    flush() { for (const write of this.waiting.splice(0)) write(); }
+    ping() {}
+    close() { this.emit('close'); }
+    terminate() { this.dropped = true; setImmediate(() => { this.emit('close'); this.flush(); }); }
+  }
+  const join = async (reads = true) => {
+    const ws = new Socket(true);
+    rooms.attach('main', name, ws as any);
+    ws.emit('message', JSON.stringify({ type: 'join', token }), false);
+    await until(() => ws.joined && ws.bufferedAmount === 0);
+    ws.reads = reads;
+    return ws;
+  };
+  let id = 0;
+  const say = async (from: Socket, to: Socket, size: number) => {
+    const before = to.waiting.length;
+    from.emit('message', JSON.stringify({ type: 'message', id: `m${id++}`, payload: 'A'.repeat(size) }), false);
+    if (to.reads) await until(() => to.bufferedAmount === 0);
+    else await until(() => to.waiting.length > before || to.dropped);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  };
+  const sender = await join();
+  const reader = await join();
+  const stalled = await join(false);
+  await say(sender, stalled, 3000);
+  assert.equal(stalled.dropped, false);
+  await say(sender, stalled, 3000);
+  assert.equal(stalled.dropped, true);
+
+  const first = await join(false);
+  await say(sender, first, 1000);
+  const others = [await join(false), await join(false)];
+  await say(sender, others[1], 2000);
+  assert.deepEqual([first, ...others].map(ws => ws.dropped), [false, false, false]);
+  await say(sender, others[1], 1500);
+  assert.deepEqual([first, ...others].map(ws => ws.dropped), [true, false, false], 'the longest queue goes first');
+  for (const ws of others) { ws.reads = true; ws.flush(); }
+  await say(sender, reader, 3000);
+  assert.deepEqual([sender, reader, ...others].map(ws => ws.dropped), [false, false, false, false]);
+  for (const ws of [sender, reader, ...others]) ws.close();
+  assert.equal((rooms as any).unsentTotal, 0);
+  assert.equal((rooms as any).unsent.size, 0);
+  await rooms.shutdown(100);
+});
+
 test('_headers blocks all apply, repeated headers join with a comma and ! removes one', () => {
   const rules = parseHeaders(`# comment
 /*
@@ -368,4 +432,56 @@ test('blob store keeps exactly the declared size and forgets uploads after a day
   assert.equal(await later.get(id), null);
   assert.equal(existsSync(path.join(dir, id)), false);
   await store.delete(id);
+});
+
+test('a body nobody finished reading does not hold up the next request on the connection', async t => {
+  const refused = new Response('no', { status: 413 });
+  const answers: Record<string, (request: Request) => Promise<Response>> = {
+    '/unread': async () => { await new Promise(resolve => setTimeout(resolve, 60)); return new Response('ok'); },
+    '/read': async request => new Response(String((await request.arrayBuffer()).byteLength)),
+    '/cancelled': async request => { await request.body?.cancel(); return refused; },
+    '/half-cancelled': async request => { const reader = request.body!.getReader(); await reader.read(); await reader.cancel(); return new Response('half'); },
+    '/half': async request => { await request.body!.getReader().read(); return new Response('half'); },
+  };
+  const server = createServer({ keepAliveTimeout: 65_000 }, async (req, res) => {
+    const body = req.method === 'POST' ? requestBody(req) : undefined;
+    const request = new Request(`http://local${req.url}`, { method: req.method, body, ...(body ? { duplex: 'half' } : {}) } as RequestInit);
+    await sendResponse(req, res, body ? await answers[req.url!](request) : new Response('next')).catch(() => {});
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const { port } = server.address() as AddressInfo;
+  const size = 2 * 1024 * 1024;
+
+  const exchange = async (pathname: string) => {
+    const socket = connect(port, '127.0.0.1');
+    let received = '';
+    let closed = false;
+    socket.on('data', data => { received += data; });
+    socket.on('error', () => {});
+    socket.on('close', () => { closed = true; });
+    socket.write(`POST ${pathname} HTTP/1.1\r\nHost: local\r\nContent-Length: ${size}\r\n\r\n`);
+    socket.write(Buffer.alloc(size));
+    await until(() => closed || /^HTTP\/1\.1 \d+[\s\S]*\r\n\r\n[\s\S]+/.test(received));
+    if (!/connection: close/i.test(received)) socket.write('GET /next HTTP/1.1\r\nHost: local\r\n\r\n');
+    await until(() => closed || received.includes('next'));
+    socket.destroy();
+    return received;
+  };
+
+  for (const [pathname, status] of [['/unread', 200], ['/read', 200], ['/cancelled', 413], ['/half', 200], ['/half-cancelled', 200]] as const) {
+    const received = await exchange(pathname);
+    assert.match(received, new RegExp(`^HTTP/1\\.1 ${status} `), pathname);
+    assert.match(received, /next/, pathname);
+  }
+
+  const stalled = connect(port, '127.0.0.1');
+  let received = '';
+  let closed = false;
+  stalled.on('data', data => { received += data; });
+  stalled.on('close', () => { closed = true; });
+  stalled.write(`POST /half HTTP/1.1\r\nHost: local\r\nContent-Length: ${size}\r\n\r\n`);
+  stalled.write(Buffer.alloc(1024));
+  await until(() => closed, 5000);
+  assert.match(received, /^HTTP\/1\.1 200 [\s\S]*connection: close/i);
 });
