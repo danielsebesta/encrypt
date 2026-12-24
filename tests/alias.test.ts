@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { aliasName, aliasKey, cleanNickname, parseNickname, nicknameKey } from '../src/lib/alias';
+import { ALIAS_WORDS, aliasName, aliasKey, cleanNickname, loadLabel, lookalike, parseNickname, nicknameKey, saveAlias, saveLabel, saveNickname, takeChosenLabel } from '../src/lib/alias';
 
 const dict = (locale: string) => JSON.parse(readFileSync(new URL(`../src/locales/${locale}.json`, import.meta.url), 'utf8'));
 
@@ -55,4 +55,58 @@ test('every avatar for the same alias and name is identical, and a new name give
   const alias = { a: 2, n: 18, h: 40 };
   assert.equal(gradientFor(alias, 'Blb'), aliasGradient(alias, 'Blb'));
   assert.notEqual(gradientFor(alias, 'Blb'), gradientFor(alias, 'HodnyKluk'));
+});
+
+test('a random name folds like the plain nickname someone could type for it, in every locale', () => {
+  assert.equal(lookalike('Ciepły Sokół'), lookalike('Cieply-Sokol'));
+  for (const locale of ['en', 'cs', 'sk', 'de', 'es', 'fr', 'pl']) {
+    const words = dict(locale);
+    for (let a = 0; a < ALIAS_WORDS; a++) {
+      for (let n = 0; n < ALIAS_WORDS; n++) {
+        const name = aliasName(words, { a, n, h: 0 });
+        const typed = cleanNickname(name);
+        if (typed.length < 24) assert.equal(lookalike(typed), lookalike(name), `${locale} ${name}`);
+      }
+    }
+  }
+});
+
+function stubStorage(t: { after(fn: () => void): void }) {
+  const stores: Record<string, Map<string, string>> = {};
+  for (const name of ['localStorage', 'sessionStorage']) {
+    const data = stores[name] = new Map<string, string>();
+    Object.defineProperty(globalThis, name, { configurable: true, value: {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => { data.set(key, String(value)); },
+      removeItem: (key: string) => { data.delete(key); },
+    } });
+    t.after(() => { Reflect.deleteProperty(globalThis, name); });
+  }
+  return stores;
+}
+
+test('a label stays with the scope it was used in', (t) => {
+  stubStorage(t);
+  const alias = { a: 1, n: 2, h: 3 };
+  saveLabel('chat:one', { alias, nick: 'Dan' });
+  assert.deepEqual(loadLabel('chat:one'), { alias, nick: 'Dan' });
+  const other = loadLabel('chat:two');
+  assert.equal(other.nick, null);
+  assert.deepEqual(loadLabel('chat:two'), other, 'a fresh alias is kept');
+  assert.equal(loadLabel('whiteboard:one').nick, null);
+  saveLabel('chat:one', { alias, nick: null });
+  assert.equal(loadLabel('chat:one').nick, null);
+});
+
+test('a label chosen in a create form is handed over once and never kept under the room name', (t) => {
+  const { localStorage: local } = stubStorage(t);
+  const alias = { a: 4, n: 5, h: 6 };
+  saveAlias('party', alias);
+  saveNickname('party', 'Dan');
+  assert.equal(local.size, 0);
+  const chosen = takeChosenLabel('party');
+  assert.deepEqual(chosen, { alias, nick: 'Dan' });
+  assert.equal(takeChosenLabel('party'), null);
+  assert.deepEqual(loadLabel('chat:new', chosen), { alias, nick: 'Dan' });
+  assert.deepEqual(loadLabel('chat:new'), { alias, nick: 'Dan' });
 });

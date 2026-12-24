@@ -6,7 +6,7 @@
   import { ListItem, MenuList, MenuListItem, Popover, Sheet } from 'konsta/svelte';
   import { syncAnswerDelay } from '../../lib/whiteboardSyncElection';
   import { ReplayWindow, safeColor } from "../../lib/roomAccess";
-  import { loadAlias, newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, loadNickname, nicknameKey, parseNickname, type Alias } from "../../lib/alias";
+  import { newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, loadLabel, takeChosenLabel, nicknameKey, parseNickname, type Alias, type RoomLabel } from "../../lib/alias";
   import { onMount, onDestroy, tick } from 'svelte';
   import PartySocket from 'partysocket';
   import * as Y from 'yjs';
@@ -20,6 +20,7 @@
   import { safetyNumber, keyCode } from '../../lib/chatCrypto';
   import type { SigningIdentity } from '../../lib/roomSignature';
   import { loadRoomIdentity, loadTrustTable, saveTrustTable } from '../../lib/chatIdentity';
+  import { getWipeEpoch, wipedSince } from '../../lib/appWipe';
   import { parseMarkdown, revealSpoilers } from '../../lib/chatMarkdown';
   import { checkRoomPassword, parseBurnSuffix, roomPasswordOk, weakBoardAccepted } from '../../lib/chatRoomSettings';
   import {
@@ -124,10 +125,17 @@
 
   let ws: PartySocket | null = null;
   let cryptoKey: CryptoKey | null = null;
-  const alias: Alias = typeof localStorage === 'undefined' ? newAlias() : loadAlias(roomId);
-  const nickname = typeof localStorage === 'undefined' ? null : loadNickname(roomId);
-  const identity = { name: nickname || aliasName(dict, alias), color: aliasColor(alias), key: nickname ? nicknameKey(nickname) : aliasKey(alias) };
-  const me = { alias: aliasWire(alias), ...(nickname ? { nick: nickname } : {}) };
+  let alias: Alias;
+  let identity: { name: string; color: string; key: string };
+  let me: { alias: [number, number, number]; nick?: string };
+
+  function useLabel(label: RoomLabel) {
+    alias = label.alias;
+    const { nick } = label;
+    identity = { name: nick || aliasName(dict, alias), color: aliasColor(alias), key: nick ? nicknameKey(nick) : aliasKey(alias) };
+    me = { alias: aliasWire(alias), ...(nick ? { nick } : {}) };
+  }
+  useLabel({ alias: newAlias(), nick: null });
 
   // Every payload is signed, so a sender is named only by a validated alias or nickname; free-form names and colors would let a member pass as someone else.
   function senderInfo(p: any) {
@@ -138,6 +146,7 @@
   }
 
   let boardKey: SigningIdentity | null = null;
+  let identityRoom = '';
   let myPk = '';
   let myKeyCode = '';
   let trust: BoardTrust | null = null;
@@ -324,13 +333,23 @@
     await enterWithPassword(passwordInput.trim());
   }
 
-  async function setupIdentity() {
-    if (boardKey) return;
-    boardKey = await loadRoomIdentity(`whiteboard:${roomId}`);
-    myPk = boardKey.publicKey;
-    const trustRoom = `whiteboard:${roomId}`;
-    trust = new BoardTrust(loadTrustTable(trustRoom), { pk: myPk, key: identity.key, name: identity.name }, (table) => saveTrustTable(trustRoom, table), onTrustChange, labelName);
+  // The board name alone would mix groups that only share a name, so everything about who is who hangs on the channel.
+  async function setupIdentity(channel: string, pwd: string): Promise<boolean> {
+    const room = `whiteboard:${channel}`;
+    if (boardKey && identityRoom === room) return true;
+    const epoch = getWipeEpoch();
+    const key = await loadRoomIdentity(room);
+    if (destroyed || wipedSince(epoch)) return false;
+    const chosen = takeChosenLabel(roomId);
+    useLabel(loadLabel(room, pwd === sharePassword ? chosen : null));
+    boardKey = key;
+    identityRoom = room;
+    myPk = key.publicKey;
+    memberList = [];
+    memberCodes = {};
+    trust = new BoardTrust(loadTrustTable(room), { pk: myPk, key: identity.key, name: identity.name }, (table) => saveTrustTable(room, table), onTrustChange, labelName);
     myKeyCode = await keyCode(myPk);
+    return true;
   }
 
   function labelName(key: string): string {
@@ -355,7 +374,7 @@
       accessToken = access.token; channelId = access.channel;
       cryptoKey = access.key;
       const localKey = await boardLocalKey(access.key);
-      await setupIdentity();
+      if (!(await setupIdentity(access.channel, pwd))) return;
       // Left or wiped while the key was derived: nothing may be stored for this board any more.
       if (destroyed) return;
       canCreate = roomPasswordOk(pwd, roomId) || weakBoardAccepted(sessionStorage, roomId);

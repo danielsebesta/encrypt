@@ -1390,11 +1390,14 @@ html.dark {
     }
 
     /* Privacy, not decoration: whoever walks past the screen must not be able to read or recognise anything. */
-    .chat-away :is(.chat-messages, .chat-reply-bar, .chat-schedule-item__text, textarea:not(:placeholder-shown)) {
+    .chat-away :is(.chat-messages, .chat-reply-bar, .chat-schedule-item__text, textarea:not(:placeholder-shown)),
+    .chat-away :is(.chat-avatar, .chat-me-pill__name, .chat-me, .chat-members, .chat-typing__row, .chat-call-banner__meta),
+    .chat-away :is(.app-incoming__name, .app-room-info__title, .invite-card, .modal__title-row .badge),
+    .chat-away :is(.call__avatar, .call__name, .call__peer-name, .call-mini__avatar, .call-mini__sub, .chat-call-fullscreen__meta) {
         filter: blur(10px);
     }
 
-    .chat-away :is(img, video),
+    .chat-away :is(img, video, .handoff__qr),
     video.chat-away {
         filter: blur(28px);
     }

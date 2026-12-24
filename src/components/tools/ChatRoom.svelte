@@ -18,7 +18,7 @@
     type MemberNotice,
   } from '../../lib/chatMemberEvents';
   import { padPayload, SIGNATURE_BYTES } from '../../lib/padding';
-  import { loadRoomIdentity, loadTrustTable, saveTrustTable, type TrustTable } from '../../lib/chatIdentity';
+  import { bindLabel, labelSettled, loadRoomIdentity, noteLabel, loadTrustTable, saveTrustTable, type TrustTable } from '../../lib/chatIdentity';
   import { ForwardSecrecySession, PENDING, validEphemeralKey, type FsMember } from '../../lib/chatRatchet';
   const joinChallenge = new JoinChallenge();
   let roomIdentity: SigningIdentity | null = null;
@@ -31,7 +31,7 @@
   const encryptMessage = async (key: CryptoKey, text: string) => sealMessage(key, await signForRoom(JSON.parse(text), true));
   import { randomIndex } from "../../lib/random";
   import { roomSecret, safeColor, ReplayWindow, CappedSet, type RoomSecret } from "../../lib/roomAccess";
-  import { loadAlias, newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, parseNickname, nicknameKey, loadNickname, saveNickname, saveAlias, NICKNAME_RE, type Alias } from "../../lib/alias";
+  import { newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, parseNickname, nicknameKey, loadLabel, saveLabel, takeChosenLabel, NICKNAME_RE, type Alias } from "../../lib/alias";
   let accessToken = "";
   let channelId = "";
   const replay = new ReplayWindow();
@@ -182,6 +182,7 @@
     color: string;
     alias?: Alias;
     trusted: boolean;
+    renamedAt?: number;
     safety: string;
     code: string;
   };
@@ -473,8 +474,8 @@
   };
   const onViewportResize = () => { if (stickToBottom) scrollToBottom(true); };
   let cryptoKey: CryptoKey | null = null;
-  let alias: Alias = typeof localStorage === 'undefined' ? newAlias() : loadAlias(roomId);
-  let nickname: string | null = typeof localStorage === 'undefined' ? null : loadNickname(roomId);
+  let alias: Alias = newAlias();
+  let nickname: string | null = null;
   let identity = { name: nickname || aliasName(dict, alias), color: aliasColor(alias) };
 
   function myLabelKey(): string {
@@ -2713,7 +2714,7 @@
         return;
       }
       accessToken = secret.token; channelId = secret.channel;
-      if (!(await setupIdentity(`chat:${channelId}`))) return;
+      if (!(await setupIdentity(`chat:${channelId}`, pwd))) return;
       if (destroyed || wipedSince(epoch)) return;
       pendingSecret = secret;
       acceptedPassword = pwd;
@@ -2825,7 +2826,8 @@
     ws = null;
   }
 
-  async function setupIdentity(room: string): Promise<boolean> {
+  async function setupIdentity(room: string, pwd: string): Promise<boolean> {
+    const epoch = getWipeEpoch();
     try {
       roomIdentity = await loadRoomIdentity(room);
     } catch {
@@ -2833,6 +2835,10 @@
       unsupportedBrowser = true;
       return false;
     }
+    if (destroyed || wipedSince(epoch)) return false;
+    const chosen = takeChosenLabel(roomId);
+    ({ alias, nick: nickname } = loadLabel(room, pwd === sharePassword ? chosen : null));
+    identity = { name: nickname || aliasName(dict, alias), color: aliasColor(alias) };
     mySignerId = roomIdentity.publicKey;
     clientId = ownedId(mySignerId, genId());
     trustRoom = room;
@@ -2841,7 +2847,7 @@
     loadBurned(trustRoom);
     const mine = myLabelKey();
     if (!trustTable[mine]?.includes(mySignerId)) {
-      trustTable[mine] = [...(trustTable[mine] || []), mySignerId];
+      bindLabel(trustTable, mine, mySignerId);
       saveTrustTable(trustRoom, trustTable);
     }
     myKeyCode = await keyCode(mySignerId);
@@ -3154,6 +3160,7 @@
       if (signer === mySignerId) return true;
       if (parsed.stop === true) { dropTyper(signer); return true; }
       const who = senderInfo(parsed);
+      noteMember(signer, who);
       const next: Typer = { id: signer, sender: who.name, color: who.color, alias: who.alias, until: Date.now() + TYPING_HOLD_MS };
       typers = typers.some((x) => x.id === signer) ? typers.map((x) => (x.id === signer ? next : x)) : [...typers, next];
       sweepTypers();
@@ -3248,7 +3255,7 @@
       return true;
     }
     if (parsed.type === 'member-event') {
-      applyMemberEvent(id, parsed, signer, who.name, ctx.signed);
+      if (!applyMemberEvent(id, parsed, signer, ctx.signed)) return true;
       if (!ttl && ctx.signed && origin !== 'local' && keep) {
         void storeLocalSigned(`member-event:${id}`, ctx.signed, sentAt).catch(() => {});
       }
@@ -5664,65 +5671,78 @@
     if (signer === mySignerId || !set || !set.delete(clientId)) return;
     refreshOnline();
     if (set.size) return;
-    const name = members.get(signer)?.name ?? '';
     clearTimeout(leaveTimers.get(signer));
     leaveTimers.set(signer, setTimeout(() => {
       leaveTimers.delete(signer);
       if (liveClients.get(signer)?.size) return;
       liveClients.delete(signer);
       const present = [...liveClients.keys(), mySignerId].filter(Boolean).sort();
-      if (name && present[0] === mySignerId) void sendMemberEvent('left', { name }, signer);
+      if (members.has(signer) && present[0] === mySignerId) void sendMemberEvent('left', { name: signer });
     }, MEMBER_LEAVE_GRACE_MS));
   }
 
-  function memberEventText(parsed: any, name: string): string {
-    if (parsed.kind === 'renamed') return t(dict, 'chat.renamed').replace('{from}', parsed.from).replace('{to}', parsed.to);
-    if (parsed.kind === 'left') return t(dict, 'chat.leftRoom').replace('{name}', parsed.name);
-    return t(dict, 'chat.joinedRoom').replace('{name}', name);
+  function sentLabel(): string {
+    return nickname || aliasKey(alias);
+  }
+
+  function heldLabel(label: string, pk: string): { key: string; name: string } | null {
+    const al = parseAlias(label.split('-').map(Number));
+    if (al && aliasKey(al) === label && trustTable[label]?.includes(pk)) return { key: label, name: aliasName(dict, al) };
+    const nick = parseNickname(label);
+    return nick && trustTable[nicknameKey(nick)]?.includes(pk) ? { key: nicknameKey(nick), name: nick } : null;
+  }
+
+  // Everything a notice says comes from the key it is about, never from text its signer wrote.
+  function describeMemberEvent(parsed: any, signer: string): { text: string; notice: MemberNotice } | null {
+    if (parsed.kind === 'left') {
+      const member = members.get(parsed.name);
+      if (!member || member.pk === signer || member.pk === mySignerId || liveClients.get(member.pk)?.size) return null;
+      return { text: t(dict, 'chat.leftRoom').replace('{name}', member.name), notice: { kind: 'left', who: member.pk, key: member.key } };
+    }
+    const who = senderInfo(parsed);
+    const notice = { kind: parsed.kind, who: signer, key: who.key };
+    if (parsed.kind === 'joined') return { text: t(dict, 'chat.joinedRoom').replace('{name}', who.name), notice };
+    const from = heldLabel(parsed.from, signer);
+    if (!from || from.name === who.name) return null;
+    return { text: t(dict, 'chat.renamed').replace('{from}', from.name).replace('{to}', who.name), notice };
   }
 
   function memberEventSubject(parsed: any, signer: string): string {
-    if (parsed.kind === 'left') return typeof parsed.name === 'string' ? parsed.name : '';
-    if (parsed.kind === 'renamed') return `${parsed.from}\n${parsed.to}`;
+    if (parsed.kind === 'left') return parsed.name;
+    if (parsed.kind === 'renamed') return `${signer}\n${parsed.from}\n${parsed.to}`;
     return signer;
   }
 
-  function applyMemberEvent(id: string, parsed: any, signer: string, name: string, signed?: string) {
+  function applyMemberEvent(id: string, parsed: any, signer: string, signed?: string): boolean {
+    const described = describeMemberEvent(parsed, signer);
+    if (!described) return false;
     // Members who notice the same change each announce it under an id of their own.
     const subject = memberEventSubject(parsed, signer);
     const at = messageTime(parsed.createdAt || parsed._sentAt);
-    if (subject && recentMemberNotices.some((n) => isDuplicateMemberNotice(n, parsed.kind, subject, at))) return;
-    if (subject) {
-      recentMemberNotices.push({ kind: parsed.kind, subject, time: at });
-      if (recentMemberNotices.length > 64) recentMemberNotices.splice(0, recentMemberNotices.length - 64);
-    }
+    if (recentMemberNotices.some((n) => isDuplicateMemberNotice(n, parsed.kind, subject, at))) return false;
+    recentMemberNotices.push({ kind: parsed.kind, subject, time: at });
+    if (recentMemberNotices.length > 64) recentMemberNotices.splice(0, recentMemberNotices.length - 64);
     const msg: Message = {
-      id, text: memberEventText(parsed, name), sender: '', initials: parsed.kind === 'left' ? '←' : '→', color: 'var(--accent)',
+      id, ...described, sender: '', initials: parsed.kind === 'left' ? '←' : '→', color: 'var(--accent)',
       mine: false, time: at, ttl: 0, remaining: 0, pk: signer,
-      ...(parsed.kind === 'joined' || parsed.kind === 'left' ? { notice: { kind: parsed.kind, who: parsed.kind === 'left' ? String(parsed.name ?? '') : signer } } : {}),
       ...(signed ? { signed } : {}),
     };
     messages = [...messages, msg].sort((x, y) => x.time - y.time);
+    return true;
   }
 
-  async function sendMemberEvent(
-    kind: 'joined' | 'left' | 'renamed',
-    extra: { name?: string; from?: string; to?: string } = {},
-    subject = '',
-  ): Promise<boolean> {
+  async function sendMemberEvent(kind: 'joined' | 'left' | 'renamed', extra: { name?: string; from?: string; to?: string } = {}): Promise<boolean> {
     if (!verified || !cryptoKey || (roomConfig.mode === 'live' && !fsSession)) return false;
     const ttl = roomConfig.mode === 'live' ? 0 : getRoomTtlSeconds();
     const createdAt = Date.now();
-    const dedupeSubject = subject
-      || (kind === 'left' ? String(extra.name || '') : kind === 'renamed' ? `${extra.from}\n${extra.to}` : mySignerId);
-    const id = ownedId(mySignerId, dedupeSubject ? await memberEventId(roomId, kind, dedupeSubject, createdAt) : genId());
-    const announced = memberEventSubject({ kind, ...extra }, mySignerId);
-    if (seenMessageIds.has(seenKey(mySignerId, id)) || recentMemberNotices.some((n) => isDuplicateMemberNotice(n, kind, announced, createdAt))) return true;
+    const subject = memberEventSubject({ kind, ...extra }, mySignerId);
+    const id = ownedId(mySignerId, await memberEventId(roomId, kind, subject, createdAt));
+    if (seenMessageIds.has(seenKey(mySignerId, id)) || recentMemberNotices.some((n) => isDuplicateMemberNotice(n, kind, subject, createdAt))) return true;
     const payload: ChatPayload = { type: 'member-event', id, kind, ...extra, alias: aliasWire(alias), nick: nickname || undefined, ttl, createdAt };
     try {
       const { signed } = await sendContent(payload, createdAt);
       seenMessageIds.add(seenKey(mySignerId, id));
-      applyMemberEvent(id, JSON.parse(signed), mySignerId, identity.name, signed);
+      if (!applyMemberEvent(id, JSON.parse(signed), mySignerId, signed)) return true;
       followIncoming(true);
       if (!ttl) void storeLocalSigned(`member-event:${id}`, signed, createdAt).catch(() => {});
       return true;
@@ -5745,8 +5765,8 @@
     } catch {}
     const afterAbsence = joinAfterAbsence;
     joinAfterAbsence = false;
-    if (!afterAbsence && stillAnnounced(messages.flatMap((m) => (m.notice ? [m.notice] : [])), mySignerId, identity.name)) return;
-    if (await sendMemberEvent('joined', {}, mySignerId)) {
+    if (!afterAbsence && stillAnnounced(messages.flatMap((m) => (m.notice ? [m.notice] : [])), mySignerId)) return;
+    if (await sendMemberEvent('joined')) {
       try { localStorage.setItem(key, String(Date.now())); } catch {}
     } else {
       setTimeout(() => { joinAnnounced = false; }, 3000);
@@ -5758,14 +5778,7 @@
     followIncoming(false);
   }
 
-  // The first key a name shows up with is trusted on sight; later keys under the same name are flagged until accepted.
   const connectionClients = new ConnectionClients();
-
-  // Folds case, accents, spacing and the usual l/I/1, o/0 swaps so a near-identical name cannot borrow someone's trust.
-  function lookalike(name: string): string {
-    return name.normalize('NFKD').replace(/[̀-ͯ\s._-]/g, '').toLowerCase()
-      .replace(/[i1|]/g, 'l').replace(/0/g, 'o').replace(/5/g, 's').replace(/rn/g, 'm');
-  }
 
   // The name a remembered label was shown as, so that names trusted in earlier visits are protected too.
   function labelName(label: string): string {
@@ -5775,16 +5788,9 @@
   }
 
   function noteMember(pk: string, who: { key: string; name: string; initials: string; color: string; alias?: Alias; nick?: string }): boolean {
-    if (!trustTable[who.key]?.length) {
-      const folded = lookalike(who.name);
-      const clash = [...members.values()].some((m) => m.trusted && m.pk !== pk && m.key !== who.key && lookalike(m.name) === folded)
-        || (mySignerId !== '' && pk !== mySignerId && who.key !== myLabelKey() && lookalike(identity.name) === folded)
-        || Object.entries(trustTable).some(([label, keys]) => label !== who.key && !keys.includes(pk) && lookalike(labelName(label)) === folded);
-      if (clash) return recordMember(pk, who, false);
-      trustTable[who.key] = [pk];
-      saveTrustTable(trustRoom, trustTable);
-    }
-    return recordMember(pk, who, trustTable[who.key].includes(pk));
+    const known = [...members.values()].filter((m) => m.trusted);
+    const self = mySignerId ? [{ pk: mySignerId, key: myLabelKey(), name: identity.name }] : [];
+    return recordMember(pk, who, noteLabel(trustTable, { pk, key: who.key, name: who.name }, [...known, ...self], labelName, (table) => saveTrustTable(trustRoom, table)));
   }
 
   function recordMember(pk: string, who: { key: string; name: string; initials: string; color: string; alias?: Alias; nick?: string }, trusted: boolean): boolean {
@@ -5792,8 +5798,10 @@
     if (member) {
       const renamed = member.key !== who.key || member.name !== who.name || member.color !== who.color;
       if (member.trusted !== trusted || renamed) {
-        Object.assign(member, { trusted, key: who.key, name: who.name, initials: who.initials, color: who.color, alias: who.alias });
+        Object.assign(member, { trusted, ...(member.key !== who.key ? { renamedAt: Date.now() } : {}), key: who.key, name: who.name, initials: who.initials, color: who.color, alias: who.alias });
         memberList = [...members.values()];
+        // The banner shows this object, and only an assignment makes it show the new name.
+        if (safetyPrompt?.pk === pk) safetyPrompt = member;
       }
     } else {
       const fresh: Member = { pk, key: who.key, name: who.name, initials: who.initials, color: who.color, alias: who.alias, trusted, safety: '', code: '' };
@@ -5807,6 +5815,20 @@
       });
     }
     return trusted;
+  }
+
+  // A name used by a key that is not trusted for it never stands alone.
+  function shownName(pk: string, name: string, _members: Member[]): string {
+    const member = members.get(pk);
+    return member?.trusted ? member.name : `${member?.name ?? name} (${t(dict, 'chat.keyNew')})`;
+  }
+
+  function noticeFlagged(notice: MemberNotice, _members: Member[]): boolean {
+    return notice.who !== mySignerId && !trustTable[notice.key]?.includes(notice.who);
+  }
+
+  function reactionsOf(target: string, _tick: number, list: Member[]) {
+    return reactionBook.summary(target, mySignerId, t(dict, 'chat.you'), (pk, name) => shownName(pk, name, list));
   }
 
   function maybeOfferSafetyCompare(member: Member) {
@@ -5922,16 +5944,16 @@
     const avatarChanged = aliasKey(previewAlias) !== aliasKey(alias);
     if ((next || null) === nickname && !avatarChanged) return;
     const prev = myLabelKey();
+    const from = sentLabel();
     const oldName = identity.name;
     alias = previewAlias;
     nickname = next || null;
-    saveNickname(roomId, nickname);
-    saveAlias(roomId, alias);
+    saveLabel(trustRoom, { alias, nick: nickname });
     identity = { name: nickname || aliasName(dict, alias), color: aliasColor(alias) };
     if (mySignerId) {
       const mine = myLabelKey();
       if (!trustTable[mine]?.includes(mySignerId)) {
-        trustTable[mine] = [...(trustTable[mine] || []), mySignerId];
+        bindLabel(trustTable, mine, mySignerId);
         saveTrustTable(trustRoom, trustTable);
       }
       const who = { key: mine, name: identity.name, initials: getInitials(identity.name), color: identity.color, alias, nick: nickname || undefined };
@@ -5939,7 +5961,7 @@
     }
     if (!verified) return;
     await sendEncryptedControl({ type: 'rename', alias: aliasWire(alias), nick: nickname || undefined, prev });
-    if (identity.name !== oldName && !(threadEmpty && serverPresence <= 1)) void sendMemberEvent('renamed', { from: oldName, to: identity.name });
+    if (identity.name !== oldName && !(threadEmpty && serverPresence <= 1)) void sendMemberEvent('renamed', { from, to: sentLabel() });
   }
 
   // The clock advances once a minute, so a time ahead of it is judged against the current one.
@@ -5983,8 +6005,8 @@
 
   function trustKey(pk: string) {
     const member = members.get(pk);
-    if (!member) return;
-    trustTable[member.key] = [...(trustTable[member.key] || []), pk];
+    if (!member || !labelSettled(member)) return;
+    bindLabel(trustTable, member.key, pk);
     saveTrustTable(trustRoom, trustTable);
     member.trusted = true;
     memberList = [...members.values()];
@@ -6066,6 +6088,7 @@
     callDebug('debug enabled', {
       userAgent: navigator.userAgent,
     });
+    blurred = document.hidden || !document.hasFocus();
     void initChat();
     tickInterval = setInterval(tick, 200);
     document.addEventListener('visibilitychange', handleVisibility);
@@ -6214,7 +6237,7 @@
 
 <svelte:window on:paste={handlePaste} on:pointerdown|capture={(e) => { closeCallSettingsOnOutside(e); closeProfileOnOutside(e); closeHeaderMenuOnOutside(e); closeMenusOnOutside(e); onEmojiOutside(e); }} on:keydown={(e) => { closeCallSettingsOnEscape(e); closeProfileOnEscape(e); closeHeaderMenuOnEscape(e); closeMembersOnEscape(e); }} />
 
-<div class="chat-container" inert={Boolean(lightbox)}>
+<div class="chat-container" class:chat-away={blurWhenAway && blurred} inert={Boolean(lightbox)}>
   {#if unsupportedBrowser}
     <div class="chat-center">
       <div class="space-y-4 max-w-xs w-full text-center">
@@ -6615,7 +6638,7 @@
       <Modal
         open
         {dict}
-        class="invite-modal"
+        class={blurWhenAway && blurred ? 'invite-modal chat-away' : 'invite-modal'}
         title={t(dict, 'chat.invite')}
         badge={roomId}
         initialFocus="[data-handoff-copy]"
@@ -6744,7 +6767,7 @@
         ></div>
       {/if}
 
-      <div class="chat-thread" class:chat-away={blurWhenAway && blurred} class:chat-thread--drop={dragDepth > 0} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop}>
+      <div class="chat-thread" class:chat-thread--drop={dragDepth > 0} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop}>
         <div class="chat-messages-shell">
         <div class="chat-messages" bind:this={messagesEl} on:scroll={updateStickToBottom} on:wheel={cancelPin} on:touchstart|passive={cancelPin} use:revealSpoilers role="log" aria-live="polite" aria-label={t(dict, 'chat.messagesLabel')} tabindex="0">
       {#if threadEmpty && historyReady}
@@ -6775,7 +6798,7 @@
 
       {#each messages as msg, i (msg.id)}
         {#if !msg.sender}
-          <p class="chat-system">{msg.text}</p>
+          <p class="chat-system">{msg.text}{#if msg.notice && noticeFlagged(msg.notice, memberList)} <span class="chat-system__warn">({t(dict, 'chat.keyNew')})</span>{/if}</p>
         {:else if appMode}
         {@const groupStart = !messages[i - 1]?.sender || messages[i - 1]?.sender !== msg.sender}
         {@const groupEnd = !messages[i + 1] || messages[i + 1]?.sender !== msg.sender}
@@ -6925,7 +6948,7 @@
                     {t(dict, 'chat.tryAgain')}
                   </button>
                 {/if}
-                <ChatReactions {dict} {appMode} items={reactionTick >= 0 ? reactionBook.summary(msg.id, mySignerId, t(dict, 'chat.you')) : []} ontoggle={(emoji) => toggleReaction(msg, emoji)} />
+                <ChatReactions {dict} {appMode} items={reactionsOf(msg.id, reactionTick, memberList)} ontoggle={(emoji) => toggleReaction(msg, emoji)} />
                 {#if msg.ttl > 0}
                   <div class="chat-timer" title="{Math.ceil(msg.remaining)}s">
                     <svg class="chat-timer__ring" viewBox="0 0 24 24">
@@ -7068,7 +7091,7 @@
                 <p class="chat-once-note">{t(dict, 'chat.onceBurned')}</p>
               {/if}
               {/if}
-              <ChatReactions {dict} {appMode} items={reactionTick >= 0 ? reactionBook.summary(msg.id, mySignerId, t(dict, 'chat.you')) : []} ontoggle={(emoji) => toggleReaction(msg, emoji)} />
+              <ChatReactions {dict} {appMode} items={reactionsOf(msg.id, reactionTick, memberList)} ontoggle={(emoji) => toggleReaction(msg, emoji)} />
             </div>
             {#if msg.ttl > 0}
               <div class="chat-timer" title={formatDuration(Math.ceil(msg.remaining), locale)}>
@@ -7121,9 +7144,9 @@
               <span class="chat-typing__dots" aria-hidden="true"><i></i><i></i><i></i></span>
               <span class="chat-typing__text">
                 {#if typers.length === 1}
-                  <strong style="color: {safeColor(typers[0].color)}">{typers[0].sender}</strong> {t(dict, 'chat.isTyping')}
+                  <strong style="color: {safeColor(typers[0].color)}">{shownName(typers[0].id, typers[0].sender, memberList)}</strong> {t(dict, 'chat.isTyping')}
                 {:else if typers.length === 2}
-                  <strong>{typers[0].sender}</strong> {t(dict, 'chat.typingAnd')} <strong>{typers[1].sender}</strong> {t(dict, 'chat.areTyping')}
+                  <strong>{shownName(typers[0].id, typers[0].sender, memberList)}</strong> {t(dict, 'chat.typingAnd')} <strong>{shownName(typers[1].id, typers[1].sender, memberList)}</strong> {t(dict, 'chat.areTyping')}
                 {:else}
                   {t(dict, 'chat.severalTyping')}
                 {/if}
@@ -7619,6 +7642,7 @@
     color: var(--muted);
     word-break: break-word;
   }
+  .chat-system__warn { color: var(--warn); }
   .chat-bubble {
     max-width: 85%; padding: 0.5rem 0.75rem; border-radius: 8px;
     background: var(--surface); border: 1px solid var(--line); align-self: flex-start;

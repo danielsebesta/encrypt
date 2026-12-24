@@ -5,11 +5,13 @@ import { hkdfKey } from '../src/lib/kdf';
 import type { TrustTable } from '../src/lib/chatIdentity';
 import {
   stampEnvelope, validEnvelope, sealEnvelope, openEnvelope, signBoardItem, verifyBoardItem,
-  ConnectionKeys, BoardTrust, LatestFrames, lookalike, LIVE_MAX_AGE_MS, FUTURE_SKEW_MS,
+  ConnectionKeys, BoardTrust, LatestFrames, LIVE_MAX_AGE_MS, FUTURE_SKEW_MS,
 } from '../src/lib/whiteboardProtocol';
 import { validBoardChatItem } from '../src/lib/whiteboardRecords';
 import { DOC_PART_BYTES } from '../src/lib/whiteboardSync';
 import { bytesToB64, b64ToBytes, boardMessageBase, sealBoardMessage } from '../src/lib/whiteboardCrypto';
+import { lookalike } from '../src/lib/alias';
+import { MAX_LABELS_PER_KEY, MAX_TRUST_LABELS, loadTrustTable, saveTrustTable } from '../src/lib/chatIdentity';
 import { roomPasswordOk } from '../src/lib/chatRoomSettings';
 
 const ROOM = 'channel-a';
@@ -146,6 +148,58 @@ test('lookalike folds case, accents, spacing and common character swaps', () => 
   assert.equal(lookalike('Calm Owl'), lookalike('ca1m 0wl'));
   assert.equal(lookalike('Modern'), lookalike('Modem'));
   assert.notEqual(lookalike('Swift Fox'), lookalike('Bold Bear'));
+  const trust = new BoardTrust({}, { pk: 'me', key: '0-0-0', name: 'Calm Owl' });
+  assert.equal(trust.note('alice', '4-15-90', 'Ciepły Sokół'), true);
+  assert.equal(trust.note('mallory', 'nick:cieply-sokol', 'Cieply-Sokol'), false);
+});
+
+test('one key cannot fill the trust table by changing names', () => {
+  const table: TrustTable = {};
+  let largest = 0;
+  const trust = new BoardTrust(table, { pk: 'me', key: 'nick:dan', name: 'Dan' }, (saved) => { largest = Math.max(largest, JSON.stringify(saved).length); });
+  trust.note('alice', 'nick:alice', 'Alice');
+  for (let i = 0; i < 400; i++) assert.equal(trust.note('mallory', `nick:m-${i}x`, `m-${i}x`), true);
+  assert.equal(Object.values(table).filter((keys) => keys.includes('mallory')).length, MAX_LABELS_PER_KEY);
+  assert.ok(largest < 1000, String(largest));
+  assert.deepEqual([table['nick:alice'], table['nick:dan']], [['alice'], ['me']]);
+  assert.equal(trust.note('mallory', 'nick:m-399x', 'm-399x'), true);
+});
+
+test('many keys fill the trust table only to its limit, and then nobody new is trusted', () => {
+  const table: TrustTable = {};
+  const trust = new BoardTrust(table, { pk: 'me', key: 'nick:dan', name: 'Dan' });
+  trust.note('alice', 'nick:alice', 'Alice');
+  for (let i = 0; i < MAX_TRUST_LABELS + 20; i++) trust.note(`key-${i}`, `nick:n-${i}x`, `n-${i}x`);
+  assert.equal(Object.keys(table).length, MAX_TRUST_LABELS);
+  assert.equal(trust.note('alice', 'nick:alice', 'Alice'), true, 'known names keep working');
+  assert.equal(trust.note('mallory', 'nick:alice', 'Alice'), false);
+  assert.equal(trust.note('carol', 'nick:carol', 'Carol'), false);
+  assert.equal(trust.accept('carol'), true, 'the user can still decide');
+  assert.equal(trust.note('carol', 'nick:carol', 'Carol'), true);
+});
+
+test('a stored trust table is read back only up to the limit', (t) => {
+  const data = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); } } });
+  t.after(() => { Reflect.deleteProperty(globalThis, 'localStorage'); });
+  saveTrustTable('whiteboard:a', Object.fromEntries(Array.from({ length: MAX_TRUST_LABELS * 2 }, (_, i) => [`nick:${i}x`, ['k']])));
+  assert.equal(Object.keys(loadTrustTable('whiteboard:a')).length, MAX_TRUST_LABELS);
+  assert.deepEqual(loadTrustTable('whiteboard:b'), {});
+});
+
+test('a click right after a rename does not trust the new name', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_760_000_000_000 });
+  const table: TrustTable = {};
+  const trust = new BoardTrust(table, { pk: 'me', key: '0-0-0', name: 'Calm Owl' });
+  trust.note('dan', 'nick:dan', 'Dan');
+  trust.note('alice', 'nick:alice', 'Alice');
+  trust.note('mallory', 'nick:dan', 'Dan');
+  trust.note('mallory', 'nick:alice', 'Alice');
+  assert.equal(trust.accept('mallory'), false);
+  assert.deepEqual(table['nick:alice'], ['alice']);
+  t.mock.timers.tick(1000);
+  assert.equal(trust.accept('mallory'), true);
+  assert.deepEqual(table['nick:alice'], ['alice', 'mallory']);
 });
 
 test('a full signed doc part still fits under the relay payload cap', async () => {

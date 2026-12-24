@@ -3,7 +3,7 @@ import { stableStringify } from './chatCrypto';
 import { signPayload, verifyPayload, type SignatureFields, type SigningIdentity } from './roomSignature';
 import { padPayload, validPad } from './padding';
 import { openBoardMessage, sealBoardMessage } from './whiteboardCrypto';
-import type { TrustTable } from './chatIdentity';
+import { bindLabel, labelSettled, noteLabel, type TrustTable } from './chatIdentity';
 import type { ReplayWindow } from './roomAccess';
 
 export const WHITEBOARD_KINDS = ['doc', 'doc-part', 'chat', 'cursor', 'verify', 'verify-ack'] as const;
@@ -147,13 +147,7 @@ export class ConnectionKeys {
   }
 }
 
-// Folds case, accents, spacing and the usual l/I/1, o/0 swaps so a near-identical name cannot borrow someone's trust.
-export function lookalike(name: string): string {
-  return name.normalize('NFKD').replace(/[̀-ͯ\s._-]/g, '').toLowerCase()
-    .replace(/[i1|]/g, 'l').replace(/0/g, 'o').replace(/5/g, 's').replace(/rn/g, 'm');
-}
-
-export type BoardMember = { pk: string; key: string; name: string; alias?: Alias; trusted: boolean };
+export type BoardMember = { pk: string; key: string; name: string; alias?: Alias; trusted: boolean; renamedAt?: number };
 type Self = { pk: string; key: string; name: string };
 
 export class BoardTrust {
@@ -161,29 +155,21 @@ export class BoardTrust {
 
   constructor(private table: TrustTable, private self: Self, private save: (table: TrustTable) => void = () => {}, private onChange: () => void = () => {}, private labelName: (key: string) => string = (key) => key) {
     if (!table[self.key]?.includes(self.pk)) {
-      table[self.key] = [...(table[self.key] || []), self.pk];
+      bindLabel(table, self.key, self.pk);
       save(table);
     }
   }
 
   note(pk: string, key: string, name: string, alias?: Alias): boolean {
     if (pk === this.self.pk) return true;
-    if (!this.table[key]?.length) {
-      const folded = lookalike(name);
-      const clash = [...this.members.values()].some((m) => m.trusted && m.pk !== pk && m.key !== key && lookalike(m.name) === folded)
-        || Object.entries(this.table).some(([known, keys]) => known !== key && keys.length > 0 && !keys.includes(pk) && lookalike(this.labelName(known)) === folded)
-        || (key !== this.self.key && lookalike(this.self.name) === folded);
-      if (clash) return this.record(pk, key, name, alias, false);
-      this.table[key] = [pk];
-      this.save(this.table);
-    }
-    return this.record(pk, key, name, alias, this.table[key].includes(pk));
+    const known = [this.self, ...[...this.members.values()].filter((m) => m.trusted)];
+    return this.record(pk, key, name, alias, noteLabel(this.table, { pk, key, name }, known, this.labelName, this.save));
   }
 
   accept(pk: string): boolean {
     const member = this.members.get(pk);
-    if (!member) return false;
-    if (!this.table[member.key]?.includes(pk)) this.table[member.key] = [...(this.table[member.key] || []), pk];
+    if (!member || !labelSettled(member)) return false;
+    bindLabel(this.table, member.key, pk);
     this.save(this.table);
     member.trusted = true;
     this.onChange();
@@ -196,7 +182,7 @@ export class BoardTrust {
       this.members.set(pk, { pk, key, name, alias, trusted });
       this.onChange();
     } else if (member.trusted !== trusted || member.key !== key || member.name !== name || (member.alias && aliasKey(member.alias)) !== (alias && aliasKey(alias))) {
-      Object.assign(member, { key, name, alias, trusted });
+      Object.assign(member, { key, name, alias, trusted, ...(member.key !== key ? { renamedAt: Date.now() } : {}) });
       this.onChange();
     }
     return trusted;

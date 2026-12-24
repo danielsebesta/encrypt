@@ -62,7 +62,7 @@ export class ReactionBook {
     return [...byEmoji].filter(([, marks]) => marks.get(reactor)?.on).map(([emoji]) => emoji);
   }
 
-  summary(target: string, me: string, meLabel?: string): ReactionSummary[] {
+  summary(target: string, me: string, meLabel?: string, nameOf: (reactor: string, name: string) => string = (_reactor, name) => name): ReactionSummary[] {
     const byEmoji = this.targets.get(target);
     if (!byEmoji) return [];
     const out: (ReactionSummary & { first: number })[] = [];
@@ -70,7 +70,7 @@ export class ReactionBook {
       const on = [...marks.entries()].filter(([, mark]) => mark.on);
       if (!on.length) continue;
       const first = Math.min(...on.map(([, mark]) => mark.at));
-      out.push({ emoji, first, count: on.length, mine: on.some(([reactor]) => reactor === me), names: on.map(([reactor, mark]) => reactor === me && meLabel ? meLabel : mark.name) });
+      out.push({ emoji, first, count: on.length, mine: on.some(([reactor]) => reactor === me), names: on.map(([reactor, mark]) => reactor === me && meLabel ? meLabel : nameOf(reactor, mark.name)) });
     }
     return out
       .sort((a, b) => a.first - b.first || (a.emoji < b.emoji ? -1 : a.emoji > b.emoji ? 1 : 0))

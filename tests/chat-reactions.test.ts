@@ -115,3 +115,11 @@ test('member events are content and validate only in their exact shape', () => {
   assert.equal(validPayload(stamp({ type: 'member-event', id: 'e1', kind: 'kicked', name: 'a' }), room), false);
   assert.equal(validPayload(stamp({ type: 'member-event', id: 'e1', kind: 'left', name: 'x'.repeat(129) }), room), false);
 });
+
+test('a reaction names its author the way the caller resolves their key', () => {
+  const book = new ReactionBook();
+  book.apply(event({}));
+  book.apply(event({ id: 'e2', reactor: 'mallory', name: 'Alice', at: 1100 }));
+  const names = book.summary('m1', 'me', 'you', (pk, name) => (pk === 'mallory' ? `${name} (new key)` : name))[0].names;
+  assert.deepEqual(names, ['Alice', 'Alice (new key)']);
+});

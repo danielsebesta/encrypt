@@ -47,10 +47,12 @@ describe('chat member events', () => {
   });
 
   it('skips a join notice while the last one about the member still says joined', () => {
-    assert.equal(stillAnnounced([], 'pk', 'Ann'), false);
-    assert.equal(stillAnnounced([{ kind: 'joined', who: 'pk' }], 'pk', 'Ann'), true);
-    assert.equal(stillAnnounced([{ kind: 'joined', who: 'pk' }, { kind: 'left', who: 'Ann' }], 'pk', 'Ann'), false);
-    assert.equal(stillAnnounced([{ kind: 'joined', who: 'pk' }, { kind: 'left', who: 'Bob' }], 'pk', 'Ann'), true);
-    assert.equal(stillAnnounced([{ kind: 'joined', who: 'other' }], 'pk', 'Ann'), false);
+    const notice = (kind: string, who: string) => ({ kind, who, key: `nick:${who}` });
+    assert.equal(stillAnnounced([], 'pk'), false);
+    assert.equal(stillAnnounced([notice('joined', 'pk')], 'pk'), true);
+    assert.equal(stillAnnounced([notice('joined', 'pk'), notice('renamed', 'pk')], 'pk'), true);
+    assert.equal(stillAnnounced([notice('joined', 'pk'), notice('left', 'pk')], 'pk'), false);
+    assert.equal(stillAnnounced([notice('joined', 'pk'), notice('left', 'other')], 'pk'), true);
+    assert.equal(stillAnnounced([notice('joined', 'other')], 'pk'), false);
   });
 });

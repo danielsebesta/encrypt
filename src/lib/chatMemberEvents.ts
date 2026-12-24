@@ -33,13 +33,10 @@ export function isDuplicateMemberNotice(
   return memberEventBucket(existing.time, grace) === memberEventBucket(at, grace);
 }
 
-export type MemberNotice = { kind: string; who: string };
+/** `who` is the key of the member a notice is about and `key` the label it names them by. */
+export type MemberNotice = { kind: string; who: string; key: string };
 
-export function stillAnnounced(notices: MemberNotice[], signer: string, name: string): boolean {
-  for (let i = notices.length - 1; i >= 0; i--) {
-    const { kind, who } = notices[i];
-    if (kind === 'joined' && who === signer) return true;
-    if (kind === 'left' && who === name) return false;
-  }
-  return false;
+export function stillAnnounced(notices: MemberNotice[], pk: string): boolean {
+  const last = notices.findLast(({ kind, who }) => who === pk && (kind === 'joined' || kind === 'left'));
+  return last?.kind === 'joined';
 }

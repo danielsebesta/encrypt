@@ -13,9 +13,11 @@ import { newPresenceState, presenceDeparture } from '../src/lib/chatPresence';
 import { CappedMap, CappedSet, ReplayWindow, accessChannel } from '../src/lib/roomAccess';
 import { beginWipeEpoch, endWipeEpoch, getWipeEpoch, isWipeInProgress, wipedSince } from '../src/lib/appWipe';
 import { outboxStorageKey, readSealedOutbox, writeSealedOutbox } from '../src/lib/chatOutbox';
-import { aliasName, parseAlias } from '../src/lib/alias';
+import { aliasColor, aliasKey, aliasName, aliasWire, loadLabel, newAlias, nicknameKey, parseAlias, parseNickname, saveAlias, saveNickname, takeChosenLabel } from '../src/lib/alias';
+import { bindLabel, labelSettled, noteLabel } from '../src/lib/chatIdentity';
 import { ReactionBook, validMessageRef } from '../src/lib/chatReactions';
 import { isDuplicateMemberNotice, memberEventId } from '../src/lib/chatMemberEvents';
+import { BoardTrust } from '../src/lib/whiteboardProtocol';
 import { ForwardSecrecySession, validEphemeralKey } from '../src/lib/chatRatchet';
 import { validKemKey } from '../src/lib/hybridKem';
 import ChatRelay from '../party/chat';
@@ -25,19 +27,27 @@ import { normalizeChatMode, parseBurnSuffix, roomLookup, roomPasswordOk } from '
 const globals = new Set(Object.getOwnPropertyNames(globalThis));
 const component = readFileSync(new URL('../src/components/tools/ChatRoom.svelte', import.meta.url), 'utf8');
 const script = ts.createSourceFile('ChatRoom.ts', /<script lang="ts">([\s\S]*?)<\/script>/.exec(component)![1], ts.ScriptTarget.ES2022, true);
-const declarations = new Map<string, string>();
-for (const node of script.statements) {
-  if (ts.isFunctionDeclaration(node) && node.name) declarations.set(node.name.text, node.getText(script));
-  if (ts.isVariableStatement(node)) {
-    for (const { name } of node.declarationList.declarations) if (ts.isIdentifier(name)) declarations.set(name.text, node.getText(script));
+const declared = (source: ts.SourceFile) => {
+  const found = new Map<string, string>();
+  for (const node of source.statements) {
+    if (ts.isFunctionDeclaration(node) && node.name) found.set(node.name.text, node.getText(source));
+    if (ts.isVariableStatement(node)) {
+      for (const { name } of node.declarationList.declarations) if (ts.isIdentifier(name)) found.set(name.text, node.getText(source));
+    }
   }
-}
+  return found;
+};
+const declarations = declared(script);
+const board = readFileSync(new URL('../src/components/tools/Whiteboard.svelte', import.meta.url), 'utf8');
+const boardDeclarations = declared(ts.createSourceFile('Whiteboard.ts', /<script lang="ts">([\s\S]*?)<\/script>/.exec(board)![1], ts.ScriptTarget.ES2022, true));
 
 /** Runs the component's own declarations. Everything they refer to but `names` omits comes from `scope`. */
-function load(names: string[], scope: Record<string, unknown>): Record<string, any> {
+const load = (names: string[], scope: Record<string, unknown>) => loadFrom(declarations, names, scope);
+
+function loadFrom(source: Map<string, string>, names: string[], scope: Record<string, unknown>): Record<string, any> {
   const code = names.map((name) => {
-    const text = declarations.get(name);
-    assert.ok(text, `ChatRoom declares ${name}`);
+    const text = source.get(name);
+    assert.ok(text, `the component declares ${name}`);
     return text;
   }).join('\n');
   const js = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } })
@@ -455,17 +465,167 @@ test('the relay sees no part of an id that names its signer', () => {
 });
 
 test('a member notice is not held back by another under a guessed id', async () => {
-  const { scope } = inbox();
-  Object.assign(scope, { recentMemberNotices: [], isDuplicateMemberNotice, memberEventText: (parsed: any) => `${parsed.kind} ${parsed.name}` });
-  delete scope.applyMemberEvent;
-  const { applyMemberEvent } = load(['applyMemberEvent', 'memberEventSubject'], scope);
-  const nonce = await memberEventId('room', 'left', 'carol');
-  const notice = (signer: string, name: string) => applyMemberEvent(ownedId(signer, nonce), { kind: 'left', name, createdAt: Date.now() }, signer, signer);
-  notice('mallory', 'nobody');
-  notice('alice', 'carol');
-  notice('bob', 'carol');
-  assert.deepEqual(scope.messages.map((msg: any) => msg.text), ['left nobody', 'left carol']);
+  const { scope, applyMemberEvent, noteMember } = people();
+  noteMember('carol-key', named('Carol'));
+  const nonce = await memberEventId('room', 'left', 'carol-key');
+  const notice = (signer: string, name: string) => applyMemberEvent(ownedId(signer, nonce), { kind: 'left', name, createdAt: Date.now() }, signer);
+  assert.equal(notice('mallory', 'nobody'), false);
+  assert.equal(notice('alice', 'carol-key'), true);
+  assert.equal(notice('bob', 'carol-key'), false);
+  assert.deepEqual(scope.messages.map((msg: any) => msg.text), ['Carol left']);
 });
+
+const PEOPLE = [
+  'senderInfo', 'myLabelKey', 'labelName', 'noteMember', 'recordMember', 'shownName', 'noticeFlagged', 'reactionsOf', 'sentLabel', 'heldLabel',
+  'describeMemberEvent', 'memberEventSubject', 'applyMemberEvent', 'maybeOfferSafetyCompare', 'offerPendingSafetyCompares', 'dismissSafetyPrompt', 'trustKey',
+];
+const named = (nick: string) => ({ key: nicknameKey(nick), name: nick, initials: 'X', color: 'red', nick });
+
+function people(extra: Record<string, unknown> = {}) {
+  const dict: Record<string, string> = {
+    'chat.leftRoom': '{name} left', 'chat.joinedRoom': '{name} joined', 'chat.renamed': '{from} is now {to}', 'chat.keyNew': 'New key', 'chat.guest': 'Guest', 'chat.you': 'You',
+    'chat.alias.animal.1': 'Otter', 'chat.alias.adj.2': 'Quiet',
+  };
+  const scope: any = {
+    dict, t: (words: Record<string, string>, key: string) => words[key] ?? key, aliasName, aliasColor, aliasKey, parseAlias, parseNickname, nicknameKey,
+    getInitials: () => 'X', safeColor: () => 'red', messageTime, bindLabel, noteLabel, labelSettled, saveTrustTable: noop, isDuplicateMemberNotice,
+    trustTable: {}, trustRoom: 'room', members: new Map(), memberList: [], mySignerId: 'me', nickname: 'Dan', alias: { a: 0, n: 0, h: 0 }, identity: { name: 'Dan' },
+    messages: [], recentMemberNotices: [], liveClients: new Map(), verified: true, safetyPrompt: null, safetyPromptSeen: new Set(), reactionBook: new ReactionBook(),
+    safetyNumber: async () => 'safety', keyCode: async () => 'code', ...extra,
+  };
+  return { scope, ...load(PEOPLE, scope) } as Record<string, any>;
+}
+
+test('a leave notice names the member its key belongs to, and only while they are gone', () => {
+  const { scope, applyMemberEvent, noteMember } = people();
+  noteMember('alice-key', named('Alice'));
+  noteMember('mallory-key', named('Mallory'));
+  scope.liveClients.set('alice-key', new Set(['c1']));
+  const left = (signer: string, name: string, id: string) => applyMemberEvent(own(signer, id), { kind: 'left', name, createdAt: Date.now() }, signer);
+  for (const name of ['Alice', 'Alice was removed', 'alice-key', 'me', 'mallory-key', '__proto__']) assert.equal(left('mallory-key', name, name), false, name);
+  assert.deepEqual(scope.messages, []);
+  scope.liveClients.set('alice-key', new Set());
+  assert.equal(left('mallory-key', 'alice-key', 'gone'), true);
+  assert.equal(scope.messages[0].text, 'Alice left');
+});
+
+test('a rename notice speaks only for its signer, from a name that key held', () => {
+  const { scope, applyMemberEvent, noteMember, noticeFlagged } = people();
+  noteMember('alice-key', named('Alice'));
+  noteMember('mallory-key', named('Mallory'));
+  let n = 0;
+  const renamed = (from: string, to: string, fields: Record<string, unknown>) =>
+    applyMemberEvent(own('mallory-key', `r${n++}`), { kind: 'renamed', from, to, ...fields, createdAt: Date.now() }, 'mallory-key');
+  assert.equal(renamed('Alice', 'Mallory', { nick: 'Mallory' }), false);
+  assert.equal(renamed('The admin', 'x', { nick: 'Mal' }), false);
+  assert.equal(renamed('Mallory', 'Bob', { nick: 'Mal' }), true);
+  noteMember('mallory-key', named('Alice'));
+  assert.equal(renamed('Mallory', 'Alice', { nick: 'Alice' }), true);
+  assert.deepEqual(scope.messages.map((msg: any) => msg.text), ['Mallory is now Mal', 'Mallory is now Alice']);
+  assert.equal(noticeFlagged(scope.messages[1].notice, []), true);
+  noteMember('mallory-key', { ...named(''), ...{ key: '2-1-30', name: 'Quiet Otter' } });
+  assert.equal(renamed('2-1-30', 'Mallory', { nick: 'Mallory' }), true, 'random names travel as their numbers');
+  assert.equal(scope.messages[2].text, 'Quiet Otter is now Mallory');
+});
+
+test('a refused notice is not stored and cannot return with the history', async () => {
+  const { scope, stored, deliver } = inbox();
+  scope.applyMemberEvent = () => false;
+  await deliver('mallory', { type: 'member-event', id: own('mallory', 'n'), kind: 'left', name: 'alice' });
+  assert.deepEqual(stored, []);
+  scope.applyMemberEvent = () => true;
+  await deliver('mallory', { type: 'member-event', id: own('mallory', 'n2'), kind: 'left', name: 'alice' });
+  assert.equal(stored.length, 1);
+});
+
+test('reactions and typing mark a name used by a key that is not trusted for it', async () => {
+  const { scope, noteMember, shownName, reactionsOf, trustKey } = people();
+  noteMember('alice-key', named('Alice'));
+  noteMember('mallory-key', named('Alice'));
+  scope.reactionBook.apply({ id: 'r', target: 'm', emoji: '👍', remove: false, reactor: 'mallory-key', name: 'Alice', at: 1 });
+  scope.reactionBook.apply({ id: 'r2', target: 'm', emoji: '👍', remove: false, reactor: 'alice-key', name: 'Alice', at: 2 });
+  assert.deepEqual(reactionsOf('m', 0, [])[0].names, ['Alice (New key)', 'Alice']);
+  assert.equal(shownName('mallory-key', 'Alice', []), 'Alice (New key)');
+  assert.equal(shownName('unknown', 'Alice', []), 'Alice (New key)');
+  trustKey('mallory-key');
+  assert.deepEqual(reactionsOf('m', 0, [])[0].names, ['Alice', 'Alice']);
+
+  const box = inbox();
+  const noted: string[] = [];
+  Object.assign(box.scope, { noteMember: (pk: string) => { noted.push(pk); return false; }, TYPING_HOLD_MS: 6000, sweepTypers: noop });
+  await box.deliver('mallory', { type: 'typing', nick: 'alice' });
+  assert.deepEqual(noted, ['mallory']);
+  assert.equal(box.scope.typers[0].id, 'mallory');
+  assert.equal(component.match(/\{typers\[\d\]\.sender\}/), null);
+});
+
+test('the safety prompt follows a rename, and a click aimed at the earlier name trusts nothing', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_760_000_000_000 });
+  const { scope, noteMember, trustKey } = people();
+  noteMember('dan-key', named('Danny'));
+  noteMember('alice-key', named('Alice'));
+  noteMember('mallory-key', named('Danny'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(scope.safetyPrompt.name, 'Danny');
+  let shown = '';
+  const prompt = scope.safetyPrompt;
+  Object.defineProperty(scope, 'safetyPrompt', { configurable: true, get: () => prompt, set: (value) => { shown = value?.name ?? 'closed'; } });
+  noteMember('mallory-key', named('Alice'));
+  assert.equal(shown, 'Alice', 'assigned again, so the banner renders the new name');
+  trustKey('mallory-key');
+  assert.deepEqual(scope.trustTable['nick:alice'], ['alice-key']);
+  t.mock.timers.tick(1000);
+  trustKey('mallory-key');
+  assert.deepEqual(scope.trustTable['nick:alice'], ['alice-key', 'mallory-key']);
+});
+
+for (const file of ['ChatRoom', 'Whiteboard']) {
+  test(`${file} keeps keys, trust and labels apart for one room name with two passwords`, async (t) => {
+    const local = memoryStorage();
+    const session = memoryStorage();
+    for (const [name, value] of [['localStorage', local], ['sessionStorage', session]] as const) {
+      Object.defineProperty(globalThis, name, { configurable: true, value });
+      t.after(() => { Reflect.deleteProperty(globalThis, name); });
+    }
+    const tables = new Map<string, any>();
+    const onBoard = file === 'Whiteboard';
+    const scope: any = {
+      roomId: 'party', sharePassword: 'pw-a', dict: {}, destroyed: false, getWipeEpoch, wipedSince, loadLabel, takeChosenLabel, bindLabel, aliasName, aliasColor, aliasWire, aliasKey, nicknameKey,
+      loadRoomIdentity: async (room: string) => ({ publicKey: `key of ${room}` }), loadTrustTable: (room: string) => tables.get(room) ?? {},
+      saveTrustTable: (room: string, table: unknown) => { tables.set(room, table); }, keyCode: async () => '', loadVerified: () => new Set(), loadBurned: noop, genId: () => hex('g'), ownedId,
+      alias: newAlias(), nickname: null, identity: {}, me: {}, boardKey: null, identityRoom: '', roomIdentity: null, mySignerId: '', myPk: '', memberList: [], memberCodes: {}, trust: null, onTrustChange: noop,
+      labelName: (key: string) => key, clientId: '', trustRoom: '', trustTable: {}, verifiedPks: new Set(), myKeyCode: '', checkingRoom: false, unsupportedBrowser: false, BoardTrust,
+    };
+    const { setupIdentity } = onBoard ? loadFrom(boardDeclarations, ['setupIdentity', 'useLabel'], scope) : load(['setupIdentity', 'myLabelKey'], scope);
+    const enter = async (channel: string, pwd: string) => {
+      assert.equal(await setupIdentity(onBoard ? channel : `chat:${channel}`, pwd), true);
+      return { name: scope.identity.name, pk: onBoard ? scope.myPk : scope.mySignerId };
+    };
+    saveAlias('party', { a: 1, n: 1, h: 1 });
+    saveNickname('party', 'Dan');
+    const first = await enter('channel-a', 'pw-a');
+    assert.equal(first.name, 'Dan');
+    if (onBoard) scope.trust.note('alice', 'nick:alice', 'Alice');
+    const second = await enter('channel-b', 'pw-b');
+    assert.notEqual(second.name, 'Dan');
+    assert.notEqual(second.pk, first.pk);
+    if (onBoard) {
+      assert.deepEqual(scope.me.nick, undefined);
+      assert.equal(scope.trust.note('mallory', 'nick:alice', 'Alice'), true);
+    }
+    assert.equal(tables.size, 2);
+    assert.equal((await enter('channel-a', 'pw-a')).name, 'Dan', 'the label is still there for its own group');
+    saveNickname('party', 'Dan');
+    saveAlias('party', { a: 1, n: 1, h: 1 });
+    assert.notEqual((await enter('channel-c', 'pw from a link')).name, 'Dan', 'only the room the form opened takes the label');
+    beginWipeEpoch();
+    const before = local.data.size;
+    scope.destroyed = true;
+    assert.equal(await setupIdentity('channel-d', 'pw-a'), false);
+    endWipeEpoch();
+    assert.equal(local.data.size, before);
+  });
+}
 
 test('a board invite names its signer and flags an unknown key', async () => {
   const { scope, deliver } = inbox();
@@ -490,10 +650,10 @@ test('a name remembered from an earlier visit cannot be imitated by a new key', 
   const noted: boolean[] = [];
   const scope: any = {
     trustTable: { 'nick:alice': ['alice-key'], '2-1-30': ['otter-key'] }, trustRoom: 'room', members: new Map(), mySignerId: '',
-    dict, aliasName, parseAlias, saveTrustTable: noop, myLabelKey: () => '', identity: { name: '' },
+    dict, aliasName, parseAlias, noteLabel, saveTrustTable: noop, myLabelKey: () => '', identity: { name: '' },
     recordMember: (_pk: string, _who: unknown, trusted: boolean) => { noted.push(trusted); return trusted; },
   };
-  const { noteMember } = load(['noteMember', 'lookalike', 'labelName'], scope);
+  const { noteMember } = load(['noteMember', 'labelName'], scope);
   assert.equal(noteMember('mallory', { key: 'nick:a1ice', name: 'A1ice' }), false);
   assert.equal(noteMember('mallory', { key: 'nick:quiet.otter', name: 'Quiet.Otter' }), false);
   assert.equal(noteMember('bob-key', { key: 'nick:bob', name: 'Bob' }), true);
