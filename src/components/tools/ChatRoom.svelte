@@ -5,8 +5,8 @@
   import { haptic } from '../../lib/haptics';
   import { Button, Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Progressbar, Sheet } from 'konsta/svelte';
   import {
-    AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler,
-    autoPreviewAllowed, claimedClient, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, previewableImage, relayedContentOk,
+    CLOCK_SKEW_MS, PREVIEW_MEMORY, PreviewBudget, ROW_MEMORY, SEND_PREVIEW_REQUESTS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler,
+    autoPreviewAllowed, claimedClient, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, previewTransferBytes, previewableImage, relayedContentOk, rowCost,
     screenSyncItems, speaksForClient, stampPayload, syncPauseMs, trimBurns, validPayload,
   } from '../../lib/chatProtocol';
   import {
@@ -30,7 +30,7 @@
   // Padding hides how long a payload is before it is sealed under the room key.
   const encryptMessage = async (key: CryptoKey, text: string) => sealMessage(key, await signForRoom(JSON.parse(text), true));
   import { randomIndex } from "../../lib/random";
-  import { roomSecret, safeColor, ReplayWindow, CappedSet, type RoomSecret } from "../../lib/roomAccess";
+  import { roomSecret, safeColor, ReplayWindow, CappedSet, overflow, type RoomSecret } from "../../lib/roomAccess";
   import { newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, parseNickname, nicknameKey, loadLabel, saveLabel, takeChosenLabel, NICKNAME_RE, type Alias } from "../../lib/alias";
   let accessToken = "";
   let channelId = "";
@@ -48,6 +48,7 @@
   } from '../../lib/chatCrypto';
   import { idNonce, idTag, ownedId, ownsId, signPayload, signerTag, verifyPayload, type SigningIdentity } from '../../lib/roomSignature';
   import { encryptDataWithKey, decryptData } from '../../lib/fileCrypto';
+  import { isKeyEnvelope } from '../../lib/keyEnvelope';
   import { uploadFirstParty, sendWithUploadPass } from '../../lib/firstPartyUpload';
   import { decryptSendBlob, downloadFirstSource, downloadSources, isSendUrl, prepareSendUpload } from '../../lib/sendClient';
   import { getWipeEpoch, isWipeInProgress, wipedSince } from '../../lib/appWipe';
@@ -98,7 +99,7 @@
   import EmojiPicker from './EmojiPicker.svelte';
   import { mountCallPip } from './callPipWindow.svelte';
   import ChatCall from './ChatCall.svelte';
-  import { formatClock, validVoiceDuration, voiceFileName, voiceTypeOf, type VoiceRecording } from '../../lib/voiceMessage';
+  import { formatClock, validVoiceDuration, voicePeaks, voiceFileName, voiceTypeOf, type VoiceRecording } from '../../lib/voiceMessage';
   import { buildChatHistoryExport, chatHistoryExportJson, chatHistoryFileName } from '../../lib/chatHistoryExport';
   import { MAX_OFFERS_PER_WINDOW, OFFER_WINDOW_MS, MediaKeySchedule, RateWindow, admitCallClient, createCallKeyPair, deriveWrapKey, isCallPublicKey, isMediaKeyId, mediaKeyContext, unwrapMediaKey, hideVoiceActivity, wrapMediaKey, type CallKeyPair } from '../../lib/callCrypto';
   import { createKemKeyPair, kemOpen, kemSeal, validKemCiphertext, validKemKey, type KemKeyPair, type KemSeal } from '../../lib/hybridKem';
@@ -172,7 +173,7 @@
     notice?: MemberNotice;
   };
 
-  type ChatFile = { name: string; size: number; urls: string[]; key: string; voice?: true; duration?: number };
+  type ChatFile = { name: string; size: number; urls: string[]; key: string; voice?: true; duration?: number; peaks?: number[] };
 
   type Member = {
     pk: string;
@@ -1109,6 +1110,28 @@
     const html = parseMarkdown(msg.text);
     markdownCache.set(msg, { text: msg.text, html });
     return html;
+  }
+
+  const snippetCache = new WeakMap<Message, { text: string; snippet: string }>();
+
+  function messageSnippet(msg: Message): string {
+    const hit = snippetCache.get(msg);
+    if (hit && hit.text === msg.text) return hit.snippet;
+    const snippet = plainSnippet(msg.text);
+    snippetCache.set(msg, { text: msg.text, snippet });
+    return snippet;
+  }
+
+  // Applies to what others make this page keep. The member's own messages stay.
+  function keepRows(rows: Message[]): Message[] {
+    const dropped = overflow(rows.filter((msg) => !msg.mine), (msg) => msg.pk ?? '', rowCost, ROW_MEMORY);
+    if (!dropped.size) return rows;
+    for (const { id } of dropped) {
+      clearOnceTimer(id);
+      releasePreview(id);
+      reactionBook.forget(id);
+    }
+    return rows.filter((msg) => !dropped.has(msg));
   }
 
   function distanceFromBottom(): number {
@@ -2106,6 +2129,7 @@
         await processSigned(JSON.parse(text), { fromHistory: true, origin: 'local', signed: text, createdAt: item.createdAt });
       } catch {}
     }
+    previewNewest();
     scrollToBottom(true);
   }
 
@@ -2130,7 +2154,7 @@
 
   function addWhiteboardInviteMessage(invite: WhiteboardInvite, id: string, mine: boolean, author: { pk: string; keyWarning: boolean }) {
     const ttl = roomConfig.mode === 'live' ? 0 : Math.max(getRoomTtlSeconds() || 300, 300);
-    messages = [...messages, {
+    messages = keepRows([...messages, {
       id,
       text: '',
       sender: invite.sender,
@@ -2144,7 +2168,7 @@
       whiteboard: invite,
       revealed: true,
       ...author,
-    }];
+    }]);
     followIncoming(mine);
   }
 
@@ -2483,6 +2507,7 @@
     }
     if (messages.length !== before) {
       messages = [...messages].sort((a, b) => a.time - b.time);
+      previewNewest();
       scrollToBottom();
     }
     return true;
@@ -3192,10 +3217,15 @@
       const noted = noteMember(signer, who);
       const trusted = signer === mySignerId || noted;
       if (!fromHistory && trusted) onlineUsers = [...onlineUsers.filter((u) => u.key !== prev && u.key !== who.key), who];
-      if (!fromHistory) messages = messages.map((m) => (m.pk === signer && !m.mine && m.sender ? {
-        ...m, sender: who.name, initials: who.initials, color: who.color, alias: who.alias, nick: who.nick, keyWarning: !trusted,
-        ...(m.whiteboard ? { whiteboard: { ...m.whiteboard, sender: who.name, color: who.color, alias: who.alias } } : {}),
-      } : m));
+      if (!fromHistory) {
+        // Changed in place, because a new object would have its text parsed again on every rename.
+        for (const m of messages) {
+          if (m.pk !== signer || m.mine || !m.sender) continue;
+          Object.assign(m, { sender: who.name, initials: who.initials, color: who.color, alias: who.alias, nick: who.nick, keyWarning: !trusted });
+          if (m.whiteboard) m.whiteboard = { ...m.whiteboard, sender: who.name, color: who.color, alias: who.alias };
+        }
+        messages = messages;
+      }
       return true;
     }
 
@@ -3290,7 +3320,7 @@
       remaining: Math.min(ttl, remaining),
       file: parsed.file ? {
         name: parsed.file.name, size: parsed.file.size, urls: parsed.file.urls, key: parsed.file.key,
-        ...(parsed.file.voice === true && validVoiceDuration(parsed.file.duration) ? { voice: true as const, duration: parsed.file.duration } : {}),
+        ...(parsed.file.voice === true && validVoiceDuration(parsed.file.duration) ? { voice: true as const, duration: parsed.file.duration, peaks: parsed.file.peaks } : {}),
       } : undefined,
       once,
       revealed: mine || !once,
@@ -3299,15 +3329,16 @@
       ...(ctx.signed ? { signed: ctx.signed } : {}),
       ...(validMessageRef(parsed.replyTo) ? { replyTo: parsed.replyTo } : {}),
     };
-    if (msg.file && msg.revealed && autoPreviews(msg)) msg.previewState = 'loading';
-    messages = [...messages, msg];
+    const preview = origin === null && msg.revealed === true && takePreview(msg);
+    if (preview) msg.previewState = 'loading';
+    messages = keepRows([...messages, msg]);
     dropTyper(signer);
     if (!fromHistory) followIncoming(mine);
     if (!ttl && ctx.signed && origin !== 'local' && keep) {
       void storeLocalSigned(id, ctx.signed, typeof ctx.createdAt === 'number' ? ctx.createdAt : msg.time).catch(() => {});
     }
 
-    if (msg.file && msg.revealed) void autoPreview(msg);
+    if (preview) void autoPreview(msg);
 
     if (!fromHistory && !mine) noteUnread();
     return true;
@@ -3618,7 +3649,10 @@
     if (burnConfirmMsg?.id === id) burnConfirmMsg = null;
     if (!target) return;
     reactionBook.forget(id);
-    const drop = () => { messages = messages.filter((msg) => msg.id !== id); };
+    const drop = () => {
+      releasePreview(id);
+      messages = messages.filter((msg) => msg.id !== id);
+    };
     const row = document.getElementById(`chat-msg-${id}`);
     if (!row || prefersReducedMotion() || typeof row.animate !== 'function') { drop(); return; }
     if (row.dataset.burning) return;
@@ -3950,7 +3984,7 @@
     const target = id ? index.get(id) : undefined;
     if (!target) return { name: '', color: '', text: t(dict, 'chat.replyUnavailable') };
     const text = sealedOnce(target) ? t(dict, 'chat.onceBadge')
-      : target.text ? plainSnippet(target.text)
+      : target.text ? messageSnippet(target)
       : target.file?.voice ? `${t(dict, 'chat.voiceMessage')} · ${formatClock(target.file.duration ?? 0)}`
       : target.file ? target.file.name
       : target.whiteboard ? t(dict, 'chat.whiteboardTitle')
@@ -4077,6 +4111,7 @@
 
     try {
       const buffer = new Uint8Array(await file.arrayBuffer());
+      const peaksReady = voiceSeconds === undefined ? null : voicePeaks(file, voiceSeconds);
       const fileKeyBytes = crypto.getRandomValues(new Uint8Array(32));
       const fileKey = arrayToB64url(fileKeyBytes);
       const encrypted = await encryptDataWithKey(buffer, fileKeyBytes, file.name);
@@ -4130,7 +4165,8 @@
 
       const fileTtl = messageLifetime(once, queued ? queued.ttl : ttl);
       const keep = !once && !fileTtl;
-      const voiceMeta = voiceSeconds === undefined ? {} : { voice: true as const, duration: voiceSeconds };
+      const peaks = await peaksReady;
+      const voiceMeta = voiceSeconds === undefined ? {} : { voice: true as const, duration: voiceSeconds, ...(peaks ? { peaks } : {}) };
       const msgId = queueId ?? genMessageId();
       const createdAt = Date.now();
       const payload: ChatPayload = {
@@ -4219,11 +4255,13 @@
       const source = await downloadFirstSource(
         downloadSources(msg.file.urls),
         preview ? { onSource: stop, onProgress: stop } : {},
-        preview ? { budget: AUTO_PREVIEW_DOWNLOAD_BYTES, timeoutMs: PREVIEW_TIMEOUT_MS } : {},
+        preview ? { budget: previewTransferBytes(msg.file.size), timeoutMs: PREVIEW_TIMEOUT_MS } : {},
       );
       if (!source) return null;
       stop();
       const bytes = isSendUrl(source.url) ? await decryptSendBlob(source.bytes, source.url) : source.bytes;
+      // Attachments are always sealed with the key in the message. Any other envelope would have its sender choose a costly password derivation.
+      if (!isKeyEnvelope(bytes)) return null;
       const opened = await decryptData(bytes, msg.file.key);
       if (msg.once) msg.fileData = opened;
       return opened;
@@ -5575,6 +5613,9 @@
   const PREVIEW_CONCURRENCY = 3;
   const PREVIEW_TIMEOUT_MS = 30_000;
   const previewAborts = new Map<string, AbortController>();
+  const previewBudget = new PreviewBudget();
+  type HeldPreview = { id: string; pk: string; mine: boolean; bytes: number; url?: string };
+  const heldPreviews = new Map<string, HeldPreview>();
   let previewActive = 0;
   const previewWaiting: Array<() => void> = [];
 
@@ -5587,6 +5628,40 @@
   // Only small attachments are fetched without being asked for; the rest keep their download button.
   function autoPreviews(msg: Message): boolean {
     return isPreviewable(msg) && autoPreviewAllowed(msg.file?.size);
+  }
+
+  function takePreview(msg: Message): boolean {
+    if (!msg.file || !autoPreviews(msg) || fileGone(msg)) return false;
+    const requests = downloadSources(msg.file.urls).reduce((sum, url) => sum + (isSendUrl(url) ? SEND_PREVIEW_REQUESTS : 1), 0);
+    return requests > 0 && previewBudget.take(msg.pk ?? '', requests, previewTransferBytes(msg.file.size));
+  }
+
+  // History arrives oldest first, but the budget should go to what is at the end of the chat.
+  function previewNewest() {
+    for (const msg of [...messages].reverse()) {
+      if (msg.previewState || !msg.revealed || !takePreview(msg)) continue;
+      msg.previewState = 'loading';
+      void autoPreview(msg);
+    }
+    messages = messages;
+  }
+
+  function releasePreview(id: string) {
+    previewAborts.get(id)?.abort();
+    const held = heldPreviews.get(id);
+    heldPreviews.delete(id);
+    if (!held?.url) return;
+    if (lightbox?.url === held.url) closeLightbox();
+    URL.revokeObjectURL(held.url);
+  }
+
+  function trimPreviews() {
+    const others = [...heldPreviews.values()].filter((held) => !held.mine && (!held.url || held.url !== lightbox?.url));
+    for (const { id } of overflow(others, (held) => held.pk, (held) => held.bytes, PREVIEW_MEMORY)) {
+      releasePreview(id);
+      const msg = messages.find((m) => m.id === id);
+      if (msg) Object.assign(msg, { preview: undefined, previewState: 'failed' });
+    }
   }
 
   async function withPreviewSlot<T>(run: () => Promise<T>): Promise<T> {
@@ -5609,44 +5684,42 @@
 
   async function autoPreview(msg: Message, local?: Blob) {
     if (!msg.file || !(local ? isPreviewable(msg) : autoPreviews(msg))) return;
+    const { id } = msg;
     const ext = getFileExt(msg.file.name);
     const isImage = IMAGE_EXTS.has(ext);
     msg.previewState = 'loading';
+    releasePreview(id);
+    const abort = new AbortController();
+    const { signal } = abort;
+    previewAborts.set(id, abort);
 
-    const finish = async (data: Uint8Array | null) => {
-      if (data === null || (!local && isImage && !previewableImage(data))) {
-        msg.previewState = 'failed';
-      } else if (isImage) {
+    const run = async () => {
+      if (signal.aborted) return;
+      const data = local ? new Uint8Array(await local.arrayBuffer()) : (await openChatFile(msg, signal))?.data ?? null;
+      if (signal.aborted) return;
+      let preview: Message['preview'];
+      if (data && isImage && (local || previewableImage(data))) {
         const url = URL.createObjectURL(new Blob([data as BlobPart], { type: IMAGE_MIME[ext] || 'image/png' }));
-        try {
-          const size = await decodeImage(url);
-          msg.preview = { type: 'image', url, ...size };
-          msg.previewState = 'ready';
-        } catch {
-          URL.revokeObjectURL(url);
-          msg.previewState = 'failed';
-        }
-      } else {
-        msg.preview = { type: 'text', text: new TextDecoder().decode(data), expanded: false };
-        msg.previewState = 'ready';
+        const size = await decodeImage(url).catch(() => null);
+        if (size && !signal.aborted) preview = { type: 'image', url, ...size };
+        else URL.revokeObjectURL(url);
+      } else if (data && !isImage) {
+        preview = { type: 'text', text: new TextDecoder().decode(data), expanded: false };
       }
+      if (signal.aborted) return;
+      // The row may have been replaced by a changed copy in the meantime.
+      const row = messages.find((m) => m.id === id) ?? msg;
+      row.preview = preview;
+      row.previewState = preview ? 'ready' : 'failed';
+      if (preview && data) heldPreviews.set(id, { id, pk: row.pk ?? '', mine: row.mine, bytes: data.length, url: preview.url });
+      trimPreviews();
       const pinned = stickToBottom;
       messages = messages;
       if (pinned) scrollToBottom();
     };
 
-    if (local) {
-      await finish(new Uint8Array(await local.arrayBuffer()));
-      return;
-    }
-
-    previewAborts.get(msg.id)?.abort();
-    const abort = new AbortController();
-    previewAborts.set(msg.id, abort);
-    const data = await withPreviewSlot(async () => (abort.signal.aborted ? null : (await openChatFile(msg, abort.signal))?.data ?? null));
-    if (previewAborts.get(msg.id) !== abort) return;
-    previewAborts.delete(msg.id);
-    if (!abort.signal.aborted) await finish(data);
+    await (local ? run() : withPreviewSlot(run));
+    if (previewAborts.get(id) === abort) previewAborts.delete(id);
   }
 
   const liveClients = new Map<string, Set<string>>();
@@ -5727,7 +5800,7 @@
       mine: false, time: at, ttl: 0, remaining: 0, pk: signer,
       ...(signed ? { signed } : {}),
     };
-    messages = [...messages, msg].sort((x, y) => x.time - y.time);
+    messages = keepRows([...messages, msg].sort((x, y) => x.time - y.time));
     return true;
   }
 
@@ -5774,7 +5847,7 @@
   }
 
   function addSystemMessage(text: string, ttl: number, initials = '→', color = 'var(--accent)') {
-    messages = [...messages, { id: genId(), text, sender: '', initials, color, mine: false, time: Date.now(), ttl, remaining: ttl }];
+    messages = keepRows([...messages, { id: genId(), text, sender: '', initials, color, mine: false, time: Date.now(), ttl, remaining: ttl }]);
     followIncoming(false);
   }
 
@@ -6050,7 +6123,7 @@
       if (!msg.ttl || msg.ttl <= 0 || (msg.file && (msg.pending || msg.failed))) { alive.push(msg); continue; }
       const elapsed = (now - msg.time) / 1000;
       const rem = Number.isFinite(elapsed) ? Math.max(0, msg.ttl - elapsed) : 0;
-      if (rem <= 0) { changed = true; clearOnceTimer(msg.id); previewAborts.get(msg.id)?.abort(); reactionBook.forget(msg.id); continue; }
+      if (rem <= 0) { changed = true; clearOnceTimer(msg.id); releasePreview(msg.id); reactionBook.forget(msg.id); continue; }
       if (rem !== msg.remaining) { msg.remaining = rem; changed = true; }
       alive.push(msg);
     }
@@ -6122,6 +6195,7 @@
     }
     for (const abort of previewAborts.values()) abort.abort();
     previewAborts.clear();
+    for (const id of [...heldPreviews.keys()]) releasePreview(id);
     liveSync.clear();
     uploadMeter.dispose();
     if (typeof document !== 'undefined') clearUnread();
@@ -6848,7 +6922,7 @@
               {:else}
               {#if msg.file?.voice && !msg.pending}
                 {@const gone = fileGone(msg)}
-                <ChatVoiceMessage {dict} {appMode} seed={msg.id} seconds={msg.file.duration ?? 0} {gone} note={gone ? t(dict, 'chat.fileExpired') : fileTimeLeft(msg)} load={() => loadVoice(msg)} />
+                <ChatVoiceMessage {dict} {appMode} seed={msg.id} seconds={msg.file.duration ?? 0} waveform={msg.file.peaks} {gone} note={gone ? t(dict, 'chat.fileExpired') : fileTimeLeft(msg)} load={() => loadVoice(msg)} />
               {:else if msg.file && msg.previewState === 'loading'}
                 <div class="chat-preview-skeleton" class:chat-preview-skeleton--text={!IMAGE_EXTS.has(getFileExt(msg.file.name))} aria-busy="true" aria-label={msg.file.name}></div>
               {:else if msg.file && appMode && msg.previewState === 'ready' && msg.preview?.type === 'image'}
@@ -7026,7 +7100,7 @@
               {:else}
               {#if msg.file?.voice && !msg.pending}
                 {@const gone = fileGone(msg)}
-                <ChatVoiceMessage {dict} {appMode} seed={msg.id} seconds={msg.file.duration ?? 0} {gone} note={gone ? t(dict, 'chat.fileExpired') : fileTimeLeft(msg)} load={() => loadVoice(msg)} />
+                <ChatVoiceMessage {dict} {appMode} seed={msg.id} seconds={msg.file.duration ?? 0} waveform={msg.file.peaks} {gone} note={gone ? t(dict, 'chat.fileExpired') : fileTimeLeft(msg)} load={() => loadVoice(msg)} />
               {:else if msg.file && msg.previewState === 'loading'}
                 <div class="chat-preview-skeleton" class:chat-preview-skeleton--text={!IMAGE_EXTS.has(getFileExt(msg.file.name))} aria-busy="true" aria-label={msg.file.name}></div>
               {:else if msg.file && appMode && msg.previewState === 'ready' && msg.preview?.type === 'image'}

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ForwardSecrecySession, ReceiveChains, SenderChain, PairKeys, createEphemeralKeyPair, wrapChainKey, unwrapChainKey,
-  ORIGIN_WINDOW_MS, ROTATE_AFTER_MS, PENDING, type FsSealed,
+  MAX_SKIP, ORIGIN_WINDOW_MS, ROTATE_AFTER_MS, PENDING, type FsSealed,
 } from '../src/lib/chatRatchet';
 import { forwardLocalKey, sealLocal, openLocal, roomForwardSecret } from '../src/lib/chatCrypto';
 import { generateSigningIdentity, signPayload, verifyPayload } from '../src/lib/roomSignature';
@@ -514,4 +514,40 @@ test('local history keeps the signed plaintext under its own key, so a reload st
   assert.equal(validPayload(parsed, 'room', true), true);
   assert.equal(await openLocal(key, 'm2', sealed), null);
   assert.equal(await openLocal(await forwardLocalKey(random()), 'm1', sealed), null);
+});
+
+test('one member filling the waiting room does not cost another member an early message', async () => {
+  const run = async (flooders: number, frames: number) => {
+    const relay = new Relay();
+    const secret = random();
+    const [alice, bob, mallory] = [await peer(relay, 'alice', secret), await peer(relay, 'bob', secret), await peer(relay, 'mallory', secret)];
+    const second = await peer(relay, 'mallory', secret, undefined, mallory.pk);
+    for (const p of [alice, bob, mallory, second]) await join(relay, p);
+    for (let i = 0; i < flooders; i++) {
+      for (let j = 0; j < frames; j++) assert.equal(await bob.session.open(i ? `${mallory.pk}${i}` : mallory.pk, { type: 'fs', k: hex(8), n: 0, c: 'AAAA' }), PENDING);
+    }
+    await leave(relay, second);
+    await say(relay, alice, 'early');
+    await relay.flush();
+    assert.equal(bob.pending, 1, 'the message travels ahead of its key');
+    return bob.read;
+  };
+  for (const [flooders, frames] of [[0, 0], [1, 300], [6, 256]]) assert.deepEqual(await run(flooders, frames), ['early']);
+});
+
+test('skipped keys of one sender do not push out those of another', async () => {
+  const receive = new ReceiveChains();
+  const open = async (sender: string) => {
+    const chain = new SenderChain(Date.now(), false);
+    const grant = await chain.grant(false, Date.now());
+    receive.add(sender, 'tab', chain.keyId, grant.index, grant.key);
+    return chain.keyId;
+  };
+  const alice = await open('alice');
+  const mallory = await open('mallory');
+  assert.ok(await receive.messageKey('alice', alice, 1));
+  assert.equal(await receive.messageKey('mallory', mallory, MAX_SKIP + 1), null, 'no honest gap is this long');
+  for (let index = MAX_SKIP; index <= 12 * MAX_SKIP; index += MAX_SKIP + 1) assert.ok(await receive.messageKey('mallory', mallory, index));
+  assert.equal(receive.skippedCount, 1001);
+  assert.ok(await receive.messageKey('alice', alice, 0));
 });

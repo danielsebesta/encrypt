@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import { t } from '../../lib/t';
   import Icon from '../Icon.svelte';
-  import { VOICE_BARS, formatClock, placeholderPeaks, voicePeaks } from '../../lib/voiceMessage';
+  import { VOICE_BARS, formatClock, placeholderPeaks } from '../../lib/voiceMessage';
   import {
     claimVoiceMediaSession,
     releaseVoiceMediaSession,
@@ -12,7 +12,7 @@
   const RATES = [1, 1.5, 2];
   const sessionToken = Symbol('voice');
 
-  let { dict, seconds, gone, note, load, appMode = false, seed = '' }: {
+  let { dict, seconds, gone, note, load, appMode = false, seed = '', waveform }: {
     dict: Record<string, string>;
     seconds: number;
     gone: boolean;
@@ -20,6 +20,7 @@
     load: () => Promise<Blob | null>;
     appMode?: boolean;
     seed?: string;
+    waveform?: number[];
   } = $props();
 
   let audio: HTMLAudioElement | undefined = $state();
@@ -31,9 +32,8 @@
   let length = $state(0);
   let rate = $state(1);
   let scrubbing = false;
-  let measured = $state<number[] | null>(null);
   const total = $derived(length && Number.isFinite(length) ? length : seconds);
-  const peaks = $derived(measured ?? placeholderPeaks(seed || String(seconds)));
+  const peaks = $derived(waveform?.map((percent) => percent / 100) ?? placeholderPeaks(seed || String(seconds)));
   const progress = $derived(total ? Math.min(1, position / total) : 0);
 
   function bindMediaSession() {
@@ -83,7 +83,6 @@
       audio.src = url;
       audio.defaultPlaybackRate = rate;
       audio.playbackRate = rate;
-      void voicePeaks(blob, seconds).then((value) => { if (value) measured = value; });
     }
     await audio.play().catch(() => { failed = true; });
   }

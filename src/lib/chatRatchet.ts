@@ -1,5 +1,6 @@
 import { createCallKeyPair, isCallPublicKey, type CallKeyPair } from './callCrypto';
 import { arrayToB64url, b64urlToArray } from './chatCrypto';
+import { overflow } from './roomAccess';
 import { createKemKeyPair, kemOpen, kemSeal, validKemCiphertext, validKemKey, type KemKeyPair, type KemSeal } from './hybridKem';
 
 // Forward secrecy for rooms without server history. Every member holds ephemeral P-256 and ML-KEM-768 key pairs for the
@@ -17,12 +18,13 @@ export type FsSyncPayload = { type: 'chat-sync'; clientId: string; fs: string; t
 export const ROTATE_AFTER_MESSAGES = 100;
 export const ROTATE_AFTER_MS = 10 * 60_000;
 export const ORIGIN_WINDOW_MS = 5_000;
-export const MAX_SKIP = 1000;
-export const MAX_SKIPPED_KEYS = 1000;
+// A sender starts a new chain after this many messages, so no honest gap is longer.
+export const MAX_SKIP = ROTATE_AFTER_MESSAGES;
+export const MAX_SKIPPED_KEYS_PER_SENDER = 1000;
 export const SKIPPED_KEY_TTL_MS = 10 * 60_000;
 export const RETIRED_CHAIN_MS = 30_000;
 export const PENDING_TTL_MS = 60_000;
-export const MAX_PENDING = 256;
+export const PENDING_LIMITS = { perSender: 256, total: 1024 };
 export const MAX_SYNC_ITEMS = 500;
 export const MAX_FS_MEMBERS = 64;
 
@@ -257,6 +259,7 @@ export class SenderChain {
 
 type ReceiveChain = {
   id: number;
+  sender: string;
   index: number;
   key: Uint8Array | null;
   retireAt: number;
@@ -269,16 +272,16 @@ export type ReceiveLimits = { maxSkip: number; maxSkipped: number; skippedTtlMs:
 export class ReceiveChains {
   private senders = new Map<string, Map<string, Map<string, ReceiveChain>>>();
   private byKey = new Map<string, ReceiveChain>();
-  private order = new Map<string, { chain: ReceiveChain; index: number }>();
+  private order = new Map<string, Map<string, { chain: ReceiveChain; index: number }>>();
   private ids = 0;
 
   constructor(
     private readonly now: () => number = Date.now,
-    private readonly limits: ReceiveLimits = { maxSkip: MAX_SKIP, maxSkipped: MAX_SKIPPED_KEYS, skippedTtlMs: SKIPPED_KEY_TTL_MS, retiredMs: RETIRED_CHAIN_MS },
+    private readonly limits: ReceiveLimits = { maxSkip: MAX_SKIP, maxSkipped: MAX_SKIPPED_KEYS_PER_SENDER, skippedTtlMs: SKIPPED_KEY_TTL_MS, retiredMs: RETIRED_CHAIN_MS },
   ) {}
 
   get skippedCount(): number {
-    return this.order.size;
+    return [...this.order.values()].reduce((sum, keys) => sum + keys.size, 0);
   }
 
   has(sender: string, keyId: string): boolean {
@@ -304,7 +307,7 @@ ${keyId}`;
     while (streams.size > MAX_STREAMS_PER_SENDER) this.dropStream(streams.keys().next().value as string, sender);
     const now = this.now();
     for (const chain of chains.values()) chain.retireAt = Math.min(chain.retireAt, now + this.limits.retiredMs);
-    const chain: ReceiveChain = { id: ++this.ids, index, key, retireAt: Infinity, skipped: new Map(), serial: new Serial() };
+    const chain: ReceiveChain = { id: ++this.ids, sender, index, key, retireAt: Infinity, skipped: new Map(), serial: new Serial() };
     chains.set(keyId, chain);
     this.byKey.set(id, chain);
     while (chains.size > MAX_CHAINS_PER_STREAM) {
@@ -329,7 +332,7 @@ ${keyId}`);
         const hit = chain.skipped.get(index);
         if (!hit) return null;
         chain.skipped.delete(index);
-        this.order.delete(`${chain.id}:${index}`);
+        this.forget(chain, index);
         return hit.key;
       }
       if (now >= chain.retireAt) {
@@ -363,22 +366,32 @@ ${keyId}`);
 
   private remember(chain: ReceiveChain, index: number, key: Uint8Array, now: number) {
     chain.skipped.set(index, { key, expires: now + this.limits.skippedTtlMs });
-    this.order.set(`${chain.id}:${index}`, { chain, index });
-    while (this.order.size > this.limits.maxSkipped) {
-      const [id, oldest] = this.order.entries().next().value as [string, { chain: ReceiveChain; index: number }];
+    const keys = this.order.get(chain.sender) ?? new Map<string, { chain: ReceiveChain; index: number }>();
+    this.order.set(chain.sender, keys);
+    keys.set(`${chain.id}:${index}`, { chain, index });
+    while (keys.size > this.limits.maxSkipped) {
+      const oldest = keys.values().next().value as { chain: ReceiveChain; index: number };
       oldest.chain.skipped.get(oldest.index)?.key.fill(0);
       oldest.chain.skipped.delete(oldest.index);
-      this.order.delete(id);
+      this.forget(oldest.chain, oldest.index);
     }
   }
 
+  private forget(chain: ReceiveChain, index: number) {
+    const keys = this.order.get(chain.sender);
+    keys?.delete(`${chain.id}:${index}`);
+    if (!keys?.size) this.order.delete(chain.sender);
+  }
+
   private expire(now: number) {
-    for (const [id, entry] of this.order) {
-      const hit = entry.chain.skipped.get(entry.index);
-      if (hit && hit.expires > now) break;
-      hit?.key.fill(0);
-      entry.chain.skipped.delete(entry.index);
-      this.order.delete(id);
+    for (const keys of this.order.values()) {
+      for (const entry of keys.values()) {
+        const hit = entry.chain.skipped.get(entry.index);
+        if (hit && hit.expires > now) break;
+        hit?.key.fill(0);
+        entry.chain.skipped.delete(entry.index);
+        this.forget(entry.chain, entry.index);
+      }
     }
   }
 
@@ -387,7 +400,7 @@ ${keyId}`);
     chain.key = null;
     for (const [index, hit] of chain.skipped) {
       hit.key.fill(0);
-      this.order.delete(`${chain.id}:${index}`);
+      this.forget(chain, index);
     }
     chain.skipped.clear();
   }
@@ -437,7 +450,7 @@ export class ForwardSecrecySession {
   private readonly roster = new Map<string, RosterEntry>();
   private readonly known = new Map<string, string>();
   private readonly departed = new Map<string, string>();
-  private readonly pending = new Map<string, Pending[]>();
+  private pending: Pending[] = [];
   private readonly lock = new Serial();
   private readonly now: () => number;
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
@@ -635,25 +648,19 @@ export class ForwardSecrecySession {
 
   private hold(item: Pending) {
     this.prunePending();
-    let count = 0;
-    for (const list of this.pending.values()) count += list.length;
-    if (count >= MAX_PENDING) return;
-    const id = `${item.sender}\n${item.outer.k}`;
-    this.pending.set(id, [...(this.pending.get(id) ?? []), item]);
+    this.pending.push(item);
+    const dropped = overflow(this.pending, ({ sender }) => sender, () => 1, PENDING_LIMITS);
+    if (dropped.size) this.pending = this.pending.filter((held) => !dropped.has(held));
   }
 
   private prunePending() {
     const now = this.now();
-    for (const [id, list] of this.pending) {
-      const alive = list.filter((item) => item.expires > now);
-      if (alive.length) this.pending.set(id, alive);
-      else this.pending.delete(id);
-    }
+    this.pending = this.pending.filter((item) => item.expires > now);
   }
 
   wanted(): string[] {
     this.prunePending();
-    return [...new Set([...this.pending.values()].flat().map((item) => item.sender))];
+    return [...new Set(this.pending.map((item) => item.sender))];
   }
 
   async acceptGrant(sender: string, payload: unknown): Promise<{ sender: string; outer: FsSealed }[]> {
@@ -667,10 +674,10 @@ export class ForwardSecrecySession {
     const chainKey = await unwrapChainKey(wrapKey, entry.w, k, entry.n);
     wrapKey.fill(0);
     if (!chainKey || !this.receive.add(sender, typeof clientId === 'string' ? clientId : fs, k, entry.n, chainKey)) return [];
-    const id = `${sender}\n${k}`;
-    const now = this.now();
-    const released = (this.pending.get(id) ?? []).filter((item) => item.expires > now).sort((a, b) => a.outer.n - b.outer.n);
-    this.pending.delete(id);
+    this.prunePending();
+    const waiting = (item: Pending) => item.sender === sender && item.outer.k === k;
+    const released = this.pending.filter(waiting).sort((a, b) => a.outer.n - b.outer.n);
+    this.pending = this.pending.filter((item) => !waiting(item));
     return released.map(({ sender: from, outer }) => ({ sender: from, outer }));
   }
 
@@ -728,6 +735,6 @@ export class ForwardSecrecySession {
     this.options.keyPair.kem.secretKey.fill(0);
     this.roster.clear();
     this.departed.clear();
-    this.pending.clear();
+    this.pending = [];
   }
 }

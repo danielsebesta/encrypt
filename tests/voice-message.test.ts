@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_VOICE_SECONDS, VOICE_BARS, formatClock, pickVoiceType, placeholderPeaks, validVoiceDuration, voiceFileName, voicePeaks, voiceTypeOf } from '../src/lib/voiceMessage';
+import { readFileSync } from 'node:fs';
+import { MAX_VOICE_SECONDS, VOICE_BARS, formatClock, pickVoiceType, placeholderPeaks, validVoiceDuration, validVoicePeaks, voiceFileName, voicePeaks, voiceTypeOf } from '../src/lib/voiceMessage';
 import { stampPayload, validPayload } from '../src/lib/chatProtocol';
 
 test('recording prefers Opus in WebM and falls back to what the browser supports', () => {
@@ -49,4 +50,32 @@ test('peak extraction refuses recordings over the decode limit or missing a deco
   const blob = new Blob([new Uint8Array(64)], { type: 'audio/webm' });
   assert.equal(await voicePeaks(blob, 121), null);
   assert.equal(await voicePeaks(blob, 30), null);
+});
+
+test('a voice message brings its waveform, and playing one decodes nothing', async () => {
+  const quiet = new Float32Array(4000).fill(0.1);
+  quiet.fill(0.9, 0, 100);
+  class Context {
+    decodeAudioData = async () => ({ getChannelData: () => quiet });
+    close = async () => {};
+  }
+  (globalThis as any).window = { AudioContext: Context };
+  try {
+    const peaks = await voicePeaks(new Blob([new Uint8Array(64)]), 30);
+    assert.equal(validVoicePeaks(peaks), true);
+    assert.equal(peaks![0], 100);
+    (globalThis as any).window = { AudioContext: class { constructor() { throw new Error('too many contexts'); } } };
+    assert.equal(await voicePeaks(new Blob([]), 30), null);
+  } finally {
+    delete (globalThis as any).window;
+  }
+  const player = readFileSync(new URL('../src/components/tools/ChatVoiceMessage.svelte', import.meta.url), 'utf8');
+  assert.doesNotMatch(player, /voicePeaks|decodeAudioData|AudioContext/);
+
+  const file = { name: 'voice.webm', size: 1000, urls: ['https://example.test/f'], key: 'k'.repeat(43), voice: true, duration: 3 };
+  const check = (extra: Record<string, unknown>) => validPayload(JSON.parse(stampPayload(JSON.stringify({ type: 'chat-message', id: 'v1', file: { ...file, ...extra } }), 'room')), 'room');
+  const flat = (value: unknown, bars = VOICE_BARS) => Array(bars).fill(value);
+  assert.equal(check({ peaks: flat(50) }), true);
+  for (const peaks of [flat(50, VOICE_BARS + 1), flat(101), flat(-1), flat(0.5), flat('5'), 'x', null]) assert.equal(check({ peaks }), false);
+  assert.equal(check({ peaks: flat(50), voice: undefined }), false);
 });

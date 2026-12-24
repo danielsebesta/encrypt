@@ -459,7 +459,7 @@ test('a chunked file is measured before its plaintext is allocated', async () =>
     const size = MAX_LEGACY_CHUNKED_PLAIN_BYTES;
     const envelope = await sealChunkManifest({ name: 'x', size, chunkSize, chunks: size / chunkSize }, fileKey, 'correct horse');
     const before = process.memoryUsage().arrayBuffers;
-    await assert.rejects(openChunkedFile(envelope, 'correct horse'), /Truncated chunked file/);
+    await assert.rejects(openChunkedFile(envelope, 'correct horse'), chunkSize === 1 ? /Invalid chunked envelope/ : /Truncated chunked file/);
     assert.ok(process.memoryUsage().arrayBuffers - before < size / 2);
   }
   const envelope = await sealChunkManifest({ name: 'x', size: 3, chunkSize: 4, chunks: 1 }, fileKey, 'correct horse');

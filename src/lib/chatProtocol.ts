@@ -4,7 +4,8 @@ import { MAX_SYNC_ITEMS, type FsMember } from './chatRatchet';
 import { MAX_SINGLE_UPLOAD_BYTES } from './httpLimits';
 import { validPad } from './padding';
 import { validMessageRef, validReactionEmoji } from './chatReactions';
-import { validVoiceDuration } from './voiceMessage';
+import { validVoiceDuration, validVoicePeaks } from './voiceMessage';
+import type { SenderLimits } from './roomAccess';
 
 const LIVE_TYPES = new Set(['typing', 'verify', 'verify-ack', 'chat-sync', 'call-signal', 'whiteboard-invite', 'rename', 'presence', 'fs-key']);
 const LIVE_MAX_AGE_MS = 60_000;
@@ -66,10 +67,11 @@ export function messageTtl(value: unknown, roomTtl: number): number {
 }
 
 function validMemberEvent(value: any): boolean {
-  const short = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 128;
+  // A nickname, or the numbers of a random name.
+  const label = (v: unknown) => typeof v === 'string' && NICKNAME_RE.test(v);
   if (!MEMBER_EVENT_KINDS.has(value.kind)) return false;
-  if (value.kind === 'renamed') return short(value.from) && short(value.to);
-  return value.kind === 'joined' ? true : short(value.name);
+  if (value.kind === 'renamed') return label(value.from) && label(value.to);
+  return value.kind === 'joined' ? true : validSignerId(value.name);
 }
 
 function validKeyFields(value: any): boolean {
@@ -94,7 +96,8 @@ function validFile(file: any): boolean {
   if (!Array.isArray(file.urls) || file.urls.length > 8 || file.urls.some((u: unknown) => typeof u !== 'string' || u.length > 4096)) return false;
   if (new Set(file.urls).size !== file.urls.length) return false;
   if (!b64url(file.key, 43, true)) return false;
-  return file.voice === undefined || (file.voice === true && validVoiceDuration(file.duration));
+  if (file.voice === undefined) return file.peaks === undefined;
+  return file.voice === true && validVoiceDuration(file.duration) && (file.peaks === undefined || validVoicePeaks(file.peaks));
 }
 
 export function validPayload(value: any, room: string, history = false): boolean {
@@ -409,6 +412,58 @@ export const MAX_PREVIEW_ANIMATION_PIXELS = 200_000_000;
 /** Larger attachments wait for the download button, whatever their name says they are. */
 export function autoPreviewAllowed(size: unknown): boolean {
   return Number.isSafeInteger(size) && (size as number) >= 0 && (size as number) <= MAX_AUTO_PREVIEW_BYTES;
+}
+
+const PREVIEW_WINDOW_MS = 60_000;
+type PreviewSpend = { start: number; requests: number; bytes: number };
+export type PreviewLimits = { requests: number; bytes: number };
+// A member can upload 20 files a minute. All previews together stay at half of the 120 downloads and 30 Send fetches this
+// browser gets in the same time, so its own clicks still go through.
+const PREVIEWS_PER_SENDER: PreviewLimits = { requests: 20, bytes: 96 * 1024 * 1024 };
+const PREVIEWS_TOTAL: PreviewLimits = { requests: 60, bytes: 192 * 1024 * 1024 };
+export const SEND_PREVIEW_REQUESTS = 4;
+
+/** What a preview may transfer. Padding adds at most an eighth, so a file larger than its message says is cut off. */
+export function previewTransferBytes(size: number): number {
+  return Math.min(AUTO_PREVIEW_DOWNLOAD_BYTES, Math.ceil(size * 1.125) + 256 * 1024);
+}
+
+/** Counts the downloads that start without a click, for each sender and for the room, in one-minute windows. */
+export class PreviewBudget {
+  private senders = new Map<string, PreviewSpend>();
+  private total: PreviewSpend = { start: 0, requests: 0, bytes: 0 };
+
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly perSender: PreviewLimits = PREVIEWS_PER_SENDER,
+    private readonly overall: PreviewLimits = PREVIEWS_TOTAL,
+  ) {}
+
+  take(sender: string, requests: number, bytes: number): boolean {
+    const now = this.now();
+    if (now - this.total.start >= PREVIEW_WINDOW_MS) this.total = { start: now, requests: 0, bytes: 0 };
+    for (const [pk, spent] of this.senders) if (now - spent.start >= PREVIEW_WINDOW_MS) this.senders.delete(pk);
+    const own = this.senders.get(sender) ?? { start: now, requests: 0, bytes: 0 };
+    const fits = (spent: PreviewSpend, limit: PreviewLimits) => spent.requests + requests <= limit.requests && spent.bytes + bytes <= limit.bytes;
+    if (!fits(own, this.perSender) || !fits(this.total, this.overall)) return false;
+    for (const spent of [own, this.total]) {
+      spent.requests += requests;
+      spent.bytes += bytes;
+    }
+    this.senders.set(sender, own);
+    return true;
+  }
+}
+
+export const PREVIEW_MEMORY: SenderLimits = { perSender: 128 * 1024 * 1024, total: 512 * 1024 * 1024 };
+
+// Characters kept for the rows of an open room, with a fixed share for the page elements of each. One member keeps about
+// 1700 short messages, more than the 1000 a reload brings back for the whole room.
+export const ROW_MEMORY: SenderLimits = { perSender: 16_000_000, total: 48_000_000 };
+const ROW_BASE_CHARS = 4000;
+
+export function rowCost(row: { text: string; signed?: string; whiteboard?: { roomId: string; password: string } }): number {
+  return ROW_BASE_CHARS + row.text.length + (row.signed?.length ?? 0) + (row.whiteboard ? row.whiteboard.roomId.length + row.whiteboard.password.length : 0);
 }
 
 type ImageShape = { width: number; height: number; frames: number };

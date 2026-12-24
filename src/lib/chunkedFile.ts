@@ -10,6 +10,8 @@ const TAG_BYTES = 16;
 const HEADER = 72;
 const LENGTH = 4;
 const MAX_ENVELOPE_BYTES = 16 * 1024;
+// Every chunk costs its own key derivation, so the count is held to what full-size chunks need for the largest file.
+const MAX_CHUNKS = MAX_LEGACY_CHUNKED_PLAIN_BYTES / CHUNK_PLAIN_BYTES;
 
 export type ChunkManifest = {
   name: string;
@@ -109,7 +111,7 @@ function parseManifestPlain(plain: Uint8Array): { manifest: ChunkManifest; fileK
   const meta = JSON.parse(dec.decode(plain.subarray(jsonStart, jsonEnd)));
   if (!meta || meta.v !== 1 || typeof meta.name !== 'string' || !Number.isSafeInteger(meta.size) || meta.size < 0 || meta.size > MAX_LEGACY_CHUNKED_PLAIN_BYTES
     || !Number.isSafeInteger(meta.chunkSize) || meta.chunkSize < 1 || meta.chunkSize > CHUNK_PLAIN_BYTES
-    || !Number.isSafeInteger(meta.chunks) || meta.chunks !== chunkCount(meta.size, meta.chunkSize)) {
+    || !Number.isSafeInteger(meta.chunks) || meta.chunks > MAX_CHUNKS || meta.chunks !== chunkCount(meta.size, meta.chunkSize)) {
     throw new Error('Invalid chunked manifest');
   }
   return {

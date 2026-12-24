@@ -64,15 +64,30 @@ export class CappedSet<T> extends Set<T> {
   }
 }
 
-/** A map that forgets its oldest entries past `capacity`. */
-export class CappedMap<K, V> extends Map<K, V> {
-  constructor(private readonly capacity: number) {
-    super();
-  }
+export type SenderLimits = { perSender: number; total: number };
 
-  override set(key: K, value: V): this {
-    super.set(key, value);
-    if (this.size > this.capacity) this.delete(this.keys().next().value as K);
-    return this;
+/**
+ * What has to go, oldest first, to bring every sender within its own limit and all of them within the total. Past the
+ * total whoever holds the most gives way, so a member who floods a room cannot push out what others sent.
+ */
+export function overflow<T>(entries: Iterable<T>, senderOf: (entry: T) => string, costOf: (entry: T) => number, limits: SenderLimits): Set<T> {
+  const senders = new Map<string, { cost: number; next: number; entries: T[] }>();
+  const dropped = new Set<T>();
+  let total = 0;
+  for (const entry of entries) {
+    const held = senders.get(senderOf(entry)) ?? { cost: 0, next: 0, entries: [] };
+    senders.set(senderOf(entry), held);
+    held.entries.push(entry);
+    held.cost += costOf(entry);
+    total += costOf(entry);
   }
+  const dropOldest = (held: { cost: number; next: number; entries: T[] }) => {
+    const entry = held.entries[held.next++];
+    held.cost -= costOf(entry);
+    total -= costOf(entry);
+    dropped.add(entry);
+  };
+  for (const held of senders.values()) while (held.cost > limits.perSender) dropOldest(held);
+  while (total > limits.total) dropOldest([...senders.values()].reduce((most, held) => (held.cost > most.cost ? held : most)));
+  return dropped;
 }

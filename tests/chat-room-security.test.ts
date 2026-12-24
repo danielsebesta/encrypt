@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import {
-  AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, ConnectionClients, JoinChallenge, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, LiveSyncInbox, MESSAGE_MAX_AGE_MS, autoPreviewAllowed,
+  AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, PREVIEW_MEMORY, PreviewBudget, ROW_MEMORY, SEND_PREVIEW_REQUESTS, previewTransferBytes, rowCost, ConnectionClients, JoinChallenge, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, LiveSyncInbox, MESSAGE_MAX_AGE_MS, autoPreviewAllowed,
   claimedClient, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, relayedContentOk, previewableImage, screenSyncItems, speaksForClient, stampPayload,
   trimBurns, validPayload,
 } from '../src/lib/chatProtocol';
 import { generateSigningIdentity, idNonce, idTag, ownedId, ownsId, signPayload, signerTag } from '../src/lib/roomSignature';
 import { MAX_OFFERS_PER_WINDOW, OFFER_WINDOW_MS, RateWindow, admitCallClient } from '../src/lib/callCrypto';
 import { newPresenceState, presenceDeparture } from '../src/lib/chatPresence';
-import { CappedMap, CappedSet, ReplayWindow, accessChannel } from '../src/lib/roomAccess';
+import { CappedSet, ReplayWindow, accessChannel, overflow } from '../src/lib/roomAccess';
 import { beginWipeEpoch, endWipeEpoch, getWipeEpoch, isWipeInProgress, wipedSince } from '../src/lib/appWipe';
 import { outboxStorageKey, readSealedOutbox, writeSealedOutbox } from '../src/lib/chatOutbox';
 import { aliasColor, aliasKey, aliasName, aliasWire, loadLabel, newAlias, nicknameKey, parseAlias, parseNickname, saveAlias, saveNickname, takeChosenLabel } from '../src/lib/alias';
@@ -97,8 +97,8 @@ function inbox() {
     sha256B64url: async (text: string) => text,
     senderInfo: (value: any) => ({ key: value.nick, name: value.nick, initials: 'X', color: 'red', nick: value.nick }),
     noteMember: (signer: string) => scope.trusted.has(signer),
-    getInitials: () => 'X', followIncoming: noop, dropTyper: noop, noteUnread: noop, autoPreview: noop, clearOnceTimer: noop,
-    autoPreviews: () => false, document: { getElementById: () => null }, prefersReducedMotion: () => true,
+    getInitials: () => 'X', followIncoming: noop, dropTyper: noop, noteUnread: noop, autoPreview: noop, clearOnceTimer: noop, releasePreview: noop, previewNewest: noop,
+    takePreview: () => false, keepRows: (rows: unknown[]) => rows, document: { getElementById: () => null }, prefersReducedMotion: () => true,
     forgetLocalMessage: noop, storeLocalSigned: async (id: string) => { stored.push(id); },
     applyReaction: (...args: unknown[]) => scope.reactions.push(args), applyMemberEvent: noop,
     handleCallSignal: async (signal: any) => { scope.handled.push(signal.from); },
@@ -490,7 +490,7 @@ function people(extra: Record<string, unknown> = {}) {
     dict, t: (words: Record<string, string>, key: string) => words[key] ?? key, aliasName, aliasColor, aliasKey, parseAlias, parseNickname, nicknameKey,
     getInitials: () => 'X', safeColor: () => 'red', messageTime, bindLabel, noteLabel, labelSettled, saveTrustTable: noop, isDuplicateMemberNotice,
     trustTable: {}, trustRoom: 'room', members: new Map(), memberList: [], mySignerId: 'me', nickname: 'Dan', alias: { a: 0, n: 0, h: 0 }, identity: { name: 'Dan' },
-    messages: [], recentMemberNotices: [], liveClients: new Map(), verified: true, safetyPrompt: null, safetyPromptSeen: new Set(), reactionBook: new ReactionBook(),
+    messages: [], recentMemberNotices: [], keepRows: (rows: unknown[]) => rows, liveClients: new Map(), verified: true, safetyPrompt: null, safetyPromptSeen: new Set(), reactionBook: new ReactionBook(),
     safetyNumber: async () => 'safety', keyCode: async () => 'code', ...extra,
   };
   return { scope, ...load(PEOPLE, scope) } as Record<string, any>;
@@ -530,11 +530,12 @@ test('a rename notice speaks only for its signer, from a name that key held', ()
 
 test('a refused notice is not stored and cannot return with the history', async () => {
   const { scope, stored, deliver } = inbox();
+  const alice = `${'A'.repeat(43)}.${'A'.repeat(43)}`;
   scope.applyMemberEvent = () => false;
-  await deliver('mallory', { type: 'member-event', id: own('mallory', 'n'), kind: 'left', name: 'alice' });
+  await deliver('mallory', { type: 'member-event', id: own('mallory', 'n'), kind: 'left', name: alice });
   assert.deepEqual(stored, []);
   scope.applyMemberEvent = () => true;
-  await deliver('mallory', { type: 'member-event', id: own('mallory', 'n2'), kind: 'left', name: 'alice' });
+  await deliver('mallory', { type: 'member-event', id: own('mallory', 'n2'), kind: 'left', name: alice });
   assert.equal(stored.length, 1);
 });
 
@@ -840,7 +841,7 @@ function burner(storage = memoryStorage()) {
   Object.assign(scope, {
     localStorage: storage, seenMessageIds: new Set(), messages: [{ id: target, mine: true, text: 'x', pk: 'me' }], burnConfirmMsg: null, appMode: true, dict: {},
     t: (_dict: unknown, key: string) => key, notices: [] as string[], onNotice: (text: string) => scope.notices.push(text), alias: {}, aliasWire: noop, nickname: null,
-    ownedId, genId: () => Math.random().toString(16).slice(2).padEnd(16, '0').slice(0, 16), clearOnceTimer: noop, previewAborts: new Map(), reactionBook: { forget: noop },
+    ownedId, genId: () => Math.random().toString(16).slice(2).padEnd(16, '0').slice(0, 16), clearOnceTimer: noop, previewAborts: new Map(), releasePreview: noop, reactionBook: { forget: noop },
     document: { getElementById: () => null }, prefersReducedMotion: () => true, forgetLocalMessage: noop, markSlowLater: noop, patchMessage: noop, setInterval: () => 1,
     ackWatch: undefined, ACK_MAX_TRIES: 3, onceClearTimers: new Map(), ONCE_CLEAR_MS: 1, autoPreviews: () => false,
     buildContent: async (payload: any) => ({ signed: 'signed', wire: `${payload.type} ${payload.target}` }),
@@ -939,7 +940,7 @@ function uploader() {
     buildContent: async (payload: any) => { payloads.push(payload); return { signed: 'signed', wire: 'wire' }; }, transmit: () => true,
     storeLocalSigned: async (id: string) => { stored.push(id); }, isPreviewable: () => false, autoPreview: noop, TEXT_AS_FILE_LIMIT: 2000, parseBurnSuffix, inputText: '',
     onNotice: noop, fileError: '', uploadSnap: null,
-    sendMessage: async () => { payloads.push('text'); }, clock: Date.now(), scheduleClock: Date.now(), scheduledDrafts: [], clearOnceTimer: noop, previewAborts: new Map(), reactionBook: { forget: noop },
+    sendMessage: async () => { payloads.push('text'); }, clock: Date.now(), scheduleClock: Date.now(), scheduledDrafts: [], clearOnceTimer: noop, previewAborts: new Map(), releasePreview: noop, reactionBook: { forget: noop },
   };
   const fns = load([
     'sendFile', 'queueFileMessage', 'flushOutbox', 'messageLifetime', 'soleRecipient', 'membersKnown', 'cancelled', 'seenKey', 'genMessageId', 'handleSend', 'tick', 'retryQueued', 'markSlowLater', 'SLOW_SEND_MS', 'slowTimers', 'failedPayloads',
@@ -1033,8 +1034,9 @@ test('a long message keeps the timer it ends with', async () => {
 
 test('attachments are fetched from a bounded list under a preview budget and stop when cancelled', async () => {
   const calls: any[] = [];
+  let sealedWithKey = true;
   const scope: any = {
-    AUTO_PREVIEW_DOWNLOAD_BYTES, PREVIEW_TIMEOUT_MS: 30_000, downloadSources: (urls: string[]) => urls.slice(0, 2),
+    previewTransferBytes, PREVIEW_TIMEOUT_MS: 30_000, isKeyEnvelope: () => sealedWithKey, downloadSources: (urls: string[]) => urls.slice(0, 2),
     downloadFirstSource: async (urls: string[], hooks: any, limits: any) => {
       calls.push({ urls, limits });
       for (const url of urls) { hooks.onSource?.(url); return { url, bytes: new Uint8Array(1) }; }
@@ -1044,12 +1046,17 @@ test('attachments are fetched from a bounded list under a preview budget and sto
     decryptData: async () => ({ data: new Uint8Array(1), name: 'n' }),
   };
   const { openChatFile } = load(['openChatFile'], scope);
-  const msg = { file: { urls: ['a', 'b', 'c'], key: 'k' } };
+  const msg = { file: { urls: ['a', 'b', 'c'], key: 'k', size: 8 * 1024 * 1024 } };
   const abort = new AbortController();
   assert.ok(await openChatFile(msg, abort.signal));
   assert.deepEqual(calls[0], { urls: ['a', 'b'], limits: { budget: AUTO_PREVIEW_DOWNLOAD_BYTES, timeoutMs: 30_000 } });
   assert.ok(await openChatFile(msg));
   assert.deepEqual(calls[1].limits, {});
+  await openChatFile({ file: { ...msg.file, size: 1024 * 1024 } }, abort.signal);
+  assert.equal(calls[2].limits.budget, 1.125 * 1024 * 1024 + 256 * 1024, 'a small file may not transfer as much as a large one');
+  sealedWithKey = false;
+  scope.decryptData = async () => assert.fail('a password envelope would cost a derivation');
+  assert.equal(await openChatFile(msg), null);
   abort.abort();
   assert.equal(await openChatFile(msg, abort.signal), null);
 });
@@ -1063,7 +1070,7 @@ test('large files wait for the download button and an oversized image is never d
     stickToBottom: false, getFileExt: () => 'png', isPreviewable: () => true, withPreviewSlot: (run: () => unknown) => run(),
     openChatFile: async () => { fetched++; return { data: bomb }; }, decodeImage: async () => assert.fail('decoded'), scrollToBottom: noop,
   };
-  const { autoPreview } = load(['autoPreview', 'autoPreviews'], scope);
+  const { autoPreview } = load(['autoPreview', 'autoPreviews', 'heldPreviews', 'releasePreview', 'trimPreviews'], Object.assign(scope, { overflow, PREVIEW_MEMORY, lightbox: null }));
   const large: any = { id: 'l', file: { name: 'a.png', size: 100 * 1024 * 1024 } };
   await autoPreview(large);
   assert.equal(fetched, 0);
@@ -1077,7 +1084,7 @@ test('large files wait for the download button and an oversized image is never d
 test('a message without a usable time expires, and its file counts as gone', () => {
   const now = Date.now();
   const scope: any = {
-    clock: now, scheduleClock: now, scheduledDrafts: [], clearOnceTimer: noop, previewAborts: new Map(), reactionBook: { forget: noop },
+    clock: now, scheduleClock: now, scheduledDrafts: [], clearOnceTimer: noop, previewAborts: new Map(), releasePreview: noop, reactionBook: { forget: noop },
     FILE_LIFETIME_MS: 86_400_000, CLOCK_SKEW_MS,
     messages: [{ id: 'nan', ttl: 5, time: NaN }, { id: 'live', ttl: 0, time: now }, { id: 'ok', ttl: 60, time: now, remaining: 60 }],
   };
@@ -1373,7 +1380,150 @@ test('per-room bookkeeping that members can grow forgets its oldest entries past
   const seen = new CappedSet<string>(3);
   for (const id of ['a', 'b', 'c', 'd']) seen.add(id);
   assert.deepEqual([...seen], ['b', 'c', 'd']);
-  const signers = new CappedMap<string, string>(2);
-  signers.set('one', 'x').set('two', 'y').set('three', 'z');
-  assert.deepEqual([...signers.keys()], ['two', 'three']);
+});
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+function previews(budget = new PreviewBudget()) {
+  const urls = { made: 0, live: new Set<string>(), revoked: [] as string[] };
+  const fetched: string[] = [];
+  const scope: any = {
+    autoPreviewAllowed, previewableImage, previewTransferBytes, overflow, PREVIEW_MEMORY, SEND_PREVIEW_REQUESTS, PreviewBudget: function () { return budget; },
+    previewAborts: new Map(), lightbox: null, closeLightbox: () => { scope.lightbox = null; }, clearOnceTimer: noop, reactionBook: { forget: noop },
+    downloadSources: (list: string[]) => list, isSendUrl: (url: string) => url.startsWith('send'), clock: Date.now(), scheduleClock: Date.now(), scheduledDrafts: [],
+    openChatFile: async (msg: any) => { fetched.push(msg.id); return { data: scope.bytes?.(msg) ?? new Uint8Array(PNG) }; }, decodeImage: async () => { await scope.decoding; return { width: 1, height: 1 }; },
+    URL: {
+      createObjectURL: () => { const url = `blob:${++urls.made}`; urls.live.add(url); return url; },
+      revokeObjectURL: (url: string) => { assert.ok(urls.live.delete(url), `${url} is revoked once`); urls.revoked.push(url); },
+    },
+    messages: [], stickToBottom: false, scrollToBottom: noop, ...burnScope(), forgetLocalMessage: noop, burnConfirmMsg: null,
+    document: { getElementById: () => null }, prefersReducedMotion: () => true,
+  };
+  const fns = load([
+    'IMAGE_EXTS', 'TEXT_EXTS', 'IMAGE_MIME', 'getFileExt', 'PREVIEW_CONCURRENCY', 'previewActive', 'previewWaiting', 'withPreviewSlot', 'isPreviewable', 'autoPreviews', 'fileGone', 'FILE_LIFETIME_MS',
+    'previewBudget', 'heldPreviews', 'takePreview', 'previewNewest', 'releasePreview', 'trimPreviews', 'autoPreview', 'tick', ...BURNS, 'removeBurnedMessage',
+  ], scope);
+  const row = (id: string, pk = 'mallory', extra: Record<string, unknown> = {}) => {
+    const msg: any = { id, pk, mine: false, time: Date.now(), ttl: 0, revealed: true, file: { name: 'a.png', size: 70, urls: ['u'] }, ...extra };
+    scope.messages = [...scope.messages, msg];
+    return msg;
+  };
+  return { ...fns, scope, urls, fetched, row } as Record<string, any>;
+}
+
+test('a member cannot make this browser download previews without end, and others still get theirs', () => {
+  let now = 1_000_000;
+  const { row, takePreview, scope } = previews(new PreviewBudget(() => now));
+  const taken = (pk: string, count: number, extra = {}) => Array.from({ length: count }, (_, i) => takePreview(row(`${pk}${i}`, pk, extra))).filter(Boolean).length;
+  assert.equal(taken('mallory', 100), 20);
+  assert.equal(taken('alice', 5), 5);
+  const send = { file: { name: 'a.png', size: 70, urls: ['send1', 'send2'] } };
+  assert.equal(taken('bob', 10, send), 2);
+  for (let i = 0; i < 20; i++) taken(`key${i}`, 20);
+  assert.equal(taken('carol', 1), 0, 'all previews together leave room for the member\'s own downloads');
+  now += 60_000;
+  assert.equal(taken('mallory', 100, { file: { name: 'a.png', size: 8 * 1024 * 1024, urls: ['u'] } }), 11, 'large files run out of bytes first');
+  assert.equal(taken('alice', 1, { time: scope.clock - 2 * 86_400_000 }), 0, 'an expired file is not asked for');
+  assert.equal(taken('alice', 5), 5);
+});
+
+test('history spends the preview budget on the newest attachments', async () => {
+  const { row, previewNewest, fetched, scope } = previews();
+  for (let i = 0; i < 30; i++) row(`m${i}`);
+  previewNewest();
+  await settled();
+  assert.deepEqual(fetched, Array.from({ length: 20 }, (_, i) => `m${29 - i}`));
+  assert.equal(scope.messages[0].previewState, undefined, 'the rest keep their download button');
+  assert.equal(scope.messages[29].previewState, 'ready');
+});
+
+test('a preview is released once its message is burned, expires or is removed while it decodes', async () => {
+  for (const remove of ['burn', 'expire'] as const) {
+    for (const decoding of [false, true]) {
+      const app = previews();
+      const slow = gate();
+      if (decoding) app.scope.decoding = slow.wait;
+      const msg = app.row(own('mallory', 'x'), 'mallory', remove === 'expire' ? { ttl: 60, remaining: 60 } : {});
+      const done = app.autoPreview(msg);
+      await settled();
+      assert.equal(app.urls.live.size, 1);
+      if (remove === 'burn') app.removeBurnedMessage(msg.id);
+      else {
+        msg.time = 0;
+        app.tick();
+      }
+      slow.open();
+      await done;
+      assert.deepEqual(app.scope.messages, []);
+      assert.deepEqual([app.urls.live.size, app.urls.revoked.length, app.heldPreviews.size], [0, 1, 0], `${remove} ${decoding}`);
+      assert.equal(app.scope.previewAborts.size, 0);
+    }
+  }
+  assert.match(component, /for \(const id of \[\.\.\.heldPreviews\.keys\(\)\]\) releasePreview\(id\);/, 'closing the room releases the rest');
+});
+
+test('a preview reaches a row that was replaced while it loaded', async () => {
+  const app = previews();
+  const slow = gate();
+  app.scope.decoding = slow.wait;
+  const done = app.autoPreview(app.row('x'));
+  await settled();
+  app.scope.messages = app.scope.messages.map((msg: any) => ({ ...msg, keyWarning: false }));
+  slow.open();
+  await done;
+  assert.equal(app.scope.messages[0].previewState, 'ready');
+  assert.ok(app.urls.live.has(app.scope.messages[0].preview.url));
+});
+
+test('previews kept in memory are limited for each sender, oldest first', async () => {
+  const app = previews();
+  app.scope.overflow = (entries: any, sender: any, _cost: any, limits: any) => overflow(entries, sender, () => 40 * 1024 * 1024, limits);
+  await app.autoPreview(app.row('alice', 'alice'));
+  for (let i = 0; i < 5; i++) await app.autoPreview(app.row(`m${i}`));
+  assert.deepEqual(app.scope.messages.map((msg: any) => msg.previewState), ['ready', 'failed', 'failed', 'ready', 'ready', 'ready']);
+  assert.equal(app.urls.live.size, 4);
+});
+
+test('a flood of rows pushes out the flooder, not the rest of the room', async () => {
+  const { scope, deliver } = inbox();
+  Object.assign(scope, { rowCost, ROW_MEMORY, overflow });
+  Object.assign(scope, load(['keepRows'], scope));
+  await deliver('alice', says('alice', 'a', 'kept'));
+  scope.messages.push({ id: 'mine', mine: true, text: 'x'.repeat(ROW_MEMORY.perSender + 1), pk: 'me' });
+  for (let i = 0; i < 100; i++) await deliver('mallory', says('mallory', `m${i}`, 'x'.repeat(200_000)));
+  const from = (pk: string) => scope.messages.filter((msg: any) => msg.pk === pk);
+  assert.equal(from('alice').length, 1);
+  assert.equal(from('me').length, 1);
+  assert.equal(from('mallory').length, 78);
+  assert.equal(from('mallory').at(-1).id, own('mallory', 'm99'));
+  const honest = { text: 'x'.repeat(2000), signed: 'x'.repeat(8000) };
+  assert.ok(1000 * rowCost(honest) <= ROW_MEMORY.perSender, 'everything a reload restores fits');
+});
+
+test('past the total the heaviest sender gives way first', () => {
+  const entries = [...'abc'.repeat(2), ...'m'.repeat(9)].map((pk, id) => ({ pk, id }));
+  const kept = (limits: { perSender: number; total: number }) => {
+    const dropped = overflow(entries, ({ pk }) => pk, () => 1, limits);
+    return entries.filter((entry) => !dropped.has(entry)).map(({ pk }) => pk).join('');
+  };
+  assert.equal(kept({ perSender: 9, total: 15 }), 'abcabcmmmmmmmmm');
+  assert.equal(kept({ perSender: 5, total: 15 }), 'abcabcmmmmm');
+  assert.equal(kept({ perSender: 9, total: 8 }), 'abcabcmm');
+  assert.equal([...overflow(entries, ({ pk }) => pk, () => 1, { perSender: 9, total: 14 })][0].id, 6, 'its oldest entry');
+});
+
+test('a long quoted message is parsed once, however often the list changes or its sender is renamed', async () => {
+  const { scope, deliver } = inbox();
+  let parsed = 0;
+  const quotes: any = { t: (_dict: unknown, key: string) => key, dict: {}, safeColor: () => 'red', sealedOnce: () => false, plainSnippet: (text: string) => { parsed++; return text.slice(0, 9); } };
+  const { quoteOf } = load(['quoteOf', 'messageSnippet', 'snippetCache'], quotes);
+  await deliver('mallory', says('mallory', 'long', 'x'.repeat(1000)));
+  const id = own('mallory', 'long');
+  for (let i = 0; i < 50; i++) {
+    if (i % 10 === 0) await deliver('mallory', { type: 'rename', nick: `Mal${i}` });
+    assert.equal(quoteOf(id, new Map(scope.messages.map((msg: any) => [msg.id, msg]))).text, 'x'.repeat(9));
+  }
+  assert.equal(parsed, 1);
+  scope.messages[0].text = 'changed';
+  assert.equal(quoteOf(id, new Map([[id, scope.messages[0]]])).text, 'changed');
 });

@@ -34,6 +34,11 @@ export function formatClock(seconds: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+/** A waveform as it travels with the message: one whole percentage per bar. */
+export function validVoicePeaks(value: unknown): value is number[] {
+  return Array.isArray(value) && value.length === VOICE_BARS && value.every((v) => Number.isInteger(v) && v >= 0 && v <= 100);
+}
+
 export type VoiceRecording = { blob: Blob; type: string; seconds: number };
 
 export const VOICE_BARS = 40;
@@ -49,11 +54,13 @@ export function placeholderPeaks(seed: string, bars = VOICE_BARS): number[] {
   });
 }
 
+// Decoding expands audio many times over, so this is only for a recording made here. A received message brings its own peaks.
 export async function voicePeaks(blob: Blob, seconds: number, bars = VOICE_BARS): Promise<number[] | null> {
   const Ctx = typeof window === 'undefined' ? undefined : window.AudioContext ?? (window as any).webkitAudioContext;
   if (!Ctx || seconds > PEAKS_MAX_SECONDS) return null;
-  const ctx: AudioContext = new Ctx();
+  let ctx: AudioContext | undefined;
   try {
+    ctx = new Ctx() as AudioContext;
     const data = (await ctx.decodeAudioData(await blob.arrayBuffer())).getChannelData(0);
     const size = Math.max(1, Math.floor(data.length / bars));
     const step = Math.max(1, Math.floor(size / 256));
@@ -64,11 +71,11 @@ export async function voicePeaks(blob: Blob, seconds: number, bars = VOICE_BARS)
       return n ? Math.sqrt(sum / n) : 0;
     });
     const max = Math.max(...rms);
-    return max > 0 ? rms.map((v) => Math.max(0.12, Math.sqrt(v / max))) : null;
+    return max > 0 ? rms.map((v) => Math.round(100 * Math.max(0.12, Math.sqrt(v / max)))) : null;
   } catch {
     return null;
   } finally {
-    void ctx.close().catch(() => {});
+    void ctx?.close().catch(() => {});
   }
 }
 

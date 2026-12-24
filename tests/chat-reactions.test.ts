@@ -106,14 +106,20 @@ test('a quoted message is one line of plain text that keeps spoilers hidden', ()
 test('member events are content and validate only in their exact shape', () => {
   const room = 'room';
   const stamp = (value: Record<string, unknown>) => JSON.parse(stampPayload(JSON.stringify(value), room));
+  const signer = `${'A'.repeat(43)}.${'A'.repeat(43)}`;
   assert.equal(isContent({ type: 'member-event' }), true);
   assert.equal(validPayload(stamp({ type: 'member-event', id: 'e1', kind: 'joined' }), room), true);
-  assert.equal(validPayload(stamp({ type: 'member-event', id: 'e1', kind: 'left', name: 'Dast' }), room), true);
-  assert.equal(validPayload(stamp({ type: 'member-event', id: 'e1', kind: 'renamed', from: 'a', to: 'b' }), room), true);
+  assert.equal(validPayload(stamp({ type: 'member-event', id: 'e1', kind: 'left', name: signer }), room), true);
+  assert.equal(validPayload(stamp({ type: 'member-event', id: 'e1', kind: 'renamed', from: '2-1-30', to: 'Nick_1' }), room), true);
   assert.equal(validPayload(stamp({ type: 'member-event', id: 'e1', kind: 'left' }), room), false);
   assert.equal(validPayload(stamp({ type: 'member-event', id: 'e1', kind: 'renamed', from: 'a' }), room), false);
   assert.equal(validPayload(stamp({ type: 'member-event', id: 'e1', kind: 'kicked', name: 'a' }), room), false);
   assert.equal(validPayload(stamp({ type: 'member-event', id: 'e1', kind: 'left', name: 'x'.repeat(129) }), room), false);
+  assert.equal(validPayload(stamp({ type: 'member-event', id: 'e1', kind: 'left', name: 'Dast' }), room), false);
+  for (const label of ['The admin', 'x'.repeat(25), '']) {
+    assert.equal(validPayload(stamp({ type: 'member-event', id: 'e1', kind: 'renamed', from: label, to: 'b' }), room), false);
+    assert.equal(validPayload(stamp({ type: 'member-event', id: 'e1', kind: 'renamed', from: 'a', to: label }), room), false);
+  }
 });
 
 test('a reaction names its author the way the caller resolves their key', () => {

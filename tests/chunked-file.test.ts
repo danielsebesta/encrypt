@@ -118,3 +118,17 @@ test('legacy completed multipart still downloads and burns once via Node store',
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a file cut into more chunks than the largest real one needs is refused before any chunk is opened', async (t) => {
+  const seal = async (bytes: number) => {
+    const { envelope, parts } = await sealChunkedFile(new Uint8Array(bytes), 'k', 'a.png', { chunkSize: 1 });
+    return new Uint8Array(Buffer.concat([envelope, ...parts]));
+  };
+  const [allowed, excessive] = [await seal(128), await seal(129)];
+  const derive = t.mock.method(crypto.subtle, 'deriveKey');
+  await assert.rejects(openChunkedFile(excessive, 'k'), /Invalid chunked envelope/);
+  const refused = derive.mock.callCount();
+  assert.ok(refused < 10, `${refused} derivations`);
+  assert.equal((await openChunkedFile(allowed, 'k')).data.length, 128);
+  assert.ok(derive.mock.callCount() - refused >= 128);
+});
