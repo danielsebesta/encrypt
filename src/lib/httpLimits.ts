@@ -61,8 +61,8 @@ export async function readLimited(source: Request | Response, limit: number, tim
   } finally { clearTimeout(timer); reader.releaseLock(); }
 }
 
-export async function readJsonLimited(request: Request, limit = 16384): Promise<any> {
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readLimited(request, limit, 10_000)));
+export async function readJsonLimited(source: Request | Response, limit = 16384): Promise<any> {
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readLimited(source, limit, 10_000)));
 }
 
 export async function fetchNoRedirect(input: string | URL, init: RequestInit = {}): Promise<Response> {

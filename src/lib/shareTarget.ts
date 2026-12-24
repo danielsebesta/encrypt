@@ -45,6 +45,13 @@ export function composeSharedText(meta: Pick<SharedMeta, 'title' | 'text' | 'url
     .join('\n');
 }
 
+const APP_WINDOW = ['standalone', 'fullscreen', 'minimal-ui', 'window-controls-overlay'].map((mode) => `(display-mode: ${mode})`).join(', ');
+
+// Only the installed app can receive a share, so anything waiting in a browser tab was put there by a website.
+function inAppWindow(): boolean {
+  return typeof matchMedia === 'function' && matchMedia(APP_WINDOW).matches;
+}
+
 export async function takeSharedContent(): Promise<SharedContent | null> {
   try {
     if (typeof caches === 'undefined' || !(await caches.has(SHARE_INBOX))) return null;
@@ -52,6 +59,7 @@ export async function takeSharedContent(): Promise<SharedContent | null> {
     return null;
   }
   try {
+    if (!inAppWindow()) return null;
     const inbox = await caches.open(SHARE_INBOX);
     const stored = await inbox.match(SHARE_META_PATH);
     const meta = parseSharedMeta(stored ? await stored.json() : null);

@@ -1,10 +1,12 @@
 import { huffmanPack, huffmanUnpack } from './huffman';
 import { COVER_LANGS } from './coverTable';
 import type { CoverLang } from './coverTable';
+import { readLimited } from '../httpLimits';
 
 const RAW = 0;
 const DEFLATE = 1;
 const HUFFMAN = 2;
+export const MAX_MESSAGE_BYTES = 1024 * 1024;
 
 async function deflateRaw(data: Uint8Array): Promise<Uint8Array | null> {
   if (typeof CompressionStream === 'undefined') return null;
@@ -20,7 +22,7 @@ async function inflateRaw(data: Uint8Array): Promise<Uint8Array | null> {
   if (typeof DecompressionStream === 'undefined') return null;
   try {
     const stream = new Blob([data as Uint8Array<ArrayBuffer>]).stream()!.pipeThrough(new DecompressionStream('deflate-raw'));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+    return await readLimited(new Response(stream), MAX_MESSAGE_BYTES);
   } catch {
     return null;
   }
@@ -28,6 +30,7 @@ async function inflateRaw(data: Uint8Array): Promise<Uint8Array | null> {
 
 export async function packContent(text: string, lang: CoverLang): Promise<Uint8Array> {
   const raw = new TextEncoder().encode(text);
+  if (raw.length > MAX_MESSAGE_BYTES) throw new Error('Message too large');
   let flag = RAW;
   let payload: Uint8Array = raw;
   const deflated = await deflateRaw(raw);

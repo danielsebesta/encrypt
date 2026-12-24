@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { huffmanPack, huffmanUnpack } from '../src/lib/chatCipher/huffman';
-import { packContent, unpackContent } from '../src/lib/chatCipher/compress';
+import { MAX_MESSAGE_BYTES, packContent, unpackContent } from '../src/lib/chatCipher/compress';
 import { COVER_LANGS, type CoverLang } from '../src/lib/chatCipher/coverTable';
 
 function seeded(seed: number) {
@@ -80,4 +80,19 @@ test('sealed content names its own language model, whatever cover carries it', a
   }
   await assert.rejects(() => unpackContent(new Uint8Array([2 + COVER_LANGS.length, 0])), /Unsupported/);
   await assert.rejects(() => unpackContent(new Uint8Array([255, 0])), /Unsupported/);
+});
+
+test('a sealed message expands only up to the size a sender may write', async () => {
+  const sealedZeros = async (bytes: number) => {
+    const packed = new Uint8Array(await new Response(new Blob([new Uint8Array(bytes)]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+    const content = new Uint8Array(1 + packed.length);
+    content[0] = 1;
+    content.set(packed, 1);
+    return content;
+  };
+  await assert.rejects(() => sealedZeros(MAX_MESSAGE_BYTES + 1).then(unpackContent), /does not decompress/);
+  await assert.rejects(() => sealedZeros(16 * 1024 * 1024).then(unpackContent), /does not decompress/);
+  const longest = 'a'.repeat(MAX_MESSAGE_BYTES);
+  assert.equal(await unpackContent(await packContent(longest, 'en')), longest);
+  await assert.rejects(() => packContent(`${longest}a`, 'en'), /Message too large/);
 });

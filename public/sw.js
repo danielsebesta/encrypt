@@ -78,7 +78,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (request.method === 'POST') {
-    if (url.pathname === '/share-target') event.respondWith(receiveShare(request));
+    if (url.pathname === '/share-target') event.respondWith(fromOtherSite(request) ? openShareForm() : receiveShare(request));
     return;
   }
   if (request.method !== 'GET' || request.cache === 'no-store' || request.headers.has('range')) return;
@@ -143,6 +143,18 @@ async function navigateWithAppFallback(request) {
   }
 }
 
+function openShareForm() {
+  return Response.redirect(new URL('/app?tab=files', self.location.origin).href, 303);
+}
+
+// A share sheet launch has no website behind it: the referrer is empty or an app and Origin is missing or "null".
+// A site can hide itself the same way, so takeSharedContent also asks for the installed app's window.
+function fromOtherSite(request) {
+  if (request.mode !== 'navigate' || request.destination !== 'document') return true;
+  return [request.referrer, request.headers.get('origin')].some(source =>
+    /^https?:/i.test(source || '') && new URL(source).origin !== self.location.origin);
+}
+
 async function receiveShare(request) {
   await caches.delete(SHARE_INBOX);
   try {
@@ -159,6 +171,6 @@ async function receiveShare(request) {
   } catch {
     await caches.delete(SHARE_INBOX);
   }
-  return Response.redirect(new URL('/app?tab=files', self.location.origin).href, 303);
+  return openShareForm();
 }
 // Only the /app shell and hashed build assets are cached, so the app opens offline. API, upload and room traffic always uses the network.

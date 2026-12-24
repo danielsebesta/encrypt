@@ -3,10 +3,6 @@ import { fetchSendEncryptedBlob, isBareSendUrl, SEND_AUTH_KEY_HEADER, validSendA
 
 export const prerender = false;
 
-function bytesToArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-}
-
 function error(message: string, status: number): Response {
   return new Response(JSON.stringify({ error: message }), { status, headers: { 'Content-Type': 'application/json' } });
 }
@@ -19,7 +15,7 @@ export const GET: APIRoute = async ({ url, request }) => {
 
   try {
     const data = await fetchSendEncryptedBlob(targetUrl, undefined, authKey);
-    return new Response(bytesToArrayBuffer(data), {
+    return new Response(data as Uint8Array<ArrayBuffer>, {
       status: 200,
       headers: {
         'Content-Type': 'application/octet-stream',

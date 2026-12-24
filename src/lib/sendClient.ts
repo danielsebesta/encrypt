@@ -1,4 +1,4 @@
-import { readLimited, MAX_FIRST_PARTY_BYTES, MAX_TRANSFER_BYTES, SLOW_TRANSFER_TIMEOUT_MS, fetchNoRedirect } from './httpLimits';
+import { readJsonLimited, readLimited, MAX_FIRST_PARTY_BYTES, MAX_TRANSFER_BYTES, SLOW_TRANSFER_TIMEOUT_MS, fetchNoRedirect } from './httpLimits';
 import { readResponseProgress, type ByteProgress } from './httpProgress';
 import { parseAllowedFetchUrl } from './sendAllowlist';
 import { trimTrailing } from './trailing';
@@ -14,6 +14,7 @@ export const MAX_DOWNLOAD_SOURCES = 2;
 export const DOWNLOAD_BUDGET_BYTES = MAX_FIRST_PARTY_BYTES + MAX_TRANSFER_BYTES;
 const DEFAULT_TIME_LIMIT = 604800;
 const DEFAULT_DOWNLOAD_LIMIT = 100;
+const MAX_UPLOAD_ANSWER_BYTES = 8192;
 
 const encoder = new TextEncoder();
 type DebugFn = (message: string) => void;
@@ -488,13 +489,20 @@ export async function prepareSendUpload(data: Uint8Array, filename: string, file
   };
 }
 
+/** The instance answered and refused this one request, which says nothing about whether it works for others. */
+export class SendRefusedError extends Error {}
+
+export function sendUploadTimeoutMs(bytes: number): number {
+  return 30_000 + Math.ceil(bytes / 1024);
+}
+
 export async function proxySendUpload(baseUrl: string, encryptedBytes: Uint8Array, metadataB64: string, authHeader: string, onDebug?: DebugFn, timeLimit = DEFAULT_TIME_LIMIT, dlimit = DEFAULT_DOWNLOAD_LIMIT): Promise<string> {
   const normalizedBaseUrl = normalizeSendBaseUrl(baseUrl);
   onDebug?.(`Send ${normalizedBaseUrl}: proxying pre-encrypted upload (${encryptedBytes.byteLength} bytes, timeLimit=${timeLimit}s, dlimit=${dlimit})`);
 
   const res = await fetchNoRedirect(`${normalizedBaseUrl}/api/upload`, {
     method: 'POST',
-    signal: AbortSignal.timeout(30_000 + Math.ceil(encryptedBytes.byteLength / 1024)),
+    signal: AbortSignal.timeout(sendUploadTimeoutMs(encryptedBytes.byteLength)),
     headers: {
       'Authorization': authHeader,
       'X-File-Metadata': metadataB64,
@@ -502,14 +510,16 @@ export async function proxySendUpload(baseUrl: string, encryptedBytes: Uint8Arra
       'X-Download-Limit': String(dlimit),
       'Content-Type': 'application/octet-stream',
     },
-    body: bytesToArrayBuffer(encryptedBytes),
+    body: encryptedBytes as Uint8Array<ArrayBuffer>,
   });
   onDebug?.(`Send ${normalizedBaseUrl}: HTTP upload response ${res.status}`);
   if (!res.ok) {
-    throw new Error(`Send upload failed: HTTP ${res.status}`);
+    await res.body?.cancel().catch(() => {});
+    const message = `Send upload failed: HTTP ${res.status}`;
+    throw res.status >= 400 && res.status < 500 ? new SendRefusedError(message) : new Error(message);
   }
 
-  const uploadInfo = await res.json() as any;
+  const uploadInfo = await readJsonLimited(res, MAX_UPLOAD_ANSWER_BYTES);
   if (!uploadInfo?.url) {
     throw new Error('Send upload failed: missing URL');
   }
@@ -654,6 +664,13 @@ export async function decryptSendBlob(encryptedBytes: Uint8Array, urlString: str
 }
 
 export const SEND_AUTH_KEY_HEADER = 'X-Send-Auth-Key';
+
+const SEND_AUTH_RE = /^send-v1 [A-Za-z0-9_-]{86}$/;
+const SEND_METADATA_RE = /^[A-Za-z0-9_-]{24,4096}$/;
+
+export function validSendUploadHeaders(auth: string, metadata: string): boolean {
+  return SEND_AUTH_RE.test(auth) && SEND_METADATA_RE.test(metadata);
+}
 
 export function validSendAuthKey(value: string | null): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{86}$/.test(value);
