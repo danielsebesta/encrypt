@@ -5,7 +5,7 @@ import { createContext, runInContext } from 'node:vm';
 import { transformSync } from 'esbuild';
 import { beginWipeEpoch, endWipeEpoch, isWipeInProgress } from '../src/lib/appWipe';
 import { loadNotifyPref, saveNotifyPref } from '../src/lib/chatAttention';
-import { storePushRevocationInfo } from '../src/lib/pushClient';
+import { dropWithdrawal, forgetPushSubscriptionForRoom, loadPushRevocationInfo, storePushRevocationInfo } from '../src/lib/pushClient';
 import { roomSecret } from '../src/lib/roomAccess';
 import { forgetRoom, type RoomEntry } from '../src/lib/roomVault';
 import { generateVapidKeys } from '../src/lib/webPush';
@@ -190,8 +190,54 @@ test('a withdrawal that did not reach the relay is reported and kept for the nex
   assert.equal(await (await forgetRoom(room)).pushEnded, true, 'nothing is left to withdraw');
 });
 
-test('no warning for a room that was muted before, or whose subscription is gone', async () => {
+test('a registration on record is withdrawn or reported although notifications are off', async () => {
   saveNotifyPref(localStorage, 'alpha', false);
+  assert.equal(await (await forgetRoom(room)).pushEnded, false);
+  assert.deepEqual(JSON.parse(localStorage.getItem(MUTE)!), mine);
+  assert.equal(relay.targets().length, 2);
+
+  const again = { endpoint: mine.endpoint, tag: 'E'.repeat(22) };
+  storePushRevocationInfo('alpha', again);
+  assert.equal(await (await forgetRoom(room)).pushEnded, false);
+  assert.deepEqual(JSON.parse(localStorage.getItem(MUTE)!), again, 'the latest registration is the one to withdraw');
+
+  storePushRevocationInfo('alpha', mine);
+  assert.equal(await (await forgetRoom(room, PASSWORD)).pushEnded, true);
+  assert.deepEqual(relay.targets(), [theirs.endpoint]);
+  assert.equal(localStorage.getItem(MUTE), null);
+  assert.equal(loadPushRevocationInfo('alpha'), null);
+});
+
+test('the record of a registration is never missing while a room is being forgotten', async () => {
+  let atCache: string | null = null;
+  install('caches', { open: async () => { atCache = localStorage.getItem(MUTE); throw new Error('no cache'); } });
+  await forgetPushSubscriptionForRoom('alpha');
+  assert.deepEqual(JSON.parse(atCache!), mine, 'a tab closed here can still withdraw later');
+  assert.equal(loadPushRevocationInfo('alpha'), null);
+});
+
+test('a full storage keeps the old record until the relay confirms', async () => {
+  const { setItem } = localStorage;
+  localStorage.setItem = () => { throw new Error('quota'); };
+  assert.equal(await (await forgetRoom(room)).pushEnded, false);
+  assert.deepEqual(loadPushRevocationInfo('alpha'), mine);
+  assert.equal(await (await forgetRoom(room, PASSWORD)).pushEnded, true);
+  assert.equal(loadPushRevocationInfo('alpha'), null);
+  localStorage.setItem = setItem;
+});
+
+test('a confirmation leaves the record of a newer registration alone', async () => {
+  const { pushEnded } = await forgetRoom(room, PASSWORD);
+  const newer = { endpoint: mine.endpoint, tag: 'E'.repeat(22) };
+  storePushRevocationInfo('alpha', newer);
+  assert.equal(await pushEnded, true);
+  assert.equal(localStorage.getItem(MUTE), null);
+  assert.deepEqual(loadPushRevocationInfo('alpha'), newer);
+});
+
+test('no warning for a room whose mute was confirmed, or whose subscription is gone', async () => {
+  saveNotifyPref(localStorage, 'alpha', false);
+  dropWithdrawal('alpha', { tag: mine.tag });
   assert.equal(await (await forgetRoom(room)).pushEnded, true);
 
   storePushRevocationInfo('alpha', mine);

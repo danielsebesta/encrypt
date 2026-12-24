@@ -163,30 +163,24 @@ function otherNotifyRooms(storage: Storage): boolean {
   }
 }
 
-function holdsRegistration(roomId: string, storage: Storage): boolean {
-  try {
-    return loadNotifyPref(storage, roomId) || storage.getItem(`${MUTE_PREFIX}${roomId}`) !== null;
-  } catch {
-    return true;
-  }
-}
-
 /**
  * Forgets one room's wake capability. All rooms share one browser subscription, so it is dropped only when no other room
  * uses it. Otherwise `unsubscribed` is false and the relay still holds `info` until `withdrawPush` tells it or the
- * subscription dies. `info` is null when the relay holds nothing, also after a mute it has confirmed.
+ * subscription dies. A notify preference that is off does not prove the relay let go, so `info` is null only without a record.
  */
 export async function forgetPushSubscriptionForRoom(
   roomId: string,
   storage: Storage = localStorage,
 ): Promise<{ info: PushRevocationInfo | null; unsubscribed: boolean }> {
-  const info = holdsRegistration(roomId, storage)
-    ? loadPushRevocationInfo(roomId, storage) ?? readRevocation(`${MUTE_PREFIX}${roomId}`, storage)
-    : null;
+  const muteKey = `${MUTE_PREFIX}${roomId}`;
+  const info = loadPushRevocationInfo(roomId, storage) ?? readRevocation(muteKey, storage);
+  if (info) writeRevocation(muteKey, info, storage);
+  const pending = readRevocation(muteKey, storage);
+  const kept = !info || (pending?.tag === info.tag && pending.endpoint === info.endpoint);
   saveNotifyPref(storage, roomId, false);
   try {
     storage.removeItem(`${TAG_PREFIX}${roomId}`);
-    storage.removeItem(`${REVOKE_PREFIX}${roomId}`);
+    if (kept) storage.removeItem(`${REVOKE_PREFIX}${roomId}`);
   } catch {}
   const cached = await dropCachedRoom(roomId);
   const unsubscribed = !cached && !otherNotifyRooms(storage) && (await revokeAllPushSubscriptions());
@@ -198,19 +192,19 @@ export async function forgetPushSubscriptionForRoom(
  * true once the relay confirms. Until then the withdrawal stays on record, so opening the room again finishes it.
  */
 export async function withdrawPush(roomId: string, info: PushRevocationInfo, passwords: Iterable<string>, storage: Storage = localStorage): Promise<boolean> {
-  const key = `${MUTE_PREFIX}${roomId}`;
-  writeRevocation(key, info, storage);
   const told = await Promise.all([...new Set(passwords)].map((password) => withdrawAtRelay(roomId, password, info).catch(() => false)));
   if (!told.includes(true)) return false;
   dropWithdrawal(roomId, info, storage);
   return true;
 }
 
-export function dropWithdrawal(roomId: string, info: PushRevocationInfo, storage: Storage = localStorage): void {
-  const key = `${MUTE_PREFIX}${roomId}`;
-  try {
-    if (readRevocation(key, storage)?.tag === info.tag) storage.removeItem(key);
-  } catch {}
+/** Drops the records of a registration the relay no longer holds. One made since then has another tag and stays. */
+export function dropWithdrawal(roomId: string, info: Pick<PushRevocationInfo, 'tag'>, storage: Storage = localStorage): void {
+  for (const key of [`${MUTE_PREFIX}${roomId}`, `${REVOKE_PREFIX}${roomId}`]) {
+    try {
+      if (readRevocation(key, storage)?.tag === info.tag) storage.removeItem(key);
+    } catch {}
+  }
 }
 
 // Proves the room password without joining, so members see nobody come or go and a locked room does not refuse it.
