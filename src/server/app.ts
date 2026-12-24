@@ -3,6 +3,7 @@ import { MAX_TRANSFER_BYTES, clientPrefix, routingPath } from '../lib/httpLimits
 import { applySiteBrand } from '../lib/siteBrand';
 import { PASS_HEADER, RELAY_DAILY_BYTES_PER_CLIENT, browserFetch, verifyPass, type Charge } from '../lib/uploadPass';
 import type { Platform } from '../platform/types';
+import { clientNetwork } from './budget';
 import { pageLinkHeader, renderMarkdownNotFound, renderMarkdownPage, resolveMarkdownPath, wantsMarkdown } from './markdown';
 import { handleStatus } from './status';
 import { UPLOAD_SCOPE, challengeResponse, challengeSecret, handleUploadRoute } from './upload';
@@ -69,8 +70,10 @@ function routeOf(path: string): string | null {
 export function createApp(platform: Platform) {
   const env = platform.env;
 
-  async function clientKey(request: Request, scope: string): Promise<string> {
-    const data = enc.encode(`${scope}:${clientPrefix(platform.clientIp(request) || 'local')}`);
+  const prefixOf = (request: Request) => clientPrefix(platform.clientIp(request) || 'local');
+
+  async function clientKey(scope: string, prefix: string): Promise<string> {
+    const data = enc.encode(`${scope}:${prefix}`);
     // A dedicated pepper, or one derived from the grant secret under its own label so the two HMAC uses never share a key.
     const secret = env.RATE_LIMIT_SECRET || (env.ROOM_TURN_SECRET ? `rate-limit:${env.ROOM_TURN_SECRET}` : '');
     if (!secret) return hex(await crypto.subtle.digest('SHA-256', data));
@@ -82,8 +85,10 @@ export function createApp(platform: Platform) {
     const limit = LIMITS[route];
     if (!limit) return new Response('Not found', { status: 404 });
     try {
-      const key = await clientKey(request, String(Math.floor(Date.now() / 60_000)));
-      const ok = await platform.budget<boolean>(route, { op: 'rate', key, limit: limit[0], globalLimit: limit[1] });
+      const minute = Math.floor(Date.now() / 60_000);
+      const prefix = prefixOf(request);
+      const [key, network] = await Promise.all([clientKey(String(minute), prefix), clientKey(`network:${minute}`, clientNetwork(prefix))]);
+      const ok = await platform.budget<boolean>(route, { op: 'rate', key, network, limit: limit[0], globalLimit: limit[1] });
       if (!ok) return new Response('Too many requests', { status: 429, headers: { 'Retry-After': '60', 'Cache-Control': 'no-store' } });
     } catch {
       // Prefer availability when the Durable Object rate gate blips; hard refusals still come from reserve/challenge.
@@ -97,9 +102,9 @@ export function createApp(platform: Platform) {
     if (!request.headers.get('Content-Length') || !Number.isSafeInteger(bytes) || bytes <= 0) return new Response('Length required', { status: 411 });
     if (bytes > MAX_TRANSFER_BYTES) return new Response('Payload too large', { status: 413 });
     try {
-      const prefix = clientPrefix(platform.clientIp(request) || 'local');
+      const prefix = prefixOf(request);
       const pass = await verifyPass(request.headers.get(PASS_HEADER), challengeSecret(env) || undefined, prefix);
-      const client = await clientKey(request, `relay:${new Date().toISOString().slice(0, 10)}`);
+      const client = await clientKey(`relay:${new Date().toISOString().slice(0, 10)}`, prefix);
       // Charged in the upload scope, so a pass spends the same allowance here as on /upload.
       const result = await platform.budget<Charge>(UPLOAD_SCOPE, {
         op: 'relay', client, bytes, browser: browserFetch(request.headers, ['same-origin']), pass, dailyCap: RELAY_DAILY_BYTES_PER_CLIENT,

@@ -113,12 +113,12 @@ function r2Blobs(bucket: R2Bucket): BlobStore {
         customMetadata: { expires: String(next.expires), burn: next.burn ? '1' : '0', parts: String(next.parts), complete: '1' },
       });
     },
-    async get(id) {
+    async get(id, pastExpiry = false) {
       const multipart = await readMeta(bucket, id);
       if (multipart) {
         const ttl = RETENTION_MS[retentionOfId(id)];
         const expires = Math.min(multipart.expires, multipart.uploaded + ttl);
-        if (Date.now() >= expires || !multipart.complete) return null;
+        if ((!pastExpiry && Date.now() >= expires) || !multipart.complete) return null;
         let size = 0;
         for (let i = 0; i < multipart.parts; i++) {
           const head = await bucket.head(partKey(id, i));
@@ -142,7 +142,7 @@ function r2Blobs(bucket: R2Bucket): BlobStore {
       const ttl = object.key === id ? LEGACY_TTL_MS : RETENTION_MS[retentionOfId(id)];
       const expires = Number.isFinite(stored) && stored > 0 ? Math.min(stored, uploaded + ttl) : uploaded + ttl;
       // Lifecycle rules can lag a day behind; an expired object is gone as far as anyone can tell.
-      if (Date.now() >= expires) {
+      if (!pastExpiry && Date.now() >= expires) {
         await object.body.cancel();
         return null;
       }

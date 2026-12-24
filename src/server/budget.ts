@@ -1,19 +1,14 @@
 import { ClientLedger, type Charge } from '../lib/uploadPass';
-import type { BudgetCommand, SqlLike, UploadLimits } from '../platform/types';
+import type { BudgetCommand, PendingUpload, SqlLike, UploadLimits } from '../platform/types';
 
-export type Reservation = 'ok' | 'full' | Exclude<Charge, 'ok'>;
+/** `relay` means no further presigned URL may be handed out for now, while an upload through the server still may. */
+export type Reservation = 'ok' | 'full' | 'relay' | Exclude<Charge, 'ok'>;
 
-export type DirectUpload = { id: string; size: number; burn: boolean; expires: number };
+/** An unsettled upload. `charged` drops to 0 once refunded; its object must then not exist. */
+export type DueUpload = Pick<PendingUpload, 'id' | 'size' | 'burn' | 'expires'> & { charged: number };
 
-/** An open presigned upload. `charged` drops to 0 once refunded; its object must then not exist. */
-export type DirectEntry = DirectUpload & { charged: number };
-
+type Rate = Extract<BudgetCommand, { op: 'rate' }>;
 type Reserve = Extract<BudgetCommand, { op: 'reserve' }>;
-
-export type DirectCommand =
-  | (Omit<Reserve, 'op'> & DirectUpload & { op: 'direct-reserve'; due: number })
-  | { op: 'direct-due' }
-  | { op: 'direct-settle'; id: string; outcome: 'commit' | 'void' };
 
 export type UploadStatus = {
   available: boolean;
@@ -23,8 +18,18 @@ export type UploadStatus = {
 };
 
 const HOUR_MS = 60 * 60 * 1000;
-const DIRECT_RECHECK_MS = 10 * 60 * 1000;
-const DIRECT_BATCH = 10;
+const RECHECK_MS = 10 * 60 * 1000;
+const DUE_BATCH = 10;
+
+// A full route still answers clients that hardly used it, up to a second, much higher ceiling.
+const RATE_RESERVED_SHARE = 0.25;
+const RATE_EMERGENCY_FACTOR = 10;
+const RATE_CLIENTS_PER_NETWORK = 3;
+
+const QUOTA_CLIENTS_PER_NETWORK = 2;
+// Presigned uploads are charged before a byte is sent, so they may only ever hold a small part of the quotas.
+const OPEN_DIRECT = { share: 0.2, uploads: 200, uploadsPerClient: 20 };
+
 const periods = (now: number) => {
   const iso = new Date(now).toISOString();
   return { minute: Math.floor(now / 60_000), month: iso.slice(0, 7), day: iso.slice(0, 10), hour: Math.floor(now / HOUR_MS) };
@@ -39,16 +44,32 @@ function prepare(sql: SqlLike) {
   sql.exec('CREATE TABLE IF NOT EXISTS salts (day TEXT PRIMARY KEY, salt TEXT NOT NULL)');
   sql.exec('CREATE TABLE IF NOT EXISTS spent (nonce TEXT PRIMARY KEY, expires INTEGER NOT NULL)');
   sql.exec('CREATE TABLE IF NOT EXISTS challenges (hour INTEGER NOT NULL, client TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (hour, client))');
-  sql.exec('CREATE TABLE IF NOT EXISTS direct_pending (id TEXT PRIMARY KEY, client TEXT NOT NULL, charged INTEGER NOT NULL, size INTEGER NOT NULL, burn INTEGER NOT NULL, reserved INTEGER NOT NULL, due INTEGER NOT NULL, expires INTEGER NOT NULL)');
+  sql.exec('CREATE TABLE IF NOT EXISTS networks (day TEXT NOT NULL, network TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (day, network))');
+  sql.exec('DROP TABLE IF EXISTS direct_pending');
+  sql.exec('CREATE TABLE IF NOT EXISTS pending (id TEXT PRIMARY KEY, direct INTEGER NOT NULL, client TEXT NOT NULL, network TEXT NOT NULL, charged INTEGER NOT NULL, size INTEGER NOT NULL, burn INTEGER NOT NULL, reserved INTEGER NOT NULL, closes INTEGER NOT NULL, due INTEGER NOT NULL, expires INTEGER NOT NULL)');
+  sql.exec('CREATE INDEX IF NOT EXISTS pending_charged ON pending (due) WHERE charged > 0');
+  sql.exec('CREATE INDEX IF NOT EXISTS pending_refunded ON pending (due) WHERE charged = 0');
   prepared.add(sql);
 }
 
-function rate(sql: SqlLike, key: string, limit: number, globalLimit: number, now: number): boolean {
+/** The network around a client prefix: the /48 of an IPv6 /64, the /24 of an IPv4 address. */
+export function clientNetwork(prefix: string): string {
+  if (prefix.includes(':')) return `${prefix.split(':').slice(0, 3).join(':')}::/48`;
+  const octets = prefix.split('.');
+  return octets.length === 4 ? `${octets.slice(0, 3).join('.')}.0/24` : prefix;
+}
+
+function rate(sql: SqlLike, { key, network, limit, globalLimit }: Rate, now: number): boolean {
   const { minute } = periods(now);
   sql.exec('DELETE FROM rate WHERE minute < ?', minute);
   const count = (k: string) => sql.exec('SELECT count FROM rate WHERE minute = ? AND key = ?', minute, k).toArray()[0]?.count ?? 0;
-  if (count('*') + 1 > globalLimit || count(key) + 1 > limit) return false;
-  for (const k of ['*', key]) sql.exec('INSERT INTO rate (minute, key, count) VALUES (?, ?, 1) ON CONFLICT(minute, key) DO UPDATE SET count = count + 1', minute, k);
+  const own = count(key);
+  const around = count(network);
+  const total = count('*');
+  if (own >= limit || around >= limit * RATE_CLIENTS_PER_NETWORK) return false;
+  if (total >= globalLimit
+    && (total >= globalLimit * RATE_EMERGENCY_FACTOR || own >= Math.ceil(limit * RATE_RESERVED_SHARE) || around >= limit)) return false;
+  for (const k of ['*', key, network]) sql.exec('INSERT INTO rate (minute, key, count) VALUES (?, ?, 1) ON CONFLICT(minute, key) DO UPDATE SET count = count + 1', minute, k);
   return true;
 }
 
@@ -58,13 +79,10 @@ function usage(sql: SqlLike, now: number) {
   return { month: period(`m:${month}`), day: period(`d:${day}`) };
 }
 
-function addUsage(sql: SqlLike, now: number, bytes: number, uploads: number) {
+function addUsage(sql: SqlLike, now: number, bytes: number) {
   const { month, day } = periods(now);
   for (const key of [`m:${month}`, `d:${day}`]) {
-    sql.exec(
-      'INSERT INTO usage (period, bytes, uploads) VALUES (?, MAX(?, 0), MAX(?, 0)) ON CONFLICT(period) DO UPDATE SET bytes = MAX(bytes + ?, 0), uploads = MAX(uploads + ?, 0)',
-      key, bytes, uploads, bytes, uploads,
-    );
+    sql.exec('INSERT INTO usage (period, bytes, uploads) VALUES (?, ?, 1) ON CONFLICT(period) DO UPDATE SET bytes = bytes + ?, uploads = uploads + 1', key, bytes, bytes);
   }
   sql.exec("DELETE FROM usage WHERE period LIKE 'd:%' AND period <> ?", `d:${day}`);
 }
@@ -84,68 +102,100 @@ function salt(sql: SqlLike, now: number): string {
   return fresh;
 }
 
-function reserve(sql: SqlLike, command: Omit<Reserve, 'op'>, now: number): Reservation {
-  const used = usage(sql, now);
-  if (!hasRoom(used, command.bytes, command.limits)) return 'full';
-  const result = new ClientLedger(sql, 'clients', command.limits.dailyBytesPerClient)
-    .charge({ ...command, now, globalDayBytes: used.day.bytes, globalDayCap: command.limits.dailyBytes });
-  if (result === 'ok') addUsage(sql, now, command.bytes, 1);
-  return result;
+function directHasRoom(sql: SqlLike, { client, bytes, limits }: Reserve): boolean {
+  const open = (where: string, ...bindings: string[]) =>
+    sql.exec(`SELECT COUNT(*) AS uploads, COALESCE(SUM(charged), 0) AS bytes FROM pending WHERE charged > 0 AND direct = 1${where}`, ...bindings).toArray()[0];
+  const all = open('');
+  const own = open(' AND client = ?', client);
+  return all.uploads < OPEN_DIRECT.uploads && all.bytes + bytes <= limits.dailyBytes * OPEN_DIRECT.share
+    && own.uploads < OPEN_DIRECT.uploadsPerClient && own.bytes + bytes <= limits.dailyBytesPerClient * OPEN_DIRECT.share;
 }
 
+function reserve(sql: SqlLike, command: Reserve, now: number): Reservation {
+  const { client, network, bytes, limits } = command;
+  const { day } = periods(now);
+  const used = usage(sql, now);
+  if (!hasRoom(used, bytes, limits)) return 'full';
+  if (command.direct && !directHasRoom(sql, command)) return 'relay';
+
+  const ledger = new ClientLedger(sql, 'clients', limits.dailyBytesPerClient);
+  const request = { ...command, now, globalDayBytes: used.day.bytes, globalDayCap: limits.dailyBytes };
+  const verdict = ledger.check(request);
+  if (verdict === 'client') return 'client';
+
+  sql.exec('DELETE FROM networks WHERE day <> ?', day);
+  const own = ledger.dayBytes(day, client);
+  const around = sql.exec('SELECT bytes FROM networks WHERE day = ? AND network = ?', day, network).toArray()[0]?.bytes ?? 0;
+  const networkCap = Math.min(limits.dailyBytesPerClient * QUOTA_CLIENTS_PER_NETWORK, limits.dailyBytes);
+  if (around + bytes > networkCap) return 'client';
+  // Everyone may take the same fraction of what the others left over, so a few heavy clients never use up the whole day.
+  const fairShare = (mine: number, cap: number) =>
+    Math.round((limits.dailyBytes - Math.max(0, used.day.bytes - mine)) * Math.min(1, cap / limits.dailyBytes));
+  if (own + bytes > fairShare(own, limits.dailyBytesPerClient) || around + bytes > fairShare(around, networkCap)) return 'full';
+  if (verdict !== 'ok') return verdict;
+
+  ledger.add(request);
+  sql.exec('INSERT INTO networks (day, network, bytes) VALUES (?, ?, ?) ON CONFLICT(day, network) DO UPDATE SET bytes = bytes + ?', day, network, bytes, bytes);
+  addUsage(sql, now, bytes);
+  sql.exec(
+    'INSERT INTO pending (id, direct, client, network, charged, size, burn, reserved, closes, due, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    command.id, command.direct ? 1 : 0, client, network, bytes, command.size, command.burn ? 1 : 0, now, command.closes, command.closes, command.expires,
+  );
+  return 'ok';
+}
+
+const pendingRow = (sql: SqlLike, id: string) =>
+  sql.exec('SELECT client, network, charged, reserved, closes FROM pending WHERE id = ?', id).toArray()[0];
+
 // Takes a charge back from the day and month it was made in, never from later ones.
-function refund(sql: SqlLike, client: string, bytes: number, reserved: number) {
+function refund(sql: SqlLike, { client, network, charged, reserved }: { client: string; network: string; charged: number; reserved: number }) {
   const { month, day } = periods(reserved);
-  sql.exec('UPDATE usage SET bytes = MAX(bytes - ?, 0), uploads = MAX(uploads - 1, 0) WHERE period IN (?, ?)', bytes, `m:${month}`, `d:${day}`);
-  new ClientLedger(sql, 'clients', 0).release(client, bytes, reserved);
+  sql.exec('UPDATE usage SET bytes = MAX(bytes - ?, 0), uploads = MAX(uploads - 1, 0) WHERE period IN (?, ?)', charged, `m:${month}`, `d:${day}`);
+  sql.exec('UPDATE networks SET bytes = MAX(bytes - ?, 0) WHERE day = ? AND network = ?', charged, day, network);
+  new ClientLedger(sql, 'clients', 0).release(client, charged, reserved);
 }
 
 /** Runs synchronously so a single SQLite connection or Durable Object never sees two commands interleave. */
-export function runBudgetCommand(sql: SqlLike, command: BudgetCommand | DirectCommand, now = Date.now()): unknown {
+export function runBudgetCommand(sql: SqlLike, command: BudgetCommand, now = Date.now()): unknown {
   prepare(sql);
   switch (command.op) {
     case 'rate':
-      return rate(sql, command.key, command.limit, command.globalLimit, now);
+      return rate(sql, command, now);
     case 'relay':
       return new ClientLedger(sql, 'relay', command.dailyCap).charge({ ...command, now });
     case 'salt':
       return salt(sql, now);
     case 'reserve':
       return reserve(sql, command, now);
-    case 'direct-reserve': {
-      const result = reserve(sql, command, now);
-      if (result === 'ok') {
-        sql.exec(
-          'INSERT INTO direct_pending (id, client, charged, size, burn, reserved, due, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-          command.id, command.client, command.bytes, command.size, command.burn ? 1 : 0, now, command.due, command.expires,
-        );
-      }
-      return result;
+    case 'due': {
+      sql.exec('DELETE FROM pending WHERE charged = 0 AND expires <= ?', now);
+      const due = (state: string, limit: number) =>
+        sql.exec(`SELECT id, charged, size, burn, closes, expires FROM pending WHERE ${state} AND due <= ? ORDER BY due LIMIT ?`, now, limit).toArray();
+      const rows = due('charged > 0', DUE_BATCH);
+      if (rows.length < DUE_BATCH) rows.push(...due('charged = 0', DUE_BATCH - rows.length));
+      // Refunded uploads are looked at less and less often, the longer nothing could be written to them.
+      for (const row of rows) sql.exec('UPDATE pending SET due = ? WHERE id = ?', now + Math.max(RECHECK_MS, row.charged > 0 ? 0 : now - row.closes), row.id);
+      return rows.map((row): DueUpload => ({ id: row.id, charged: row.charged, size: row.size, burn: row.burn === 1, expires: row.expires }));
     }
-    case 'direct-due': {
-      // An expired object can no longer be looked up, so its charge stands.
-      sql.exec('DELETE FROM direct_pending WHERE expires <= ?', now);
-      const rows = sql.exec('SELECT id, charged, size, burn, expires FROM direct_pending WHERE due <= ? ORDER BY due LIMIT ?', now, DIRECT_BATCH).toArray();
-      for (const row of rows) sql.exec('UPDATE direct_pending SET due = ? WHERE id = ?', now + DIRECT_RECHECK_MS, row.id);
-      return rows.map((row): DirectEntry => ({ id: row.id, charged: row.charged, size: row.size, burn: row.burn === 1, expires: row.expires }));
-    }
-    case 'direct-settle': {
-      const row = sql.exec('SELECT client, charged, reserved FROM direct_pending WHERE id = ?', command.id).toArray()[0];
+    case 'settle': {
+      const row = pendingRow(sql, command.id);
       if (!row) return true;
       if (command.outcome === 'commit') {
         if (row.charged === 0) return false;
-        sql.exec('DELETE FROM direct_pending WHERE id = ?', command.id);
-      } else if (row.charged > 0) {
-        refund(sql, row.client, row.charged, row.reserved);
-        // The row stays: the presigned URL may still work, and an unpaid object must not be served.
-        sql.exec('UPDATE direct_pending SET charged = 0, due = ? WHERE id = ?', now + DIRECT_RECHECK_MS, command.id);
+        sql.exec('DELETE FROM pending WHERE id = ?', command.id);
+      } else if (row.charged > 0 && now >= row.closes) {
+        refund(sql, row);
+        // The row stays: a write that started in time may still finish, and an unpaid object must not be served.
+        sql.exec('UPDATE pending SET charged = 0, due = ? WHERE id = ?', now + RECHECK_MS, command.id);
       }
       return true;
     }
-    case 'release':
-      addUsage(sql, now, -command.bytes, -1);
-      new ClientLedger(sql, 'clients', command.limits.dailyBytesPerClient).release(command.client, command.bytes, now);
+    case 'release': {
+      const row = pendingRow(sql, command.id);
+      if (row?.charged > 0) refund(sql, row);
+      sql.exec('DELETE FROM pending WHERE id = ?', command.id);
       return true;
+    }
     case 'status': {
       const used = usage(sql, now);
       return {

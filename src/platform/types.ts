@@ -16,7 +16,8 @@ export interface StoredBlob extends BlobMeta {
 
 export interface BlobStore {
   put(id: string, body: ReadableStream<Uint8Array>, size: number, meta: BlobMeta): Promise<void>;
-  get(id: string): Promise<StoredBlob | null>;
+  /** `pastExpiry` also finds an expired object that has not been swept yet, where the store can tell. */
+  get(id: string, pastExpiry?: boolean): Promise<StoredBlob | null>;
   delete(id: string): Promise<void>;
   beginMultipart(id: string, parts: number, meta: BlobMeta): Promise<void>;
   putPart(id: string, index: number, body: ReadableStream<Uint8Array>, size: number): Promise<void>;
@@ -31,12 +32,26 @@ export interface UploadLimits {
   maxFileBytes: number;
 }
 
+export interface PendingUpload {
+  id: string;
+  /** Written by the client through a presigned URL instead of by this server. */
+  direct: boolean;
+  size: number;
+  burn: boolean;
+  /** From then on nothing can be written under this reservation any more. */
+  closes: number;
+  /** The object is gone by then at the latest. */
+  expires: number;
+}
+
 export type BudgetCommand =
-  | { op: 'rate'; key: string; limit: number; globalLimit: number }
+  | { op: 'rate'; key: string; network: string; limit: number; globalLimit: number }
   | { op: 'relay'; client: string; bytes: number; browser: boolean; pass: string | null; dailyCap: number }
   | { op: 'salt' }
-  | { op: 'reserve'; client: string; bytes: number; browser: boolean; pass: string | null; limits: UploadLimits }
-  | { op: 'release'; client: string; bytes: number; limits: UploadLimits }
+  | ({ op: 'reserve'; client: string; network: string; bytes: number; browser: boolean; pass: string | null; limits: UploadLimits } & PendingUpload)
+  | { op: 'due' }
+  | { op: 'settle'; id: string; outcome: 'commit' | 'void' }
+  | { op: 'release'; id: string }
   | { op: 'status'; limits: UploadLimits }
   | { op: 'spend'; nonce: string; expires: number }
   | { op: 'challenges'; client: string };

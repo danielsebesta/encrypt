@@ -1,10 +1,11 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { ClientLedger, PASS_ALLOWANCE, PASS_TTL_MS, SUSPICION, browserFetch, issuePass, suspicious, verifyPass, type SqlLike } from '../src/lib/uploadPass';
 import { createApp } from '../src/server/app';
-import { runBudgetCommand, type UploadStatus } from '../src/server/budget';
-import { uploadLimits } from '../src/server/upload';
+import { clientNetwork, runBudgetCommand, type UploadStatus } from '../src/server/budget';
+import { reconcileUploads, uploadLimits } from '../src/server/upload';
 import { clientPrefix } from '../src/lib/httpLimits';
 import { createChallenge, verifySolution, powDifficulty, type PowChallenge } from '../src/server/pow';
 import type { BlobMeta, BlobStore, Platform } from '../src/platform/types';
@@ -139,9 +140,10 @@ export function memoryBlobs(): BlobStore & { stored: Map<string, Uint8Array>; me
       stored.set(id, bytes);
       session.complete = true;
     },
-    async get(id) {
+    async get(id, pastExpiry = false) {
       const session = multipart.get(id);
       if (session && !session.complete) return null;
+      if (!pastExpiry && Date.now() >= (meta.get(id)?.expires ?? Infinity)) return null;
       const bytes = stored.get(id);
       return bytes ? { body: new Blob([bytes as BlobPart]).stream(), size: bytes.length, uploaded: Date.now(), ...meta.get(id)! } : null;
     },
@@ -319,7 +321,8 @@ test('one pass has a single allowance across the relay and the upload routes', a
   assert.equal((await scripted(pass)).status, 200);
   const nonce = pass.split('.')[2];
   await value.budget('uploads', {
-    op: 'reserve', client: 'other', bytes: PASS_ALLOWANCE.bytes - 3000, browser: false, pass: nonce, limits: uploadLimits(value.env),
+    op: 'reserve', client: 'other', network: 'elsewhere', bytes: PASS_ALLOWANCE.bytes - 3000, browser: false, pass: nonce, limits: uploadLimits(value.env),
+    id: 'other', direct: false, size: 1, burn: false, closes: Date.now() + 60_000, expires: Date.now() + 120_000,
   });
   assert.equal((await relay(pass, 2000)).status, 428);
   assert.equal((await relay(pass, 1000)).status, 200);
@@ -361,7 +364,7 @@ const MINUTE = 60_000;
 type Presign = { id: string; uploadUrl: string; expires: number; burn: boolean };
 
 function directSetup(t: TestContext, start = Date.UTC(2026, 11, 1, 12)) {
-  t.mock.timers.enable({ apis: ['Date'], now: start });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
   const made = platform(R2_ENV);
   const presign = async (size: number, headers: Record<string, string> = {}) => {
     const res = await made.app.fetch(new Request('https://example.test/upload/direct', {
@@ -442,14 +445,20 @@ test('an upload that turns up after its refund is not served', async (t) => {
   assert.equal(blobs.stored.size, 0);
 });
 
-test('purging a direct upload of the wrong format refunds it, and its URL cannot be used for free', async (t) => {
-  const { value, blobs, presign, put, get } = directSetup(t);
+test('purging a direct upload of the wrong format keeps its charge until its URL has run out', async (t) => {
+  const { value, blobs, presign, put, get, reconcile, tick } = directSetup(t);
   const grant = await presign(500);
   put(grant, new Uint8Array(500));
   assert.equal((await get(grant.id)).status, 404);
-  assert.equal((await get(grant.id)).status, 404);
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual((await today(value)).month, { bytes: 0, uploads: 0 });
+  assert.equal(blobs.stored.size, 0);
+  assert.deepEqual((await today(value)).month, { bytes: 500, uploads: 1 });
+
+  put(grant, new Uint8Array(500));
+  tick(89 * MINUTE);
+  assert.deepEqual((await reconcile()).month, { bytes: 500, uploads: 1 });
+  tick(2 * MINUTE);
+  assert.deepEqual((await reconcile()).month, { bytes: 0, uploads: 0 });
   assert.equal(blobs.stored.size, 0);
   put(grant, envelope(500));
   assert.equal((await get(grant.id)).status, 404);
@@ -476,4 +485,284 @@ test('a refund leaves the usage of later days alone', async (t) => {
   await reconcile();
   const status = await today(value);
   assert.deepEqual([status.today, status.month], [{ bytes: 1000, uploads: 1 }, { bytes: 1000, uploads: 1 }]);
+});
+
+test('an abandoned one-hour upload is refunded even when it is first looked up after it expired', async (t) => {
+  const { blobs, value, presign, put, reconcile, tick } = directSetup(t);
+  await presign(5000, { 'X-Upload-Retention': '1h' });
+  const stored = await presign(700, { 'X-Upload-Retention': '1h' });
+  put(stored, envelope(700));
+  tick(61 * MINUTE);
+  assert.deepEqual((await reconcile()).month, { bytes: 700, uploads: 1 });
+  assert.deepEqual([...blobs.stored.keys()], [stored.id]);
+  await blobs.delete(stored.id);
+  tick(24 * 60 * MINUTE);
+  await reconcileUploads(value);
+  assert.deepEqual((await today(value)).month, { bytes: 700, uploads: 1 });
+});
+
+test('the scheduled run refunds a whole backlog without any upload traffic', async (t) => {
+  const { value, presign, tick } = directSetup(t);
+  for (let i = 0; i < 25; i++) await presign(1000, { 'X-Test-IP': `203.0.${i}.1` });
+  assert.equal((await today(value)).month.uploads, 25);
+  tick(91 * MINUTE);
+  await reconcileUploads(value);
+  assert.deepEqual((await today(value)).month, { bytes: 0, uploads: 0 });
+});
+
+test('uploads that were already refunded do not delay the first lookup of newer ones', async (t) => {
+  const { presign, reconcile, tick } = directSetup(t);
+  for (let i = 0; i < 20; i++) await presign(1000, { 'X-Test-IP': `203.0.${i}.1`, 'X-Upload-Retention': '7d' });
+  tick(60 * MINUTE);
+  await presign(5000, { 'X-Upload-Retention': '1h' });
+  tick(31 * MINUTE);
+  await reconcile();
+  assert.deepEqual((await reconcile()).month, { bytes: 5000, uploads: 1 });
+  tick(19 * MINUTE);
+  assert.deepEqual((await reconcile()).month, { bytes: 0, uploads: 0 });
+});
+
+test('both servers settle unfinished uploads before they sweep expired ones', () => {
+  const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+  assert.match(read('src/worker.ts'), /const now = Date\.now\(\);\s+ctx\.waitUntil\(reconcileUploads\([^;]+\.then\(\(\) => sweepExpiredUploads\(env\.BUCKET, now\)\)\)/);
+  assert.match(read('src/adapters/node/server.ts'), /reconcileUploads\(platform\)[^;]+\.then\(\(\) => blobs\.sweep\(\)\)/);
+  assert.match(read('src/adapters/cloudflare/platform.ts'), /if \(!pastExpiry && Date\.now\(\) >= expires\)/);
+});
+
+const MAX_BYTES = 129 * 1024 * 1024;
+
+test('unused presigned uploads hold only a small part of the quotas, and further ones go through the server', async (t) => {
+  const { app, value, tick } = directSetup(t);
+  const ask = async (ip: string, size: number) => {
+    const pass = (await issuePass(SECRET, clientPrefix(ip))).pass;
+    const res = await app.fetch(new Request('https://example.test/upload/direct', {
+      method: 'POST', body: JSON.stringify({ size }),
+      headers: { 'Content-Type': 'application/json', ...browser, 'X-Upload-Retention': '7d', 'X-Upload-Pass': pass, 'X-Test-IP': ip },
+    }), render);
+    assert.equal(res.status, 200);
+    return (await res.json() as { mode: string }).mode;
+  };
+  assert.equal(await ask('198.51.100.1', MAX_BYTES), 'r2-direct');
+  assert.equal(await ask('198.51.100.1', MAX_BYTES), 'relay');
+  for (let i = 0; i < 40; i++) {
+    await ask(`203.0.${i}.1`, MAX_BYTES);
+    tick(MINUTE);
+  }
+  const { bytes } = (await today(value)).today;
+  assert.ok(bytes > 15 * GB && bytes <= 20 * GB, String(bytes));
+  assert.equal(await ask('192.0.2.1', MAX_BYTES), 'relay');
+});
+
+test('one client can hold only a limited number of unused presigned uploads', async (t) => {
+  const { app, value, tick } = directSetup(t);
+  const modes: string[] = [];
+  for (let i = 0; i < 22; i++) {
+    const res = await app.fetch(new Request('https://example.test/upload/direct', {
+      method: 'POST', body: JSON.stringify({ size: 1000 }), headers: { 'Content-Type': 'application/json', ...browser },
+    }), render);
+    modes.push((await res.json() as { mode: string }).mode);
+    tick(10_000);
+  }
+  assert.deepEqual([modes.filter(mode => mode === 'r2-direct').length, modes.at(-1)], [20, 'relay']);
+  assert.equal((await today(value)).month.uploads, 20);
+});
+
+let reservations = 0;
+function reserveDirectly(sql: SqlLike, ip: string, bytes: number, now: number) {
+  const prefix = clientPrefix(ip);
+  const id = `r${reservations++}`;
+  const result = runBudgetCommand(sql, {
+    op: 'reserve', id, direct: false, client: prefix, network: clientNetwork(prefix), bytes, size: bytes, burn: false,
+    closes: now + 10 * MINUTE, expires: now + 60 * MINUTE, browser: true, pass: id, limits: uploadLimits({}),
+  }, now);
+  return { id, result };
+}
+
+function drain(sql: SqlLike, ips: string[], now: number) {
+  for (const ip of ips) for (const bytes of [GB, GB / 4, GB / 16]) while (reserveDirectly(sql, ip, bytes, now).result === 'ok');
+  return (runBudgetCommand(sql, { op: 'status', limits: uploadLimits({}) }, now) as UploadStatus).today.bytes;
+}
+
+test('twenty greedy clients leave room for everyone else, and the daily total stays a hard ceiling', () => {
+  const now = Date.UTC(2026, 11, 1, 12);
+  const near = sqlite();
+  const sameNetwork = drain(near, Array.from({ length: 20 }, (_, i) => `2001:db8:1:${(i + 1).toString(16)}::1`), now);
+  assert.ok(sameNetwork <= 10 * GB, String(sameNetwork));
+  assert.equal(reserveDirectly(near, '2001:db8:2:1::1', 100e6, now).result, 'ok');
+
+  const far = sqlite();
+  const spread = drain(far, Array.from({ length: 20 }, (_, i) => `203.0.${i}.1`), now);
+  assert.ok(spread > 50 * GB && spread < 70 * GB, String(spread));
+  assert.equal(reserveDirectly(far, '198.51.100.1', 7 * MAX_BYTES, now).result, 'ok');
+
+  const all = drain(far, Array.from({ length: 250 }, (_, i) => `10.${i}.0.1`), now);
+  assert.ok(all <= 100 * GB, String(all));
+});
+
+test('a client alone may use its whole allowance, and a refund restores it for its network too', () => {
+  const now = Date.UTC(2026, 11, 1, 12);
+  const sql = sqlite();
+  const held = Array.from({ length: 5 }, () => reserveDirectly(sql, '203.0.113.1', GB, now));
+  assert.deepEqual(held.map(entry => entry.result), Array(5).fill('ok'));
+  assert.equal(reserveDirectly(sql, '203.0.113.1', 1, now).result, 'client');
+  for (let i = 0; i < 4; i++) assert.equal(reserveDirectly(sql, '203.0.113.2', GB, now).result, 'ok');
+  assert.equal(reserveDirectly(sql, '203.0.113.3', 1.5 * GB, now).result, 'client');
+  runBudgetCommand(sql, { op: 'release', id: held[0].id }, now);
+  runBudgetCommand(sql, { op: 'release', id: held[0].id }, now);
+  assert.equal(reserveDirectly(sql, '203.0.113.3', 1.5 * GB, now).result, 'ok');
+});
+
+test('networks are the /48 of an IPv6 client and the /24 of an IPv4 one', () => {
+  assert.equal(clientNetwork(clientPrefix('2001:db8:5:1::1')), '2001:db8:5::/48');
+  assert.equal(clientNetwork(clientPrefix('2001:db8:5:ffff::1')), '2001:db8:5::/48');
+  assert.equal(clientNetwork('203.0.113.9'), '203.0.113.0/24');
+  assert.equal(clientNetwork('local'), 'local');
+});
+
+test('a few clients filling a route do not lock out one that has not used it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 1, 12) });
+  const { app } = platform();
+  const hit = async (ip: string) => (await app.fetch(new Request('https://example.test/upload', { headers: { ...browser, 'X-Test-IP': ip } }), render)).status;
+  const spend = async (ip: string) => { let passed = 0; while (await hit(ip) !== 429) passed++; return passed; };
+  for (let i = 0; i < 6; i++) assert.equal(await spend(`203.0.${i}.1`), 20);
+  assert.equal(await spend('198.51.100.1'), 5);
+  assert.equal(await spend('203.0.0.2'), 0);
+
+  const room = (ip: string) => app.guardRealtime(new Request(`https://example.test/parties/main/${'a'.repeat(64)}`, { headers: { ...browser, 'X-Test-IP': ip } }));
+  for (let i = 0; i < 10; i++) for (let j = 0; j < 60; j++) assert.equal(await room(`203.0.${i}.1`), null);
+  assert.equal(await room('198.51.100.1'), null);
+});
+
+test('one network cannot supply unseen clients without end, and a route keeps a last ceiling', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 1, 12) });
+  const { app } = platform();
+  const passed = async (ips: string[]) => {
+    let count = 0;
+    for (const ip of ips) {
+      while ((await app.fetch(new Request('https://example.test/upload', { headers: { ...browser, 'X-Test-IP': ip } }), render)).status !== 429) count++;
+    }
+    return count;
+  };
+  assert.equal(await passed(Array.from({ length: 30 }, (_, i) => `2001:db8:1:${i + 1}::1`)), 60);
+  assert.equal(await passed(Array.from({ length: 400 }, (_, i) => `10.${i >> 8}.${i & 255}.1`)), 1200 - 60);
+});
+
+const stalled = (size: number, ip: string, head = envelope(64)) => {
+  let sent = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (sent) return new Promise<void>(() => {});
+      sent = true;
+      if (head.length) controller.enqueue(head);
+      else return new Promise<void>(() => {});
+    },
+  }, { highWaterMark: 0 });
+  return new Request('https://example.test/upload', {
+    method: 'POST', body, duplex: 'half', headers: { ...browser, 'Content-Length': String(size), 'X-Upload-Retention': '7d', 'X-Test-IP': ip },
+  } as RequestInit);
+};
+async function charged(value: Platform, bytes: number) {
+  for (let i = 0; i < 5000; i++) {
+    if ((await today(value)).month.bytes === bytes) return;
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  throw new Error(`never charged ${bytes}`);
+}
+const settled = async () => { for (let i = 0; i < 50; i++) await new Promise(resolve => setImmediate(resolve)); };
+
+test('an upload body that stalls is cut off and its reservation returned', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 11, 1, 12) });
+  for (const head of [envelope(64), new Uint8Array(0)]) {
+    const { app, value, blobs } = platform();
+    const pending = app.fetch(stalled(5000, '203.0.113.1', head), render);
+    await charged(value, 35_000);
+    await settled();
+    t.mock.timers.tick(119_000);
+    await settled();
+    assert.equal((await today(value)).today.bytes, 35_000);
+    t.mock.timers.tick(5000);
+    assert.ok((await pending).status >= 400);
+    assert.deepEqual((await today(value)).today, { bytes: 0, uploads: 0 });
+    assert.equal(blobs.stored.size, 0);
+  }
+});
+
+test('a slow but steady upload is not cut off', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 11, 1, 12) });
+  const { app, value } = platform();
+  let source!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({ start(controller) { source = controller; } });
+  const chunk = 4_000_000;
+  const pending = app.fetch(new Request('https://example.test/upload', {
+    method: 'POST', body, duplex: 'half', headers: { ...browser, 'Content-Length': String(3 * chunk) },
+  } as RequestInit), render);
+  await charged(value, 3 * chunk);
+  for (let i = 0; i < 3; i++) {
+    await settled();
+    t.mock.timers.tick(100_000);
+    source.enqueue(i ? new Uint8Array(chunk) : envelope(chunk));
+  }
+  source.close();
+  assert.equal((await pending).status, 200);
+});
+
+test('a relayed upload whose request never came back is settled later', async (t) => {
+  const { app, value, blobs, reconcile, tick } = directSetup(t);
+  const budget = value.budget;
+  const without = (...ops: string[]) => { value.budget = (async (scope: string, command: any) => {
+    if (ops.includes(command.op)) throw new Error('unreachable');
+    return budget(scope, command);
+  }) as Platform['budget']; };
+
+  void app.fetch(stalled(5000, '203.0.113.1'), render);
+  await charged(value, 35_000);
+  without('release');
+  assert.equal((await app.fetch(upload(new Uint8Array(600)), render)).status, 400);
+  without('settle');
+  const res = await app.fetch(upload(envelope(700)), render);
+  assert.equal(res.status, 200);
+  without('release');
+  assert.deepEqual((await today(value)).month, { bytes: 35_000 + 600 + 700, uploads: 3 });
+  tick(8 * MINUTE);
+  await settled();
+  assert.deepEqual((await reconcile()).month, { bytes: 700, uploads: 1 });
+  assert.deepEqual([...blobs.stored.keys()], [(await res.json() as { id: string }).id]);
+});
+
+test('an upload that finishes after its reservation was refunded is not kept', async (t) => {
+  const { app, value, blobs, reconcile, tick } = directSetup(t);
+  const put = blobs.put;
+  let finish!: () => void;
+  blobs.put = async (...args) => { await put(...args); await new Promise<void>(resolve => { finish = resolve; }); };
+  const get = blobs.get;
+  blobs.get = async () => null;
+  const pending = app.fetch(upload(envelope(700)), render);
+  await charged(value, 700);
+  while (!finish) await settled();
+  tick(60 * MINUTE);
+  await reconcile();
+  blobs.get = get;
+  finish();
+  assert.equal((await pending).status, 500);
+  assert.equal(blobs.stored.size, 0);
+  assert.deepEqual((await today(value)).month, { bytes: 0, uploads: 0 });
+});
+
+test('a failed relayed upload is refunded in the day and month it was charged in', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 10, 30, 23, 59) });
+  const { app, value } = platform();
+  let source!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({ start(controller) { source = controller; } });
+  const pending = app.fetch(new Request('https://example.test/upload', {
+    method: 'POST', body, duplex: 'half', headers: { ...browser, 'Content-Length': '5000' },
+  } as RequestInit), render);
+  await charged(value, 5000);
+  t.mock.timers.tick(2 * MINUTE);
+  assert.equal((await app.fetch(upload(envelope(1000)), render)).status, 200);
+  source.error(new Error('connection reset'));
+  assert.equal((await pending).status, 400);
+  const status = await today(value);
+  assert.deepEqual([status.today, status.month], [{ bytes: 1000, uploads: 1 }, { bytes: 1000, uploads: 1 }]);
+  t.mock.timers.setTime(Date.UTC(2026, 10, 30, 23, 59, 59));
+  assert.deepEqual((await today(value)).month, { bytes: 0, uploads: 0 });
 });

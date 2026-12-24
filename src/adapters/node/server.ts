@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../../server/app';
 import { runBudgetCommand } from '../../server/budget';
+import { reconcileUploads } from '../../server/upload';
 import { setRuntimeEnv } from '../../platform/env';
 import { isWhitelabeled, siteName } from '../../lib/siteBrand';
 import type { Platform, SqlLike } from '../../platform/types';
@@ -110,9 +111,6 @@ const rooms = new RealtimeRooms(roomDatabase, env);
 const uploadsDatabase = openDatabase(path.join(dataDir, 'uploads.sqlite'));
 const blobs = new FileBlobStore(path.join(dataDir, 'uploads'), () => Date.now(), uploadsDatabase);
 await blobs.init();
-const sweep = () => blobs.sweep().catch(error => console.error('Upload sweep failed:', error instanceof Error ? error.message : error));
-void sweep();
-setInterval(sweep, SWEEP_MS).unref();
 
 const platform: Platform = {
   env,
@@ -129,6 +127,11 @@ const platform: Platform = {
   build: buildCommit(),
   startedAt: Date.now(),
 };
+
+const sweep = () => reconcileUploads(platform).catch(() => {}).then(() => blobs.sweep())
+  .catch(error => console.error('Upload sweep failed:', error instanceof Error ? error.message : error));
+void sweep();
+setInterval(sweep, SWEEP_MS).unref();
 
 const site = await StaticSite.load(path.join(distDir, 'client'));
 const astro = await import(pathToFileURL(path.join(distDir, 'server', 'entry.mjs')).href) as AstroEntry;

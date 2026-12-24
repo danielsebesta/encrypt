@@ -1,5 +1,6 @@
 import {
   MAX_FIRST_PARTY_BYTES,
+  SLOW_TRANSFER_TIMEOUT_MS,
   clientPrefix,
   readJsonLimited,
 } from '../lib/httpLimits';
@@ -21,8 +22,8 @@ import {
 } from '../lib/retention';
 import { siteName } from '../lib/siteBrand';
 import { PASS_HEADER, browserFetch, issuePass, verifyPass } from '../lib/uploadPass';
-import type { BudgetCommand, Platform, UploadLimits } from '../platform/types';
-import type { DirectCommand, DirectEntry, DirectUpload, Reservation, UploadStatus } from './budget';
+import type { PendingUpload, Platform, UploadLimits } from '../platform/types';
+import { clientNetwork, type DueUpload, type Reservation, type UploadStatus } from './budget';
 import { createChallenge, parseSolution, powDifficulty, verifySolution } from './pow';
 import { signR2PutUrl } from './r2Presign';
 
@@ -34,6 +35,10 @@ const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const FORMATS = [PASSWORD_ENVELOPE_MAGIC, KEY_ENVELOPE_MAGIC, RECIPIENT_ENVELOPE_MAGIC, PNG_SIGNATURE];
 const HEAD_BYTES = MAGIC_BYTES.length + Math.max(...FORMATS.map(format => format.length));
 const PRESIGN_MAX_SECONDS = 60 * 60;
+const MIN_UPLOAD_BYTES_PER_MS = 32;
+const MAX_UPLOAD_MS = 30 * 60 * 1000;
+const STORE_MARGIN_MS = 5 * 60 * 1000;
+const SCHEDULED_BATCHES = 20;
 
 const enc = new TextEncoder();
 const hex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
@@ -85,17 +90,14 @@ function directStorage(env: Platform['env']) {
   return { accountId, accessKeyId, secretAccessKey, bucketName, jurisdiction: env.R2_JURISDICTION || undefined };
 }
 
-function directBudget<T>(platform: Platform, command: DirectCommand): Promise<T> {
-  return platform.budget<T>(UPLOAD_SCOPE, command as unknown as BudgetCommand);
-}
-
-// A presigned PUT happens out of the server's sight, so after its URL has run out the object is looked up: a valid one
-// that matches what was reserved keeps its charge, anything else is removed and refunded.
-async function reconcileDirect(platform: Platform): Promise<void> {
-  if (!directStorage(platform.env)) return;
-  for (const entry of await directBudget<DirectEntry[]>(platform, { op: 'direct-due' })) {
+// A presigned PUT happens out of the server's sight, and a request can end before it settles its own upload. Once nothing
+// can be written any more the object is looked up: a valid one that matches what was reserved keeps its charge, anything
+// else is removed and refunded.
+async function reconcile(platform: Platform): Promise<number> {
+  const entries = await platform.budget<DueUpload[]>(UPLOAD_SCOPE, { op: 'due' });
+  for (const entry of entries) {
     try {
-      const blob = await platform.blobs.get(entry.id);
+      const blob = await platform.blobs.get(entry.id, true);
       let kept = false;
       if (blob) {
         const reader = blob.body.getReader();
@@ -105,9 +107,15 @@ async function reconcileDirect(platform: Platform): Promise<void> {
           && blob.size === entry.size && blob.burn === entry.burn && blob.expires <= entry.expires;
         if (!kept) await platform.blobs.delete(entry.id);
       }
-      await directBudget(platform, { op: 'direct-settle', id: entry.id, outcome: kept ? 'commit' : 'void' });
+      if (entry.charged > 0) await platform.budget(UPLOAD_SCOPE, { op: 'settle', id: entry.id, outcome: kept ? 'commit' : 'void' });
     } catch {}
   }
+  return entries.length;
+}
+
+/** Must run before expired objects are swept: whether one was stored at all decides if its charge stands. */
+export async function reconcileUploads(platform: Platform): Promise<void> {
+  for (let i = 0; i < SCHEDULED_BATCHES; i++) if (!await reconcile(platform)) return;
 }
 
 export function challengeResponse(env: Platform['env']): Response {
@@ -122,7 +130,36 @@ function knownFormat(head: Uint8Array): boolean {
     && FORMATS.some(format => format.every((b, i) => head[MAGIC_BYTES.length + i] === b));
 }
 
-async function readHead(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<Uint8Array> {
+type ByteReader = Pick<ReadableStreamDefaultReader<Uint8Array>, 'read' | 'cancel'>;
+
+const uploadTime = (bytes: number) => Math.min(MAX_UPLOAD_MS, SLOW_TRANSFER_TIMEOUT_MS + bytes / MIN_UPLOAD_BYTES_PER_MS);
+
+// An upload holds its quota while it arrives, so a body that stalls or trickles is cut off.
+function pacedReader(reader: ReadableStreamDefaultReader<Uint8Array>): ByteReader {
+  const started = Date.now();
+  let received = 0;
+  return {
+    async read() {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Body timeout')), Math.max(0, started + uploadTime(received) - Date.now()));
+      });
+      try {
+        const chunk = await Promise.race([reader.read(), late]);
+        received += chunk.value?.length ?? 0;
+        return chunk;
+      } catch (error) {
+        void reader.cancel().catch(() => {});
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    cancel: reason => reader.cancel(reason),
+  };
+}
+
+async function readHead(reader: ByteReader): Promise<Uint8Array> {
   let head = new Uint8Array(0);
   while (head.length < HEAD_BYTES) {
     const { value, done } = await reader.read();
@@ -135,7 +172,7 @@ async function readHead(reader: ReadableStreamDefaultReader<Uint8Array>): Promis
   return head;
 }
 
-function exactly(head: Uint8Array, reader: ReadableStreamDefaultReader<Uint8Array>, length: number): ReadableStream<Uint8Array> {
+function exactly(head: Uint8Array, reader: ByteReader, length: number): ReadableStream<Uint8Array> {
   let sent = 0;
   let first = true;
   return new ReadableStream<Uint8Array>({
@@ -164,25 +201,23 @@ export function uploadOptions(headers: Headers): { retention: Retention; burn: b
 async function reserveUpload(
   request: Request,
   platform: Platform,
-  bytes: number,
   retention: Retention,
-  direct?: DirectUpload & { due: number },
-): Promise<{ ok: true; client: string; charged: number; limits: UploadLimits } | { ok: false; response: Response }> {
-  await reconcileDirect(platform).catch(() => {});
+  pending: PendingUpload,
+): Promise<Response | null> {
+  await reconcile(platform).catch(() => {});
   const limits = uploadLimits(platform.env);
   const prefix = clientPrefix(platform.clientIp(request));
   const client = await clientId(platform, prefix);
+  const network = await clientId(platform, clientNetwork(prefix));
   const pass = await verifyPass(request.headers.get(PASS_HEADER), challengeSecret(platform.env) || undefined, prefix);
   const browser = browserFetch(request.headers, ['same-origin']);
-  const charged = bytes * retentionDays(retention);
-  const charge = { client, bytes: charged, browser, pass, limits };
-  const reservation = direct
-    ? await directBudget<Reservation>(platform, { ...charge, ...direct, op: 'direct-reserve' })
-    : await platform.budget<Reservation>(UPLOAD_SCOPE, { ...charge, op: 'reserve' });
-  if (reservation === 'full') return { ok: false, response: json({ error: 'Upload storage is full. Try again later.' }, 503) };
-  if (reservation === 'client') return { ok: false, response: json({ error: 'Daily upload limit reached.' }, 429, { 'Retry-After': secondsUntilTomorrow() }) };
-  if (reservation === 'challenge') return { ok: false, response: challengeResponse(platform.env) };
-  return { ok: true, client, charged, limits };
+  const bytes = pending.size * retentionDays(retention);
+  const reservation = await platform.budget<Reservation>(UPLOAD_SCOPE, { ...pending, op: 'reserve', client, network, bytes, browser, pass, limits });
+  if (reservation === 'full') return json({ error: 'Upload storage is full. Try again later.' }, 503);
+  if (reservation === 'relay') return json({ success: true, mode: 'relay' });
+  if (reservation === 'client') return json({ error: 'Daily upload limit reached.' }, 429, { 'Retry-After': secondsUntilTomorrow() });
+  if (reservation === 'challenge') return challengeResponse(platform.env);
+  return null;
 }
 
 async function directUpload(request: Request, platform: Platform): Promise<Response> {
@@ -224,12 +259,12 @@ async function directUpload(request: Request, platform: Platform): Promise<Respo
     return json({ error: 'Storage presign error' }, 500);
   }
 
-  const reserved = await reserveUpload(request, platform, length, options.retention, {
-    id, size: length, burn: options.burn, expires,
+  const refused = await reserveUpload(request, platform, options.retention, {
+    id, direct: true, size: length, burn: options.burn, expires,
     // Half as long again as the URL lives, for a PUT that started just in time.
-    due: Date.now() + presignSeconds * 1500,
+    closes: Date.now() + presignSeconds * 1500,
   });
-  if (!reserved.ok) return reserved.response;
+  if (refused) return refused;
 
   return json({
     success: true,
@@ -250,11 +285,16 @@ async function upload(request: Request, platform: Platform): Promise<Response> {
   if (length > MAX_FIRST_PARTY_BYTES) return json({ error: 'Payload too large' }, 413);
   if (!request.body) return json({ error: 'Empty body' }, 400);
 
-  const reserved = await reserveUpload(request, platform, length, options.retention);
-  if (!reserved.ok) return reserved.response;
+  const id = blobId(options.retention, crypto.randomUUID());
+  const closes = Date.now() + Math.ceil(uploadTime(length)) + STORE_MARGIN_MS;
+  const refused = await reserveUpload(request, platform, options.retention, {
+    id, direct: false, size: length, burn: options.burn, closes, expires: closes + RETENTION_MS[options.retention],
+  });
+  if (refused) return refused;
 
-  const release = () => platform.budget(UPLOAD_SCOPE, { op: 'release', client: reserved.client, bytes: reserved.charged, limits: reserved.limits });
-  const reader = request.body.getReader();
+  // What is not settled here, because this request ended early or the budget was unreachable, is settled by reconcile().
+  const release = () => platform.budget(UPLOAD_SCOPE, { op: 'release', id }).catch(() => {});
+  const reader = pacedReader(request.body.getReader());
   let head: Uint8Array;
   try {
     head = await readHead(reader);
@@ -268,15 +308,18 @@ async function upload(request: Request, platform: Platform): Promise<Response> {
     return json({ error: `Only ${siteName()} client data is accepted.` }, 400);
   }
 
-  const id = blobId(options.retention, crypto.randomUUID());
   const expires = Date.now() + RETENTION_MS[options.retention];
   try {
     await platform.blobs.put(id, exactly(head, reader, length), length, { expires, burn: options.burn });
-    return json({ success: true, id, expires, burn: options.burn });
   } catch {
     await release();
     return json({ error: 'Storage error' }, 500);
   }
+  if (!await platform.budget<boolean>(UPLOAD_SCOPE, { op: 'settle', id, outcome: 'commit' }).catch(() => true)) {
+    await platform.blobs.delete(id).catch(() => {});
+    return json({ error: 'Storage error' }, 500);
+  }
+  return json({ success: true, id, expires, burn: options.burn });
 }
 
 const notFound = () => new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
@@ -344,12 +387,12 @@ async function download(id: string, platform: Platform): Promise<Response> {
   const head = await readHead(reader);
   if (!knownFormat(head)) {
     await reader.cancel().catch(() => {});
-    platform.waitUntil(Promise.all([platform.blobs.delete(id), directBudget(platform, { op: 'direct-settle', id, outcome: 'void' })]));
+    platform.waitUntil(Promise.all([platform.blobs.delete(id), platform.budget(UPLOAD_SCOPE, { op: 'settle', id, outcome: 'void' })]));
     return notFound();
   }
 
   // Serving a direct upload settles its charge; one that was already refunded is gone.
-  if (directStorage(platform.env) && !(await directBudget<boolean>(platform, { op: 'direct-settle', id, outcome: 'commit' }))) {
+  if (directStorage(platform.env) && !(await platform.budget<boolean>(UPLOAD_SCOPE, { op: 'settle', id, outcome: 'commit' }))) {
     await reader.cancel().catch(() => {});
     platform.waitUntil(platform.blobs.delete(id));
     return notFound();
@@ -390,11 +433,16 @@ async function redeem(request: Request, platform: Platform): Promise<Response> {
 
 export async function handleUploadRoute(request: Request, path: string, platform: Platform): Promise<Response | null> {
   const method = request.method;
-  if (path === '/upload') return method === 'POST' ? upload(request, platform) : json({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
+  if (path === '/upload') {
+    if (method !== 'POST') return json({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
+    const work = upload(request, platform);
+    platform.waitUntil(work.then(() => {}, () => {}));
+    return work;
+  }
   if (path === '/upload/direct') return method === 'POST' ? directUpload(request, platform) : json({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
   if (path === '/upload/status') {
     if (method !== 'GET') return json({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
-    await reconcileDirect(platform).catch(() => {});
+    await reconcile(platform).catch(() => {});
     const { available, maxFileSize } = await platform.budget<UploadStatus>(UPLOAD_SCOPE, { op: 'status', limits: uploadLimits(platform.env) });
     return json({ available, maxFileSize });
   }

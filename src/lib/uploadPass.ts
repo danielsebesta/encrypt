@@ -134,7 +134,7 @@ export class ClientLedger {
     this.sql.exec(`UPDATE ${this.table} SET bytes = MAX(bytes - ?, 0) WHERE day = ? AND client = ?`, bytes, dayOf(now), client);
   }
 
-  private dayBytes(day: string, client: string): number {
+  dayBytes(day: string, client: string): number {
     return this.sql.exec(`SELECT bytes FROM ${this.table} WHERE day = ? AND client = ?`, day, client).toArray()[0]?.bytes ?? 0;
   }
 
