@@ -15,10 +15,15 @@ const MAX_PAYLOAD_BYTES = 1024 * 1024;
 const HEARTBEAT_MS = 30_000;
 const IDLE_EVICT_MS = 30_000;
 // A full room may send one receiver about 96 MiB within one rate limit window, so a long queue alone does not mean it stopped
-// reading: past stalledBytes it is dropped once nothing has left for stalledMs. The other two limits apply at once.
-const SEND_LIMITS = { stalledBytes: 16 * 1024 * 1024, stalledMs: 10_000, socketBytes: 128 * 1024 * 1024, totalBytes: 256 * 1024 * 1024 };
-// Node reports a write only when all of it has left, so ws gets a little at a time and the rest waits here, one copy for all receivers.
-const WRITE_AHEAD_BYTES = 256 * 1024;
+// reading. A receiver is dropped once nothing has left its queue for quietMs, or for stalledMs with more than stalledBytes waiting.
+// The other two limits apply at once. Every queued message also counts messageBytes, which bounds their number.
+const SEND_LIMITS = {
+  stalledBytes: 16 * 1024 * 1024, stalledMs: 10_000, quietMs: 30_000,
+  socketBytes: 128 * 1024 * 1024, totalBytes: 256 * 1024 * 1024, messageBytes: 1024,
+};
+// Node reports queued writes only when all of them have left, so ws gets one batch at a time and the rest waits here.
+const BATCH_BYTES = 128 * 1024;
+const PROGRESS_MS = 1000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export const PARTIES: Record<string, (host: RoomHost) => Room> = {
@@ -37,18 +42,26 @@ export interface Peer {
   closed(): void;
 }
 
-interface Waiting {
-  readonly text: string;
-  readonly bytes: number;
+interface Message {
+  readonly data: Buffer;
+  readonly at: number;
   receivers: number;
 }
 
+interface Waiting {
+  readonly message: Message;
+  next?: Waiting;
+}
+
 interface Outgoing {
-  waiting: Waiting[];
+  first?: Waiting;
+  last?: Waiting;
+  offset: number;
   bytes: number;
-  writing: number;
-  closing: boolean;
-  stalled: ReturnType<typeof setTimeout> | undefined;
+  writing: boolean;
+  progress: number;
+  timer?: ReturnType<typeof setTimeout>;
+  close?: () => void;
 }
 
 const failure = (error: unknown) => console.error('Realtime room error:', error instanceof Error ? error.message : error);
@@ -123,7 +136,7 @@ export class RealtimeRooms {
   private closing = false;
   private readonly unsent = new Map<WebSocket, Outgoing>();
   private unsentTotal = 0;
-  private latest: Waiting | null = null;
+  private latest: { text: string; message: Message } | null = null;
   private readonly sendLimits: typeof SEND_LIMITS;
 
   constructor(private readonly db: RoomDatabase, private readonly env: Record<string, unknown>, private readonly evictAfterMs = IDLE_EVICT_MS, sendLimits: Partial<typeof SEND_LIMITS> = {}) {
@@ -170,13 +183,12 @@ export class RealtimeRooms {
   }
 
   attach(party: string, name: string, ws: WebSocket, client?: string) {
-    this.unsent.set(ws, { waiting: [], bytes: 0, writing: 0, closing: false, stalled: undefined });
+    this.unsent.set(ws, { offset: 0, bytes: 0, writing: false, progress: 0 });
     const peer = this.connect(party, name, {
       send: data => this.queue(ws, data),
-      close: (code, reason) => {
-        this.writeRest(ws);
+      close: (code, reason) => this.finish(ws, () => {
         try { ws.close(code, reason); } catch { ws.terminate(); }
-      },
+      }),
     }, client);
     let alive = true;
     const heartbeat = setInterval(() => {
@@ -200,69 +212,108 @@ export class RealtimeRooms {
   private queue(ws: WebSocket, text: string) {
     const out = this.unsent.get(ws);
     if (!out) return;
-    const item = this.latest?.text === text ? this.latest : { text, bytes: Buffer.byteLength(text), receivers: 0 };
-    this.latest = item;
-    if (item.receivers++ === 0) this.unsentTotal += item.bytes;
-    out.waiting.push(item);
-    out.bytes += item.bytes;
-    this.write(ws, out);
-    this.watchStall(ws, out);
+    const message = this.share(text);
+    if (message.receivers++ === 0) this.unsentTotal += message.data.length;
+    const entry: Waiting = { message };
+    if (out.last) out.last.next = entry;
+    else out.first = entry;
+    out.last = entry;
+    out.bytes += message.data.length + this.sendLimits.messageBytes;
+    this.unsentTotal += this.sendLimits.messageBytes;
+    if (!out.writing) this.write(ws, out);
     if (out.bytes > this.sendLimits.socketBytes) this.drop(ws);
-    this.boundTotal();
+    if (this.unsentTotal > this.sendLimits.totalBytes) this.makeRoom();
   }
 
-  private boundTotal() {
-    while (this.unsentTotal > this.sendLimits.totalBytes) this.drop([...this.unsent].reduce((a, b) => b[1].bytes > a[1].bytes ? b : a)[0]);
+  // A broadcast reaches all its receivers within one task, so they share one copy. Outside Node's pool a small message
+  // cannot keep a larger block of memory alive.
+  private share(text: string) {
+    if (this.latest?.text === text) return this.latest.message;
+    const data = Buffer.allocUnsafeSlow(Buffer.byteLength(text));
+    data.write(text);
+    const message: Message = { data, at: performance.now(), receivers: 0 };
+    this.latest = { text, message };
+    queueMicrotask(() => { this.latest = null; });
+    return message;
+  }
+
+  // Receivers that have stopped reading go first, then the one furthest behind. A long queue says little: in a burst the
+  // members who read have the longest ones.
+  private makeRoom() {
+    const now = performance.now();
+    const held = [...this.unsent].flatMap(([ws, { first, progress }]) =>
+      first ? [{ ws, stopped: Math.floor((now - progress) / PROGRESS_MS), behind: now - first.message.at }] : []);
+    held.sort((a, b) => b.stopped - a.stopped || b.behind - a.behind);
+    for (const { ws } of held) {
+      if (this.unsentTotal <= this.sendLimits.totalBytes) return;
+      this.drop(ws);
+    }
   }
 
   private write(ws: WebSocket, out: Outgoing) {
-    while (out.waiting.length && (out.closing || out.writing < WRITE_AHEAD_BYTES)) {
-      const item = out.waiting.shift()!;
-      this.release(item);
-      out.writing += item.bytes;
-      this.unsentTotal += item.bytes;
-      ws.send(item.text, () => {
+    if (this.unsent.get(ws) !== out) return;
+    out.writing = out.first !== undefined;
+    if (!out.writing) {
+      if (out.close) { this.forget(ws); out.close(); }
+      return;
+    }
+    out.progress = performance.now();
+    if (!out.close) this.watch(ws, out);
+    let finished = 0;
+    let room = BATCH_BYTES;
+    for (let entry = out.first; entry && room > 0;) {
+      const { data } = entry.message;
+      const part = data.subarray(out.offset, out.offset + room);
+      const fin = out.offset + part.length === data.length;
+      room -= part.length + this.sendLimits.messageBytes;
+      out.offset = fin ? 0 : out.offset + part.length;
+      if (fin) { finished++; entry = entry.next; }
+      ws.send(part, { binary: false, fin }, entry && room > 0 ? undefined : error => {
         if (this.unsent.get(ws) !== out) return;
-        out.writing -= item.bytes;
-        out.bytes -= item.bytes;
-        this.unsentTotal -= item.bytes;
-        clearTimeout(out.stalled);
-        out.stalled = undefined;
-        this.write(ws, out);
-        this.watchStall(ws, out);
+        if (error) { this.forget(ws); return; }
+        if (!out.close) clearInterval(out.timer);
+        while (finished-- > 0) this.shift(out);
+        // Without a pause a fast reader would have its whole queue written in one go.
+        setImmediate(() => this.write(ws, out));
       });
     }
   }
 
-  // The close frame has to follow everything already queued; from here ws ends the connection itself if the peer does not.
-  private writeRest(ws: WebSocket) {
+  private watch(ws: WebSocket, out: Outgoing) {
+    let quiet = 0;
+    out.timer = setInterval(() => {
+      quiet += this.sendLimits.stalledMs;
+      if (quiet >= this.sendLimits.quietMs || out.bytes > this.sendLimits.stalledBytes) this.drop(ws);
+    }, this.sendLimits.stalledMs);
+    out.timer.unref?.();
+  }
+
+  // The close frame has to follow everything already queued. A peer that does not take it all in time is cut off.
+  private finish(ws: WebSocket, close: () => void) {
     const out = this.unsent.get(ws);
-    if (!out) return;
-    out.closing = true;
-    clearTimeout(out.stalled);
-    this.write(ws, out);
-    this.boundTotal();
+    if (!out) { close(); return; }
+    out.close = close;
+    clearInterval(out.timer);
+    out.timer = setTimeout(() => this.drop(ws), this.sendLimits.quietMs);
+    out.timer.unref?.();
+    if (!out.writing) this.write(ws, out);
   }
 
-  private watchStall(ws: WebSocket, out: Outgoing) {
-    if (out.closing || out.stalled || out.bytes <= this.sendLimits.stalledBytes) return;
-    out.stalled = setTimeout(() => this.drop(ws), this.sendLimits.stalledMs);
-    out.stalled.unref?.();
-  }
-
-  private release(item: Waiting) {
-    if (--item.receivers > 0) return;
-    this.unsentTotal -= item.bytes;
-    if (this.latest === item) this.latest = null;
+  private shift(out: Outgoing) {
+    const { message, next } = out.first!;
+    out.first = next;
+    if (!next) out.last = undefined;
+    out.bytes -= message.data.length + this.sendLimits.messageBytes;
+    this.unsentTotal -= this.sendLimits.messageBytes;
+    if (--message.receivers === 0) this.unsentTotal -= message.data.length;
   }
 
   private forget(ws: WebSocket) {
     const out = this.unsent.get(ws);
     if (!out) return;
     this.unsent.delete(ws);
-    clearTimeout(out.stalled);
-    this.unsentTotal -= out.writing;
-    for (const item of out.waiting.splice(0)) this.release(item);
+    clearInterval(out.timer);
+    while (out.first) this.shift(out);
   }
 
   // A close frame would wait behind the unsent data, so these sockets are cut off without one.

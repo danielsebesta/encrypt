@@ -72,16 +72,18 @@ async function until(check: () => boolean, ms = 5000) {
 
 class Socket extends EventEmitter {
   received: any[] = [];
-  writes: { data: string; done: () => void }[] = [];
+  writes: { data: Buffer; fin: boolean; done?: () => void }[] = [];
+  partial: Buffer[] = [];
   dropped = false;
   closedWith: number | null = null;
   reading: ReturnType<typeof setInterval> | undefined;
-  send(data: string, done: () => void) { this.writes.push({ data, done }); }
+  send(data: Buffer, { fin }: { fin: boolean }, done?: () => void) { this.writes.push({ data, fin, done }); }
   read() {
-    const write = this.writes.shift();
-    if (!write) return;
-    this.received.push(JSON.parse(write.data));
-    write.done();
+    for (const { data, fin, done } of this.writes.splice(0)) {
+      this.partial.push(data);
+      if (fin) this.received.push(JSON.parse(String(Buffer.concat(this.partial.splice(0)))));
+      done?.();
+    }
   }
   readEvery(ms: number) { this.reading = setInterval(() => this.read(), ms); }
   stopReading() { clearInterval(this.reading); }
@@ -143,7 +145,7 @@ test('a long queue is dropped once nothing leaves it for a while, also when noth
   slow.readEvery(100);
   for (let n = 0; n < 4; n++) part(sender, `p${n}`, 400_000);
   await until(() => [...rooms.unsent.values()].filter((out: any) => out.bytes > 1_600_000).length === 3);
-  while (short.parts().length < 2) short.read();
+  while (short.parts().length < 2) { short.read(); await pause(1); }
   await until(() => rooms.unsent.get(short).bytes < 1_000_000);
   assert.equal(stuck.dropped, false);
   await until(() => stuck.dropped, 1000);
@@ -187,16 +189,17 @@ test('a message waiting for many receivers counts once, and the total stays unde
 });
 
 test('a close from the relay comes after everything already queued', async () => {
-  const { join, part, leave } = await nodeBoard();
+  const { rooms, join, part, leave } = await nodeBoard();
   const [sender, slow] = [await join(), await join()];
   slow.stopReading();
   for (let n = 0; n < 4; n++) part(sender, `p${n}`, 600_000);
   await pause(50);
   assert.equal(slow.closedWith, null);
   for (let n = 0; n <= 300; n++) slow.emit('message', '{}', false);
-  await until(() => slow.closedWith === 4008);
-  assert.deepEqual(slow.writes.map(write => JSON.parse(write.data)).filter(m => m.type === 'envelope').map(m => m.id), ['p0', 'p1', 'p2', 'p3']);
+  await until(() => rooms.unsent.get(slow).close);
+  assert.equal(slow.closedWith, null);
   slow.readEvery(1);
-  await until(() => slow.parts().length === 4);
+  await until(() => slow.closedWith === 4008);
+  assert.deepEqual(slow.parts(), ['p0', 'p1', 'p2', 'p3']);
   await leave();
 });

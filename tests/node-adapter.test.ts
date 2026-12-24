@@ -209,18 +209,19 @@ test('WebSocket upgrades pass the guard and the route check before reaching a ro
 test('receivers that do not read are dropped at the limit for one socket and at the limit for all of them', async t => {
   const db = new RoomDatabase(path.join(tempDir(), 'rooms.sqlite'));
   t.after(() => db.close());
-  const rooms = new RealtimeRooms(db, {}, 0, { socketBytes: 5000, totalBytes: 12_000 });
+  const rooms = new RealtimeRooms(db, {}, 0, { socketBytes: 5000, totalBytes: 4200, messageBytes: 0 });
   const name = await accessChannel(token);
   class Socket extends EventEmitter {
     bufferedAmount = 0;
     dropped = false;
     joined = false;
     waiting: (() => void)[] = [];
+    queued = () => (rooms as any).unsent.get(this)?.bytes ?? 0;
     constructor(public reads: boolean) { super(); }
-    send(data: string, done: () => void) {
+    send(data: Buffer, _options: object, done?: () => void) {
       this.joined ||= data.includes('room-config');
       this.bufferedAmount += data.length;
-      this.waiting.push(() => { this.bufferedAmount -= data.length; done(); });
+      this.waiting.push(() => { this.bufferedAmount -= data.length; done?.(); });
       if (this.reads) setImmediate(() => this.flush());
     }
     flush() { for (const write of this.waiting.splice(0)) write(); }
@@ -232,16 +233,16 @@ test('receivers that do not read are dropped at the limit for one socket and at 
     const ws = new Socket(true);
     rooms.attach('main', name, ws as any);
     ws.emit('message', JSON.stringify({ type: 'join', token }), false);
-    await until(() => ws.joined && ws.bufferedAmount === 0);
+    await until(() => ws.joined && ws.queued() === 0);
     ws.reads = reads;
     return ws;
   };
   let id = 0;
   const say = async (from: Socket, to: Socket, size: number) => {
-    const before = to.waiting.length;
+    const before = to.queued();
     from.emit('message', JSON.stringify({ type: 'message', id: `m${id++}`, payload: 'A'.repeat(size) }), false);
-    if (to.reads) await until(() => to.bufferedAmount === 0);
-    else await until(() => to.waiting.length > before || to.dropped);
+    if (to.reads) await until(() => to.queued() === 0);
+    else await until(() => to.queued() > before || to.dropped);
     await new Promise(resolve => setTimeout(resolve, 10));
   };
   const sender = await join();
@@ -258,8 +259,9 @@ test('receivers that do not read are dropped at the limit for one socket and at 
   await say(sender, others[1], 2000);
   assert.deepEqual([first, ...others].map(ws => ws.dropped), [false, false, false]);
   await say(sender, others[1], 1500);
-  assert.deepEqual([first, ...others].map(ws => ws.dropped), [true, false, false], 'the longest queue goes first');
+  assert.deepEqual([first, ...others].map(ws => ws.dropped), [true, false, false], 'the one furthest behind goes first');
   for (const ws of others) { ws.reads = true; ws.flush(); }
+  await until(() => others.every(ws => ws.queued() === 0));
   await say(sender, reader, 3000);
   assert.deepEqual([sender, reader, ...others].map(ws => ws.dropped), [false, false, false, false]);
   for (const ws of [sender, reader, ...others]) ws.close();
