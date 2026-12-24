@@ -1,4 +1,5 @@
-import { deleteIdbDatabase } from './idbDelete';
+import { getWipeEpoch, wipedSince } from './appWipe';
+import { deleteIdbDatabase, type IdbDeleteResult } from './idbDelete';
 import { cleanName, deriveIdentity, forgetIdentityKeys, parseCard, sameKeys, SEED_BYTES, type Card, type Identity } from './identity';
 import { hkdfBytes, hkdfKey } from './kdf';
 import { openPassword, sealPassword, PASSWORD_ENVELOPE_MAGIC } from './passwordEnvelope';
@@ -124,9 +125,10 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-async function withStore<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function withStore<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>, epoch?: number): Promise<T> {
   const db = await openDb();
   try {
+    if (epoch !== undefined && wipedSince(epoch)) throw new Error('wiped');
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction(STORE, mode);
       const request = run(tx.objectStore(STORE));
@@ -173,11 +175,60 @@ async function readRecord(): Promise<StoredRecord | null> {
   return validRecord(await withStore('readonly', (s) => s.get(RECORD)));
 }
 
-async function writeRecord(record: StoredRecord): Promise<void> {
-  await withStore('readwrite', (s) => s.put(record, RECORD));
-  cached = record;
+function remember(value: StoredRecord | null): void {
+  cached = value;
   cachedLoaded = true;
+}
+
+async function writeRecord(record: StoredRecord, epoch: number): Promise<void> {
+  await withStore('readwrite', (s) => s.put(record, RECORD), epoch);
+  remember(record);
   requestPersistence();
+}
+
+const sameRecord = (a: StoredRecord, b: StoredRecord | null) => b !== null && a.kind === b.kind && a.createdAt === b.createdAt;
+
+/** Stores `next` only over the record it was made from, so a key that was erased or replaced meanwhile stays that way. */
+async function replaceRecord(previous: StoredRecord, next: StoredRecord, epoch: number): Promise<boolean> {
+  if (!(await databaseExists())) {
+    remember(null);
+    return false;
+  }
+  const db = await openDb();
+  try {
+    if (wipedSince(epoch)) return false;
+    const replaced = await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      const store = tx.objectStore(STORE);
+      let written = false;
+      const read = store.get(RECORD);
+      read.onsuccess = () => {
+        if (!sameRecord(previous, validRecord(read.result))) return;
+        store.put(next, RECORD);
+        written = true;
+      };
+      tx.oncomplete = () => resolve(written);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+    if (replaced) remember(next);
+    return replaced;
+  } finally {
+    db.close();
+  }
+}
+
+/** The record as stored right now. Another tab may have erased it since it was cached. */
+async function freshRecord(): Promise<StoredRecord | null> {
+  const epoch = getWipeEpoch();
+  const stored = await readRecord().catch(() => null);
+  remember(wipedSince(epoch) ? null : stored);
+  return cached;
+}
+
+export function dropIdentityCache(): void {
+  cached = null;
+  cachedLoaded = false;
 }
 
 export function requestPersistence(): void {
@@ -189,8 +240,7 @@ export function requestPersistence(): void {
 /** Loads the record ahead of a tap so the passkey prompt is the first await after the user's gesture. */
 export async function warmIdentity(): Promise<void> {
   saltCache ??= await prfSalt();
-  cached = await readRecord().catch(() => null);
-  cachedLoaded = true;
+  await freshRecord();
 }
 
 async function record(): Promise<StoredRecord | null> {
@@ -273,10 +323,13 @@ async function assertPasskey(credentialId: Uint8Array | null, salt: Uint8Array):
   }
 }
 
-async function storePasskeyIdentity(credentialId: Uint8Array, prf: Uint8Array, name: string): Promise<void> {
+async function storePasskeyIdentity(credentialId: Uint8Array, prf: Uint8Array, name: string, epoch: number, pending?: PendingRecord): Promise<boolean> {
   const identity = await identityFromPrf(prf, name);
   try {
-    await writeRecord({ kind: 'passkey', credentialId, card: identity.card.bytes, createdAt: Date.now() });
+    const next: PasskeyRecord = { kind: 'passkey', credentialId, card: identity.card.bytes, createdAt: Date.now() };
+    if (pending) return await replaceRecord(pending, next, epoch);
+    await writeRecord(next, epoch);
+    return true;
   } finally {
     forgetIdentityKeys(identity);
   }
@@ -284,6 +337,7 @@ async function storePasskeyIdentity(credentialId: Uint8Array, prf: Uint8Array, n
 
 /** `accountLabel` is what the password manager lists the passkey under. */
 export async function createPasskeyIdentity(name: string, accountLabel: string): Promise<PasskeyResult> {
+  const epoch = getWipeEpoch();
   const clean = cleanName(name);
   const salt = saltCache ?? await prfSalt();
   let credential: PublicKeyCredential | null;
@@ -309,25 +363,26 @@ export async function createPasskeyIdentity(name: string, accountLabel: string):
   const prf = prfBytes(prfResult);
   if (!prfResult?.enabled && !prf) return 'no-prf';
   if (prf) {
-    await storePasskeyIdentity(credentialId, prf, clean);
+    await storePasskeyIdentity(credentialId, prf, clean, epoch);
     return 'ok';
   }
-  await writeRecord({ kind: 'pending', credentialId, name: clean, createdAt: Date.now() });
+  await writeRecord({ kind: 'pending', credentialId, name: clean, createdAt: Date.now() }, epoch);
   return 'pending';
 }
 
 /** Some authenticators only hand out the PRF result on a sign-in, so a fresh passkey may need this second tap. */
 export async function finishPasskeyIdentity(): Promise<PasskeyResult> {
+  const epoch = getWipeEpoch();
   const current = await record();
   if (!current || current.kind !== 'pending') return 'failed';
   const result = await assertPasskey(current.credentialId, saltCache ?? await prfSalt());
   if (typeof result === 'string') return result;
-  await storePasskeyIdentity(current.credentialId, result.prf, current.name);
-  return 'ok';
+  return (await storePasskeyIdentity(current.credentialId, result.prf, current.name, epoch, current)) ? 'ok' : 'failed';
 }
 
 /** Restores the key from a synced passkey: any of the user's passkeys can be picked, so the handle tag is checked. */
 export async function restorePasskeyIdentity(fallbackName: string): Promise<PasskeyResult> {
+  const epoch = getWipeEpoch();
   const result = await assertPasskey(null, saltCache ?? await prfSalt());
   if (typeof result === 'string') return result;
   const name = result.handle ? nameFromHandle(result.handle) : null;
@@ -335,17 +390,18 @@ export async function restorePasskeyIdentity(fallbackName: string): Promise<Pass
     result.prf.fill(0);
     return 'wrong-passkey';
   }
-  await storePasskeyIdentity(result.credentialId, result.prf, name || fallbackName);
+  await storePasskeyIdentity(result.credentialId, result.prf, name || fallbackName, epoch);
   return 'ok';
 }
 
 export async function createPasswordIdentity(name: string, password: string): Promise<Card> {
+  const epoch = getWipeEpoch();
   const seed = random(SEED_BYTES);
   try {
     const identity = await deriveIdentity(seed, name);
     forgetIdentityKeys(identity);
     const sealed = await sealBackup(seed, identity.card.name, password);
-    await writeRecord({ kind: 'password', sealed, card: identity.card.bytes, createdAt: Date.now() });
+    await writeRecord({ kind: 'password', sealed, card: identity.card.bytes, createdAt: Date.now() }, epoch);
     return identity.card;
   } finally {
     seed.fill(0);
@@ -354,12 +410,13 @@ export async function createPasswordIdentity(name: string, password: string): Pr
 
 /** Keeps the backup file itself as the stored record, so the same password unlocks it here and exports it later. */
 export async function importBackup(file: Uint8Array, password: string): Promise<Card | null> {
+  const epoch = getWipeEpoch();
   const opened = await openBackup(file, password);
   if (!opened) return null;
   try {
     const identity = await deriveIdentity(opened.seed, opened.name);
     forgetIdentityKeys(identity);
-    await writeRecord({ kind: 'password', sealed: file.slice(), card: identity.card.bytes, createdAt: Date.now() });
+    await writeRecord({ kind: 'password', sealed: file.slice(), card: identity.card.bytes, createdAt: Date.now() }, epoch);
     return identity.card;
   } finally {
     opened.seed.fill(0);
@@ -368,19 +425,32 @@ export async function importBackup(file: Uint8Array, password: string): Promise<
 
 export type UnlockResult = { identity: Identity } | { error: 'none' | 'wrong-password' | 'no-prf' | 'wrong-passkey' | 'cancelled' | 'failed' };
 
-async function unlockSeed(password?: string): Promise<{ seed: Uint8Array; name: string } | { error: Exclude<UnlockResult, { identity: Identity }>['error'] }> {
-  const current = cachedLoaded ? cached : await record();
+type UnlockedSeed = { seed: Uint8Array; name: string; record: PasskeyRecord | PasswordRecord; epoch: number };
+
+async function unlockSeed(password?: string): Promise<UnlockedSeed | { error: Exclude<UnlockResult, { identity: Identity }>['error'] }> {
+  const epoch = getWipeEpoch();
+  // The passkey prompt has to be the first await after the tap, so only that path starts from the cached record.
+  let current = cachedLoaded && cached?.kind === 'passkey' ? cached : await freshRecord();
   if (!current || current.kind === 'pending') return { error: 'none' };
   if (current.kind === 'password') {
     if (!password) return { error: 'wrong-password' };
     const opened = await openBackup(current.sealed, password);
-    return opened ?? { error: 'wrong-password' };
+    if (!opened) return { error: 'wrong-password' };
+    if (!wipedSince(epoch)) return { ...opened, record: current, epoch };
+    opened.seed.fill(0);
+    return { error: 'none' };
   }
   const result = await assertPasskey(current.credentialId, saltCache ?? await prfSalt());
   if (typeof result === 'string') return { error: result };
+  const asked = current;
+  current = await freshRecord();
+  if (current?.kind !== 'passkey' || !sameRecord(asked, current) || wipedSince(epoch)) {
+    result.prf.fill(0);
+    return { error: 'none' };
+  }
   const seed = await seedFromPrf(result.prf);
   result.prf.fill(0);
-  return { seed, name: (await cardOf(current))?.name ?? (result.handle && nameFromHandle(result.handle)) ?? '' };
+  return { seed, name: (await cardOf(current))?.name ?? (result.handle && nameFromHandle(result.handle)) ?? '', record: current, epoch };
 }
 
 function cardOf(current: PasskeyRecord | PasswordRecord): Promise<Card | null> {
@@ -392,11 +462,10 @@ function cardOf(current: PasskeyRecord | PasswordRecord): Promise<Card | null> {
  * checked against the stored card, since another passkey of the same site would derive a different key.
  */
 export async function unlockIdentity(password?: string): Promise<UnlockResult> {
-  const current = cachedLoaded ? cached : await record();
   const opened = await unlockSeed(password);
   if ('error' in opened) return opened;
   try {
-    const stored = current && current.kind !== 'pending' ? await cardOf(current) : null;
+    const stored = await cardOf(opened.record);
     const identity = await deriveIdentity(opened.seed, stored?.name ?? opened.name);
     if (stored && !sameKeys(identity.card, stored)) {
       forgetIdentityKeys(identity);
@@ -410,15 +479,16 @@ export async function unlockIdentity(password?: string): Promise<UnlockResult> {
 
 /** For a password identity the stored file already is the backup; a passkey identity is sealed under `password`. */
 export async function exportBackup(password?: string): Promise<Uint8Array | { error: Exclude<UnlockResult, { identity: Identity }>['error'] }> {
-  const current = cachedLoaded ? cached : await record();
+  const current = cachedLoaded && cached?.kind === 'passkey' ? cached : await freshRecord();
   if (!current || current.kind === 'pending') return { error: 'none' };
   if (current.kind === 'password') return current.sealed.slice();
   if (!password) return { error: 'wrong-password' };
   const opened = await unlockSeed();
   if ('error' in opened) return opened;
   try {
-    const stored = await cardOf(current);
-    return await sealBackup(opened.seed, stored?.name ?? opened.name, password);
+    const stored = await cardOf(opened.record);
+    const sealed = await sealBackup(opened.seed, stored?.name ?? opened.name, password);
+    return wipedSince(opened.epoch) ? { error: 'none' } : sealed;
   } finally {
     opened.seed.fill(0);
   }
@@ -426,28 +496,27 @@ export async function exportBackup(password?: string): Promise<Uint8Array | { er
 
 /** A stored card the current format no longer reads is rebuilt from the key itself, which does not change. */
 export async function updateIdentity(password?: string): Promise<{ card: Card } | { error: Exclude<UnlockResult, { identity: Identity }>['error'] }> {
-  const current = cachedLoaded ? cached : await record();
-  if (!current || current.kind === 'pending') return { error: 'none' };
   const opened = await unlockSeed(password);
   if ('error' in opened) return opened;
   try {
     const identity = await deriveIdentity(opened.seed, opened.name);
     forgetIdentityKeys(identity);
-    await writeRecord({ ...current, card: identity.card.bytes });
+    if (!(await replaceRecord(opened.record, { ...opened.record, card: identity.card.bytes }, opened.epoch))) return { error: 'none' };
     return { card: identity.card };
   } finally {
     opened.seed.fill(0);
   }
 }
 
-export async function renameStoredIdentity(card: Uint8Array): Promise<void> {
+/** Resolves with false when the key is no longer stored; it is not written back then. */
+export async function renameStoredIdentity(card: Uint8Array): Promise<boolean> {
+  const epoch = getWipeEpoch();
   const current = await record();
-  if (!current || current.kind === 'pending') return;
-  await writeRecord({ ...current, card });
+  if (!current || current.kind === 'pending') return false;
+  return replaceRecord(current, { ...current, card }, epoch);
 }
 
-export async function forgetIdentity(): Promise<void> {
-  cached = null;
-  cachedLoaded = true;
-  await deleteIdbDatabase(DB_NAME);
+export function forgetIdentity(): Promise<IdbDeleteResult> {
+  dropIdentityCache();
+  return deleteIdbDatabase(DB_NAME);
 }

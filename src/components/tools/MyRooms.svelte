@@ -4,9 +4,10 @@
   import { t } from '../../lib/t';
   import PasskeyExplain from './PasskeyExplain.svelte';
   import {
-    LABEL_MAX, compareRooms, forgetEverything, forgetRoom, listRooms, openRoom, relativeTime, renameRoom, setRoomPinned, unlockVault, vaultState,
+    LABEL_MAX, compareRooms, forgetEverything, forgetRoom, listRooms, lockVaultSession, openRoom, relativeTime, renameRoom, setRoomPinned, unlockVault, vaultState,
     type RoomEntry, type VaultState,
   } from '../../lib/roomVault';
+  import { getWipeEpoch, watchDeviceWipe, wipedSince } from '../../lib/appWipe';
   import Icon from '../Icon.svelte';
 
   let { dict, locale = 'en', kind }: { dict: Record<string, string>; locale?: string; kind: RoomEntry['kind'] } = $props();
@@ -36,17 +37,38 @@
   );
 
   async function refresh() {
-    rooms = (await listRooms()).filter((room) => room.kind === kind);
-    vault = await vaultState();
+    const epoch = getWipeEpoch();
+    const stored = (await listRooms()).filter((room) => room.kind === kind);
+    const state = await vaultState();
+    if (wipedSince(epoch)) return;
+    rooms = stored;
+    vault = state;
     now = Date.now();
     loaded = true;
   }
 
+  function dropRooms() {
+    lockVaultSession();
+    rooms = [];
+    query = '';
+    renaming = null;
+    renameValue = '';
+    error = '';
+    notice = '';
+  }
+
   onMount(() => {
+    const stopWatching = watchDeviceWipe(dropRooms);
     void refresh();
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) void refresh(); };
+    const onVisible = () => { if (document.visibilityState === 'visible' && !busy) void refresh(); };
     window.addEventListener('pageshow', onShow);
-    return () => window.removeEventListener('pageshow', onShow);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopWatching();
+      window.removeEventListener('pageshow', onShow);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   });
 
   function modeLabel(room: RoomEntry): string {
@@ -78,17 +100,25 @@
     error = '';
     busy = true;
     opening = room.id;
-    const ok = await openRoom(room);
+    const result = await openRoom(room);
     busy = false;
     opening = null;
-    if (!ok) error = t(dict, 'rooms.unlockFailed');
+    if (result === 'gone') dropMissing(room);
+    else if (result === 'locked') error = t(dict, 'rooms.unlockFailed');
+  }
+
+  function dropMissing(room: RoomEntry) {
+    rooms = rooms.filter((r) => r.id !== room.id);
+    notice = '';
+    error = t(dict, 'rooms.gone');
   }
 
   async function togglePin(room: RoomEntry) {
     error = '';
     try {
       const next = await setRoomPinned(room, !room.pinned);
-      rooms = rooms.map((r) => (r.id === next.id ? next : r)).sort(compareRooms);
+      if (!next) dropMissing(room);
+      else rooms = rooms.map((r) => (r.id === next.id ? next : r)).sort(compareRooms);
     } catch {
       error = t(dict, 'rooms.saveFailed');
     }
@@ -106,7 +136,8 @@
     if (save) {
       try {
         const next = await renameRoom(room, renameValue);
-        rooms = rooms.map((r) => (r.id === next.id ? next : r));
+        if (!next) dropMissing(room);
+        else rooms = rooms.map((r) => (r.id === next.id ? next : r));
       } catch {
         error = t(dict, 'rooms.saveFailed');
       }
@@ -130,12 +161,20 @@
   }
 
   async function forgetAll() {
+    error = '';
+    notice = '';
     try {
-      await forgetEverything();
-      rooms = [];
-      query = '';
-      notice = t(dict, 'rooms.forgotAll');
-      vault = await vaultState();
+      const result = await forgetEverything();
+      if (result.ok) {
+        rooms = [];
+        query = '';
+        if (result.pushRevoked) notice = t(dict, 'rooms.forgotAll');
+        else error = t(dict, 'rooms.forgetPushIncomplete');
+        vault = await vaultState();
+      } else {
+        error = t(dict, 'rooms.forgetIncomplete');
+        if (vault === 'unlocked') vault = 'locked';
+      }
     } catch {
       error = t(dict, 'rooms.saveFailed');
     }

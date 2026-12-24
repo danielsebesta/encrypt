@@ -439,7 +439,7 @@ function wipe({ push = async () => true, unconfirmed = [], vault = async () => {
     suppressLocalBoards: () => order.push('suppress'), allowLocalBoards: () => order.push('allow'),
     forgetPushRooms: push, forgetEverything: vault, forgetChatIdentity: ok, forgetSharePasswords: ok, forgetLocalBoards: ok,
     forgetIdentity: ok, forgetContacts: ok, clearUserContentCaches: ok, unconfirmedIdbDeletions: () => unconfirmed,
-    resetRememberPasswords: () => {}, clearLock: () => order.push('clearLock'),
+    renewDeviceMark: () => order.push(state.local.getItem(PANIC_FLAG) ? 'mark' : 'mark again'), resetRememberPasswords: () => {}, clearLock: () => order.push('clearLock'),
   });
   state.s.wipeRoomStorage = () => { order.push('wipeSecrets'); wipeRoomStorage(state.local, state.session); };
   state.session.setItem('chat-pw:alpha', 'secret');
@@ -451,7 +451,7 @@ test('a confirmed panic wipe reports success and ends the wipe last', async () =
   await s.handlePanic();
   assert.deepEqual(toasts, ['app.settings.wipeDone']);
   assert.equal(s.wipeIssueOpen, false);
-  assert.deepEqual(order, ['suppress', 'clearLock', 'wipeSecrets', 'allow', 'endWipeEpoch']);
+  assert.deepEqual(order, ['suppress', 'mark', 'clearLock', 'wipeSecrets', 'mark again', 'allow', 'endWipeEpoch']);
   assert.deepEqual(keys(session), []);
   assert.equal(isWipeInProgress(), false);
   assert.equal(s.wiping, false);
@@ -479,7 +479,7 @@ test('the panic wipe never claims success it could not confirm, and still clears
     assert.deepEqual(toasts, [], name);
     assert.equal(s.wipeIssueOpen, true, name);
     assert.deepEqual({ ...s.wipeIssue }, issue, name);
-    assert.deepEqual(order.slice(-3), ['wipeSecrets', 'allow', 'endWipeEpoch'], name);
+    assert.deepEqual(order.slice(-4), ['wipeSecrets', 'mark again', 'allow', 'endWipeEpoch'], name);
     assert.deepEqual(keys(session), [], name);
     assert.equal(s.wiping, false, name);
     assert.equal(isWipeInProgress(), false, name);

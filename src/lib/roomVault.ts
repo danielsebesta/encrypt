@@ -4,6 +4,7 @@ import { sealPassword, openPassword } from './passwordEnvelope';
 import { deleteIdbDatabase, type IdbDeleteResult } from './idbDelete';
 import { forgetPushRooms, forgetPushSubscriptionForRoom } from './pushClient';
 import { trimTrailing } from './trailing';
+import { getWipeEpoch, isWipeInProgress, wipedSince } from './appWipe';
 
 export type RoomKind = 'chat' | 'whiteboard';
 export type RoomSecret = { type: 'password'; value: string };
@@ -21,6 +22,7 @@ export type RoomEntry = {
 };
 export type PasskeyRef = { credentialId: Uint8Array; salt: Uint8Array; createdAt: number };
 export type VaultState = 'names' | 'new' | 'locked' | 'unlocked';
+export type OpenResult = 'opened' | 'locked' | 'gone';
 export type SaveResult = 'saved' | 'saved-name' | 'no-prf' | 'cancelled' | 'failed';
 
 export const VAULT_LABEL = 'encrypt.click/room-vault/v1';
@@ -242,9 +244,11 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-async function withStore<T>(store: string, mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+/** Writes pass the `getWipeEpoch()` their data was read at, so nothing older than a wipe is stored. */
+async function withStore<T>(store: string, mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>, epoch?: number): Promise<T> {
   const db = await openDb();
   try {
+    if (epoch !== undefined && wipedSince(epoch)) throw new Error('wiped');
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction(store, mode);
       const request = run(tx.objectStore(store));
@@ -282,11 +286,22 @@ async function readRef(): Promise<PasskeyRef | null> {
 export async function vaultState(): Promise<VaultState> {
   let namesOnly = false;
   let ref: PasskeyRef | null = null;
+  let known = true;
+  const epoch = getWipeEpoch();
+  const key = sessionKey;
+  const heldRef = cachedRef;
   if (await vaultExists()) {
     try {
       namesOnly = (await withStore(META, 'readonly', (s) => s.get(NAMES_ONLY))) === true;
       ref = await readRef();
-    } catch {}
+    } catch {
+      known = false;
+    }
+  }
+  // The vault was erased from another tab, so what this one still holds must not seal or open anything.
+  if (known && !ref) {
+    if (sessionKey === key) sessionKey = null;
+    if (cachedRef === heldRef) cachedRef = null;
   }
   // A single no-prf attempt (e.g. a passkey created on a non-PRF authenticator)
   // must not brick the passkey path forever: when the platform now
@@ -294,7 +309,7 @@ export async function vaultState(): Promise<VaultState> {
   if (namesOnly && (await prfSupported())) {
     namesOnly = false;
     try {
-      await withStore(META, 'readwrite', (s) => s.put(false, NAMES_ONLY));
+      await withStore(META, 'readwrite', (s) => s.put(false, NAMES_ONLY), epoch);
     } catch {}
   }
   return vaultStateFor({ webauthn: await prfMaybe(), namesOnly, ref, unlocked: Boolean(sessionKey) });
@@ -319,9 +334,11 @@ export async function getRoom(kind: RoomKind, roomId: string): Promise<RoomEntry
   }
 }
 
-async function mutateRoom(id: string, change: (entry: RoomEntry) => RoomEntry, fallback?: RoomEntry): Promise<RoomEntry | null> {
+async function mutateRoom(id: string, change: (entry: RoomEntry) => RoomEntry, epoch: number, fallback?: RoomEntry): Promise<RoomEntry | null> {
+  if (!fallback && !(await vaultExists())) return null;
   const db = await openDb();
   try {
+    if (wipedSince(epoch)) throw new Error('wiped');
     return await new Promise<RoomEntry | null>((resolve, reject) => {
       const tx = db.transaction(ROOMS, 'readwrite');
       const store = tx.objectStore(ROOMS);
@@ -343,43 +360,44 @@ async function mutateRoom(id: string, change: (entry: RoomEntry) => RoomEntry, f
 }
 
 export async function touchRoom(kind: RoomKind, roomId: string): Promise<RoomEntry | null> {
-  if (!validRoomId(roomId) || !(await vaultExists())) return null;
+  if (!validRoomId(roomId)) return null;
   try {
-    return await mutateRoom(entryId(kind, roomId), (e) => ({ ...e, lastSeen: Date.now() }));
+    return await mutateRoom(entryId(kind, roomId), (e) => ({ ...e, lastSeen: Date.now() }), getWipeEpoch());
   } catch {
     return null;
   }
 }
 
-export async function renameRoom(entry: RoomEntry, label: string): Promise<RoomEntry> {
-  return (await mutateRoom(entry.id, (e) => ({ ...e, label: cleanLabel(label, e.roomId) }), entry)) as RoomEntry;
+/** Like the other changes to a stored room, resolves with null when the room is no longer saved, and never saves it again. */
+export async function renameRoom(entry: RoomEntry, label: string): Promise<RoomEntry | null> {
+  return mutateRoom(entry.id, (e) => ({ ...e, label: cleanLabel(label, e.roomId) }), getWipeEpoch());
 }
 
 /** The secret is sealed to the entry id only, so the mode can follow what the room reports. */
-export async function setRoomMode(entry: RoomEntry, mode: string): Promise<RoomEntry> {
+export async function setRoomMode(entry: RoomEntry, mode: string): Promise<RoomEntry | null> {
   if (entry.mode === mode || !validMode(entry.kind, mode)) return entry;
-  return (await mutateRoom(entry.id, (e) => ({ ...e, mode }), entry)) as RoomEntry;
+  return mutateRoom(entry.id, (e) => ({ ...e, mode }), getWipeEpoch());
 }
 
-export async function setRoomPinned(entry: RoomEntry, pinned: boolean): Promise<RoomEntry> {
-  return (await mutateRoom(entry.id, (e) => {
+export async function setRoomPinned(entry: RoomEntry, pinned: boolean): Promise<RoomEntry | null> {
+  return mutateRoom(entry.id, (e) => {
     const next: RoomEntry = { ...e };
     if (pinned) next.pinned = true;
     else delete next.pinned;
     return next;
-  }, entry)) as RoomEntry;
+  }, getWipeEpoch());
 }
 
 export async function forgetRoom(entry: RoomEntry): Promise<void> {
-  await withStore(ROOMS, 'readwrite', (s) => s.delete(entry.id));
+  if (await vaultExists()) await withStore(ROOMS, 'readwrite', (s) => s.delete(entry.id));
   if (entry.kind === 'chat') await forgetPushSubscriptionForRoom(entry.roomId).catch(() => {});
 }
 
-export async function forgetEverything(): Promise<IdbDeleteResult> {
+export async function forgetEverything(): Promise<IdbDeleteResult & { pushRevoked: boolean }> {
   sessionKey = null;
   cachedRef = null;
-  const [result] = await Promise.all([deleteIdbDatabase(DB_NAME), forgetPushRooms().catch(() => false)]);
-  return result;
+  const [result, pushRevoked] = await Promise.all([deleteIdbDatabase(DB_NAME), forgetPushRooms().catch(() => false)]);
+  return { ...result, pushRevoked };
 }
 
 const random = (length: number) => crypto.getRandomValues(new Uint8Array(length));
@@ -410,6 +428,7 @@ export function lastPasskeyError(): string {
 }
 
 export async function createPasskey(userName: string, onCreated?: (rawId: ArrayBuffer) => void): Promise<'ok' | 'no-prf' | 'cancelled' | 'failed'> {
+  const epoch = getWipeEpoch();
   const salt = random(PRF_BYTES);
   let credential: PublicKeyCredential | null;
   try {
@@ -431,26 +450,31 @@ export async function createPasskey(userName: string, onCreated?: (rawId: ArrayB
   }
   if (!credential) return 'cancelled';
   onCreated?.(credential.rawId);
+  if (wipedSince(epoch)) return 'failed';
   const prf = credential.getClientExtensionResults().prf;
   const first = prfBytes(prf);
   if (!prf?.enabled && !first) {
-    await withStore(META, 'readwrite', (s) => s.put(true, NAMES_ONLY));
+    await withStore(META, 'readwrite', (s) => s.put(true, NAMES_ONLY), epoch);
     return 'no-prf';
   }
   const ref: PasskeyRef = { credentialId: new Uint8Array(credential.rawId), salt, createdAt: Date.now() };
-  await withStore(META, 'readwrite', (s) => s.put(ref, PASSKEY));
+  await withStore(META, 'readwrite', (s) => s.put(ref, PASSKEY), epoch);
+  const key = first ? await keyFromPrf(first) : null;
+  if (wipedSince(epoch)) return 'failed';
   cachedRef = ref;
-  if (first) sessionKey = await keyFromPrf(first);
+  if (key) sessionKey = key;
   return 'ok';
 }
 
 export type UnlockVaultOptions = { signal?: AbortSignal; force?: boolean };
 
 export async function unlockVault(options: UnlockVaultOptions = {}): Promise<boolean> {
+  if (isWipeInProgress()) return false;
+  const epoch = getWipeEpoch();
   if (sessionKey && !options.force) return true;
   if (options.force) sessionKey = null;
   const ref = cachedRef ?? await readRef().catch(() => null);
-  if (!ref || !webauthnAvailable()) return false;
+  if (!ref || !webauthnAvailable() || wipedSince(epoch)) return false;
   cachedRef = ref;
   try {
     const assertion = await navigator.credentials.get({
@@ -466,31 +490,45 @@ export async function unlockVault(options: UnlockVaultOptions = {}): Promise<boo
     }) as PublicKeyCredential | null;
     const first = prfBytes(assertion?.getClientExtensionResults().prf);
     if (!first) return false;
-    sessionKey = await keyFromPrf(first);
+    const key = await keyFromPrf(first);
+    if (wipedSince(epoch)) return false;
+    sessionKey = key;
     return true;
   } catch {
     return false;
   }
 }
 
+/** Opens the secret as stored right now, so an entry that was removed elsewhere gives up nothing. */
 export async function revealSecret(entry: RoomEntry): Promise<RoomSecret | null> {
   if (!entry.secret || !sessionKey) return null;
-  return unwrapSecret(sessionKey, entry);
+  const epoch = getWipeEpoch();
+  const stored = await getRoom(entry.kind, entry.roomId);
+  if (!stored?.secret || !sessionKey) return null;
+  const secret = await unwrapSecret(sessionKey, stored);
+  return wipedSince(epoch) ? null : secret;
 }
 
-export async function openRoom(entry: RoomEntry): Promise<boolean> {
+export async function openRoom(entry: RoomEntry): Promise<OpenResult> {
+  const epoch = getWipeEpoch();
+  if (isWipeInProgress()) return 'gone';
+  // The passkey prompt comes before the storage read, while the user's tap still counts.
+  if (entry.secret && !(await unlockVault())) return 'locked';
+  const stored = await getRoom(entry.kind, entry.roomId);
+  if (!stored) return 'gone';
   let secret: RoomSecret | null = null;
-  if (entry.secret) {
-    if (!(await unlockVault())) return false;
-    secret = await revealSecret(entry);
-    if (!secret) return false;
+  if (stored.secret) {
+    if (!(await unlockVault())) return 'locked';
+    secret = await revealSecret(stored);
+    if (!secret) return 'locked';
   }
+  if (wipedSince(epoch)) return 'gone';
   const target = openTarget(entry.kind, entry.roomId, secret);
   if (target.handoff) {
     try { sessionStorage.setItem(target.handoff[0], target.handoff[1]); } catch {}
   }
   location.assign(target.href);
-  return true;
+  return 'opened';
 }
 
 export async function saveRoom(
@@ -498,6 +536,7 @@ export async function saveRoom(
   secret: RoomSecret | null,
   options: { withSecret: boolean; passkeyName: string; preserveSecret?: boolean },
 ): Promise<SaveResult> {
+  const epoch = getWipeEpoch();
   try {
     const existing = await getRoom(input.kind, input.roomId);
     const entry = buildEntry(input, Date.now(), existing);
@@ -516,8 +555,8 @@ export async function saveRoom(
       }
     }
     const stored = await sealEntry(entry, result === 'saved' ? secret : null, sessionKey);
-    if (!stored.secret && existing?.secret && options.preserveSecret !== false) stored.secret = existing.secret;
-    await withStore(ROOMS, 'readwrite', (s) => s.put(stored));
+    const keepSecret = !stored.secret && options.preserveSecret !== false;
+    await mutateRoom(stored.id, (current) => (keepSecret && current.secret ? { ...stored, secret: current.secret } : stored), epoch, stored);
     void globalThis.navigator?.storage?.persist?.().catch(() => false);
     return result;
   } catch {
@@ -610,6 +649,7 @@ export async function decodeVaultBackup(text: string, password: string): Promise
 
 export async function importVaultRows(rows: VaultBackupRow[]): Promise<number> {
   const key = vaultSessionKey();
+  const epoch = getWipeEpoch();
   const now = Date.now();
   let stored = 0;
   for (const row of rows) {
@@ -621,7 +661,7 @@ export async function importVaultRows(rows: VaultBackupRow[]): Promise<number> {
       const secret: RoomSecret | null = row.secret ? { type: 'password', value: row.secret } : null;
       const sealed = await sealEntry(entry, secret, key);
       // A backup may add a secret but never replace one, checked in the same transaction as the write.
-      await mutateRoom(entry.id, (current) => (current.secret ? { ...sealed, secret: current.secret } : sealed), sealed);
+      await mutateRoom(entry.id, (current) => (current.secret ? { ...sealed, secret: current.secret } : sealed), epoch, sealed);
       stored++;
     } catch {}
   }

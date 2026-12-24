@@ -178,12 +178,17 @@
     try {
       const unlocked = await unlockIdentity(unlockPassword || undefined);
       if ('error' in unlocked) {
+        if (unlocked.error === 'none') await refresh();
         error = keyErrorText(dict, unlocked.error);
         return;
       }
       const renamed = await renameIdentity(unlocked.identity, renameValue);
       forgetIdentityKeys(unlocked.identity);
-      await renameStoredIdentity(renamed.card.bytes);
+      if (!(await renameStoredIdentity(renamed.card.bytes))) {
+        await refresh();
+        error = keyErrorText(dict, 'none');
+        return;
+      }
       renaming = false;
       unlockPassword = '';
       await refresh();
@@ -201,6 +206,7 @@
     try {
       const result = await updateIdentity(current.kind === 'password' ? unlockPassword : undefined);
       if ('error' in result) {
+        if (result.error === 'none') await refresh();
         error = keyErrorText(dict, result.error);
         return;
       }
@@ -226,6 +232,7 @@
     try {
       const result = await exportBackup(ready.kind === 'passkey' ? backupPassword : undefined);
       if (!(result instanceof Uint8Array)) {
+        if (result.error === 'none') await refresh();
         error = keyErrorText(dict, result.error);
         return;
       }
@@ -246,7 +253,10 @@
     if (busy) return;
     begin('delete');
     try {
-      await forgetIdentity();
+      if (!(await forgetIdentity()).ok) {
+        error = t(dict, 'keys.error.deleteUnconfirmed');
+        return;
+      }
       confirmDelete = false;
       renaming = false;
       backupOpen = false;

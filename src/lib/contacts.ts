@@ -1,4 +1,5 @@
 import { arrayToB64url, b64urlToArray } from './chatCrypto';
+import { getWipeEpoch, wipedSince } from './appWipe';
 import { deleteIdbDatabase } from './idbDelete';
 import { cleanName, contactId, fingerprint, parseCard, sameKeys, type Card } from './identity';
 import { openPassword, sealPassword, PASSWORD_ENVELOPE_MAGIC } from './passwordEnvelope';
@@ -28,9 +29,10 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-async function withStore<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function withStore<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>, epoch?: number): Promise<T> {
   const db = await openDb();
   try {
+    if (epoch !== undefined && wipedSince(epoch)) throw new Error('wiped');
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction(STORE, mode);
       const request = run(tx.objectStore(STORE));
@@ -105,6 +107,7 @@ export async function findContact(card: Pick<Card, 'signPub' | 'pqHash' | 'kemPu
  * back as `name-taken` until the user saves it under another name or with `allowSameName`.
  */
 export async function addContact(card: Card, name = card.name, options: { verified?: boolean; allowSameName?: boolean } = {}): Promise<AddResult> {
+  const epoch = getWipeEpoch();
   const id = await contactId(card);
   const existing = await getContact(id);
   if (existing) return { status: 'exists', contact: existing };
@@ -114,25 +117,47 @@ export async function addContact(card: Card, name = card.name, options: { verifi
   const clash = all.find((c) => sameName(c.name, label) && !sameKeys(c.card, card));
   if (clash && !options.allowSameName) return { status: 'name-taken', existing: clash };
   const contact: Contact = { id, card, name: label, addedAt: Date.now(), verified: Boolean(options.verified), fingerprint: await fingerprint(card) };
-  await withStore('readwrite', (s) => s.put(stored(contact)));
+  await withStore('readwrite', (s) => s.put(stored(contact)), epoch);
   try {
     void navigator.storage?.persist?.().catch(() => {});
   } catch {}
   return { status: 'added', contact };
 }
 
-export async function updateContact(contact: Contact, change: { name?: string; verified?: boolean }): Promise<Contact> {
-  const next: Contact = {
-    ...contact,
-    name: change.name === undefined ? contact.name : cleanName(change.name) || contact.card.name,
-    verified: change.verified ?? contact.verified,
-  };
-  await withStore('readwrite', (s) => s.put(stored(next)));
-  return next;
+/** Changes the stored contact only: resolves with null when it is no longer stored, and never adds it again. */
+export async function updateContact(contact: Contact, change: { name?: string; verified?: boolean }): Promise<Contact | null> {
+  const epoch = getWipeEpoch();
+  if (!(await databaseExists())) return null;
+  const db = await openDb();
+  try {
+    if (wipedSince(epoch)) return null;
+    return await new Promise<Contact | null>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      const store = tx.objectStore(STORE);
+      let next: Contact | null = null;
+      const read = store.get(contact.id) as IDBRequest<StoredContact | undefined>;
+      read.onsuccess = () => {
+        const current = read.result;
+        if (!current) return;
+        next = {
+          ...contact,
+          addedAt: current.addedAt,
+          name: change.name === undefined ? current.name : cleanName(change.name) || contact.card.name,
+          verified: change.verified ?? current.verified,
+        };
+        store.put(stored(next));
+      };
+      tx.oncomplete = () => resolve(next);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
 }
 
 export async function deleteContact(contact: Pick<Contact, 'id'>): Promise<void> {
-  await withStore('readwrite', (s) => s.delete(contact.id));
+  if (await databaseExists()) await withStore('readwrite', (s) => s.delete(contact.id));
 }
 
 export async function forgetContacts(): Promise<void> {
@@ -183,7 +208,10 @@ export function looksLikeContactsFile(file: Uint8Array): boolean {
 }
 
 export async function exportContacts(password: string): Promise<Uint8Array> {
-  return sealPassword(encodeContacts(await listContacts()), password);
+  const epoch = getWipeEpoch();
+  const sealed = await sealPassword(encodeContacts(await listContacts()), password);
+  if (wipedSince(epoch)) throw new Error('wiped');
+  return sealed;
 }
 
 export type ImportResult = { added: number; skipped: number } | null;
@@ -194,6 +222,7 @@ export type ImportResult = { added: number; skipped: number } | null;
  */
 export async function importContacts(file: Uint8Array, password: string): Promise<ImportResult> {
   if (!looksLikeContactsFile(file)) return null;
+  const epoch = getWipeEpoch();
   let payload: Uint8Array;
   try {
     payload = await openPassword(file, password);
@@ -217,6 +246,7 @@ export async function importContacts(file: Uint8Array, password: string): Promis
   if (fresh.length) {
     const db = await openDb();
     try {
+      if (wipedSince(epoch)) throw new Error('wiped');
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE, 'readwrite');
         const store = tx.objectStore(STORE);

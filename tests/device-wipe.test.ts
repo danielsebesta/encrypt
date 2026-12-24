@@ -1,0 +1,408 @@
+import { afterEach, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
+import { transformSync } from 'esbuild';
+import { DEVICE_MARK, PANIC_FLAG, endWipeEpoch, isWipeInProgress, renewDeviceMark, watchDeviceWipe } from '../src/lib/appWipe';
+import { addContact, deleteContact, exportContacts, importContacts, listContacts, updateContact } from '../src/lib/contacts';
+import { forgetIdentityKeys, type Card } from '../src/lib/identity';
+import {
+  createPasswordIdentity, dropIdentityCache, exportBackup, forgetIdentity, identityState, importBackup, renameStoredIdentity, unlockIdentity, warmIdentity,
+} from '../src/lib/identityVault';
+import {
+  createPasskey, forgetEverything, forgetRoom, getRoom, importVaultRows, listRooms, lockVaultSession, openRoom, renameRoom, revealSecret, saveRoom,
+  setRoomMode, setRoomPinned, touchRoom, vaultSessionKey, vaultState,
+} from '../src/lib/roomVault';
+
+const VAULT = 'encrypt.click:room-vault';
+const IDENTITY = 'encrypt.click:identity';
+const CONTACTS = 'encrypt.click:contacts';
+const PASSWORD = 'correct horse battery staple';
+
+type Store = { keyPath?: string; rows: Map<string, any> };
+const databases = new Map<string, Map<string, Store>>();
+let failDeletion = false;
+let beforeOpen: (() => void) | null = null;
+
+function request(run: (req: any) => void) {
+  const req: any = {};
+  queueMicrotask(() => run(req));
+  return req;
+}
+
+const indexedDBFake = {
+  databases: async () => [...databases.keys()].map((name) => ({ name })),
+  deleteDatabase: (name: string) => request((req) => {
+    if (failDeletion) { req.onerror?.(); return; }
+    databases.delete(name);
+    req.onsuccess?.();
+  }),
+  open: (name: string) => request((req) => {
+    beforeOpen?.();
+    const fresh = !databases.has(name);
+    const stores = databases.get(name) ?? new Map<string, Store>();
+    databases.set(name, stores);
+    req.result = {
+      close() {},
+      createObjectStore: (store: string, options?: { keyPath?: string }) => void stores.set(store, { keyPath: options?.keyPath, rows: new Map() }),
+      transaction(storeName: string) {
+        const { rows, keyPath } = stores.get(storeName)!;
+        const tx: any = {};
+        let pending = 0;
+        const op = (action: () => unknown) => {
+          pending++;
+          return request((r) => {
+            r.result = action();
+            r.onsuccess?.();
+            queueMicrotask(() => { if (--pending === 0) tx.oncomplete?.(); });
+          });
+        };
+        const put = (value: any, key?: string) => op(() => void rows.set(keyPath ? value[keyPath] : key!, structuredClone(value)));
+        tx.objectStore = () => ({
+          get: (key: string) => op(() => structuredClone(rows.get(key))),
+          getAll: () => op(() => structuredClone([...rows.values()])),
+          put, add: put,
+          delete: (key: string) => op(() => void rows.delete(key)),
+        });
+        return tx;
+      },
+    };
+    if (fresh) req.onupgradeneeded?.();
+    req.onsuccess?.();
+  }),
+};
+
+function memoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    clear: () => store.clear(),
+    key: (i: number) => [...store.keys()][i] ?? null,
+    get length() { return store.size; },
+  };
+}
+
+let reloads = 0;
+let opened: string[] = [];
+let stops: (() => void)[] = [];
+
+function install(name: string, value: unknown) {
+  Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+}
+
+beforeEach(() => {
+  databases.clear();
+  failDeletion = false;
+  beforeOpen = null;
+  reloads = 0;
+  opened = [];
+  install('indexedDB', indexedDBFake);
+  install('localStorage', memoryStorage());
+  install('sessionStorage', memoryStorage());
+  install('window', Object.assign(new EventTarget(), { isSecureContext: true }));
+  install('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
+  install('location', { hostname: 'localhost', reload: () => { reloads++; }, assign: (href: string) => { opened.push(href); } });
+  install('PublicKeyCredential', class {});
+  install('navigator', {
+    credentials: {
+      create: async () => ({
+        rawId: new ArrayBuffer(32),
+        getClientExtensionResults: () => ({ prf: { enabled: true, results: { first: new ArrayBuffer(32) } } }),
+      }),
+    },
+  });
+});
+
+afterEach(() => {
+  stops.splice(0).forEach((stop) => stop());
+  if (isWipeInProgress()) endWipeEpoch();
+  lockVaultSession();
+  dropIdentityCache();
+});
+
+const watch = (cleanup: () => unknown = () => {}) => { stops.push(watchDeviceWipe(cleanup)); };
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+function storageEvent(key: string | null, newValue: string | null) {
+  window.dispatchEvent(Object.assign(new Event('storage'), { key, newValue }));
+}
+
+/** What another tab leaves behind: no databases, no panic flag any more, and a new mark. No event reaches this page. */
+function wipeInAnotherTab() {
+  databases.clear();
+  localStorage.setItem(DEVICE_MARK, crypto.randomUUID());
+}
+
+async function savedRooms() {
+  assert.equal(await createPasskey('test'), 'ok');
+  const row = { kind: 'chat' as const, mode: 'live', label: 'Team' };
+  assert.equal(await importVaultRows([{ ...row, roomId: 'sealed', secret: 'room-password' }, { ...row, roomId: 'named', secret: null }]), 2);
+  return { sealed: (await getRoom('chat', 'sealed'))!, named: (await getRoom('chat', 'named'))! };
+}
+
+async function savedContact(): Promise<Card> {
+  const card = await createPasswordIdentity('Ann', PASSWORD);
+  assert.equal((await addContact(card, 'Ann')).status, 'added');
+  return card;
+}
+
+test('the panic flag of another tab clears the page once and reloads it after every cleanup', async () => {
+  const done: string[] = [];
+  watch(() => { throw new Error('one cleanup failing does not stop the rest'); });
+  watch(async () => { await settle(); done.push('slow'); });
+  storageEvent(PANIC_FLAG, null);
+  assert.equal(isWipeInProgress(), false, 'the end of a wipe is not a wipe');
+  storageEvent(PANIC_FLAG, '1');
+  storageEvent(PANIC_FLAG, '2');
+  assert.equal(isWipeInProgress(), true);
+  assert.equal(reloads, 0);
+  await settle();
+  await settle();
+  assert.deepEqual(done, ['slow']);
+  assert.equal(reloads, 1);
+  assert.equal(isWipeInProgress(), true, 'writes stay blocked until the page is gone');
+});
+
+test('a page that slept through a wipe notices it when it is shown again', async () => {
+  for (const wake of [() => window.dispatchEvent(new Event('pageshow')), () => document.dispatchEvent(new Event('visibilitychange')), () => storageEvent(DEVICE_MARK, null)]) {
+    reloads = 0;
+    let cleaned = 0;
+    watch(() => { cleaned++; });
+    wake();
+    assert.equal(cleaned, 0);
+    wipeInAnotherTab();
+    assert.equal(isWipeInProgress(), true, 'writes are blocked even before any event arrives');
+    wake();
+    await settle();
+    assert.deepEqual([cleaned, reloads], [1, 1]);
+    stops.splice(0).forEach((stop) => stop());
+    endWipeEpoch();
+  }
+});
+
+test('the wiping page stays usable and leaves nothing that dates the wipe', () => {
+  watch();
+  const before = localStorage.getItem(DEVICE_MARK);
+  assert.ok(before);
+  renewDeviceMark();
+  const after = localStorage.getItem(DEVICE_MARK);
+  assert.ok(after && after !== before);
+  assert.match(after, /^\d+(-\d+){3}$/);
+  assert.equal(isWipeInProgress(), false);
+  stops.splice(0).forEach((stop) => stop());
+  renewDeviceMark();
+  assert.equal(localStorage.length, 0);
+});
+
+test('a panic flag left by a crashed wipe is dropped, a current one is not', () => {
+  localStorage.setItem(PANIC_FLAG, String(Date.now() - 10 * 60_000));
+  watch();
+  assert.equal(localStorage.getItem(PANIC_FLAG), null);
+  stops.splice(0).forEach((stop) => stop());
+  localStorage.setItem(PANIC_FLAG, String(Date.now()));
+  watch();
+  assert.equal(isWipeInProgress(), true);
+});
+
+test('changing a room that is no longer saved does not save it again', async () => {
+  const { sealed, named } = await savedRooms();
+  databases.delete(VAULT);
+  for (const entry of [sealed, named]) {
+    assert.equal(await setRoomPinned(entry, true), null);
+    assert.equal(await renameRoom(entry, 'Back'), null);
+    assert.equal(await setRoomMode(entry, 'ttl-60'), null);
+    assert.equal(await touchRoom('chat', entry.roomId), null);
+    await forgetRoom(entry);
+  }
+  assert.equal(databases.has(VAULT), false);
+
+  const again = await savedRooms();
+  await forgetRoom(again.named);
+  assert.equal(await setRoomPinned(again.named, true), null);
+  assert.deepEqual((await listRooms()).map((r) => r.roomId), ['sealed']);
+  assert.equal((await setRoomPinned(again.sealed, true))?.pinned, true);
+  assert.equal((await renameRoom(again.sealed, 'New name'))?.pinned, true);
+});
+
+test('an unlocked list opens saved rooms, but none that was removed in another tab', async () => {
+  const { sealed, named } = await savedRooms();
+  assert.equal(await openRoom(sealed), 'opened');
+  assert.equal(sessionStorage.getItem('chat-password'), 'room-password');
+  sessionStorage.clear();
+  opened = [];
+  databases.delete(VAULT);
+  assert.ok(vaultSessionKey(), 'this page is still unlocked');
+  assert.equal(await revealSecret(sealed), null);
+  assert.equal(await openRoom(sealed), 'gone');
+  assert.equal(await openRoom(named), 'gone');
+  assert.equal(sessionStorage.length, 0);
+  assert.deepEqual(opened, []);
+  assert.notEqual(await vaultState(), 'unlocked');
+  assert.equal(vaultSessionKey(), null, 'the key of an erased vault is dropped');
+});
+
+test('nothing read before a wipe is stored, opened or unlocked after it', async () => {
+  watch();
+  const { sealed } = await savedRooms();
+  const card = await savedContact();
+  const [contact] = await listContacts();
+  const vault = databases.get(VAULT)!;
+  wipeInAnotherTab();
+  databases.set(VAULT, vault);
+  assert.equal(await openRoom(sealed), 'gone');
+  await assert.rejects(setRoomPinned(sealed, true));
+  assert.equal(await saveRoom({ kind: 'chat', roomId: 'new', mode: 'live', label: 'New' }, null, { withSecret: false, passkeyName: '' }), 'failed');
+  assert.equal(await importVaultRows([{ kind: 'chat', roomId: 'new', mode: 'live', label: 'New', secret: null }]), 0);
+  assert.equal(await createPasskey('test'), 'failed');
+  await assert.rejects(addContact(card, 'Ann'));
+  assert.equal(await updateContact(contact, { verified: true }), null);
+  await assert.rejects(createPasswordIdentity('Ann', PASSWORD));
+  assert.deepEqual([...vault.get('rooms')!.rows.keys()], ['chat:sealed', 'chat:named']);
+  assert.equal(vault.get('rooms')!.rows.get('chat:sealed').pinned, undefined);
+  assert.equal(databases.get(CONTACTS)?.get('contacts')!.rows.size ?? 0, 0);
+  assert.equal(databases.get(IDENTITY)?.get('identity')!.rows.size ?? 0, 0);
+});
+
+test('a wipe that lands while the database is being opened still stops the write', async () => {
+  watch();
+  const { named } = await savedRooms();
+  beforeOpen = () => localStorage.setItem(DEVICE_MARK, 'made-by-another-tab');
+  await assert.rejects(renameRoom(named, 'Late'));
+  assert.equal(databases.get(VAULT)!.get('rooms')!.rows.get('chat:named').label, 'Team');
+});
+
+test('an erased key can be neither exported, unlocked nor renamed from a page that had loaded it', async () => {
+  const card = await createPasswordIdentity('Ann', PASSWORD);
+  await warmIdentity();
+  const file = await exportBackup();
+  assert.ok(file instanceof Uint8Array);
+  databases.delete(IDENTITY);
+  assert.deepEqual(await exportBackup(), { error: 'none' });
+  await importBackup(file, PASSWORD);
+  databases.delete(IDENTITY);
+  assert.deepEqual(await unlockIdentity(PASSWORD), { error: 'none' });
+  await importBackup(file, PASSWORD);
+  databases.delete(IDENTITY);
+  assert.equal(await renameStoredIdentity(card.bytes), false);
+  assert.equal(databases.has(IDENTITY), false);
+  assert.deepEqual(await identityState(), { state: 'none' });
+});
+
+test('a rename does not overwrite a key that replaced the unlocked one', async () => {
+  const card = await createPasswordIdentity('Ann', PASSWORD);
+  const rows = databases.get(IDENTITY)!.get('identity')!.rows;
+  const other = { ...rows.get('self'), createdAt: 1, card: new Uint8Array([1, 2, 3]) };
+  rows.set('self', other);
+  assert.equal(await renameStoredIdentity(card.bytes), false);
+  assert.deepEqual(rows.get('self'), other);
+});
+
+test('a stored key still unlocks, exports and renames', async () => {
+  const card = await createPasswordIdentity('Ann', PASSWORD);
+  const unlocked = await unlockIdentity(PASSWORD);
+  assert.ok('identity' in unlocked);
+  forgetIdentityKeys(unlocked.identity);
+  assert.deepEqual(await unlockIdentity('wrong'), { error: 'wrong-password' });
+  assert.equal(await renameStoredIdentity(card.bytes), true);
+  assert.ok((await exportBackup()) instanceof Uint8Array);
+  failDeletion = true;
+  assert.equal((await forgetIdentity()).ok, false);
+  assert.equal((await identityState()).state, 'ready', 'a failed deletion does not pose as an empty device');
+});
+
+test('an erased contact does not come back when a page that still lists it changes it', async () => {
+  await savedContact();
+  const [contact] = await listContacts();
+  const file = await exportContacts(PASSWORD);
+  databases.delete(CONTACTS);
+  assert.equal(await updateContact(contact, { verified: true }), null);
+  assert.equal(await updateContact(contact, { name: 'Back' }), null);
+  await deleteContact(contact);
+  assert.equal(databases.has(CONTACTS), false);
+
+  assert.deepEqual(await importContacts(file, PASSWORD), { added: 1, skipped: 0 });
+  await updateContact(contact, { name: 'Renamed' });
+  assert.equal((await updateContact(contact, { verified: true }))?.name, 'Renamed', 'the stored name wins over the one on the page');
+  await deleteContact(contact);
+  assert.equal(await updateContact(contact, { verified: false }), null);
+  assert.deepEqual(await listContacts(), []);
+});
+
+test('forgetting everything reports the deletion and the push revocation separately', async () => {
+  await savedRooms();
+  assert.deepEqual(await forgetEverything(), { ok: true, blocked: false, timedOut: false, pushRevoked: true });
+  await savedRooms();
+  failDeletion = true;
+  assert.equal((await forgetEverything()).ok, false);
+  failDeletion = false;
+  Object.assign(navigator, { serviceWorker: { getRegistrations: async () => { throw new Error('no push service'); } } });
+  const result = await forgetEverything();
+  assert.deepEqual([result.ok, result.pushRevoked], [true, false]);
+});
+
+function component(path: string) {
+  const text = readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  return {
+    text,
+    fn(name: string) {
+      const found = new RegExp(`^  (?:async )?function ${name}\\([\\s\\S]*?^  \\}$`, 'm').exec(text);
+      assert.ok(found, `${path} has no ${name}`);
+      return found[0];
+    },
+  };
+}
+
+function roomList(overrides: Record<string, unknown>) {
+  const { fn } = component('../src/components/tools/MyRooms.svelte');
+  const code = ['open', 'dropMissing', 'togglePin', 'finishRename', 'forgetAll', 'dropRooms'].map(fn).join('\n');
+  const room = { id: 'chat:a', roomId: 'a', kind: 'chat' };
+  const state: Record<string, any> = {
+    dict: {}, t: (_: unknown, key: string) => key, tick: async () => {}, headingEl: null, document: { getElementById: () => null },
+    rooms: [room], query: 'a', vault: 'unlocked', error: 'old', notice: 'old', busy: false, opening: null, confirmAll: true, renaming: null, renameValue: 'x',
+    vaultState: async () => 'new', compareRooms: () => 0, lockVaultSession: () => { state.locked = true; },
+    ...overrides,
+  };
+  runInContext(transformSync(code, { loader: 'ts' }).code, createContext(state));
+  return { state, room };
+}
+
+test('the room list claims to be empty only after a confirmed deletion', async () => {
+  const ok = { ok: true, blocked: false, timedOut: false, pushRevoked: true };
+  const cases: [object, number, string, string][] = [
+    [ok, 0, 'rooms.forgotAll', ''],
+    [{ ...ok, pushRevoked: false }, 0, '', 'rooms.forgetPushIncomplete'],
+    [{ ...ok, ok: false }, 1, '', 'rooms.forgetIncomplete'],
+    [{ ...ok, ok: false, pushRevoked: false }, 1, '', 'rooms.forgetIncomplete'],
+  ];
+  for (const [result, left, notice, error] of cases) {
+    const { state } = roomList({ forgetEverything: async () => result });
+    await state.forgetAll();
+    assert.deepEqual([state.rooms.length, state.notice, state.error], [left, notice, error]);
+    assert.equal(state.confirmAll, false);
+    assert.notEqual(state.vault, 'unlocked');
+  }
+});
+
+test('the room list drops a row whose room was removed elsewhere, and everything on a wipe', async () => {
+  const { state, room } = roomList({ openRoom: async () => 'gone', setRoomPinned: async () => null, renameRoom: async () => null });
+  for (const act of [() => state.open(room), () => state.togglePin(room), () => state.finishRename(room, 0, true)]) {
+    state.rooms = [room];
+    await act();
+    assert.deepEqual([state.rooms.length, state.error], [0, 'rooms.gone']);
+  }
+  state.rooms = [room];
+  state.dropRooms();
+  assert.deepEqual([state.rooms.length, state.renameValue, state.locked], [0, '', true]);
+});
+
+test('every page part that keeps device data in memory watches for a wipe', () => {
+  assert.match(component('../src/components/tools/MyRooms.svelte').text, /watchDeviceWipe\(dropRooms\)/);
+  const keys = component('../src/components/keys/KeysPanel.svelte');
+  assert.match(keys.text, /watchDeviceWipe\(dropKeys\)/);
+  assert.match(keys.fn('dropKeys'), /dropIdentityCache\(\);[\s\S]*wiped = true;/);
+  assert.match(keys.text, /\{#if !wiped\}\s*<MyKey\b[^\n]*\s*<Contacts\b[^\n]*\s*\{\/if\}/);
+  assert.match(component('../src/components/app/MobileApp.svelte').text, /watchDeviceWipe\(onWipedElsewhere\)/);
+  assert.match(component('../src/components/keys/MyKey.svelte').fn('deleteKey'), /if \(!\(await forgetIdentity\(\)\)\.ok\) \{\s*error = t\(dict, 'keys\.error\.deleteUnconfirmed'\);\s*return;/);
+});

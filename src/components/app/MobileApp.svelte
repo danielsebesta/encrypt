@@ -40,6 +40,7 @@
     compareRooms,
     forgetEverything,
     getRoom,
+    lockVaultSession,
     saveRoom,
     setRoomPinned,
     setRoomMode,
@@ -70,7 +71,7 @@
   import { forgetIdentity } from '../../lib/identityVault';
   import { forgetContacts } from '../../lib/contacts';
   import KeysPanel from '../keys/KeysPanel.svelte';
-  import { PANIC_FLAG, beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, wipeRoomStorage } from '../../lib/appWipe';
+  import { PANIC_FLAG, beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, renewDeviceMark, watchDeviceWipe, wipeRoomStorage } from '../../lib/appWipe';
   import { inviteIntro, inviteText } from '../../lib/inviteText';
   import { takeRoomKeyFromHash } from '../../lib/roomLinkKey';
   import { asButton, asFieldError, asMenu, asSlider, asSwitch } from '../../lib/konstaA11y';
@@ -1748,6 +1749,7 @@
       // Broadcast first so sibling tabs and in-flight board saves see the flag
       // before IndexedDB deletes finish.
       try { localStorage.setItem(PANIC_FLAG, String(Date.now())); } catch {}
+      renewDeviceMark();
       keysSheetOpen = false;
       const [push, ...data] = await Promise.allSettled([forgetPushRooms(), forgetEverything(), forgetChatIdentity(), forgetSharePasswords(), forgetLocalBoards(), forgetIdentity(), forgetContacts(), clearUserContentCaches()]);
       revoked = push.status === 'fulfilled' && push.value === true;
@@ -1757,6 +1759,8 @@
       wipeLocalSecrets();
       // Drop the flag so later board saves are not permanently suppressed in this tab.
       try { localStorage.removeItem(PANIC_FLAG); } catch {}
+      // Again, so that a page loaded while the databases were still being deleted drops what it read.
+      renewDeviceMark();
       allowLocalBoards();
       endWipeEpoch();
       wiping = false;
@@ -1893,26 +1897,23 @@
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
 
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === PANIC_FLAG && e.newValue) {
-        // Stays in progress until the reload, so rooms closing now cannot write anything back.
-        wiping = true;
-        beginWipeEpoch();
-        suppressLocalBoards();
-        endActiveCall();
-        showHub();
-        wipeLocalSecrets();
-        void forgetLocalBoards().finally(() => {
-          try { localStorage.removeItem(PANIC_FLAG); } catch {}
-          location.reload();
-        });
-      }
+    const onWipedElsewhere = async () => {
+      wiping = true;
+      suppressLocalBoards();
+      endActiveCall();
+      showHub();
+      wipeLocalSecrets();
+      lockVaultSession();
+      rooms = [];
+      keysSheetOpen = false;
+      await forgetLocalBoards();
+      try { localStorage.removeItem(PANIC_FLAG); } catch {}
     };
     // Stale panic flag from an older wipe would silently block board-local saves forever.
     try {
       if (localStorage.getItem(PANIC_FLAG)) localStorage.removeItem(PANIC_FLAG);
     } catch {}
-    window.addEventListener('storage', onStorage);
+    const stopWatchingWipe = watchDeviceWipe(onWipedElsewhere);
 
     const schemeQuery = window.matchMedia('(prefers-color-scheme: light)');
     const onScheme = () => {
@@ -2040,7 +2041,7 @@
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
-      window.removeEventListener('storage', onStorage);
+      stopWatchingWipe();
       document.removeEventListener('click', guardLinks, true);
       schemeQuery.removeEventListener('change', onScheme);
       transparencyQuery.removeEventListener('change', onTransparency);
