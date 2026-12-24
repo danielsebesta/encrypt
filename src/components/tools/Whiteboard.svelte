@@ -21,7 +21,7 @@
   import type { SigningIdentity } from '../../lib/roomSignature';
   import { loadRoomIdentity, loadTrustTable, saveTrustTable } from '../../lib/chatIdentity';
   import { parseMarkdown, revealSpoilers } from '../../lib/chatMarkdown';
-  import { parseBurnSuffix, roomPasswordOk, weakBoardAccepted } from '../../lib/chatRoomSettings';
+  import { checkRoomPassword, parseBurnSuffix, roomPasswordOk, weakBoardAccepted } from '../../lib/chatRoomSettings';
   import {
     DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES, BOARD_DOC_MAX_BYTES,
     admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, boardImportBytes, mergeBoardImport, takeBoardPassword, BoardSyncQueue, BoardSnapshot, BoardDocLimit,
@@ -203,7 +203,15 @@
   let backupError = '';
   let backupAttempted = false;
   let backupWrongPassword = false;
-  $: backupPasswordError = !backupAttempted ? '' : !backupPassword.trim() ? t(dict, 'whiteboard.encryptedPasswordRequired') : backupWrongPassword ? t(dict, 'whiteboard.encryptedWrongPassword') : '';
+  let backupWeakOk = false;
+  $: backupChecks = checkRoomPassword(backupPassword, '');
+  $: backupPasswordRules = [
+    { ok: backupChecks.length, label: t(dict, 'common.passwordRuleLength') },
+    { ok: backupChecks.variety, label: t(dict, 'common.passwordRuleVariety') },
+    { ok: backupChecks.strength, label: t(dict, 'common.passwordRuleStrength') },
+  ];
+  $: backupTooWeak = backupMode === 'export' && !backupWeakOk && !roomPasswordOk(backupPassword, '');
+  $: backupPasswordError = !backupAttempted ? '' : !backupPassword.trim() ? t(dict, 'whiteboard.encryptedPasswordRequired') : backupTooWeak ? t(dict, 'common.passwordWeak') : backupWrongPassword ? t(dict, 'whiteboard.encryptedWrongPassword') : '';
   $: backupConfirmError = backupAttempted && backupMode === 'export' && backupPassword.trim() !== backupPasswordConfirm.trim() ? t(dict, 'whiteboard.encryptedPasswordMismatch') : '';
   $: backupRules = [{ ok: !!backupPasswordConfirm.trim() && backupPassword.trim() === backupPasswordConfirm.trim(), label: t(dict, 'common.passwordRuleMatch') }];
   let backupFieldsEl: HTMLElement | undefined;
@@ -280,11 +288,12 @@
 
   async function initRoom() {
     if (typeof window === 'undefined') return;
+    const linked = takeRoomKeyFromHash();
     const { password, share } = takeBoardPassword(sessionStorage, roomId, {
       given: initialPassword.trim(),
       appMode,
       locked: !appMode && isAppLocked(),
-      linkKey: takeRoomKeyFromHash,
+      linkKey: () => linked,
     });
     sharePassword = share;
     readyOpen = !!share;
@@ -294,6 +303,14 @@
     } else {
       needsPassword = true;
     }
+  }
+
+  // An invite pasted into a tab that already shows this board changes only the fragment and loads nothing.
+  function onHashChange() {
+    const linked = takeRoomKeyFromHash();
+    if (!linked || !needsPassword) return;
+    passwordInput = linked;
+    passwordError = '';
   }
 
   async function submitPassword() {
@@ -760,7 +777,7 @@
 
   function roomLink(): string {
     if (typeof window === 'undefined') return '';
-    return location.href;
+    return location.href.split('#')[0];
   }
 
   $: invitePassword = sharePassword || (verified ? passwordInput.trim() : '');
@@ -1404,7 +1421,7 @@
       return;
     }
     if (backupMode === 'export') {
-      if (password !== backupPasswordConfirm.trim()) {
+      if (backupTooWeak || password !== backupPasswordConfirm.trim()) {
         void focusFirstInvalid(backupFieldsEl);
         return;
       }
@@ -1604,6 +1621,7 @@
     fullscreenSupported = !!document.fullscreenEnabled;
     document.addEventListener('visibilitychange', handleVisibility);
     document.addEventListener('fullscreenchange', onFullscreenChange);
+    window.addEventListener('hashchange', onHashChange);
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('pointerdown', onWindowPointerDown, true);
     window.addEventListener('keydown', onWindowKeydown);
@@ -1637,6 +1655,7 @@
     ws?.close();
     if (typeof window !== 'undefined') {
       window.removeEventListener('beforeunload', beforeUnloadHandler);
+      window.removeEventListener('hashchange', onHashChange);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('pointerdown', onWindowPointerDown, true);
       window.removeEventListener('keydown', onWindowKeydown);
@@ -2090,7 +2109,12 @@
         <div class="stack" bind:this={backupFieldsEl}>
           <Field label={t(dict, 'whiteboard.password')} error={backupPasswordError} required>
             {#snippet children(control)}
-              <input {...control} class="input" type="password" bind:value={backupPassword} on:input={() => (backupWrongPassword = false)} autocomplete={backupMode === 'export' ? 'new-password' : 'current-password'} spellcheck="false" disabled={backupBusy} />
+              <input {...control} aria-describedby={[control['aria-describedby'], backupMode === 'export' && 'wb-backup-pw-rules'].filter(Boolean).join(' ') || undefined} class="input" type="password" bind:value={backupPassword} on:input={() => (backupWrongPassword = false)} autocomplete={backupMode === 'export' ? 'new-password' : 'current-password'} spellcheck="false" disabled={backupBusy} />
+            {/snippet}
+            {#snippet below()}
+              {#if backupMode === 'export'}
+                <PasswordChecklist id="wb-backup-pw-rules" label={t(dict, 'common.passwordRules')} rules={backupPasswordRules} {dict} invalid={!!backupPasswordError} filled={!!backupPassword.trim()} password={backupPassword} bind:weakOk={backupWeakOk} />
+              {/if}
             {/snippet}
           </Field>
           {#if backupMode === 'export'}

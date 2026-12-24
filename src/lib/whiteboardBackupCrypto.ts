@@ -1,4 +1,4 @@
-import { openPassword, sealPassword, type SealOptions } from './passwordEnvelope';
+import { openPassword, sealPassword, sealedLength, type SealOptions } from './passwordEnvelope';
 import { b64ToBytes, bytesToB64 } from './whiteboardCrypto';
 import { BOARD_BACKUP_MAX_BYTES, encodeBoardBackup, parseBoardBackup } from './whiteboardSync';
 
@@ -6,7 +6,8 @@ export const SEALED_BOARD_BACKUP_FORMAT = 'encrypt-click-board-sealed';
 export const SEALED_BOARD_BACKUP_VERSION = 1;
 
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
-const SEALED_MAX_CHARS = Math.ceil((BOARD_BACKUP_MAX_BYTES + 4096) / 3) * 4 + 1024;
+const JSON_OVERHEAD = 1024;
+const SEALED_MAX_CHARS = Math.ceil(sealedLength(Math.ceil(BOARD_BACKUP_MAX_BYTES / 3) * 4 + JSON_OVERHEAD) / 3) * 4 + JSON_OVERHEAD;
 
 function toBase64Url(bytes: Uint8Array): string {
   return bytesToB64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');

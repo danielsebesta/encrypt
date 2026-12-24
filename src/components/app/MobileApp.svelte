@@ -183,6 +183,8 @@
   let keysSheetOpen = $state(false);
   let vaultExportPw = $state('');
   let vaultExportBusy = $state(false);
+  let vaultExportAttempted = $state(false);
+  let vaultExportWeakOk = $state(false);
   let vaultImportOpen = $state(false);
   let vaultImportPw = $state('');
   let vaultImportBusy = $state(false);
@@ -233,6 +235,13 @@
     { ok: newPwChecks.variety, label: t(dict, 'common.passwordRuleVariety') },
     { ok: newPwChecks.strength, label: t(dict, 'common.passwordRuleStrength') },
     { ok: newPwChecks.distinct, label: t(dict, 'common.passwordRuleDistinct') },
+  ]);
+  const vaultExportPwError = $derived(!vaultExportAttempted ? '' : !vaultExportPw.trim() ? t(dict, 'common.fieldRequired') : !vaultExportWeakOk && !roomPasswordOk(vaultExportPw, '') ? t(dict, 'common.passwordWeak') : '');
+  const vaultExportChecks = $derived(checkRoomPassword(vaultExportPw, ''));
+  const vaultExportRules = $derived<PasswordRule[]>([
+    { ok: vaultExportChecks.length, label: t(dict, 'common.passwordRuleLength') },
+    { ok: vaultExportChecks.variety, label: t(dict, 'common.passwordRuleVariety') },
+    { ok: vaultExportChecks.strength, label: t(dict, 'common.passwordRuleStrength') },
   ]);
   const fieldColors = { errorText: 'app-danger-text', errorBorder: 'border-[var(--app-error)]' };
   let newRoomMode = $state<'live' | 'ttl'>('live');
@@ -981,7 +990,7 @@
   }
 
   async function shareRoom() {
-    const url = window.location.href;
+    const url = window.location.href.split('#')[0];
     const title = activeRoomLabel || activeRoomId;
     const kind = roomCallState.active ? 'call' : 'chat';
     if (typeof navigator !== 'undefined' && 'share' in navigator) {
@@ -1777,10 +1786,16 @@
   }
 
   async function handleVaultExport() {
-    if (vaultExportBusy || !vaultExportPw.trim()) return;
+    if (vaultExportBusy) return;
+    vaultExportAttempted = true;
+    const password = vaultExportPw.trim();
+    if (!password || (!vaultExportWeakOk && !roomPasswordOk(password, ''))) {
+      void focusFirstInvalid(document.querySelector('[data-app-overlay="vaultExport"]'));
+      return;
+    }
     vaultExportBusy = true;
     try {
-      const text = await encodeVaultBackup(vaultExportPw.trim());
+      const text = await encodeVaultBackup(password);
       if (locked || wiping) return;
       const blob = new Blob([text], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -2733,7 +2748,7 @@
               chevron={false}
               title={t(dict, 'app.backup.export')}
               subtitle={t(dict, 'app.backup.exportHint')}
-              onClick={() => { vaultExportOpen = true; }}
+              onClick={() => { vaultExportPw = ''; vaultExportAttempted = false; vaultExportOpen = true; }}
             >
               {#snippet media()}{@render settingIcon(shareIcon)}{/snippet}
             </ListItem>
@@ -3307,10 +3322,18 @@
         placeholder={t(dict, 'app.backup.passwordPlaceholder')}
         bind:value={vaultExportPw}
         aria-label={t(dict, 'app.backup.password')}
+        aria-invalid={vaultExportPwError ? 'true' : undefined}
+        aria-describedby={vaultExportPwError ? 'app-vault-export-error app-vault-export-rules' : 'app-vault-export-rules'}
       />
+      <div class="text-left">
+        {#if vaultExportPwError}
+          <p id="app-vault-export-error" class="m-0 mt-2 text-[13px] text-[var(--app-error)]" role="alert">{vaultExportPwError}</p>
+        {/if}
+        <PasswordChecklist id="app-vault-export-rules" label={t(dict, 'common.passwordRules')} rules={vaultExportRules} {dict} invalid={!!vaultExportPwError} filled={!!vaultExportPw.trim()} password={vaultExportPw} bind:weakOk={vaultExportWeakOk} />
+      </div>
       {#snippet buttons()}
         <DialogButton class="app-dialog-cancel" onClick={() => { vaultExportOpen = false; vaultExportPw = ''; consumeOverlayGuard(); }}>{t(dict, 'app.cancel')}</DialogButton>
-        <DialogButton strong={platform === 'ios'} class="app-dialog-primary" onClick={handleVaultExport} disabled={vaultExportBusy || !vaultExportPw.trim()}>{t(dict, 'app.backup.exportConfirm')}</DialogButton>
+        <DialogButton strong={platform === 'ios'} class="app-dialog-primary" onClick={handleVaultExport} disabled={vaultExportBusy}>{t(dict, 'app.backup.exportConfirm')}</DialogButton>
       {/snippet}
     </Dialog>
 

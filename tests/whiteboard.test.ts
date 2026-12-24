@@ -244,6 +244,17 @@ test('an encrypted board backup round-trips and rejects a wrong password', async
   await assert.rejects(decodeEncryptedBoardBackup(JSON.stringify({ format: 'encrypt-click-board', v: 1, update: 'AAAA' }), 'board-pass'), /invalid/);
 });
 
+test('an encrypted backup of the largest board that can be exported opens again', async () => {
+  const update = new Uint8Array(BOARD_BACKUP_MAX_BYTES).fill(0xa5);
+  const text = await encodeEncryptedBoardBackup(update, 'board-pass', { params: FAST });
+  const opened = await decodeEncryptedBoardBackup(text, 'board-pass');
+  assert.equal(opened.length, update.length);
+  assert.equal(Buffer.compare(opened, update), 0);
+  assert.ok(text.length < BOARD_BACKUP_MAX_BYTES * 3, 'the file picker accepts it');
+  await assert.rejects(encodeEncryptedBoardBackup(new Uint8Array(BOARD_BACKUP_MAX_BYTES + 1), 'board-pass', { params: FAST }), /too-large/);
+  await assert.rejects(decodeEncryptedBoardBackup(' '.repeat(BOARD_BACKUP_MAX_BYTES * 2), 'board-pass'), /too-large/);
+});
+
 test('board backups with the wrong format, version or encoding are refused', () => {
   const update = 'AAAA';
   assert.deepEqual(parseBoardBackup('nope'), { error: 'invalid' });

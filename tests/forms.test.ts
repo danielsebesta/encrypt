@@ -35,6 +35,9 @@ test('every form that creates a password shows the live PasswordChecklist', () =
   assert.match(app, /aria-describedby=\{newPwInvalid \? 'app-new-pw-error app-new-pw-rules' : 'app-new-pw-rules'\}/);
   const board = read('src/components/tools/Whiteboard.svelte');
   assert.match(board, /<PasswordChecklist id="wb-backup-rules"/, 'encrypted board export shows whether both passwords match');
+  assert.match(board, /<PasswordChecklist id="wb-backup-pw-rules"[^>]*rules=\{backupPasswordRules\}[^>]*invalid=\{!!backupPasswordError\}/, 'encrypted board export shows the password rules');
+  assert.match(app, /<PasswordChecklist id="app-vault-export-rules"[^>]*invalid=\{!!vaultExportPwError\}/, 'saved rooms export shows the password rules');
+  assert.match(app, /aria-describedby=\{vaultExportPwError \? 'app-vault-export-error app-vault-export-rules' : 'app-vault-export-rules'\}/);
 });
 
 test('a password checklist names each rule state in its text, without a live region', () => {
@@ -65,8 +68,7 @@ test('every form that creates a password offers the same way past the rules, onc
   assert.match(list, /ignoreRules\(on\)/, 'the choice is remembered');
   for (const path of ['tools/ChatCreate', 'tools/WhiteboardCreate', 'app/MobileApp']) assert.match(read(`src/components/${path}.svelte`), /<PasswordChecklist[^>]* room \/>/, `${path} says that name and password are the key`);
   for (const file of components) {
-    if (file.path.endsWith('Whiteboard.svelte')) continue;
-    for (const tag of file.text.match(/<PasswordChecklist\b[^>]*\/>/g) ?? []) assert.match(tag, /filled=\{!!.*(?:password=\{\w+\}|\{password\}).*bind:weakOk/, file.path);
+    for (const tag of (file.text.match(/<PasswordChecklist\b[^>]*\/>/g) ?? []).filter((found) => !found.includes('id="wb-backup-rules"'))) assert.match(tag, /filled=\{!!.*(?:password=\{\w+\}|\{password\}).*bind:weakOk/, file.path);
     assert.doesNotMatch(file.text, /weakOk = \$?(?:state\()?true|WeakOk = \$?(?:state\()?true/, `${file.path}: the rules apply until the user opts out`);
   }
 });
@@ -109,6 +111,7 @@ test('validation forms re-check live after the first submit instead of on the fi
     ['src/components/tools/TimeCapsule.svelte', /\$: dateError = attempted \?/],
     ['src/components/tools/Whiteboard.svelte', /\$: backupConfirmError = backupAttempted &&/],
     ['src/components/app/MobileApp.svelte', /const newPwInvalid = \$derived\(newRoomAttempted &&/],
+    ['src/components/app/MobileApp.svelte', /const vaultExportPwError = \$derived\(!vaultExportAttempted \?/],
     ['src/components/app/MobileApp.svelte', /const joinIdError = \$derived\(joinAttempted &&/],
   ];
   for (const [path, pattern] of checks) assert.match(read(path), pattern, path);
