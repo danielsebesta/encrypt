@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { SHARE_INBOX, SHARE_MAX_AGE_MS, SHARE_MAX_FILES, composeSharedText, parseSharedMeta, safeFileName, takeSharedContent } from '../src/lib/shareTarget';
+import { SHARE_INBOX, SHARE_MAX_AGE_MS, SHARE_MAX_FILES, composeSharedText, parseSharedMeta, safeFileName, sharedIdInHash, takeSharedContent } from '../src/lib/shareTarget';
 import { createApp } from '../src/server/app';
 import type { Platform } from '../src/platform/types';
 
@@ -100,24 +100,29 @@ test('the installed app opens .enc files on the receive page and follows the dev
 
 function memoryCaches() {
   const stores = new Map<string, Map<string, Response>>();
+  const base = 'https://example.test';
   return {
+    waiting: () => [...(stores.get(SHARE_INBOX)?.keys() ?? [])],
     has: async (name: string) => stores.has(name),
     delete: async (name: string) => stores.delete(name),
     open: async (name: string) => {
       const store = stores.get(name) ?? new Map<string, Response>();
       stores.set(name, store);
       return {
-        put: async (path: string, response: Response) => { store.set(path, response); },
-        match: async (path: string) => store.get(path)?.clone(),
+        put: async (path: string, response: Response) => { store.set(new URL(path, base).pathname, response); },
+        match: async (path: string) => store.get(new URL(path, base).pathname)?.clone(),
+        keys: async () => [...store.keys()].map((path) => ({ url: `${base}${path}` })),
+        delete: async (key: { url: string }) => store.delete(new URL(key.url).pathname),
       };
     },
   };
 }
 
-function shareWorker(caches: ReturnType<typeof memoryCaches>) {
+function shareWorker(caches: ReturnType<typeof memoryCaches>, now = Date.now()) {
   const listeners: Record<string, (event: unknown) => void> = {};
   runInNewContext(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'), {
-    URL, Response, caches,
+    URL, Response, caches, crypto,
+    Date: { now: () => now++ },
     self: { location: { origin: 'https://example.test' }, addEventListener: (type: string, listener: (event: unknown) => void) => { listeners[type] = listener; } },
   });
   return async (text: string, { referrer = '', origin = '', mode = 'navigate', destination = 'document' } = {}): Promise<Response> => {
@@ -133,13 +138,15 @@ function shareWorker(caches: ReturnType<typeof memoryCaches>) {
   };
 }
 
-async function take(caches: ReturnType<typeof memoryCaches>, displayMode: string) {
+const openedId = (response: Response) => sharedIdInHash(new URL(response.headers.get('Location')!).hash);
+
+async function take(caches: ReturnType<typeof memoryCaches>, displayMode: string, id: string) {
   const scope = globalThis as any;
   const saved = { caches: Object.getOwnPropertyDescriptor(scope, 'caches'), matchMedia: Object.getOwnPropertyDescriptor(scope, 'matchMedia') };
   Object.defineProperty(scope, 'caches', { value: caches, configurable: true });
   Object.defineProperty(scope, 'matchMedia', { value: (query: string) => ({ matches: query.includes(`(display-mode: ${displayMode})`) }), configurable: true });
   try {
-    return await takeSharedContent();
+    return await takeSharedContent(id);
   } finally {
     for (const [name, descriptor] of Object.entries(saved)) {
       if (descriptor) Object.defineProperty(scope, name, descriptor);
@@ -155,11 +162,11 @@ test('a share sheet launch reaches the form in every window the installed app ca
       const caches = memoryCaches();
       const response = await shareWorker(caches)('from the phone', launch);
       assert.equal(response.status, 303);
-      assert.equal(response.headers.get('Location'), 'https://example.test/app?tab=files');
-      const shared = await take(caches, mode);
+      assert.match(response.headers.get('Location')!, /^https:\/\/example\.test\/app\?tab=files#share=\d{13}-[0-9a-f-]{36}$/);
+      const shared = await take(caches, mode, openedId(response));
       assert.equal(shared?.text, 'from the phone');
       assert.deepEqual(shared?.files.map(file => file.name), ['a.txt']);
-      assert.equal(await caches.has(SHARE_INBOX), false);
+      assert.deepEqual(caches.waiting(), []);
     }
   }
 });
@@ -167,17 +174,55 @@ test('a share sheet launch reaches the form in every window the installed app ca
 test('a form on another website cannot replace a waiting share', async () => {
   const caches = memoryCaches();
   const post = shareWorker(caches);
-  await post('mine');
+  const mine = openedId(await post('mine'));
   for (const from of [
     { referrer: 'https://other.example/page' }, { origin: 'https://other.example' }, { origin: 'http://example.test' },
     { destination: 'iframe' }, { mode: 'cors', destination: '' },
-  ]) assert.equal((await post('theirs', from)).status, 303);
-  assert.equal((await take(caches, 'standalone'))?.text, 'mine');
+  ]) {
+    const response = await post('theirs', from);
+    assert.equal(response.status, 303);
+    assert.equal(openedId(response), '');
+  }
+  assert.equal((await take(caches, 'standalone', mine))?.text, 'mine');
 });
 
-test('content that arrives in a browser tab is dropped, even when its sender is hidden', async () => {
+test('a website that hides itself neither replaces a waiting share nor gets its own shown when the app is opened', async () => {
   const caches = memoryCaches();
-  await shareWorker(caches)('theirs', { origin: 'null' });
-  assert.equal(await take(caches, 'browser'), null);
-  assert.equal(await caches.has(SHARE_INBOX), false);
+  const post = shareWorker(caches);
+  const mine = openedId(await post('mine', { origin: 'null' }));
+  const theirs = openedId(await post('theirs', { origin: 'null' }));
+  assert.equal(await take(caches, 'standalone', ''), null);
+  assert.equal(await take(caches, 'browser', theirs), null);
+  assert.equal(await take(caches, 'standalone', theirs), null);
+  assert.equal((await take(caches, 'standalone', mine))?.text, 'mine');
+  assert.deepEqual(caches.waiting(), []);
+});
+
+test('shares nobody opened are removed once they are old, and only a few wait at once', async () => {
+  const caches = memoryCaches();
+  const old = openedId(await shareWorker(caches, Date.now() - SHARE_MAX_AGE_MS - 60_000)('old'));
+  assert.equal(await take(caches, 'standalone', ''), null);
+  assert.deepEqual(caches.waiting(), []);
+  assert.equal(await take(caches, 'standalone', old), null);
+  await shareWorker(caches, Date.now() - SHARE_MAX_AGE_MS - 60_000)('old');
+  const post = shareWorker(caches);
+  const ids: string[] = [];
+  for (let i = 0; i < 8; i++) ids.push(openedId(await post(`share ${i}`)));
+  assert.deepEqual([...new Set(caches.waiting().map((path) => path.split('/')[2]))].sort(), ids.slice(-5));
+  assert.equal((await take(caches, 'standalone', ids[7]))?.text, 'share 7');
+});
+
+test('the address names a share only in the form the service worker writes it', () => {
+  const id = '1800000000000-0b9ad0a4-7d1c-4f5e-9d3b-2f1f1c9f0a11';
+  assert.equal(sharedIdInHash(`#share=${id}`), id);
+  for (const hash of ['', '#', '#share=', `#share=${id}/../meta`, '#share=meta', `#pw=${id}`]) assert.equal(sharedIdInHash(hash), '');
+});
+
+test('shared content is only put into the form, where it can be changed or removed before anything is sent', () => {
+  const form = readFileSync(new URL('../src/components/tools/ShareForm.svelte', import.meta.url), 'utf8');
+  const handler = /void takeSharedContent\(\)\.then\(\(shared\) => \{([\s\S]*?)\n    \}\);/.exec(form)?.[1] ?? '';
+  assert.equal(handler.replace(/\s+/g, ' ').trim(), 'if (shared?.files.length) addFiles(shared.files); else if (shared) textInput = shared.text;');
+  const addFiles = /function addFiles\([^)]*\) \{([\s\S]*?)\n  \}/.exec(form)?.[1] ?? '';
+  assert.ok(addFiles.includes('files = arr'));
+  assert.doesNotMatch(addFiles, /handleEncrypt|confirmUpload|fetch/);
 });

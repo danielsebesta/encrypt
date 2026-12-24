@@ -1,7 +1,9 @@
-import { readLimited, fetchNoRedirect, MAX_TRANSFER_BYTES, SLOW_TRANSFER_TIMEOUT_MS } from '../../../lib/httpLimits';
+import { clientPrefix, readBlocks, fetchNoRedirect, MAX_TRANSFER_BYTES, SLOW_TRANSFER_TIMEOUT_MS } from '../../../lib/httpLimits';
 import type { APIRoute } from 'astro';
 import type { SendInstance } from '../../../lib/sendClient';
 import { proxySendUpload, SendRefusedError, sendUploadTimeoutMs, validSendUploadHeaders } from '../../../lib/sendClient';
+import { envString } from '../../../platform/env';
+import { clientNetwork } from '../../../server/budget';
 
 export const prerender = false;
 
@@ -29,21 +31,54 @@ const FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
 const recentFailures = new Map<string, number>();
 
 const BUSY_RETRY_SECONDS = 20;
-const heldBodies = new Map<symbol, { bytes: number; until: number }>();
+const STALL_MS = 30_000;
+const HOLD_MARGIN_MS = 5_000;
+const ROOM_WAIT_MS = 20_000;
+const ROOM_POLL_MS = 250;
+const RELAY_MEMORY_BYTES = 96 * MiB;
+const CLIENT_SHARE = 2 / 3;
+// Tells the server in front that no byte of the body was taken, so the client need not be charged for it.
+const RELAY_UNREAD_HEADER = 'X-Relay-Unread';
 
+type HeldBody = { client: string; bytes: number; until: number };
+const heldBodies = new Set<HeldBody>();
+
+// Never below the default: the largest body has to fit into one client's share while others hold a little.
+function relayMemory(): number {
+  return Math.max(RELAY_MEMORY_BYTES, (Number(envString('RELAY_MEMORY_MB')) || 0) * MiB);
+}
+
+// Everyone may hold the same fraction of what others left over, so no client can take all of it. Only bytes that have
+// arrived count: a declared length costs its sender nothing and must not cost anyone else anything.
 // Workers drop the handler when the client disconnects, without running finally, so every hold also expires.
-function holdBody(bytes: number): { extend: (ms: number) => void; release: () => void } | null {
-  const now = Date.now();
-  let total = bytes;
-  for (const [id, held] of heldBodies) {
-    if (held.until <= now) heldBodies.delete(id);
-    else total += held.bytes;
+function roomFor(client: string): number {
+  let own = 0;
+  let others = 0;
+  for (const held of heldBodies) {
+    if (held.until <= Date.now()) heldBodies.delete(held);
+    else if (held.client === client) own += held.bytes;
+    else others += held.bytes;
   }
-  if (total > MAX_TRANSFER_BYTES) return null;
-  const id = Symbol();
-  const extend = (ms: number) => { heldBodies.set(id, { bytes, until: Date.now() + ms }); };
-  extend(SLOW_TRANSFER_TIMEOUT_MS + 5_000);
-  return { extend, release: () => { heldBodies.delete(id); } };
+  const memory = relayMemory();
+  return Math.max(0, Math.min((memory - others) * CLIENT_SHARE, Math.max(MAX_TRANSFER_BYTES, memory / 2))) - own;
+}
+
+class RelayBusyError extends Error {}
+
+function keepHeld(held: HeldBody, ms: number) {
+  held.until = Date.now() + ms;
+  heldBodies.add(held);
+}
+
+// A body that has already begun to arrive waits for others to finish instead of being thrown away at once.
+async function growHeld(held: HeldBody, bytes: number): Promise<void> {
+  for (let waited = 0; bytes > 0 && roomFor(held.client) < bytes; waited += ROOM_POLL_MS) {
+    if (waited >= ROOM_WAIT_MS) throw new RelayBusyError('Relay busy');
+    keepHeld(held, STALL_MS + HOLD_MARGIN_MS);
+    await new Promise(resolve => setTimeout(resolve, ROOM_POLL_MS));
+  }
+  held.bytes += bytes;
+  keepHeld(held, STALL_MS + HOLD_MARGIN_MS);
 }
 
 function shuffle<T>(arr: T[]): T[] {
@@ -80,16 +115,17 @@ async function isReachable(instance: SendInstance): Promise<boolean> {
 
 // The client keeps the Send secret and appends it to the returned URL itself.
 // A pinned instance is the one the sender agreed to, so there is no failover to others.
-async function uploadToSendNetwork(encryptedBytes: Uint8Array, metadataB64: string, authHeader: string, pinned: SendInstance | undefined, euOnly: boolean, onAttempt: (timeoutMs: number) => void): Promise<string> {
+async function uploadToSendNetwork(encryptedBlocks: Uint8Array[], metadataB64: string, authHeader: string, pinned: SendInstance | undefined, euOnly: boolean, onAttempt: (timeoutMs: number) => void): Promise<string> {
+  const size = encryptedBlocks.reduce((total, block) => total + block.byteLength, 0);
   const failures: string[] = [];
   const candidates = pinned
-    ? [pinned].filter(i => encryptedBytes.byteLength <= i.maxBytes)
-    : orderedSendInstances(encryptedBytes.byteLength, euOnly ? ['eu'] : ['eu', 'other']).slice(0, MAX_ATTEMPTS);
+    ? [pinned].filter(i => size <= i.maxBytes)
+    : orderedSendInstances(size, euOnly ? ['eu'] : ['eu', 'other']).slice(0, MAX_ATTEMPTS);
 
   for (const instance of candidates) {
-    onAttempt(sendUploadTimeoutMs(encryptedBytes.byteLength) + 5_000);
+    onAttempt(sendUploadTimeoutMs(size) + HOLD_MARGIN_MS);
     try {
-      const url = await proxySendUpload(instance.baseUrl, encryptedBytes, metadataB64, authHeader, undefined, instance.maxExpireSeconds, instance.maxDownloads);
+      const url = await proxySendUpload(instance.baseUrl, encryptedBlocks, metadataB64, authHeader, undefined, instance.maxExpireSeconds, instance.maxDownloads);
       recentFailures.delete(instance.baseUrl);
       return url;
     } catch (e: any) {
@@ -103,6 +139,10 @@ async function uploadToSendNetwork(encryptedBytes: Uint8Array, metadataB64: stri
 
 function json(body: unknown, status: number, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+}
+
+function relayBusy(headers: Record<string, string> = {}): Response {
+  return json({ error: 'Relay busy' }, 503, { 'Retry-After': String(BUSY_RETRY_SECONDS), ...headers });
 }
 
 export const GET: APIRoute = async ({ url }) => {
@@ -129,15 +169,17 @@ export const POST: APIRoute = async ({ request }) => {
   const euOnly = request.headers.get('X-Send-Region') === 'eu';
 
   const declared = Number(request.headers.get('Content-Length'));
-  const held = holdBody(declared > 0 && declared < MAX_TRANSFER_BYTES ? declared : MAX_TRANSFER_BYTES);
-  if (!held) return json({ error: 'Relay busy' }, 503, { 'Retry-After': String(BUSY_RETRY_SECONDS) });
+  const size = declared > 0 && declared < MAX_TRANSFER_BYTES ? declared : MAX_TRANSFER_BYTES;
+  const client = clientNetwork(clientPrefix(request.headers.get('CF-Connecting-IP') || 'local'));
+  if (roomFor(client) < size) return relayBusy({ [RELAY_UNREAD_HEADER]: '1' });
+  const held: HeldBody = { client, bytes: 0, until: 0 };
 
   try {
-    const buffer = await readLimited(request, MAX_TRANSFER_BYTES, SLOW_TRANSFER_TIMEOUT_MS);
-    if (buffer.byteLength === 0) return json({ error: 'File missing' }, 400);
+    const blocks = await readBlocks(request, size, SLOW_TRANSFER_TIMEOUT_MS, STALL_MS, bytes => growHeld(held, bytes));
+    if (blocks.length === 0) return json({ error: 'File missing' }, 400);
 
     try {
-      const url = await uploadToSendNetwork(buffer, sendMetadataB64, sendAuth, pinned, euOnly, held.extend);
+      const url = await uploadToSendNetwork(blocks, sendMetadataB64, sendAuth, pinned, euOnly, ms => keepHeld(held, ms));
       return json({ results: [{ service: 'send', url }] }, 200);
     } catch (e: any) {
       const message = e?.message || 'Upload failed';
@@ -147,8 +189,9 @@ export const POST: APIRoute = async ({ request }) => {
       return json({ results: [{ service: 'send', url: null, error: message, details }] }, 200);
     }
   } catch (e: any) {
+    if (e instanceof RelayBusyError) return relayBusy();
     return json({ error: e?.message || 'Internal server error' }, e?.message === 'Body too large' ? 413 : 502);
   } finally {
-    held.release();
+    heldBodies.delete(held);
   }
 };

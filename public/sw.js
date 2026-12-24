@@ -3,6 +3,8 @@ const PUSH_ROOMS = 'encrypt-push-rooms';
 const SHELL_MAX_ENTRIES = 160;
 const SHARE_INBOX = 'share-target-inbox';
 const MAX_SHARED_FILES = 100;
+const MAX_WAITING_SHARES = 5;
+const SHARE_MAX_AGE_MS = 10 * 60 * 1000;
 const NETWORK_WAIT_MS = 4000;
 
 self.addEventListener('install', (event) => {
@@ -143,12 +145,13 @@ async function navigateWithAppFallback(request) {
   }
 }
 
-function openShareForm() {
-  return Response.redirect(new URL('/app?tab=files', self.location.origin).href, 303);
+function openShareForm(id) {
+  return Response.redirect(new URL(`/app?tab=files${id ? `#share=${id}` : ''}`, self.location.origin).href, 303);
 }
 
 // A share sheet launch has no website behind it: the referrer is empty or an app and Origin is missing or "null".
-// A site can hide itself the same way, so takeSharedContent also asks for the installed app's window.
+// A site can hide itself the same way. So a share never touches the ones still waiting, only the page this very request
+// opens learns its id, and takeSharedContent hands it over in the installed app's window alone.
 function fromOtherSite(request) {
   if (request.mode !== 'navigate' || request.destination !== 'document') return true;
   return [request.referrer, request.headers.get('origin')].some(source =>
@@ -156,7 +159,7 @@ function fromOtherSite(request) {
 }
 
 async function receiveShare(request) {
-  await caches.delete(SHARE_INBOX);
+  const id = `${Date.now()}-${crypto.randomUUID()}`;
   try {
     const form = await request.formData();
     const field = name => {
@@ -165,12 +168,24 @@ async function receiveShare(request) {
     };
     const files = form.getAll('files').filter(file => typeof file !== 'string').slice(0, MAX_SHARED_FILES);
     const inbox = await caches.open(SHARE_INBOX);
-    await Promise.all(files.map((file, index) => inbox.put(`/share-target/file/${index}`, new Response(file))));
+    await clearShares(inbox);
+    await Promise.all(files.map((file, index) => inbox.put(`/share-target/${id}/file/${index}`, new Response(file))));
     const meta = { at: Date.now(), title: field('title'), text: field('text'), url: field('url'), files: files.map(file => ({ name: file.name, type: file.type })) };
-    await inbox.put('/share-target/meta', new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }));
+    await inbox.put(`/share-target/${id}/meta`, new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }));
   } catch {
-    await caches.delete(SHARE_INBOX);
+    await caches.open(SHARE_INBOX).then(inbox => clearShares(inbox, id)).catch(() => {});
+    return openShareForm();
   }
-  return openShareForm();
+  return openShareForm(id);
 }
+
+// Ids start with the time of the share, so the newest ones sort last.
+async function clearShares(inbox, failed) {
+  const keys = await inbox.keys();
+  const idOf = key => new URL(key.url).pathname.split('/')[2];
+  const fresh = [...new Set(keys.map(idOf))].filter(id => id !== failed && Date.now() - parseInt(id, 10) <= SHARE_MAX_AGE_MS).sort();
+  const kept = new Set(fresh.slice(1 - MAX_WAITING_SHARES));
+  await Promise.all(keys.filter(key => !kept.has(idOf(key))).map(key => inbox.delete(key)));
+}
+
 // Only the /app shell and hashed build assets are cached, so the app opens offline. API, upload and room traffic always uses the network.

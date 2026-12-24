@@ -65,6 +65,51 @@ export async function readLimited(source: Request | Response, limit: number, tim
   } finally { clearTimeout(timer); reader.releaseLock(); }
 }
 
+const BODY_BLOCK_BYTES = 256 * 1024;
+
+/**
+ * Collects a body of at most `size` bytes in blocks that are allocated as it arrives, so it never exists twice.
+ * `onChunk` runs before each chunk is stored, with the bytes that have to be allocated for it, and may wait or throw.
+ */
+export async function readBlocks(source: Request, size: number, timeoutMs: number, stallMs: number, onChunk: (newBytes: number) => Promise<void>): Promise<Uint8Array[]> {
+  if (!source.body) return [];
+  const reader = source.body.getReader();
+  const blocks: Uint8Array[] = [];
+  let received = 0;
+  let allocated = 0;
+  let expired = false;
+  const expire = () => { expired = true; void reader.cancel().catch(() => {}); };
+  const timer = setTimeout(expire, timeoutMs);
+  let stall: ReturnType<typeof setTimeout> | undefined;
+  try {
+    for (;;) {
+      stall = setTimeout(expire, stallMs);
+      const { done, value } = await reader.read();
+      clearTimeout(stall);
+      if (expired) throw new Error('Body timeout');
+      if (done) break;
+      if (received + value.length > size) throw new Error('Body too large');
+      const missing = received + value.length - allocated;
+      const grown = missing > 0 ? Math.min(size - allocated, Math.ceil(missing / BODY_BLOCK_BYTES) * BODY_BLOCK_BYTES) : 0;
+      await onChunk(grown);
+      for (let left = grown; left > 0; left -= BODY_BLOCK_BYTES) blocks.push(new Uint8Array(Math.min(left, BODY_BLOCK_BYTES)));
+      allocated += grown;
+      for (let offset = 0; offset < value.length;) {
+        const at = received % BODY_BLOCK_BYTES;
+        const part = value.subarray(offset, offset + BODY_BLOCK_BYTES - at);
+        blocks[Math.floor(received / BODY_BLOCK_BYTES)].set(part, at);
+        offset += part.length;
+        received += part.length;
+      }
+    }
+    const full = Math.floor(received / BODY_BLOCK_BYTES);
+    return blocks.slice(0, Math.ceil(received / BODY_BLOCK_BYTES)).map((block, i) => i < full ? block : block.subarray(0, received % BODY_BLOCK_BYTES));
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally { clearTimeout(timer); clearTimeout(stall); reader.releaseLock(); }
+}
+
 export async function readJsonLimited(source: Request | Response, limit = 16384): Promise<any> {
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readLimited(source, limit, 10_000)));
 }

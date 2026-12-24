@@ -1,6 +1,5 @@
 export const SHARE_INBOX = 'share-target-inbox';
-export const SHARE_META_PATH = '/share-target/meta';
-export const SHARE_FILE_PATH = '/share-target/file/';
+const SHARE_PATH = '/share-target/';
 export const SHARE_MAX_AGE_MS = 10 * 60 * 1000;
 export const SHARE_MAX_FILES = 100;
 
@@ -47,26 +46,35 @@ export function composeSharedText(meta: Pick<SharedMeta, 'title' | 'text' | 'url
 
 const APP_WINDOW = ['standalone', 'fullscreen', 'minimal-ui', 'window-controls-overlay'].map((mode) => `(display-mode: ${mode})`).join(', ');
 
-// Only the installed app can receive a share, so anything waiting in a browser tab was put there by a website.
+// Only the installed app can receive a share, so anything that opens in a browser tab was sent by a website.
 function inAppWindow(): boolean {
   return typeof matchMedia === 'function' && matchMedia(APP_WINDOW).matches;
 }
 
-export async function takeSharedContent(): Promise<SharedContent | null> {
+export function sharedIdInHash(hash: string): string {
+  return /^#share=(\d{13}-[0-9a-f-]{36})$/.exec(hash)?.[1] ?? '';
+}
+
+// Read when the page loads, because the app rewrites its address and may show the form only after it is unlocked.
+const openedWith = typeof location === 'undefined' ? '' : sharedIdInHash(location.hash);
+
+/** Hands over only the share this page was opened for. One left behind elsewhere is never shown, only removed once it is old. */
+export async function takeSharedContent(id = openedWith): Promise<SharedContent | null> {
+  let inbox: Cache;
   try {
     if (typeof caches === 'undefined' || !(await caches.has(SHARE_INBOX))) return null;
+    inbox = await caches.open(SHARE_INBOX);
   } catch {
     return null;
   }
   try {
-    if (!inAppWindow()) return null;
-    const inbox = await caches.open(SHARE_INBOX);
-    const stored = await inbox.match(SHARE_META_PATH);
+    if (!id || !inAppWindow()) return null;
+    const stored = await inbox.match(`${SHARE_PATH}${id}/meta`);
     const meta = parseSharedMeta(stored ? await stored.json() : null);
     if (!meta) return null;
     const files: File[] = [];
     for (const [index, entry] of meta.files.entries()) {
-      const body = await inbox.match(`${SHARE_FILE_PATH}${index}`);
+      const body = await inbox.match(`${SHARE_PATH}${id}/file/${index}`);
       if (body) files.push(new File([await body.blob()], entry.name, { type: entry.type, lastModified: meta.at }));
     }
     const text = composeSharedText(meta);
@@ -74,6 +82,14 @@ export async function takeSharedContent(): Promise<SharedContent | null> {
   } catch {
     return null;
   } finally {
-    await caches.delete(SHARE_INBOX).catch(() => false);
+    await dropShares(inbox, id).catch(() => {});
   }
+}
+
+async function dropShares(inbox: Cache, taken: string): Promise<void> {
+  const done = (await inbox.keys()).filter((key) => {
+    const id = new URL(key.url).pathname.split('/')[2];
+    return id === taken || !(Date.now() - parseInt(id, 10) <= SHARE_MAX_AGE_MS);
+  });
+  await Promise.all(done.map((key) => inbox.delete(key)));
 }
