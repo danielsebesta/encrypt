@@ -7,6 +7,7 @@ const MAX_WAITING_SHARES = 5;
 const MAX_SHARE_BYTES = 256 * 1024 * 1024;
 const SHARE_MAX_AGE_MS = 10 * 60 * 1000;
 const NETWORK_WAIT_MS = 4000;
+const CLIENT_WAIT_MS = 50;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -81,7 +82,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (request.method === 'POST') {
-    if (url.pathname === '/share-target') event.respondWith(fromOtherSite(request) ? openShareForm() : receiveShare(request));
+    if (url.pathname === '/share-target') event.respondWith(fromOtherSite(request) ? openShareForm() : receiveShare(request, event.resultingClientId));
     return;
   }
   if (request.method !== 'GET' || request.cache === 'no-store' || request.headers.has('range')) return;
@@ -160,7 +161,10 @@ function fromOtherSite(request) {
     /^https?:/i.test(source || '') && new URL(source).origin !== self.location.origin);
 }
 
-async function receiveShare(request) {
+// Which page each share is opened in. Forgotten when the worker stops, then only the age of a share counts.
+const openedIn = new Map();
+
+async function receiveShare(request, clientId) {
   const id = `${Date.now()}-${crypto.randomUUID()}`;
   try {
     const form = await request.formData();
@@ -169,14 +173,16 @@ async function receiveShare(request) {
       return typeof value === 'string' ? value : '';
     };
     const files = form.getAll('files').filter(file => typeof file !== 'string').slice(0, MAX_SHARED_FILES);
-    const text = { title: field('title'), text: field('text'), url: field('url') };
-    const bytes = files.reduce((sum, file) => sum + file.size, 0) + Object.values(text).reduce((sum, value) => sum + value.length, 0);
-    if (bytes > MAX_SHARE_BYTES) return openShareForm();
+    const meta = JSON.stringify({
+      at: Date.now(), title: field('title'), text: field('text'), url: field('url'),
+      files: files.map(file => ({ name: file.name, type: file.type })),
+    });
+    if (files.reduce((sum, file) => sum + file.size, meta.length) > MAX_SHARE_BYTES) return openShareForm();
     const inbox = await caches.open(SHARE_INBOX);
     await clearShares(inbox);
+    if (clientId) openedIn.set(id, clientId);
     await Promise.all(files.map((file, index) => inbox.put(`/share-target/${id}/file/${index}`, new Response(file))));
-    const meta = { at: Date.now(), ...text, files: files.map(file => ({ name: file.name, type: file.type })) };
-    await inbox.put(`/share-target/${id}/meta`, new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }));
+    await inbox.put(`/share-target/${id}/meta`, new Response(meta, { headers: { 'Content-Type': 'application/json' } }));
   } catch {
     await caches.open(SHARE_INBOX).then(inbox => clearShares(inbox, id)).catch(() => {});
     return openShareForm();
@@ -193,15 +199,36 @@ async function heldShares() {
   }
 }
 
-// Ids start with the time of the share, so the newest ones sort last.
+// A page that is still loading has not taken its lock yet, and get() does not settle before it has loaded.
+async function pageGone(id) {
+  if (!openedIn.has(id)) return false;
+  try {
+    return await Promise.race([
+      self.clients.get(openedIn.get(id)).then(client => !client),
+      new Promise(resolve => setTimeout(resolve, CLIENT_WAIT_MS, false)),
+    ]);
+  } catch {
+    return false;
+  }
+}
+
+// Ids start with the time of the share, so the newest ones sort last. Those whose page was closed or left go first.
 async function clearShares(inbox, failed) {
   const keys = await inbox.keys();
   const idOf = key => new URL(key.url).pathname.split('/')[2];
   const fresh = [...new Set(keys.map(idOf))].filter(id => id !== failed && Date.now() - parseInt(id, 10) <= SHARE_MAX_AGE_MS).sort();
   const held = await heldShares();
   const awaited = id => held.has(`/share-target/${id}`);
-  const kept = new Set([...fresh.filter(awaited), ...fresh.filter(id => !awaited(id)).slice(1 - MAX_WAITING_SHARES)]);
-  await Promise.all(keys.filter(key => !kept.has(idOf(key))).map(key => inbox.delete(key)));
+  let others = fresh.filter(id => !awaited(id));
+  if (others.length >= MAX_WAITING_SHARES) {
+    const gone = await Promise.all(others.map(pageGone));
+    others = [...others.filter((_, i) => gone[i]), ...others.filter((_, i) => !gone[i])];
+  }
+  const kept = new Set([...fresh.filter(awaited), ...others.slice(1 - MAX_WAITING_SHARES)]);
+  await Promise.all(keys.filter(key => !kept.has(idOf(key))).map(key => {
+    openedIn.delete(idOf(key));
+    return inbox.delete(key);
+  }));
 }
 
 // Only the /app shell and hashed build assets are cached, so the app opens offline. API, upload and room traffic always uses the network.

@@ -120,11 +120,12 @@ async function withMemory<T>(value: string | undefined, work: () => Promise<T>):
 }
 
 /** A body whose bytes arrive when the test says so. */
-function sending(): { body: ReadableStream<Uint8Array>; send: (bytes: number) => void; end: () => void } {
+function sending(content?: Uint8Array): { body: ReadableStream<Uint8Array>; send: (bytes: number) => void; end: () => void } {
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   let open = true;
+  let sent = 0;
   const body = new ReadableStream<Uint8Array>({ start(c) { controller = c; }, cancel() { open = false; } });
-  return { body, send: bytes => { if (open) controller.enqueue(new Uint8Array(bytes)); }, end: () => { if (open) controller.close(); } };
+  return { body, send: bytes => { if (open) controller.enqueue(content?.slice(sent, sent += bytes) ?? new Uint8Array(bytes)); }, end: () => { if (open) controller.close(); } };
 }
 
 const from = (ip: string) => ({ 'CF-Connecting-IP': ip });
@@ -440,4 +441,159 @@ test('a relay upload that fails, stalls or is abandoned gives its memory share b
   });
   t.mock.timers.tick(5 * 60_000);
   await withFetch(accepted, async () => { assert.equal((await full()).status, 200); });
+});
+
+const PINNED = { 'X-Send-Instance': EU[0] };
+
+/** A body in chunks of the size a server sees, each filled with its number, so a missing or swapped one shows. */
+function numbered(bytes: number): ReadableStream<Uint8Array> {
+  let sent = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (sent === bytes) return controller.close();
+      const chunk = new Uint8Array(Math.min(64 * 1024, bytes - sent)).fill((sent / (64 * 1024)) % 251);
+      sent += chunk.length;
+      controller.enqueue(chunk);
+    },
+  }, { highWaterMark: 0 });
+}
+
+test('where memory is short, large uploads that name their instance pass through side by side without being held', async () => {
+  setFlagsFromString('--expose-gc');
+  const collect = runInNewContext('gc') as () => void;
+  const lengths: unknown[] = [];
+  const received: number[] = [];
+  let correct = true;
+  let read = () => {};
+  const reading = new Promise<void>(resolve => { read = resolve; });
+  const server = createServer(async (request, response) => {
+    const index = lengths.push([request.headers['content-length'], request.headers['transfer-encoding']]) - 1;
+    received[index] = 0;
+    await reading;
+    for await (const chunk of request) {
+      for (let i = 0; i < chunk.length; i += 997) correct &&= chunk[i] === Math.floor((received[index] + i) / (64 * 1024)) % 251;
+      received[index] += chunk.length;
+    }
+    response.setHeader('Content-Type', 'application/json');
+    response.end('{"url":"https://upload.nolog.cz/download/0123456789abcdef/"}');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  const realFetch = globalThis.fetch;
+  try {
+    await withMemory('96', () => withSlowInstances(async (outbound, finish) => {
+      const holding = upload(arriving(30 * MiB).body, from('198.51.100.7'), 30 * MiB);
+      await until(() => outbound() === 1);
+      assert.equal((await upload(arriving(MAX_TRANSFER_BYTES).body, from('203.0.113.9'), MAX_TRANSFER_BYTES)).status, 503);
+      collect();
+      const before = process.memoryUsage().arrayBuffers;
+      await withFetch((_url, init) => realFetch(local, init), async () => {
+        const passing = ['203.0.113.9', '203.0.113.9', '192.0.2.4'].map(ip => upload(numbered(MAX_TRANSFER_BYTES), { ...from(ip), ...PINNED }, MAX_TRANSFER_BYTES));
+        await until(() => lengths.length === 3);
+        await new Promise(resolve => setTimeout(resolve, 300));
+        collect();
+        const extra = process.memoryUsage().arrayBuffers - before;
+        read();
+        for (const answer of await Promise.all(passing)) {
+          assert.equal(answer.status, 200);
+          assert.match((await answer.json() as any).results[0].url, /^https:\/\/upload\.nolog\.cz\//);
+        }
+        assert.ok(extra < 10 * MiB, `held ${extra} more bytes`);
+      });
+      finish();
+      assert.equal((await holding).status, 200);
+    }));
+    assert.deepEqual(lengths, Array(3).fill([String(MAX_TRANSFER_BYTES), undefined]));
+    assert.deepEqual(received, Array(3).fill(MAX_TRANSFER_BYTES));
+    assert.equal(correct, true);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test('an upload that names its instance and runs out of memory halfway goes on without it and frees what it held', async () => {
+  await withMemory('96', async () => {
+    const bytes = Uint8Array.from({ length: 45 * MiB }, (_, i) => (i * 31) % 251);
+    const { body, send, end } = sending(bytes);
+    let sent: Uint8Array | undefined;
+    await withFetch(async (_url, init) => {
+      if (init?.headers && (init.headers as Record<string, string>)['Content-Length'] !== String(bytes.length)) return accepted();
+      sent = new Uint8Array(await new Response(init?.body).arrayBuffer());
+      return accepted();
+    }, async () => {
+      const passing = upload(body, { ...from('203.0.113.9'), ...PINNED }, bytes.length);
+      send(20 * MiB + 1);
+      await settle();
+      const blocker = sending();
+      const holding = upload(blocker.body, from('198.51.100.7'), 44 * MiB);
+      blocker.send(43 * MiB);
+      await settle();
+      for (let i = 0; i < 24; i++) send(MiB);
+      await settle();
+      assert.equal(sent, undefined);
+      assert.equal((await upload(arriving(30 * MiB).body, from('192.0.2.4'), 30 * MiB)).status, 200);
+      send(MiB - 1);
+      end();
+      assert.equal((await passing).status, 200);
+      blocker.send(MiB);
+      blocker.end();
+      assert.equal((await holding).status, 200);
+    });
+    assert.ok(sent && Buffer.compare(sent, bytes) === 0);
+  });
+});
+
+test('a passed on upload is as bound to its pace as a held one, and only the instance answers for its own failures', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() + 60 * 60_000 });
+  const turns = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const drain = async (_url: string, init?: RequestInit) => { await new Response(init?.body).arrayBuffer(); return accepted(); };
+  /** What becomes of a pinned upload while another one takes the memory, and after how many seconds. */
+  const run = async (size: number, first: number, bytesPerSecond: number, instance: Parameters<typeof withFetch>[0], cutAt = size) => withMemory('96', async () => {
+    let release: (() => void) | undefined;
+    const { body, send, end } = sending();
+    let answer: Response | undefined;
+    let seconds = 0;
+    await withFetch((url, init) => release ? instance(url, init) : new Promise(resolve => { release = () => resolve(accepted()); }), async () => {
+      const holding = upload(arriving(48 * MiB).body, from('198.51.100.7'), 48 * MiB);
+      await until(() => release !== undefined);
+      const passing = upload(body, { ...from('203.0.113.9'), ...PINNED }, size).then(response => { answer = response; });
+      let left = cutAt;
+      const next = (bytes: number) => { const part = Math.min(left, bytes); left -= part; if (part > 0) send(part); if (left === 0) { left = -1; end(); } };
+      next(first);
+      await turns();
+      while (!answer && seconds < 1000) {
+        t.mock.timers.tick(1000);
+        seconds++;
+        if (left > 0) next(bytesPerSecond);
+        await turns();
+      }
+      await passing;
+      release!();
+      await holding;
+    });
+    return { status: answer!.status, url: (await answer!.json() as any).results?.[0].url, seconds };
+  });
+  const demoted = async () => withFetch(() => Response.json({}), async () => {
+    for (let i = 0; i < 200; i++) if ((await offer())!.host === EU[0]) return false;
+    return true;
+  });
+  const size = 49 * MiB;
+
+  assert.equal((await run(size, 1, 125_000, drain)).status, 200);
+  const trickle = await run(size, 22 * MiB, 1000, drain);
+  assert.equal(trickle.status, 502);
+  assert.ok(trickle.seconds <= 75, `${trickle.seconds} s`);
+  assert.equal((await run(size, 2 * MiB, 2 * MiB, drain, 40 * MiB)).status, 502);
+  assert.equal((await run(size, 1, 125_000, async (url, init) => { await drain(url, init); return new Response('', { status: 502 }); })).url, null);
+  assert.equal(await demoted(), false);
+
+  const early = await run(size, MiB, 1, () => Response.json({ url: 'https://upload.nolog.cz/download/0123456789abcdef/' }));
+  assert.deepEqual([early.status, early.url], [200, null]);
+  assert.equal(await demoted(), true);
+  t.mock.timers.tick(11 * 60_000);
+  const stuck = await run(size, size, 0, (_url, init) => new Promise<Response>((_, reject) => init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason))));
+  assert.deepEqual([stuck.status, stuck.url], [200, null]);
+  assert.ok(stuck.seconds <= 90, `${stuck.seconds} s`);
+  assert.equal(await demoted(), true);
 });

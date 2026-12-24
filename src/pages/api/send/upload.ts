@@ -1,7 +1,7 @@
-import { clientPrefix, readBlocks, fetchNoRedirect, MAX_TRANSFER_BYTES, type BodyPace } from '../../../lib/httpLimits';
+import { clientPrefix, pacedBody, readBlocks, fetchNoRedirect, MAX_TRANSFER_BYTES, type BodyPace, type PacedBody } from '../../../lib/httpLimits';
 import { MIN_BYTES_PER_MS } from '../../../lib/httpProgress';
 import type { APIRoute } from 'astro';
-import type { SendInstance } from '../../../lib/sendClient';
+import type { SendInstance, StreamedUpload } from '../../../lib/sendClient';
 import { proxySendUpload, SendRefusedError, sendUploadTimeoutMs, validSendUploadHeaders } from '../../../lib/sendClient';
 import { envString } from '../../../platform/env';
 import { clientNetwork } from '../../../server/budget';
@@ -35,6 +35,7 @@ const BUSY_RETRY_SECONDS = 20;
 const STALL_MS = 30_000;
 const BODY_PACE: BodyPace = { timeoutMs: 600_000, graceMs: STALL_MS, holdMs: 300_000, minBytesPerMs: MIN_BYTES_PER_MS };
 const HOLD_MARGIN_MS = 5_000;
+const PROMPT_SENDER_MS = 10_000;
 const ROOM_WAIT_MS = 20_000;
 const ROOM_POLL_MS = 250;
 const MIN_RELAY_MEMORY_BYTES = 96 * MiB;
@@ -83,14 +84,76 @@ function keepHeld(held: HeldBody, ms: number) {
 }
 
 // A body that has already begun to arrive waits for others to finish instead of being thrown away at once.
-async function growHeld(held: HeldBody, bytes: number): Promise<void> {
+// One that can be passed on without being held does not wait, it gets false.
+async function growHeld(held: HeldBody, bytes: number, mayStream: boolean): Promise<boolean> {
   for (let waited = 0; bytes > 0 && roomFor(held.client) < bytes; waited += ROOM_POLL_MS) {
+    if (mayStream) return false;
     if (waited >= ROOM_WAIT_MS) throw new RelayBusyError('Relay busy');
     keepHeld(held, STALL_MS + HOLD_MARGIN_MS);
     await new Promise(resolve => setTimeout(resolve, ROOM_POLL_MS));
   }
   held.bytes += bytes;
   keepHeld(held, STALL_MS + HOLD_MARGIN_MS);
+  return true;
+}
+
+type PassedOn = StreamedUpload & {
+  /** Why the body stopped arriving, which says nothing about the instance. */
+  failure(): Error | undefined;
+  complete(): boolean;
+  /** Some servers cut off a request that takes long, so only a sender that kept up lets a failure count against them. */
+  prompt(): boolean;
+  stop(): void;
+};
+
+// Sends the blocks held so far and then every chunk as it arrives. The instance gets the time it would have for a held
+// body, not counting the waits for the sender, which `body` bounds.
+function passOn(body: PacedBody, blocks: Uint8Array[], rest: Uint8Array, size: number, held: HeldBody): PassedOn {
+  const instance = new AbortController();
+  const waiting = [...blocks.splice(0), rest];
+  let left = sendUploadTimeoutMs(size);
+  let since = Date.now();
+  let timer = setTimeout(() => instance.abort(), left);
+  let senderMs = 0;
+  let passed = 0;
+  let failure: Error | undefined;
+
+  async function nextChunk(): Promise<Uint8Array | null> {
+    const asked = Date.now();
+    clearTimeout(timer);
+    left -= asked - since;
+    try {
+      return await body.next();
+    } finally {
+      since = Date.now();
+      senderMs += since - asked;
+      if (!instance.signal.aborted) timer = setTimeout(() => instance.abort(), Math.max(0, left));
+    }
+  }
+
+  return {
+    size,
+    signal: instance.signal,
+    stream: new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const chunk = waiting.shift() ?? await nextChunk();
+          if (waiting.length === 0) held.bytes = 0;
+          if (!chunk && passed < size) throw new Error('Body incomplete');
+          if (!chunk) return controller.close();
+          passed += chunk.length;
+          controller.enqueue(chunk);
+        } catch (e: any) {
+          failure ??= e;
+          throw e;
+        }
+      },
+    }, { highWaterMark: 0 }),
+    failure: () => failure,
+    complete: () => passed === size,
+    prompt: () => senderMs < PROMPT_SENDER_MS,
+    stop() { clearTimeout(timer); instance.abort(); },
+  };
 }
 
 function shuffle<T>(arr: T[]): T[] {
@@ -127,8 +190,9 @@ async function isReachable(instance: SendInstance): Promise<boolean> {
 
 // The client keeps the Send secret and appends it to the returned URL itself.
 // A pinned instance is the one the sender agreed to, so there is no failover to others.
-async function uploadToSendNetwork(encryptedBlocks: Uint8Array[], metadataB64: string, authHeader: string, pinned: SendInstance | undefined, euOnly: boolean, onAttempt: (timeoutMs: number) => void): Promise<string> {
-  const size = encryptedBlocks.reduce((total, block) => total + block.byteLength, 0);
+async function uploadToSendNetwork(encryptedBody: Uint8Array[] | PassedOn, metadataB64: string, authHeader: string, pinned: SendInstance | undefined, euOnly: boolean, onAttempt: (timeoutMs: number) => void): Promise<string> {
+  const passedOn = Array.isArray(encryptedBody) ? undefined : encryptedBody;
+  const size = Array.isArray(encryptedBody) ? encryptedBody.reduce((total, block) => total + block.byteLength, 0) : encryptedBody.size;
   const failures: string[] = [];
   const candidates = pinned
     ? [pinned].filter(i => size <= i.maxBytes)
@@ -137,11 +201,13 @@ async function uploadToSendNetwork(encryptedBlocks: Uint8Array[], metadataB64: s
   for (const instance of candidates) {
     onAttempt(sendUploadTimeoutMs(size) + HOLD_MARGIN_MS);
     try {
-      const url = await proxySendUpload(instance.baseUrl, encryptedBlocks, metadataB64, authHeader, undefined, instance.maxExpireSeconds, instance.maxDownloads);
+      const url = await proxySendUpload(instance.baseUrl, encryptedBody, metadataB64, authHeader, undefined, instance.maxExpireSeconds, instance.maxDownloads);
+      if (passedOn && !passedOn.complete()) throw new Error('Send upload failed: answered before the end');
       recentFailures.delete(instance.baseUrl);
       return url;
     } catch (e: any) {
-      if (!(e instanceof SendRefusedError)) recentFailures.set(instance.baseUrl, Date.now());
+      if (passedOn?.failure()) throw passedOn.failure();
+      if (!(e instanceof SendRefusedError) && passedOn?.prompt() !== false) recentFailures.set(instance.baseUrl, Date.now());
       failures.push(`${instance.label}: ${e?.message || 'upload failed'}`);
     }
   }
@@ -183,17 +249,26 @@ export const POST: APIRoute = async ({ request }) => {
   const declared = Number(request.headers.get('Content-Length'));
   const size = declared > 0 && declared < MAX_TRANSFER_BYTES ? declared : MAX_TRANSFER_BYTES;
   const client = clientNetwork(clientPrefix(request.headers.get('CF-Connecting-IP') || 'local'));
-  if (roomFor(client) < size) return relayBusy({ [RELAY_UNREAD_HEADER]: '1' });
+  // A body is held so that another instance can be tried, and so that no instance waits for a slow sender. A pinned one has
+  // no other instance, so where memory is short it is passed on as it arrives, which needs its exact length up front.
+  const mayStream = pinned !== undefined && declared === size;
+  const room = roomFor(client) >= size;
+  if (!room && !mayStream) return relayBusy({ [RELAY_UNREAD_HEADER]: '1' });
   const held: HeldBody = { client, bytes: 0, until: 0 };
+  const body = pacedBody(request, size, BODY_PACE);
+  let passedOn: PassedOn | undefined;
 
   try {
-    const blocks = await readBlocks(request, size, BODY_PACE, bytes => growHeld(held, bytes));
-    if (blocks.length === 0) return json({ error: 'File missing' }, 400);
+    const { blocks, rest } = await readBlocks(body, size, async bytes => room && growHeld(held, bytes, mayStream));
+    if (rest) passedOn = passOn(body, blocks, rest, size, held);
+    else await body.close();
+    if (!passedOn && blocks.length === 0) return json({ error: 'File missing' }, 400);
 
     try {
-      const url = await uploadToSendNetwork(blocks, sendMetadataB64, sendAuth, pinned, euOnly, ms => keepHeld(held, ms));
+      const url = await uploadToSendNetwork(passedOn ?? blocks, sendMetadataB64, sendAuth, pinned, euOnly, ms => keepHeld(held, ms));
       return json({ results: [{ service: 'send', url }] }, 200);
     } catch (e: any) {
+      if (passedOn?.failure()) throw e;
       const message = e?.message || 'Upload failed';
       const details = message.startsWith('Send network failed (') && message.endsWith(')')
         ? message.slice('Send network failed ('.length, -1).split(' | ').filter(Boolean)
@@ -204,6 +279,8 @@ export const POST: APIRoute = async ({ request }) => {
     if (e instanceof RelayBusyError) return relayBusy();
     return json({ error: e?.message || 'Internal server error' }, e?.message === 'Body too large' ? 413 : 502);
   } finally {
+    passedOn?.stop();
+    await body.close();
     heldBodies.delete(held);
   }
 };

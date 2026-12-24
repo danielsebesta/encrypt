@@ -70,53 +70,73 @@ const BODY_BLOCK_BYTES = 256 * 1024;
 /** `graceMs` bounds each stall, `holdMs` is how long the bytes received so far may take, `timeoutMs` bounds the whole body. */
 export type BodyPace = { timeoutMs: number; graceMs: number; holdMs: number; minBytesPerMs: number };
 
+/** `next` gives one chunk after another and null at the end. The time between two calls is not the sender's. */
+export type PacedBody = { next(): Promise<Uint8Array | null>; close(): Promise<void> };
+
+/**
+ * Reads a body of at most `size` bytes and gives up on a sender that is too slow.
+ * The pace asked for grows with what has arrived, and a fast start saves up no more than `graceMs`: whoever keeps
+ * memory taken has to go on sending in proportion to it, while a small body may be slow.
+ */
+export function pacedBody(source: Request, size: number, pace: BodyPace): PacedBody {
+  const reader = source.body?.getReader();
+  let received = 0;
+  let expired = false;
+  const expire = () => { expired = true; void reader?.cancel().catch(() => {}); };
+  const timer = setTimeout(expire, pace.timeoutMs);
+  let paused = Date.now();
+  let due = paused + pace.graceMs;
+  return {
+    async next() {
+      if (!reader) return null;
+      due += Date.now() - paused;
+      const stall = setTimeout(expire, Math.max(0, due - Date.now()));
+      const { done, value } = await reader.read().finally(() => clearTimeout(stall));
+      if (expired) throw new Error('Body timeout');
+      if (done) return null;
+      received += value.length;
+      if (received > size) throw new Error('Body too large');
+      paused = Date.now();
+      due = Math.min(paused + pace.graceMs, due + value.length / Math.max(pace.minBytesPerMs, received / pace.holdMs));
+      return value;
+    },
+    async close() {
+      clearTimeout(timer);
+      await reader?.cancel().catch(() => {});
+      reader?.releaseLock();
+    },
+  };
+}
+
 /**
  * Collects a body of at most `size` bytes in blocks that are allocated as it arrives, so it never exists twice.
- * The pace asked for grows with what is already held, and a fast start saves up no more than `graceMs`: whoever keeps
- * memory taken has to go on sending in proportion to it, while a small body may be slow.
  * `onChunk` runs before each chunk is stored, with the bytes that have to be allocated for it, and may wait or throw.
+ * When it answers false, collecting ends and `rest` is the chunk that was not stored.
  */
-export async function readBlocks(source: Request, size: number, pace: BodyPace, onChunk: (newBytes: number) => Promise<void>): Promise<Uint8Array[]> {
-  if (!source.body) return [];
-  const reader = source.body.getReader();
+export async function readBlocks(body: PacedBody, size: number, onChunk: (newBytes: number) => Promise<boolean>): Promise<{ blocks: Uint8Array[]; rest: Uint8Array | null }> {
   const blocks: Uint8Array[] = [];
   let received = 0;
   let allocated = 0;
-  let expired = false;
-  const expire = () => { expired = true; void reader.cancel().catch(() => {}); };
-  const timer = setTimeout(expire, pace.timeoutMs);
-  let stall: ReturnType<typeof setTimeout> | undefined;
-  let due = Date.now() + pace.graceMs;
-  try {
-    for (;;) {
-      stall = setTimeout(expire, Math.max(0, due - Date.now()));
-      const { done, value } = await reader.read();
-      clearTimeout(stall);
-      if (expired) throw new Error('Body timeout');
-      if (done) break;
-      if (received + value.length > size) throw new Error('Body too large');
-      const missing = received + value.length - allocated;
-      const grown = missing > 0 ? Math.min(size - allocated, Math.ceil(missing / BODY_BLOCK_BYTES) * BODY_BLOCK_BYTES) : 0;
-      const arrived = Date.now();
-      due = Math.min(arrived + pace.graceMs, due + value.length / Math.max(pace.minBytesPerMs, (received + value.length) / pace.holdMs));
-      await onChunk(grown);
-      due += Date.now() - arrived;
-      for (let left = grown; left > 0; left -= BODY_BLOCK_BYTES) blocks.push(new Uint8Array(Math.min(left, BODY_BLOCK_BYTES)));
-      allocated += grown;
-      for (let offset = 0; offset < value.length;) {
-        const at = received % BODY_BLOCK_BYTES;
-        const part = value.subarray(offset, offset + BODY_BLOCK_BYTES - at);
-        blocks[Math.floor(received / BODY_BLOCK_BYTES)].set(part, at);
-        offset += part.length;
-        received += part.length;
-      }
+  let value: Uint8Array | null;
+  while ((value = await body.next())) {
+    const missing = received + value.length - allocated;
+    const grown = missing > 0 ? Math.min(size - allocated, Math.ceil(missing / BODY_BLOCK_BYTES) * BODY_BLOCK_BYTES) : 0;
+    if (!await onChunk(grown)) break;
+    for (let left = grown; left > 0; left -= BODY_BLOCK_BYTES) blocks.push(new Uint8Array(Math.min(left, BODY_BLOCK_BYTES)));
+    allocated += grown;
+    for (let offset = 0; offset < value.length;) {
+      const at = received % BODY_BLOCK_BYTES;
+      const part = value.subarray(offset, offset + BODY_BLOCK_BYTES - at);
+      blocks[Math.floor(received / BODY_BLOCK_BYTES)].set(part, at);
+      offset += part.length;
+      received += part.length;
     }
-    const full = Math.floor(received / BODY_BLOCK_BYTES);
-    return blocks.slice(0, Math.ceil(received / BODY_BLOCK_BYTES)).map((block, i) => i < full ? block : block.subarray(0, received % BODY_BLOCK_BYTES));
-  } catch (error) {
-    await reader.cancel().catch(() => {});
-    throw error;
-  } finally { clearTimeout(timer); clearTimeout(stall); reader.releaseLock(); }
+  }
+  const full = Math.floor(received / BODY_BLOCK_BYTES);
+  return {
+    blocks: blocks.slice(0, Math.ceil(received / BODY_BLOCK_BYTES)).map((block, i) => i < full ? block : block.subarray(0, received % BODY_BLOCK_BYTES)),
+    rest: value,
+  };
 }
 
 export async function readJsonLimited(source: Request | Response, limit = 16384): Promise<any> {

@@ -118,8 +118,8 @@ function memoryCaches() {
   };
 }
 
-function sizedFile(size: number): File {
-  const file = new File(['data'], 'a.txt', { type: 'text/plain' });
+function sizedFile(size: number, name = 'a.txt'): File {
+  const file = new File(['data'], name, { type: 'text/plain' });
   Object.defineProperty(file, 'size', { value: size });
   return file;
 }
@@ -132,19 +132,20 @@ function memoryLocks() {
   };
 }
 
-function shareWorker(caches: ReturnType<typeof memoryCaches>, now = Date.now(), locks?: ReturnType<typeof memoryLocks>) {
+function shareWorker(caches: ReturnType<typeof memoryCaches>, now = Date.now(), locks?: ReturnType<typeof memoryLocks>, clients?: { get(id: string): Promise<unknown> }) {
   const listeners: Record<string, (event: unknown) => void> = {};
   runInNewContext(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'), {
-    URL, Response, caches, crypto,
+    URL, Response, caches, crypto, setTimeout,
     Date: { now: () => now++ },
-    self: { navigator: { locks }, location: { origin: 'https://example.test' }, addEventListener: (type: string, listener: (event: unknown) => void) => { listeners[type] = listener; } },
+    self: { navigator: { locks }, clients, location: { origin: 'https://example.test' }, addEventListener: (type: string, listener: (event: unknown) => void) => { listeners[type] = listener; } },
   });
-  return async (text: string, { referrer = '', origin = '', mode = 'navigate', destination = 'document', size = 4 } = {}): Promise<Response> => {
+  return async (text: string, { referrer = '', origin = '', mode = 'navigate', destination = 'document', size = 4, name = 'a.txt', client = '' } = {}): Promise<Response> => {
     const form = new FormData();
     form.set('text', text);
-    form.append('files', sizedFile(size));
+    form.append('files', sizedFile(size, name));
     let answer: Promise<Response> | undefined;
     listeners.fetch({
+      resultingClientId: client,
       request: { url: 'https://example.test/share-target', method: 'POST', mode, destination, referrer, headers: new Headers(origin ? { origin } : {}), formData: async () => form },
       respondWith: (response: Promise<Response>) => { answer = response; },
     });
@@ -264,6 +265,28 @@ test('a share an open app window waits to show is not pushed out by any number o
   await flood();
   assert.ok(!waiting().includes(abandoned));
   assert.equal(waiting().length, 5);
+});
+
+test('a share whose page is still loading is not pushed out by shares whose pages are gone', async () => {
+  const caches = memoryCaches();
+  const loading = new Set(['mine']);
+  const post = shareWorker(caches, Date.now(), memoryLocks(), {
+    get: (id) => loading.has(id) ? new Promise(() => {}) : Promise.resolve(id === 'open' ? { id } : undefined),
+  });
+  const mine = openedId(await post('mine', { client: 'mine' }));
+  const open = openedId(await post('open', { client: 'open' }));
+  for (let i = 0; i < 12; i++) await post(`theirs ${i}`, { origin: 'null', client: `theirs ${i}` });
+  const waiting = new Set(caches.waiting().map((path) => path.split('/')[2]));
+  assert.ok(waiting.has(mine) && waiting.has(open));
+  assert.equal(waiting.size, 5);
+  assert.equal((await take(caches, 'standalone', mine))?.text, 'mine');
+});
+
+test('names and types of shared files count towards the size of a share', async () => {
+  const caches = memoryCaches();
+  const response = await shareWorker(caches)('', { size: 256 * 1024 * 1024 - 1000, name: 'x'.repeat(2000) });
+  assert.equal(openedId(response), '');
+  assert.deepEqual(caches.waiting(), []);
 });
 
 test('waiting shares work without the Web Locks API', async () => {

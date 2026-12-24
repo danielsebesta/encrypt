@@ -499,26 +499,38 @@ export function sendUploadTimeoutMs(bytes: number): number {
 const byteLengthOf = (blocks: Uint8Array[]) => blocks.reduce((total, block) => total + block.byteLength, 0);
 
 // fetch on Node copies a byte array before sending it, but passes streamed views on as they are.
-// Workers take the length from the stream and ignore the header, Node takes it from the header.
 function streamBlocks(blocks: Uint8Array[]): ReadableStream<Uint8Array> {
   let next = 0;
-  const stream = new ReadableStream<Uint8Array>({
+  return new ReadableStream<Uint8Array>({
     pull(controller) {
       if (next < blocks.length) controller.enqueue(blocks[next++]);
       else controller.close();
     },
   }, { highWaterMark: 0 });
-  return typeof FixedLengthStream === 'undefined' ? stream : stream.pipeThrough(new FixedLengthStream(byteLengthOf(blocks)));
 }
 
-export async function proxySendUpload(baseUrl: string, encryptedBlocks: Uint8Array[], metadataB64: string, authHeader: string, onDebug?: DebugFn, timeLimit = DEFAULT_TIME_LIMIT, dlimit = DEFAULT_DOWNLOAD_LIMIT): Promise<string> {
+// Workers take the length from the stream and ignore the header, Node takes it from the header.
+function withLength(stream: ReadableStream<Uint8Array>, size: number): ReadableStream<Uint8Array> {
+  return typeof FixedLengthStream === 'undefined' ? stream : stream.pipeThrough(new FixedLengthStream(size));
+}
+
+/** A body that is still arriving. `signal` ends the upload, because only the source knows whom it is waiting for. */
+export interface StreamedUpload {
+  size: number;
+  stream: ReadableStream<Uint8Array>;
+  signal: AbortSignal;
+}
+
+export async function proxySendUpload(baseUrl: string, encryptedBody: Uint8Array[] | StreamedUpload, metadataB64: string, authHeader: string, onDebug?: DebugFn, timeLimit = DEFAULT_TIME_LIMIT, dlimit = DEFAULT_DOWNLOAD_LIMIT): Promise<string> {
   const normalizedBaseUrl = normalizeSendBaseUrl(baseUrl);
-  const size = byteLengthOf(encryptedBlocks);
+  const { size, stream, signal } = Array.isArray(encryptedBody)
+    ? { size: byteLengthOf(encryptedBody), stream: streamBlocks(encryptedBody), signal: AbortSignal.timeout(sendUploadTimeoutMs(byteLengthOf(encryptedBody))) }
+    : encryptedBody;
   onDebug?.(`Send ${normalizedBaseUrl}: proxying pre-encrypted upload (${size} bytes, timeLimit=${timeLimit}s, dlimit=${dlimit})`);
 
   const res = await fetchNoRedirect(`${normalizedBaseUrl}/api/upload`, {
     method: 'POST',
-    signal: AbortSignal.timeout(sendUploadTimeoutMs(size)),
+    signal,
     headers: {
       'Authorization': authHeader,
       'X-File-Metadata': metadataB64,
@@ -527,7 +539,7 @@ export async function proxySendUpload(baseUrl: string, encryptedBlocks: Uint8Arr
       'Content-Type': 'application/octet-stream',
       'Content-Length': String(size),
     },
-    body: streamBlocks(encryptedBlocks),
+    body: withLength(stream, size),
     duplex: 'half',
   } as RequestInit);
   onDebug?.(`Send ${normalizedBaseUrl}: HTTP upload response ${res.status}`);
