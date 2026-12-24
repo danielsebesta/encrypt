@@ -2,7 +2,7 @@ import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ForwardSecrecySession, MAX_SYNC_ITEMS, ORIGIN_WINDOW_MS, type FsGrantPayload, type FsMember } from '../src/lib/chatRatchet';
 import {
-  BurnedIds, CLOCK_SKEW_MS, ConnectionClients, JoinChallenge, LIVE_SYNC_BATCH_BYTES, LIVE_SYNC_MAX_BYTES, LIVE_SYNC_MAX_ITEMS,
+  ANSWER_LIMITS, AnswerQueue, BurnedIds, CLOCK_SKEW_MS, ConnectionClients, JoinChallenge, LIVE_SYNC_BATCH_BYTES, LIVE_SYNC_ITEM_BYTES, LIVE_SYNC_MAX_BYTES, LIVE_SYNC_MAX_ITEMS,
   LIVE_SYNC_MIN_GAP_MS, LIVE_SYNC_RETURN_GAP_MS, LiveSyncInbox, LiveSyncScheduler, RELAY_BUDGET, RelayBudget, SYNC_EXPECT_MS, planSyncBatches,
   screenSyncItems, stampPayload, syncPauseMs,
 } from '../src/lib/chatProtocol';
@@ -190,7 +190,7 @@ test('history batches stay within the item and size limits and keep the newest',
   const encoded = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
   for (const fill of ['.', '\u6f22', '"']) {
     const large = Array.from({ length: 60 }, (_, i) => `${i}`.padEnd(90_000, fill));
-    const sized = planSyncBatches([...large, fill.repeat(LIVE_SYNC_BATCH_BYTES + 1)]);
+    const sized = planSyncBatches([...large, fill.repeat(LIVE_SYNC_ITEM_BYTES + 1)]);
     assert.ok(encoded(sized.flat()) <= LIVE_SYNC_MAX_BYTES + 1);
     assert.ok(sized.every((batch) => encoded(batch) <= LIVE_SYNC_BATCH_BYTES + 1));
     assert.equal(sized.flat().at(-1), large.at(-1));
@@ -204,7 +204,7 @@ test('a history of any script crosses the relay in frames it takes and at a pace
   const roomKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   try {
-    for (const [text, length, count] of [['\u6f22', 90_000, 20], ['\u6f22', 40_000, 40], ['a', 290_000, 16], ['a', 10, 700]] as const) {
+    for (const [text, length, count] of [['\u6f22', 90_000, 20], ['\u6f22', 127_200, 9], ['\u6f22', 40_000, 40], ['a', 290_000, 16], ['a', 10, 700]] as const) {
       const closed: string[] = [];
       const conn: any = { id: 'c', state: { joined: true }, setState(state: unknown) { this.state = state; }, send() {}, close: (_code: number, reason: string) => closed.push(reason) };
       const access = new RoomAccess({ getConnections: () => [conn] } as any);
@@ -250,6 +250,39 @@ test('a member who paces its frames is never closed by the relay, whatever they 
   }
 });
 
+test('answers stop first, so history and rotated media keys still find room', () => {
+  let now = 0;
+  const budget = new RelayBudget(() => now);
+  const fill = (lane: 'first' | 'own' | 'answer') => { let sent = 0; for (; budget.wait(9_000, lane) === 0; sent++) budget.note(9_000); return sent; };
+  assert.equal(fill('answer'), 60);
+  assert.equal(fill('own'), 20);
+  assert.equal(fill('first'), 30);
+  assert.ok(budget.wait(9_000, 'answer') > 0);
+  now += 11_000;
+  assert.equal(budget.wait(700_000, 'own'), 0);
+});
+
+test('answers keep one place for each kind and recipient, and a flood of recipients stays bounded', () => {
+  const answers = new AnswerQueue<number>();
+  answers.put('join', 'alice', 1);
+  answers.put('call key', 'bob', 2);
+  answers.put('join', 'alice', 3);
+  answers.put('call key', 'bob', 4, 'first');
+  answers.put('call key', 'bob', 5);
+  assert.equal(answers.take('first'), 5, 'a place moved ahead stays there');
+  assert.equal(answers.take('first'), undefined);
+  assert.equal(answers.take('answer'), 3);
+  assert.equal(answers.waiting('answer'), false);
+  answers.put('call key', 'bob', 6);
+  answers.put('grant', 'bob', 7);
+  answers.drop('bob', 'call ');
+  assert.equal(answers.size, 1);
+  answers.drop('bob');
+  for (let i = 0; i < 1_000; i++) answers.put(`ice ${i}`, 'mallory', i);
+  for (let i = 0; i < 1_000; i++) answers.put('join', `m${i}`, i);
+  assert.equal(answers.size, ANSWER_LIMITS.total);
+});
+
 test('a member that changes its keys with every announcement is not answered every time', async () => {
   let now = Date.now();
   const secret = new Uint8Array(32);
@@ -279,8 +312,21 @@ test('burns give way by who passed them on, not by whose name they carry', () =>
   assert.ok(!burned.has('signer0-x') && burned.has('signer99-x'));
   assert.equal(burned.add('early', 'bob'), false);
 
-  const kept = burned.trim(['alice-1', 'early', 'signer98-x', 'signer99-x'], (id) => burned.sourcesOf(id), 3);
+  const kept = burned.trim(['alice-1', 'early', 'signer98-x', 'signer99-x'], (id) => id, 3);
   assert.deepEqual(kept, ['alice-1', 'early', 'signer99-x']);
+
+  const busy = new BurnedIds();
+  const list: string[] = [];
+  const burn = (name: string, count: number, held: boolean) => { for (let i = 0; i < count; i++) { busy.add(`${name}-${i}`, name, held); list.push(`${name}-${i}`); } };
+  const left = (name: string, max = 100) => busy.trim(list, (id) => id, max).filter((id) => id.startsWith(`${name}-`));
+  burn('alice', 101, true);
+  burn('bob', 100, true);
+  assert.equal(left('alice').length, 50, 'the heavier source is cut down, not out');
+  assert.equal(left('alice').at(-1), 'alice-100');
+  assert.equal(left('bob').length, 50);
+  burn('made-up', 400, false);
+  assert.equal(left('made-up').length, 50, 'ids never seen here keep to their half');
+  assert.equal(left('alice').length, 25);
 
   const crowd = new BurnedIds(10);
   for (const name of ['m1', 'm2', 'm3', 'm4', 'm5']) crowd.add('id', name);

@@ -5,7 +5,7 @@ import ts from 'typescript';
 import {
   AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, PREVIEW_MEMORY, PreviewBudget, ROW_MEMORY, SEND_PREVIEW_REQUESTS, previewTransferBytes, rowCost, ConnectionClients, JoinChallenge, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, LiveSyncInbox, MESSAGE_MAX_AGE_MS, autoPreviewAllowed,
   claimedClient, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, relayedContentOk, previewableImage, screenSyncItems, speaksForClient, stampPayload,
-  BurnedIds, RelayBudget, validPayload,
+  AnswerQueue, BurnedIds, PREVIEW_BACKLOG, RelayBudget, signedTextOk, validPayload,
 } from '../src/lib/chatProtocol';
 import { generateSigningIdentity, idNonce, idTag, ownedId, ownsId, signPayload, signerTag } from '../src/lib/roomSignature';
 import { ANSWER_WINDOW_MS, MAX_GREETINGS_PER_WINDOW, MAX_JOINS_PER_WINDOW, MAX_KEY_REQUESTS_PER_WINDOW, MAX_OFFERS_PER_WINDOW, MediaKeySchedule, RateWindow, admitCallClient } from '../src/lib/callCrypto';
@@ -21,6 +21,7 @@ import { BoardTrust } from '../src/lib/whiteboardProtocol';
 import { ForwardSecrecySession, validEphemeralKey } from '../src/lib/chatRatchet';
 import { validKemKey } from '../src/lib/hybridKem';
 import ChatRelay from '../party/chat';
+import { RoomAccess } from '../party/access';
 import { validVoiceDuration } from '../src/lib/voiceMessage';
 import { normalizeChatMode, parseBurnSuffix, roomLookup, roomPasswordOk } from '../src/lib/chatRoomSettings';
 
@@ -94,7 +95,7 @@ const burnScope = () => ({
 function inbox() {
   const stored: string[] = [];
   const scope: any = {
-    validPayload, isContent, claimedClient, speaksForClient, relayedContentOk, liveExpiry, messageTime, messageTtl, validVoiceDuration,
+    validPayload, signedTextOk, isContent, claimedClient, speaksForClient, relayedContentOk, liveExpiry, messageTime, messageTtl, validVoiceDuration,
     channelId: 'room', replay: new ReplayWindow(), connectionClients: new ConnectionClients(),
     seenMessageIds: new Set(), previewAborts: new Map(), messages: [], ...burnScope(), MAX_PENDING_BURNS: 3, mySignerId: 'me', roomIdentity: { publicKey: 'me' },
     fsSession: null, burnConfirmMsg: null, roomConfig: { mode: 'live' }, roomTtl: 0, trusted: new Set(['alice', 'me']),
@@ -116,12 +117,12 @@ function inbox() {
     'processSigned', 'seenKey', ...BURNS, 'removeBurnedMessage',
     'INVITED_BOARD_RE', 'normalizeWhiteboardInvite', 'addWhiteboardInviteMessage',
   ], scope);
-  const deliver = (signer: string, value: Record<string, unknown>, conn?: string) => {
+  const deliver = (signer: string, value: Record<string, unknown>, conn?: string, over = conn ?? `conn-${signer}`) => {
     const parsed = { ...JSON.parse(stampPayload(JSON.stringify({ nick: signer, conn, ...value }), 'room')), _pk: signer };
-    return fns.processSigned(parsed, { fromHistory: false, origin: null, signed: 'signed', conn });
+    return fns.processSigned(parsed, { fromHistory: false, origin: null, signed: 'signed', conn: over });
   };
   const texts = () => scope.messages.map((msg: any) => msg.text);
-  return { scope, stored, deliver, texts };
+  return { scope, stored, deliver, texts, fns };
 }
 
 const message = (id: string, text: string, extra: Record<string, unknown> = {}) => ({ type: 'chat-message', id, text, createdAt: Date.now(), ...extra });
@@ -424,7 +425,7 @@ test('nothing is announced on a connection before its tag is known', async () =>
     channelId: 'c', cryptoKey: {}, fsSession: null, ws: null, verifying: false, serverConnectStartedAt: 0, connected: false, joinedRoom: true, connTag: '', onConnTag: noop,
     inbound: Promise.resolve(), heartbeatInterval: undefined, setInterval: () => 0, callActive: false, serverLatencyMs: null, recordServerLatencySample: noop,
     scheduleMediaKeyRotation: noop, sendServerPing: noop, restartDisconnectedPeers: noop, flushOutbox: noop, requeueInflight: noop, noteSocketGone: noop,
-    relayBudget: new RelayBudget(), resetPresence: noop, updateServerQuality: noop, handleServerMessage: noop, announceJoined: async () => { announced.push(scope.connTag); },
+    relayBudget: new RelayBudget(), answers: new AnswerQueue(), resetPresence: noop, updateServerQuality: noop, handleServerMessage: noop, announceJoined: async () => { announced.push(scope.connTag); },
   };
   load(['connectWs', 'readConnTag'], scope).connectWs();
   for (const tag of ['one', 'two']) {
@@ -890,6 +891,49 @@ test('a flood of burns under made-up keys does not bring a deleted message back'
   }
 });
 
+test('spaces around a burn do not let one member crowd older burns out of the history', async () => {
+  const [author, mallory, bob, newcomer] = await Promise.all([historyMember(), historyMember(), historyMember(), historyMember()]);
+  const gone = own(author.me.publicKey, 'gone');
+  await bob.receive(await author.sign({ type: 'message-burn', id: own(author.me.publicKey, 'b'), target: gone }));
+  const padded: string[] = [];
+  for (let i = 0; i < 16; i++) {
+    const burn = await mallory.sign({ type: 'message-burn', id: own(mallory.me.publicKey, `b${i}`), target: own(mallory.me.publicKey, `t${i}`) });
+    padded.push(burn.replace(/}$/, `${' '.repeat(280_000)}}`));
+  }
+  for (const burn of padded) await bob.receive(burn);
+  assert.equal(bob.scope.burnLog.length, 1);
+  assert.equal(await bob.fns.applyLiveHistorySync(padded, 'mallory'), false);
+  for (const [i, burn] of padded.entries()) await bob.scope.storeLocalSigned(`burn:padded-${i}`, burn, Date.now());
+  const back = await bob.reload();
+  assert.equal(back.scope.burnLog.length, 1);
+  await back.syncTo(newcomer);
+  assert.ok(newcomer.scope.burnedIds.has(gone));
+});
+
+test('burns of made-up ids do not displace deletions of messages that were here, however many members send them', async () => {
+  const [author, bob, away] = await Promise.all([historyMember(), historyMember(), historyMember()]);
+  bob.scope.burnedIds = new BurnedIds();
+  const deletions: string[] = [];
+  for (let i = 0; i < 20; i++) {
+    const target = own(author.me.publicKey, `x${i}`);
+    const original = await author.sign({ type: 'chat-message', id: target, text: `secret ${i}` });
+    for (const member of [bob, away]) await member.receive(original);
+    deletions.push(await author.sign({ type: 'message-burn', id: own(author.me.publicKey, `b${i}`), target }));
+  }
+  for (const burn of deletions.slice(0, 19)) await bob.receive(burn);
+  const crowd = await Promise.all(Array.from({ length: 6 }, () => generateSigningIdentity()));
+  for (const me of crowd) {
+    for (let i = 0; i < 19; i++) await bob.receive(await signPayload(me, stampPayload(JSON.stringify({ type: 'message-burn', id: own(me.publicKey, `b${i}`), target: own(me.publicKey, `t${i}`) }), 'room')));
+  }
+  await bob.receive(deletions[19]);
+  for (const member of [bob, await bob.reload()]) {
+    assert.equal(member.scope.burnLog.length, 100);
+    assert.equal(member.scope.burnLog.filter((entry: any) => ownsId(author.me.publicKey, entry.target)).length, 20);
+  }
+  await bob.syncTo(away);
+  assert.deepEqual(away.texts(), []);
+});
+
 test('the stored list of burns gives up those of whoever filled it', () => {
   const { scope } = inbox();
   const key = 'encrypt.click:chat-burned:trust';
@@ -903,7 +947,7 @@ test('the stored list of burns gives up those of whoever filled it', () => {
   const stored = JSON.parse(scope.localStorage.getItem(key));
   assert.equal(stored.length, 2000);
   assert.deepEqual(stored[0], [kept, 0, 0, ['bob']]);
-  assert.deepEqual(stored.at(-1), [own('late', 'x'), 0, 0, ['mallory']]);
+  assert.deepEqual(stored.at(-1), [own('late', 'x'), 0, 0, ['mallory'], 1]);
   assert.ok(!stored.some((entry: any) => entry[0] === own('s0', 'x')));
 });
 
@@ -1184,7 +1228,7 @@ test('large files wait for the download button and an oversized image is never d
     stickToBottom: false, getFileExt: () => 'png', isPreviewable: () => true, withPreviewSlot: (run: () => unknown) => run(),
     openChatFile: async () => { fetched++; return { data: bomb }; }, decodeImage: async () => assert.fail('decoded'), scrollToBottom: noop,
   };
-  const { autoPreview } = load(['autoPreview', 'autoPreviews', 'heldPreviews', 'releasePreview', 'trimPreviews'], Object.assign(scope, { overflow, PREVIEW_MEMORY, lightbox: null }));
+  const { autoPreview } = load(['autoPreview', 'autoPreviews', 'heldPreviews', 'releasePreview', 'trimPreviews'], Object.assign(scope, { overflow, PREVIEW_MEMORY, lightbox: null, sourcePresent: () => true }));
   const large: any = { id: 'l', file: { name: 'a.png', size: 100 * 1024 * 1024 } };
   await autoPreview(large);
   assert.equal(fetched, 0);
@@ -1222,7 +1266,7 @@ test('a departure revokes call keys and rotates even before the password is conf
     frameCrypto: { dropPeer: (id: string) => calls.push(`drop ${id}`) }, activeCallNotice: { from: 'gone' },
     clearDeferredSignal: noop, removeCallPeer: noop, scheduleMediaKeyRotation: () => calls.push('rotate'),
     dropCallParticipant: (id: string) => calls.push(`participant ${id}`), onMemberLeft: async (id: string) => calls.push(`left ${id}`),
-    markVerified: noop, clientId: 'me',
+    markVerified: noop, clientId: 'me', answers: new AnswerQueue(),
   };
   const { handleServerMessage } = load(['handleServerMessage', 'revokeCallMember'], scope);
   await handleServerMessage({ data: JSON.stringify({ type: 'presence', count: 2, left: 'tag' }) });
@@ -1388,7 +1432,7 @@ test('a member announcing itself over and over is greeted a few times only', asy
   const { scope, deliver } = inbox();
   const sent: string[] = [];
   Object.assign(scope, {
-    sendEncryptedControl: async (payload: any) => { sent.push(payload.type); }, presenceFields: () => ({}), callActive: true,
+    queueAnswer: (_kind: string, _to: string, { payload }: any) => { sent.push(payload().type); }, presenceFields: () => ({}), callActive: true,
     sendCallSignal: async (signal: any) => { sent.push(signal.action); }, addOnlineUser: noop, clientArrived: noop, syncInbox: new LiveSyncInbox(), fsMember: () => null, passwordConfirmed: false,
   });
   const from = own('mallory', 'c');
@@ -1415,38 +1459,134 @@ test('a call signal under an oversized sender id is refused before it is answere
   assert.deepEqual(scope.handled, [own('alice', 'c')]);
 });
 
-test('control frames wait for room in the relay window, except the one that ends a call', async () => {
+const SENDING = ['queueAnswer', 'sendAnswers', 'answering', 'ANSWER_CHARS', 'sendEncryptedControl', 'sendCallSignal'];
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+function sending(now: () => number) {
+  const sent: any[] = [];
+  const scope: any = {
+    cryptoKey: {}, connTag: 'one', genId: () => 'id', relayBudget: new RelayBudget(now), answers: new AnswerQueue(), callRun: 0, callActive: true,
+    ws: { readyState: 1, send: (text: string) => sent.push(JSON.parse(JSON.parse(text).payload)) },
+    encryptMessage: async (_key: unknown, text: string) => text.padEnd(9_000), clientId: own('me', 'c'), CALL_ID: 'call', aliasWire: noop, alias: {}, nickname: undefined, callDebug: noop,
+    shortPeerId: String, micMuted: true, screenSharing: false, cameraOff: true, callKeyPair: { publicKey: 'p' }, callKem: null,
+  };
+  return { scope, sent };
+}
+
+test('answers wait for room in the relay window, one for each kind and recipient, and never hold up whoever asks for them', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     let now = 0;
-    const sent: string[] = [];
-    const scope: any = {
-      cryptoKey: {}, connTag: 'one', genId: () => 'id', relayBudget: new RelayBudget(() => now), ws: { readyState: 1, send: (text: string) => sent.push(text) },
-      encryptMessage: async (_key: unknown, text: string) => text, clientId: 'me', CALL_ID: 'call', aliasWire: noop, alias: {}, nickname: null, callDebug: noop, shortPeerId: String,
-      micMuted: true, screenSharing: false, cameraOff: true, callKeyPair: null, callKem: null,
-    };
-    const { sendCallSignal } = load(['sendEncryptedControl', 'sendCallSignal'], scope);
-    const flood = Array.from({ length: 200 }, () => sendCallSignal({ action: 'join' }));
-    const settle = () => new Promise((resolve) => setImmediate(resolve));
-    await settle();
+    const { scope, sent } = sending(() => now);
+    const { sendCallSignal } = load(SENDING, scope);
+    const ask = (rounds: number) => Promise.all(Array.from({ length: rounds * 100 }, (_, i) => sendCallSignal({ action: 'join', to: `p${i % 100}`, audio: i })));
+    const tick = async (ms: number) => { for (let t = 0; t < ms; t += 500) { now += 500; mock.timers.tick(500); await turn(); } };
+    await ask(3);
+    for (let i = 0; i < 100; i++) await turn();
     const first = sent.length;
-    assert.ok(first > 50 && first < 150);
-    await sendCallSignal({ action: 'leave' });
-    assert.equal(sent.length, first + 1);
-    now += 11_000;
-    mock.timers.tick(11_000);
-    await settle();
-    assert.equal(sent.length, 201);
-    await Promise.all(flood);
+    assert.ok(first >= 50 && first < 100);
+    await sendCallSignal({ action: 'media-key', to: 'p99' }, true);
+    for (let i = 0; i < 5; i++) await turn();
+    assert.equal(sent.at(-1).action, 'media-key', 'a rotated key goes ahead of answers');
+    await tick(12_000);
+    for (let i = 0; i < 100; i++) await turn();
+    assert.equal(sent.length, 102);
+    assert.ok(sent.slice(1).every((signal) => signal.action !== 'join' || signal.audio >= 200), 'only the newest is sent');
 
-    const stale = Array.from({ length: 200 }, () => sendCallSignal({ action: 'join' }));
-    await settle();
+    await ask(1);
+    await turn();
     const before = sent.length;
     scope.connTag = 'two';
-    now += 11_000;
-    mock.timers.tick(11_000);
-    await Promise.all(stale);
-    assert.equal(sent.length, before, 'what waited for a closed connection is dropped');
+    await tick(24_000);
+    assert.ok(sent.slice(before).every((signal) => signal.conn === 'two'));
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('nothing of a call is sent after the leave that ends it', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let now = 0;
+    const { scope, sent } = sending(() => now);
+    const { sendCallSignal } = Object.assign(scope, load(SENDING, scope));
+    Object.assign(scope, {
+      closeCallFullscreen: noop, callParticipants: new Set(), callPeerMap: new Map(), pendingIce: new Map(), deferredSignals: new Map(), offerRate: new Map(), joinRate: new Map(), keyRate: new Map(),
+      mediaKeys: null, frameCrypto: null, mediaKeySenders: new Set(), mediaKeyRequestedAt: new Map(), callPeers: [], stopAllAudioMonitors: noop, stopRelayStatsMonitor: noop, localStream: null,
+      stopMicProcessing: noop, screenTrack: null, callJoining: false, activeCallNotice: null, callNoticeDismissed: false, callAudioMuted: false, callSettingsOpen: false, updateRelayQuality: noop, callError: '',
+      relayConnected: false, relayRttMs: null,
+    });
+    const { endCall } = load(['endCall', 'cleanupCall'], scope);
+    for (let i = 0; i < 200; i++) await sendCallSignal({ action: i % 2 ? 'join' : 'offer', to: `p${i % 31}` });
+    await turn();
+    await endCall(true);
+    await sendCallSignal({ action: 'ice', to: 'p1', candidate: { candidate: 'late' } });
+    for (let t = 0; t < 30; t++) { now += 1_000; mock.timers.tick(1_000); await turn(); }
+    assert.equal(sent.at(-1).action, 'leave');
+    assert.equal(sent.filter((signal) => signal.action === 'leave').length, 1);
+    assert.equal(sent.at(-1).pub, 'p');
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('members who ask for answers without end hold up neither messages nor the key change after a leave', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  try {
+    const { scope, deliver, texts } = inbox();
+    const { scope: calls } = call();
+    const { scope: out, sent } = sending(Date.now);
+    const closed: string[] = [];
+    const conn: any = { id: 'c', state: { joined: true }, setState() {}, send() {}, close: (_code: number, reason: string) => closed.push(reason) };
+    const access = new RoomAccess({ getConnections: () => [conn] } as any);
+    const record = out.ws.send;
+    out.ws.send = (text: string) => { access.allow(conn, text); record(text); };
+    const { shareMediaKey: _, sendCallSignal: __, ...callScope } = calls;
+    const active: number[] = [];
+    Object.assign(scope, out, callScope, {
+      noteMember: () => true, presenceFields: () => ({}), addOnlineUser: noop, clientArrived: noop, syncInbox: new LiveSyncInbox(), fsMember: () => null, passwordConfirmed: false,
+      callSignals: Promise.resolve(), callActive: true, frameCrypto: null, mediaKeySenders: new Set(), mediaKeyRequestedAt: new Map(), callParticipants: new Set(),
+      clearPeerRestart: noop, stopPeerAudioMonitor: noop, refreshRelayStats: noop, dropCallParticipant: (id: string) => scope.callParticipants.delete(id),
+      ensureCallPeer: (id: string) => { const peer = scope.callPeerMap.get(id) ?? { id, pc: { close: noop } }; scope.callPeerMap.set(id, peer); return peer; },
+      createAndSendOffer: async (peer: any) => scope.sendCallSignal({ action: 'offer', to: peer.id }),
+      shareMediaKey: async (id: string, rotated = false) => scope.sendCallSignal({ action: 'media-key', to: id, keyId: scope.mediaKeys.latest.id }, rotated),
+    });
+    delete scope.handleCallSignal;
+    Object.assign(scope, load([...SENDING, ...SIGNALS, 'removeCallPeer', 'scheduleMediaKeyRotation', 'mediaKeyRotated'], scope));
+    scope.mediaKeys = new MediaKeySchedule((key) => active.push(key.id), scope.mediaKeyRotated);
+    scope.mediaKeys.start();
+    let inbound: Promise<unknown> = Promise.resolve();
+    const queue = (...args: Parameters<typeof deliver>) => { inbound = inbound.then(() => deliver(...args)); };
+    const signals = (who: string, action: string) => queue(who, { type: 'call-signal', callId: 'call', from: own(who, 'c'), action, pub: 'p' }, `conn-${who}`);
+    const step = async (ms: number, crowd: string[]) => {
+      for (const who of crowd) {
+        queue(who, { type: 'verify', clientId: own(who, 'c'), challenge: crypto.randomUUID() }, `conn-${who}`);
+        for (const action of ['join', 'media-key-request', 'join', 'media-key-request']) signals(who, action);
+      }
+      for (let i = 0; i < 20; i++) await turn();
+      mock.timers.tick(ms);
+    };
+    signals('alice', 'join');
+    signals('bob', 'join');
+    const crowd = Array.from({ length: 10 }, (_, i) => `mallory${i}`);
+    for (let t = 0; t < 60; t++) await step(500, crowd);
+    assert.ok(scope.callPeerMap.has(own('bob', 'c')));
+    assert.ok(scope.answers.size > 0, 'more is asked for than the relay takes');
+
+    const before = scope.mediaKeys.latest.id;
+    const from = sent.length;
+    signals('bob', 'leave');
+    queue('alice', says('alice', 'x', 'still here'));
+    await step(0, []);
+    assert.ok(!scope.callPeerMap.has(own('bob', 'c')), 'the leave is handled at once');
+    assert.deepEqual(texts(), ['still here']);
+    for (let t = 0; t < 10; t++) await step(500, crowd);
+    assert.notEqual(active.at(-1), before, 'a new key is in use within five seconds');
+    const given = sent.slice(from).filter((signal) => signal.action === 'media-key' && signal.keyId !== before);
+    assert.ok(given.some((signal) => signal.to === own('alice', 'c')), 'and whoever stayed was given it');
+    assert.ok(!given.some((signal) => signal.to === own('bob', 'c')));
+    assert.deepEqual(closed, []);
+    assert.ok(scope.answers.size < 100);
   } finally {
     mock.timers.reset();
   }
@@ -1736,6 +1876,8 @@ function previews(budget = new PreviewBudget()) {
   const scope: any = {
     autoPreviewAllowed, previewableImage, previewTransferBytes, overflow, PREVIEW_MEMORY, SEND_PREVIEW_REQUESTS, PreviewBudget: function () { return budget; },
     previewAborts: new Map(), lightbox: null, closeLightbox: () => { scope.lightbox = null; }, clearOnceTimer: noop, reactionBook: { forget: noop },
+    connectionClients: new ConnectionClients(), PREVIEW_BACKLOG, timers: [] as { run: () => void; ms: number }[],
+    setTimeout: (run: () => void, ms: number) => scope.timers.push({ run, ms }),
     downloadSources: (list: string[]) => list, isSendUrl: (url: string) => url.startsWith('send'), clock: Date.now(), scheduleClock: Date.now(), scheduledDrafts: [],
     openChatFile: async (msg: any) => { fetched.push(msg.id); return { data: scope.bytes?.(msg) ?? new Uint8Array(PNG) }; }, decodeImage: async () => { await scope.decoding; return { width: 1, height: 1 }; },
     URL: {
@@ -1747,9 +1889,10 @@ function previews(budget = new PreviewBudget()) {
   };
   const fns = load([
     'IMAGE_EXTS', 'TEXT_EXTS', 'IMAGE_MIME', 'getFileExt', 'PREVIEW_CONCURRENCY', 'previewActive', 'previewWaiting', 'withPreviewSlot', 'isPreviewable', 'autoPreviews', 'fileGone', 'FILE_LIFETIME_MS',
-    'previewBudget', 'heldPreviews', 'takePreview', 'previewNewest', 'releasePreview', 'trimPreviews', 'autoPreview', 'tick', ...BURNS, 'removeBurnedMessage',
+    'previewBudget', 'heldPreviews', 'previewTimer', 'sourceOf', 'sourcePresent', 'previewSource', 'takePreview', 'previewNewest', 'releasePreview', 'trimPreviews', 'autoPreview', 'tick', ...BURNS, 'removeBurnedMessage',
   ], scope);
   const row = (id: string, pk = 'mallory', extra: Record<string, unknown> = {}) => {
+    scope.connectionClients.heard(`conn-${pk}`, pk);
     const msg: any = { id, pk, mine: false, time: Date.now(), ttl: 0, revealed: true, file: { name: 'a.png', size: 70, urls: ['u'] }, ...extra };
     scope.messages = [...scope.messages, msg];
     return msg;
@@ -1768,6 +1911,21 @@ test('a member cannot make this browser download previews without end, and other
   for (let i = 0; i < 20; i++) taken(`key${i}`, 20);
   assert.equal(taken('carol', 1), 0, 'all previews together leave room for the member\'s own downloads');
   now += 60_000;
+  for (const key of ['m1', 'm2', 'm3']) taken(key, 20);
+  assert.equal(taken('alice', 5), 5, 'three busy members leave some for the others');
+  now += 60_000;
+  for (const key of ['m1', 'm2']) taken(key, 20);
+  for (const key of ['m1', 'm2']) scope.connectionClients.depart(`conn-${key}`);
+  const { heard } = scope.connectionClients;
+  scope.connectionClients.heard = noop;
+  assert.equal(taken('x1', 20), 4, 'and that part is only for members who are here');
+  scope.connectionClients.heard = heard;
+  now += 60_000;
+  scope.connectionClients.clear();
+  scope.connectionClients.heard = noop;
+  assert.equal(['x1', 'x2', 'x3'].reduce((sum, key) => sum + taken(key, 20), 0), 20, 'those who are not here share one budget');
+  scope.connectionClients = new ConnectionClients();
+  now += 60_000;
   assert.equal(taken('mallory', 100, { file: { name: 'a.png', size: 8 * 1024 * 1024, urls: ['u'] } }), 11, 'large files run out of bytes first');
   assert.equal(taken('alice', 1, { time: scope.clock - 2 * 86_400_000 }), 0, 'an expired file is not asked for');
   assert.equal(taken('alice', 5), 5);
@@ -1779,8 +1937,42 @@ test('history spends the preview budget on the newest attachments', async () => 
   previewNewest();
   await settled();
   assert.deepEqual(fetched, Array.from({ length: 20 }, (_, i) => `m${29 - i}`));
-  assert.equal(scope.messages[0].previewState, undefined, 'the rest keep their download button');
+  assert.equal(scope.messages[0].previewState, undefined, 'the rest wait for the next minute');
   assert.equal(scope.messages[29].previewState, 'ready');
+  assert.equal(scope.timers.length, 1);
+});
+
+test('previews over the budget load once the minute has passed, and members take turns', async () => {
+  let now = 1_000_000;
+  const { row, previewNewest, takePreview, fetched, scope } = previews(new PreviewBudget(() => now));
+  const pass = async () => {
+    const { run, ms } = scope.timers.shift();
+    assert.ok(ms > 0 && ms <= 60_000);
+    now += ms;
+    run();
+    await settled();
+  };
+  for (let i = 0; i < 30; i++) row(`bob${i}`, 'bob');
+  previewNewest();
+  await settled();
+  assert.equal(fetched.length, 20);
+  await pass();
+  assert.equal(fetched.length, 30);
+  assert.equal(scope.timers.length, 0, 'nothing is left to wait for');
+
+  now += 60_000;
+  const live = (id: string, pk: string) => { const msg = row(id, pk); if (takePreview(msg)) { msg.previewState = 'loading'; fetched.push(id); } };
+  for (const key of ['m1', 'm2', 'm3', 'm4', 'm5', 'm6']) for (let i = 0; i < 100; i++) live(`${key}-${i}`, key);
+  live('alice', 'alice');
+  assert.ok(!fetched.includes('alice'), 'six busy members use up the minute');
+  await pass();
+  assert.ok(fetched.includes('alice'), 'whoever got nothing goes first in the next one');
+  fetched.length = 0;
+  for (let minute = 0; scope.timers.length; minute++) {
+    assert.ok(minute < 10);
+    await pass();
+  }
+  assert.ok(!fetched.includes('m1-0'), 'old rows of a flood are not worked through');
 });
 
 test('a preview is released once its message is burned, expires or is removed while it decodes', async () => {
@@ -1830,10 +2022,64 @@ test('previews kept in memory are limited for each sender, oldest first', async 
   assert.equal(app.urls.live.size, 4);
 });
 
+const keepingRows = (scope: any) => {
+  Object.assign(scope, { rowCost, ROW_MEMORY, overflow });
+  Object.assign(scope, load(['sourceOf', 'sourcePresent', 'rowsDropped', 'keepRows'], scope));
+};
+
+test('one connection speaks for one signer, so a member cannot flood a room under made-up keys', async () => {
+  const { scope, deliver, texts } = inbox();
+  keepingRows(scope);
+  let unread = 0;
+  scope.noteUnread = () => { unread++; };
+  for (let i = 0; i < 300; i++) await deliver('alice', says('alice', `a${i}`, 'kept'));
+  for (let i = 0; i < 5_300; i++) await deliver(`key${i}`, says(`key${i}`, 'x', 'flood'), undefined, 'conn-mallory');
+  for (let i = 0; i < 5; i++) await deliver('alice', says('alice', `b${i}`, 'new'));
+  assert.equal(texts().filter((text: string) => text === 'kept').length, 300);
+  assert.equal(texts().filter((text: string) => text === 'new').length, 5);
+  assert.equal(texts().filter((text: string) => text === 'flood').length, 1);
+  assert.equal(unread, scope.messages.length);
+});
+
+test('rows passed on in a sync, or left by connections that are gone, do not push out members who are here', async () => {
+  const { scope, deliver, fns } = inbox();
+  keepingRows(scope);
+  const from = (pk: string) => scope.messages.filter((msg: any) => msg.pk === pk).length;
+  const big = { signed: 's'.repeat(200_000) };
+  const pass = (i: number, via: string) => {
+    const signer = `made-up-${via}-${i}`;
+    const parsed = { ...JSON.parse(stampPayload(JSON.stringify(says(signer, 'x', 'x'.repeat(200_000))), 'room')), _pk: signer };
+    return fns.processSigned(parsed, { fromHistory: true, origin: 'sync', signer, via, ...big });
+  };
+  for (let i = 0; i < 100; i++) await deliver('alice', says('alice', `a${i}`, 'x'.repeat(5_000)));
+  for (let i = 0; i < 150; i++) await pass(i, 'mallory');
+  assert.equal(from('alice'), 100);
+  assert.equal(scope.messages.length - 100, Math.floor(ROW_MEMORY.perSender / 404_000), 'all of it counts for the member who passed it on');
+
+  for (let conn = 0; conn < 400; conn++) {
+    for (let i = 0; i < 2; i++) await deliver(`guest${conn}`, says(`guest${conn}`, `x${i}`, 'x'.repeat(200_000)));
+    scope.connectionClients.depart(`conn-guest${conn}`);
+  }
+  assert.equal(from('alice'), 100);
+  await deliver('alice', says('alice', 'last', 'still shown'));
+  assert.equal(scope.messages.at(-1).text, 'still shown');
+  assert.match(component, /\{#if rowsDropped\}<p class="chat-system">\{t\(dict, 'chat\.rowsDropped'\)\}/);
+});
+
+test('a message there is no room for is not counted as unread', async () => {
+  const { scope, deliver } = inbox();
+  let counted = 0;
+  Object.assign(scope, { keepRows: (rows: unknown[]) => rows.slice(0, -1), noteUnread: () => { counted++; }, followIncoming: () => { counted++; } });
+  await deliver('alice', says('alice', 'x', 'hi'));
+  assert.equal(counted, 0);
+  scope.keepRows = (rows: unknown[]) => rows;
+  await deliver('alice', says('alice', 'y', 'hi'));
+  assert.equal(counted, 2);
+});
+
 test('a flood of rows pushes out the flooder, not the rest of the room', async () => {
   const { scope, deliver } = inbox();
-  Object.assign(scope, { rowCost, ROW_MEMORY, overflow });
-  Object.assign(scope, load(['keepRows'], scope));
+  keepingRows(scope);
   await deliver('alice', says('alice', 'a', 'kept'));
   scope.messages.push({ id: 'mine', mine: true, text: 'x'.repeat(ROW_MEMORY.perSender + 1), pk: 'me' });
   for (let i = 0; i < 100; i++) await deliver('mallory', says('mallory', `m${i}`, 'x'.repeat(200_000)));
@@ -1856,6 +2102,10 @@ test('past the total the heaviest sender gives way first', () => {
   assert.equal(kept({ perSender: 5, total: 15 }), 'abcabcmmmmm');
   assert.equal(kept({ perSender: 9, total: 8 }), 'abcabcmm');
   assert.equal([...overflow(entries, ({ pk }) => pk, () => 1, { perSender: 9, total: 14 })][0].id, 6, 'its oldest entry');
+
+  const crowd = [...'aaaa', ...Array.from({ length: 20 }, (_, i) => `gone${i}`)];
+  const left = overflow(crowd.entries(), ([, pk]) => pk, () => 1, { perSender: 9, total: 8 }, (pk) => pk === 'a');
+  assert.equal(crowd.filter((pk, i) => pk === 'a' && ![...left].some(([at]) => at === i)).length, 4, 'those who are gone share one place');
 });
 
 test('a long quoted message is parsed once, however often the list changes or its sender is renamed', async () => {

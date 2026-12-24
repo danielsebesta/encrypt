@@ -437,7 +437,10 @@ export type FsSessionOptions = {
   self: { pk: string; clientId: string };
   secret: Uint8Array;
   keyPair: EphemeralKeyPair;
-  send: (payload: FsGrantPayload) => Promise<void>;
+  /** `to` is set when the grant answers one member, and not when it has to arrive before a message of this one. */
+  send: (payload: FsGrantPayload, to?: string) => Promise<void> | void;
+  /** Whether this signer has an open connection. Signers without one share one place among the messages waiting for a key. */
+  present?: (signer: string) => boolean;
   now?: () => number;
 };
 
@@ -519,7 +522,7 @@ export class ForwardSecrecySession {
     if (distribute) await this.distribute([...this.roster.values()].filter((entry) => entry.confirmed));
   }
 
-  private async distribute(entries: RosterEntry[]) {
+  private async distribute(entries: RosterEntry[], to?: string) {
     const chain = this.chain;
     if (!chain || !entries.length) return;
     const now = this.now();
@@ -541,7 +544,7 @@ export class ForwardSecrecySession {
         seal?.secret.fill(0);
       }
     }
-    if (keys.length && !this.closed) await this.options.send({ type: 'fs-key', clientId: this.options.self.clientId, fs: this.publicKey, kem: this.kemPublicKey, k: chain.keyId, keys });
+    if (keys.length && !this.closed) await this.options.send({ type: 'fs-key', clientId: this.options.self.clientId, fs: this.publicKey, kem: this.kemPublicKey, k: chain.keyId, keys }, to);
   }
 
   /** A verified newcomer gets the chain as it stands now, so nothing sent before it arrived can be read with it. */
@@ -551,7 +554,7 @@ export class ForwardSecrecySession {
       if (!entry || !this.chain) return;
       this.chain.newcomers.add(entry.clientId);
       this.chain.given.delete(entry.clientId);
-      await this.distribute([entry]);
+      await this.distribute([entry], entry.clientId);
     });
   }
 
@@ -574,7 +577,7 @@ export class ForwardSecrecySession {
     return this.lock.run(async () => {
       const entry = this.upsertSeen(member);
       if (!entry || !this.chain || this.chain.given.has(entry.clientId)) return;
-      await this.distribute([entry]);
+      await this.distribute([entry], entry.clientId);
     });
   }
 
@@ -584,7 +587,7 @@ export class ForwardSecrecySession {
       const now = this.now();
       if (!entry || !this.chain || now < entry.regrantAt) return;
       entry.regrantAt = now + REGRANT_INTERVAL_MS;
-      await this.distribute([entry]);
+      await this.distribute([entry], entry.clientId);
     });
   }
 
@@ -653,7 +656,7 @@ export class ForwardSecrecySession {
   private hold(item: Pending) {
     this.prunePending();
     this.pending.push(item);
-    const dropped = overflow(this.pending, ({ sender }) => sender, () => 1, PENDING_LIMITS);
+    const dropped = overflow(this.pending, ({ sender }) => sender, () => 1, PENDING_LIMITS, this.options.present);
     if (dropped.size) this.pending = this.pending.filter((held) => !dropped.has(held));
   }
 
@@ -664,7 +667,8 @@ export class ForwardSecrecySession {
 
   wanted(): string[] {
     this.prunePending();
-    return [...new Set(this.pending.map((item) => item.sender))];
+    const present = this.options.present ?? (() => true);
+    return [...new Set(this.pending.map((item) => item.sender))].filter(present);
   }
 
   async acceptGrant(sender: string, payload: unknown): Promise<{ sender: string; outer: FsSealed }[]> {

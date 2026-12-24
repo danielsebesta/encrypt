@@ -441,6 +441,7 @@
   "chat.burnConfirm": "Smazat tuto zprávu pro všechny?",
   "chat.burnConfirmYes": "Smazat pro všechny",
   "chat.burnConfirmNo": "Ponechat zprávu",
+  "chat.rowsDropped": "Chat je na tuto stránku příliš velký, takže některé zprávy už nejsou vidět.",
   "chat.burnWaiting": "U tebe je smazáno. Ostatním zpráva zmizí, jakmile k nim požadavek dorazí.",
   "chat.onceBlurVoice": "♩ ♩ ♩ ♩",
   "chat.onceBlurFile": "████ ████",

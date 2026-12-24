@@ -5,9 +5,9 @@
   import { haptic } from '../../lib/haptics';
   import { Button, Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Progressbar, Sheet } from 'konsta/svelte';
   import {
-    CLOCK_SKEW_MS, PREVIEW_MEMORY, PreviewBudget, ROW_MEMORY, SEND_PREVIEW_REQUESTS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, BurnedIds, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler, RelayBudget,
+    CLOCK_SKEW_MS, PREVIEW_MEMORY, PreviewBudget, ROW_MEMORY, SEND_PREVIEW_REQUESTS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, PREVIEW_BACKLOG, AnswerQueue, BurnedIds, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler, RelayBudget,
     autoPreviewAllowed, claimedClient, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, previewTransferBytes, previewableImage, relayedContentOk, rowCost,
-    screenSyncItems, speaksForClient, stampPayload, syncPauseMs, validPayload,
+    screenSyncItems, signedTextOk, speaksForClient, stampPayload, syncPauseMs, validPayload,
   } from '../../lib/chatProtocol';
   import {
     MEMBER_LEAVE_GRACE_MS,
@@ -165,6 +165,8 @@
     once?: boolean;
     whiteboard?: WhiteboardInvite;
     pk?: string;
+    /** Who sent or passed it on, or 'local' for what this browser kept. */
+    via?: string;
     keyWarning?: boolean;
     signed?: string;
     replyTo?: string;
@@ -1140,10 +1142,15 @@
     return snippet;
   }
 
+  const sourceOf = (msg: Message) => msg.via ?? (msg.pk ? signerTag(msg.pk) : '');
+  const sourcePresent = (source: string) => source === 'local' || connectionClients.present(source);
+  let rowsDropped = false;
+
   // Applies to what others make this page keep. The member's own messages stay.
   function keepRows(rows: Message[]): Message[] {
-    const dropped = overflow(rows.filter((msg) => !msg.mine), (msg) => msg.pk ?? '', rowCost, ROW_MEMORY);
+    const dropped = overflow(rows.filter((msg) => !msg.mine), sourceOf, rowCost, ROW_MEMORY, sourcePresent);
     if (!dropped.size) return rows;
+    rowsDropped = true;
     for (const { id } of dropped) {
       clearOnceTimer(id);
       releasePreview(id);
@@ -1860,15 +1867,45 @@
   }
 
   const relayBudget = new RelayBudget();
+  type Answer = { payload: () => Record<string, unknown>; run?: number };
+  const answers = new AnswerQueue<Answer>();
+  const ANSWER_CHARS = 16_000;
+  const answering = new Set<'first' | 'answer'>();
+  let callRun = 0;
 
-  // Most of these answer other members, who could otherwise make this one send until the relay closes its connection.
-  async function sendEncryptedControl(payload: Record<string, unknown>, urgent = false): Promise<number> {
+  // Whatever handles a message or a call signal answers through here and goes on at once. Waiting for the relay budget
+  // there would let anyone who asks for enough answers hold up messages, departures and the key change after a leave.
+  function queueAnswer(kind: string, to: string, answer: Answer, lane: 'first' | 'answer' = 'answer') {
+    if (!cryptoKey || !connTag || ws?.readyState !== 1) return;
+    answers.put(kind, to, answer, lane);
+    void sendAnswers(lane);
+  }
+
+  async function sendAnswers(lane: 'first' | 'answer') {
+    if (answering.has(lane)) return;
+    answering.add(lane);
+    try {
+      while (answers.waiting(lane)) {
+        const wait = relayBudget.wait(ANSWER_CHARS, lane);
+        if (wait > 0) {
+          await new Promise((resolve) => setTimeout(resolve, Math.min(wait, 500)));
+          continue;
+        }
+        const { payload, run } = answers.take(lane)!;
+        await sendEncryptedControl(payload(), true, () => run !== undefined && run !== callRun).catch(() => {});
+      }
+    } finally {
+      answering.delete(lane);
+    }
+  }
+
+  async function sendEncryptedControl(payload: Record<string, unknown>, urgent = false, stale = () => false): Promise<number> {
     if (!cryptoKey || !ws || ws.readyState !== 1 || !connTag) return 0;
     const conn = connTag;
     const encrypted = await encryptMessage(cryptoKey, JSON.stringify({ ...payload, conn }));
-    if (connTag !== conn) return 0;
+    if (connTag !== conn || stale()) return 0;
     const frame = JSON.stringify({ type: 'message', payload: encrypted, id: genId() });
-    for (let wait = 0; !urgent && (wait = relayBudget.wait(frame.length)) > 0;) {
+    for (let wait = 0; !urgent && (wait = relayBudget.wait(frame.length, 'own')) > 0;) {
       await new Promise((resolve) => setTimeout(resolve, wait));
       if (connTag !== conn) return 0;
     }
@@ -1877,8 +1914,8 @@
     return frame.length;
   }
 
-  async function sendCallSignal(partial: Partial<CallSignal>) {
-    if (!clientId) return;
+  async function sendCallSignal(partial: Partial<CallSignal>, rotated = false) {
+    if (!clientId || (!callActive && partial.action !== 'leave')) return;
     const signal: CallSignal = {
       type: 'call-signal',
       action: partial.action ?? 'media',
@@ -1903,7 +1940,16 @@
       video: signal.video,
       screen: signal.screen,
     });
-    await sendEncryptedControl(signal as unknown as Record<string, unknown>, signal.action === 'leave');
+    const payload = signal as unknown as Record<string, unknown>;
+    if (signal.action === 'leave') {
+      await sendEncryptedControl(payload, true);
+      return;
+    }
+    const to = signal.to ?? '';
+    // A new description already names the candidates found before it.
+    if (signal.sdp) answers.drop(to, 'call ice');
+    const kind = `call ${signal.action}${signal.candidate ? ` ${signal.candidate.candidate}` : ''}`;
+    queueAnswer(kind, to, { payload: () => payload, run: callRun }, rotated || (!to && signal.action !== 'presence') ? 'first' : 'answer');
   }
 
   // Media keys travel inside the room channel and are sealed again for one recipient, so room members outside the call,
@@ -1918,7 +1964,7 @@
     return true;
   }
 
-  async function shareMediaKey(peerId: string) {
+  async function shareMediaKey(peerId: string, rotated = false) {
     const peer = callPeerMap.get(peerId);
     const key = peer ? mediaKeys?.keyFor(peer.keyTicket) : null;
     if (!callActive || !callKeyPair || !peer?.mediaPub || !peer.mediaKem || !key) return;
@@ -1930,7 +1976,7 @@
       if (callPeerMap.get(peerId) !== peer) return;
       peer.sharedKeyId = key.id;
       if (mediaKeys?.latest === key) mediaKeys.markShared();
-      await sendCallSignal({ action: 'media-key', to: peerId, keyId: key.id, wrapped, e: seal.ciphertext });
+      await sendCallSignal({ action: 'media-key', to: peerId, keyId: key.id, wrapped, e: seal.ciphertext }, rotated);
       callDebug('media key out', { peer: shortPeerId(peerId), keyId: key.id });
     } catch {
     } finally {
@@ -1979,7 +2025,7 @@
   function mediaKeyRotated(key: MediaKey) {
     if (callPeerMap.size) mediaKeys?.markShared();
     callDebug('media key rotated', { keyId: key.id, peers: callPeerMap.size });
-    for (const peer of callPeerMap.values()) void shareMediaKey(peer.id);
+    for (const peer of callPeerMap.values()) void shareMediaKey(peer.id, true);
   }
 
   function failCallEncryption() {
@@ -2104,7 +2150,7 @@
 
   function trimLocalHistory(items: LocalHistoryEnvelope[]): LocalHistoryEnvelope[] {
     return [
-      ...burnedIds.trim(items.filter(isBurnRecord), (item) => burnedIds.sourcesOf(item.id.slice(BURN_RECORD_PREFIX.length)), LIVE_SYNC_BURNS),
+      ...burnedIds.trim(items.filter(isBurnRecord), (item) => item.id.slice(BURN_RECORD_PREFIX.length), LIVE_SYNC_BURNS),
       ...items.filter((item) => !isBurnRecord(item)).slice(-LOCAL_HISTORY_LIMIT),
     ];
   }
@@ -2449,16 +2495,17 @@
     };
   }
 
-  async function sendPresence(want: string[] = []) {
-    await sendEncryptedControl({ type: 'presence', ...presenceFields(), ...(want.length ? { want: want.slice(0, 64) } : {}) });
+  function sendPresence(want = false) {
+    queueAnswer(want ? 'want' : 'presence', '', {
+      payload: () => ({ type: 'presence', ...presenceFields(), ...(want ? { want: (fsSession?.wanted() ?? []).slice(0, 64) } : {}) }),
+    });
   }
 
   function scheduleWant() {
     if (wantTimer) return;
     wantTimer = setTimeout(() => {
       wantTimer = undefined;
-      const want = fsSession?.wanted() ?? [];
-      if (want.length) void sendPresence(want);
+      if (fsSession?.wanted().length) sendPresence(true);
     }, 1500);
   }
 
@@ -2469,7 +2516,7 @@
       clientDeparted(gone, signer);
     }
     if (fsSession) await fsSession.memberLeft(gone);
-    if (fsSession) await sendPresence();
+    if (fsSession) sendPresence();
   }
 
   // Runs for every departure the relay reports, whether or not this member's own password has been confirmed yet.
@@ -2755,7 +2802,7 @@
     }
 
     const challenge = joinChallenge.issue();
-    await sendEncryptedControl({ type: 'verify', challenge, ...presenceFields() });
+    await sendEncryptedControl({ type: 'verify', challenge, ...presenceFields() }, true);
   }
 
   let acceptedPassword = '';
@@ -2852,7 +2899,11 @@
       channel: channelId,
       self: { pk: roomIdentity!.publicKey, clientId },
       secret: fsSecret,
-      send: async (payload) => { await sendEncryptedControl(payload); },
+      send: async (payload, to) => {
+        if (to) queueAnswer('fs-key', to, { payload: () => payload });
+        else await sendEncryptedControl(payload, true);
+      },
+      present: (signer) => connectionClients.present(signerTag(signer)),
     });
     fsSecret.fill(0);
     if (destroyed) { cryptoKey = null; dropForwardSecrecy(); return; }
@@ -2970,6 +3021,7 @@
       connected = true;
       connTag = '';
       relayBudget.clear();
+      answers.drop();
       const tagged = new Promise<void>((resolve) => { onConnTag = resolve; });
       recordServerLatencySample(serverConnectStartedAt);
       if (opened) {
@@ -3127,6 +3179,7 @@
         markVerified();
       }
       if (gone) {
+        answers.drop(gone);
         revokeCallMember(gone);
         // A signal still waiting in the queue could bring the departed member back.
         callSignals = callSignals.then(() => revokeCallMember(gone)).catch(() => {});
@@ -3181,6 +3234,9 @@
     if (!auth) return false;
     const signer = auth.id;
     if (ctx.fsSender !== undefined && signer !== ctx.fsSender) return false;
+    if (ctx.signed && !signedTextOk(parsed, ctx.signed)) return false;
+    if (ctx.conn && !connectionClients.hears(ctx.conn, signerTag(signer))) return false;
+    const via = origin === 'local' ? 'local' : ctx.via ?? signerTag(signer);
     const claim = speaksForClient(parsed) ? claimedClient(parsed) : undefined;
     if (speaksForClient(parsed)) {
       if (!ownsId(signer, claim) || !ctx.conn || parsed.conn !== ctx.conn || !connectionClients.allows(ctx.conn, claim)) return false;
@@ -3194,6 +3250,7 @@
     const fresh = (value: string) => (expiry === null ? replay.accept(value) : replay.acceptControl(value, expiry));
     if (!fresh(seenKey(signer, parsed._id))) return true;
     if (ctx.wire && !fresh(await sha256B64url(ctx.wire))) return true;
+    if (ctx.conn) connectionClients.heard(ctx.conn, signerTag(signer));
     if (ctx.conn && typeof claim === 'string') connectionClients.bind(ctx.conn, claim);
     if (content) {
       const key = seenKey(signer, parsed.id);
@@ -3244,7 +3301,7 @@
     if (parsed.type === 'verify') {
       if (fromHistory) return true;
       const answer = !greetingRate.take(signer);
-      if (answer && typeof parsed.challenge === 'string') await sendEncryptedControl({ type: 'verify-ack', challenge: parsed.challenge, ...presenceFields() });
+      if (answer && typeof parsed.challenge === 'string') queueAnswer('verify-ack', parsed.clientId, { payload: () => ({ type: 'verify-ack', challenge: parsed.challenge, ...presenceFields() }) });
       passwordConfirmed = true;
       if (answer && callActive) void sendCallSignal({ action: 'presence' });
       const joiner = senderInfo(parsed);
@@ -3314,6 +3371,8 @@
     if (parsed.type === 'call-signal') {
       if (fromHistory) return true;
       if (!noteMember(signer, senderInfo(parsed))) return true;
+      // A leave takes effect at once, and again in its turn, as a signal still waiting could bring the member back.
+      if (parsed.action === 'leave') void handleCallSignal(parsed as CallSignal, signer).catch(() => {});
       callSignals = callSignals.then(() => handleCallSignal(parsed as CallSignal, signer)).catch(() => {});
       return true;
     }
@@ -3343,7 +3402,7 @@
       return true;
     }
     if (parsed.type === 'message-burn') {
-      applyBurn(parsed.target, signer, ctx.signed, sentAt, origin === 'local' ? 'local' : ctx.via);
+      applyBurn(parsed.target, signer, ctx.signed, sentAt, via);
       return true;
     }
     const once = parsed.once === true;
@@ -3375,6 +3434,7 @@
       once,
       revealed: mine || !once,
       pk: signer,
+      via,
       keyWarning: !trusted,
       ...(ctx.signed ? { signed: ctx.signed } : {}),
       ...(validMessageRef(parsed.replyTo) ? { replyTo: parsed.replyTo } : {}),
@@ -3383,10 +3443,13 @@
     if (preview) msg.previewState = 'loading';
     messages = keepRows([...messages, msg]);
     dropTyper(signer);
-    if (!fromHistory) followIncoming(mine);
     if (!ttl && ctx.signed && origin !== 'local' && keep) {
       void storeLocalSigned(id, ctx.signed, typeof ctx.createdAt === 'number' ? ctx.createdAt : msg.time).catch(() => {});
     }
+
+    // Dropped at once for want of room, so nothing may count it.
+    if (!messages.includes(msg)) return true;
+    if (!fromHistory) followIncoming(mine);
 
     if (preview) void autoPreview(msg);
 
@@ -3611,14 +3674,15 @@
   const cancelled = (id: string) => burnedIds.has(id);
 
   function noteBurned(id: string, source = signerTag(mySignerId)) {
-    if (!burnedIds.has(id)) burnedIds.add(id, source);
+    if (!burnedIds.has(id)) burnedIds.add(id, source, true);
   }
 
   // Outlives a reload, since a relay may repeat a message and history sync offers old ones again. Entries are the id, the
-  // time it may be forgotten (0 for never), whether the relay has yet to confirm this member's own burn, and who it was heard from.
+  // time it may be forgotten (0 for never), whether the relay has yet to confirm this member's own burn, who it was heard from
+  // and whether the message was ever here.
   const BURNED_PREFIX = 'encrypt.click:chat-burned:';
   const MAX_STORED_BURNS = 2000;
-  type StoredBurn = [id: string, until: number, owed: 0 | 1, sources: string[]];
+  type StoredBurn = [id: string, until: number, owed: 0 | 1, sources: string[], held: 0 | 1];
 
   function readBurned(room: string): StoredBurn[] {
     try {
@@ -3634,7 +3698,7 @@
   }
 
   function loadBurned(room: string) {
-    for (const [id, , , sources] of readBurned(room)) for (const source of sources) burnedIds.add(id, source);
+    for (const [id, , , sources, held] of readBurned(room)) for (const source of sources) burnedIds.add(id, source, held === 1);
   }
 
   /** Without `lasting`, a burn that is already remembered keeps its time. */
@@ -3645,8 +3709,8 @@
     const until = known && (lasting === undefined || known[1] === 0) ? known[1]
       : lasting ?? burnLasts() ? 0 : Date.now() + MESSAGE_MAX_AGE_MS + CLOCK_SKEW_MS;
     const sources = burnedIds.sourcesOf(id);
-    const next: StoredBurn = [id, until, (owed ?? known?.[2] === 1) ? 1 : 0, sources.length ? sources : [signerTag(mySignerId)]];
-    const kept = burnedIds.trim([...entries.filter((entry) => entry !== known), next], (entry) => entry[3], MAX_STORED_BURNS);
+    const next: StoredBurn = [id, until, (owed ?? known?.[2] === 1) ? 1 : 0, sources.length ? sources : [signerTag(mySignerId)], burnedIds.wasHeld(id) ? 1 : 0];
+    const kept = burnedIds.trim([...entries.filter((entry) => entry !== known), next], ([target]) => target, MAX_STORED_BURNS, (entry) => entry[3]);
     try { localStorage.setItem(`${BURNED_PREFIX}${trustRoom}`, JSON.stringify(kept)); } catch {}
   }
 
@@ -3671,7 +3735,7 @@
     }
     const known = burnedIds.has(target);
     const stored = via === 'local';
-    const learnt = !(stored && known) && burnedIds.add(target, via);
+    const learnt = !(stored && known) && burnedIds.add(target, via, Boolean(hit));
     if (byAuthor && signed && burnLasts(hit)) keepBurn(target, signed, createdAt, stored);
     if (hit || !known) removeBurnedMessage(target);
     else if (learnt) rememberBurned(target);
@@ -3680,7 +3744,7 @@
   // Kept signed, so members who were away for the burn, and members who join later, get it with the history.
   function keepBurn(target: string, signed: string, createdAt: number, stored = false) {
     if (burnLog.some((entry) => entry.target === target)) return;
-    burnLog = burnedIds.trim([...burnLog, { target, signed }], (entry) => burnedIds.sourcesOf(entry.target), LIVE_SYNC_BURNS);
+    burnLog = burnedIds.trim([...burnLog, { target, signed }], (entry) => entry.target, LIVE_SYNC_BURNS);
     if (!stored) void storeLocalSigned(`${BURN_RECORD_PREFIX}${target}`, signed, createdAt).catch(() => {});
   }
 
@@ -4569,6 +4633,7 @@
   }
 
   function removeCallPeer(peerId: string) {
+    answers.drop(peerId, 'call ');
     clearDeferredSignal(peerId);
     frameCrypto?.dropPeer(peerId);
     mediaKeySenders.delete(peerId);
@@ -5281,6 +5346,8 @@
     callPeerMap.clear();
     pendingIce.clear();
     for (const peerId of [...deferredSignals.keys()]) clearDeferredSignal(peerId);
+    callRun++;
+    answers.drop(undefined, 'call ');
     for (const rate of [offerRate, joinRate, keyRate]) rate.clear();
     mediaKeys?.wipe();
     mediaKeys = null;
@@ -5320,8 +5387,9 @@
   async function endCall(notify = true) {
     const shouldNotify = notify && callActive;
     callDebug('call end requested', { notify, shouldNotify });
-    if (shouldNotify) await sendCallSignal({ action: 'leave' }).catch(() => {});
+    const left = shouldNotify ? sendCallSignal({ action: 'leave' }) : undefined;
     cleanupCall();
+    await left?.catch(() => {});
   }
 
   async function toggleMic() {
@@ -5673,7 +5741,8 @@
   const PREVIEW_TIMEOUT_MS = 30_000;
   const previewAborts = new Map<string, AbortController>();
   const previewBudget = new PreviewBudget();
-  type HeldPreview = { id: string; pk: string; mine: boolean; bytes: number; url?: string };
+  let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  type HeldPreview = { id: string; source: string; mine: boolean; bytes: number; url?: string };
   const heldPreviews = new Map<string, HeldPreview>();
   let previewActive = 0;
   const previewWaiting: Array<() => void> = [];
@@ -5692,15 +5761,37 @@
   function takePreview(msg: Message): boolean {
     if (!msg.file || !autoPreviews(msg) || fileGone(msg)) return false;
     const requests = downloadSources(msg.file.urls).reduce((sum, url) => sum + (isSendUrl(url) ? SEND_PREVIEW_REQUESTS : 1), 0);
-    return requests > 0 && previewBudget.take(msg.pk ?? '', requests, previewTransferBytes(msg.file.size));
+    if (!requests) return false;
+    if (previewBudget.take(previewSource(msg), requests, previewTransferBytes(msg.file.size))) return true;
+    previewTimer ??= setTimeout(() => {
+      previewTimer = undefined;
+      previewNewest();
+    }, previewBudget.wait());
+    return false;
   }
 
-  // History arrives oldest first, but the budget should go to what is at the end of the chat.
+  function previewSource(msg: Message): string {
+    const source = sourceOf(msg);
+    return sourcePresent(source) ? source : '';
+  }
+
+  // History arrives oldest first, but the budget should go to what is at the end of the chat, and to each member in turn.
   function previewNewest() {
+    const queues = new Map<string, Message[]>();
     for (const msg of [...messages].reverse()) {
-      if (msg.previewState || !msg.revealed || !takePreview(msg)) continue;
-      msg.previewState = 'loading';
-      void autoPreview(msg);
+      if (!autoPreviews(msg)) continue;
+      const queue = queues.get(previewSource(msg)) ?? [];
+      queues.set(previewSource(msg), queue);
+      if (queue.length < PREVIEW_BACKLOG) queue.push(msg);
+    }
+    const order = [...queues].sort(([a], [b]) => previewBudget.lastServed(a) - previewBudget.lastServed(b)).map(([, queue]) => queue);
+    for (let i = 0; i < PREVIEW_BACKLOG; i++) {
+      for (const queue of order) {
+        const msg = queue[i];
+        if (!msg || msg.previewState || !msg.revealed || !takePreview(msg)) continue;
+        msg.previewState = 'loading';
+        void autoPreview(msg);
+      }
     }
     messages = messages;
   }
@@ -5716,7 +5807,7 @@
 
   function trimPreviews() {
     const others = [...heldPreviews.values()].filter((held) => !held.mine && (!held.url || held.url !== lightbox?.url));
-    for (const { id } of overflow(others, (held) => held.pk, (held) => held.bytes, PREVIEW_MEMORY)) {
+    for (const { id } of overflow(others, (held) => held.source, (held) => held.bytes, PREVIEW_MEMORY, sourcePresent)) {
       releasePreview(id);
       const msg = messages.find((m) => m.id === id);
       if (msg) Object.assign(msg, { preview: undefined, previewState: 'failed' });
@@ -5770,7 +5861,7 @@
       const row = messages.find((m) => m.id === id) ?? msg;
       row.preview = preview;
       row.previewState = preview ? 'ready' : 'failed';
-      if (preview && data) heldPreviews.set(id, { id, pk: row.pk ?? '', mine: row.mine, bytes: data.length, url: preview.url });
+      if (preview && data) heldPreviews.set(id, { id, source: sourceOf(row), mine: row.mine, bytes: data.length, url: preview.url });
       trimPreviews();
       const pinned = stickToBottom;
       messages = messages;
@@ -6306,6 +6397,8 @@
     }
     for (const abort of previewAborts.values()) abort.abort();
     previewAborts.clear();
+    clearTimeout(previewTimer);
+    answers.drop();
     for (const id of [...heldPreviews.keys()]) releasePreview(id);
     liveSync.clear();
     uploadMeter.dispose();
@@ -6981,6 +7074,7 @@
         </div>
       {/if}
 
+      {#if rowsDropped}<p class="chat-system">{t(dict, 'chat.rowsDropped')}</p>{/if}
       {#each messages as msg, i (msg.id)}
         {#if !msg.sender}
           <p class="chat-system">{msg.text}{#if msg.notice && noticeFlagged(msg.notice, memberList)} <span class="chat-system__warn">({t(dict, 'chat.keyNew')})</span>{/if}</p>

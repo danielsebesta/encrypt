@@ -5,7 +5,7 @@ import { MAX_SINGLE_UPLOAD_BYTES } from './httpLimits';
 import { PAD_MIN_BYTES, validPad } from './padding';
 import { validMessageRef, validReactionEmoji } from './chatReactions';
 import { validVoiceDuration, validVoicePeaks } from './voiceMessage';
-import type { SenderLimits } from './roomAccess';
+import { overflow, type SenderLimits } from './roomAccess';
 
 const LIVE_TYPES = new Set(['typing', 'verify', 'verify-ack', 'chat-sync', 'call-signal', 'whiteboard-invite', 'rename', 'presence', 'fs-key']);
 const LIVE_MAX_AGE_MS = 60_000;
@@ -80,6 +80,11 @@ function validBurn(value: any): boolean {
   return validMessageRef(value.target) && Object.keys(value).every((key) => BURN_FIELDS.has(key)) && (value._pad?.length ?? 0) <= PAD_MIN_BYTES;
 }
 
+/** The signature covers the fields, not the text around them, so spaces could make a burn that is passed on any size. */
+export function signedTextOk(value: any, signed: string): boolean {
+  return value.type !== 'message-burn' || signed.length <= PAD_MIN_BYTES;
+}
+
 function validKeyFields(value: any): boolean {
   if (value.fs !== undefined && !b64url(value.fs, 87, true)) return false;
   if (value.kem !== undefined && !b64url(value.kem, 1579, true)) return false;
@@ -132,12 +137,37 @@ export function validPayload(value: any, room: string, history = false): boolean
   return validKeyFields(value);
 }
 
-/** The relay tags each connection, and one connection speaks for one client id. The same id may move to a new one. */
+/**
+ * The relay tags each connection, and one connection speaks for one client id. The same id may move to a new one.
+ *
+ * It also speaks for one signer, the first whose fresh frame came over it, and that is what every budget between members
+ * counts. A member can make any number of signing keys, but the relay admits few connections. What a member sends or passes
+ * on (rows, previews, messages waiting for a key, burns) is charged to the signer of the connection it came over, whoever
+ * signed the item. A signer with an open connection has a share of its own; everyone else shares one. The relay could lie
+ * about its tags, but it can refuse service anyway, so they decide fairness and nothing about who wrote what.
+ */
 export class ConnectionClients {
   private byTag = new Map<string, string>();
   private byClient = new Map<string, string>();
+  private signers = new Map<string, string>();
 
   constructor(private readonly capacity = 256) {}
+
+  hears(tag: string, signer: string): boolean {
+    const current = this.signers.get(tag);
+    return current === undefined || current === signer;
+  }
+
+  heard(tag: string, signer: string) {
+    if (this.signers.has(tag)) return;
+    if (this.signers.size >= this.capacity) this.signers.delete(this.signers.keys().next().value as string);
+    this.signers.set(tag, signer);
+  }
+
+  present(signer: string): boolean {
+    for (const current of this.signers.values()) if (current === signer) return true;
+    return false;
+  }
 
   allows(tag: string, id: string): boolean {
     const current = this.byTag.get(tag);
@@ -160,6 +190,7 @@ export class ConnectionClients {
   }
 
   depart(tag: string): string | undefined {
+    this.signers.delete(tag);
     const id = this.byTag.get(tag);
     this.byTag.delete(tag);
     if (id === undefined || this.byClient.get(id) !== tag) return undefined;
@@ -170,6 +201,7 @@ export class ConnectionClients {
   clear() {
     this.byTag.clear();
     this.byClient.clear();
+    this.signers.clear();
   }
 }
 
@@ -191,6 +223,8 @@ export const LIVE_SYNC_MESSAGES = 200;
 export const LIVE_SYNC_BURNS = 100;
 // Counted as encoded: two layers of base64 and the padding turn a full batch into 1.9 characters a byte at most.
 export const LIVE_SYNC_BATCH_BYTES = 300_000;
+// A larger item travels alone. This is the most whose sealed frame, padding included, still fits the relay's 720,000 characters.
+export const LIVE_SYNC_ITEM_BYTES = 387_000;
 export const LIVE_SYNC_MAX_ITEMS = 700;
 // Every signed item carries about 5 KB of hybrid signatures, so 700 short items take about 4.5 MB.
 export const LIVE_SYNC_MAX_BYTES = 4_500_000;
@@ -211,10 +245,13 @@ const BURN_SOURCE_CHARS = 12;
  * Ids of deleted messages with the members each was heard from. A burn may be signed by a key made up for it, so what is
  * counted is who passed it on: past a limit the oldest burns of whoever sent the most go first. A burn heard from
  * several members counts for the one who sent the fewest, so nobody can take it down with a flood of their own.
+ * Burns of messages this browser had and burns of ids it never saw each keep half of a list, so made-up ids cannot
+ * take the place of real ones.
  */
 export class BurnedIds {
   private sources = new Map<string, string[]>();
   private counts = new Map<string, number>();
+  private held = new Set<string>();
 
   constructor(private readonly capacity = 10_000) {}
 
@@ -230,8 +267,14 @@ export class BurnedIds {
     return this.sources.get(id) ?? [];
   }
 
+  /** Whether this browser had the message. */
+  wasHeld(id: string): boolean {
+    return this.held.has(id);
+  }
+
   /** Returns whether this source was new for the id. */
-  add(id: string, source: string): boolean {
+  add(id: string, source: string, held = false): boolean {
+    if (held) this.held.add(id);
     const name = source.slice(0, BURN_SOURCE_CHARS);
     const known = this.sourcesOf(id);
     if (known.includes(name)) return false;
@@ -248,11 +291,20 @@ export class BurnedIds {
     return true;
   }
 
-  trim<T>(entries: T[], sourcesOf: (entry: T) => string[], max: number): T[] {
+  /** Counts only what is in the list, and again after each entry that goes, so the heaviest source is cut down and not out. */
+  trim<T>(entries: T[], idOf: (entry: T) => string, max: number, sourcesOf = (entry: T) => this.sourcesOf(idOf(entry))): T[] {
     if (entries.length <= max) return entries;
-    const order = entries.map((entry, i) => ({ i, weight: this.weight(sourcesOf(entry)) })).sort((a, b) => b.weight - a.weight || a.i - b.i);
-    const dropped = new Set(order.slice(0, entries.length - max).map(({ i }) => i));
-    return entries.filter((_, i) => !dropped.has(i));
+    const halves = [true, false].map((held) => entries.filter((entry) => this.held.has(idOf(entry)) === held));
+    const dropped = new Set<T>();
+    while (entries.length - dropped.size > max) {
+      const half = halves[1].length > max / 2 ? halves[1] : halves[0];
+      const counts = new Map<string, number>();
+      for (const entry of half) for (const name of sourcesOf(entry)) counts.set(name, (counts.get(name) ?? 0) + 1);
+      const weights = half.map((entry) => Math.min(...sourcesOf(entry).map((name) => counts.get(name)!)));
+      const most = Math.max(...weights);
+      dropped.add(half.splice(weights.indexOf(most), 1)[0]);
+    }
+    return entries.filter((entry) => !dropped.has(entry));
   }
 
   private count(name: string): number {
@@ -272,12 +324,15 @@ export class BurnedIds {
   private forgetHeaviest() {
     let heaviest = '';
     let most = -1;
+    const held = this.sources.size - this.held.size <= this.capacity / 2;
     for (const [id, sources] of this.sources) {
+      if (this.held.has(id) !== held) continue;
       const weight = this.weight(sources);
       if (weight > most) [heaviest, most] = [id, weight];
     }
     for (const name of this.sourcesOf(heaviest)) this.uncount(name);
     this.sources.delete(heaviest);
+    this.held.delete(heaviest);
   }
 }
 
@@ -289,6 +344,13 @@ export function syncPauseMs(wireChars: number): number {
 // The relay closes a connection above 150 messages or 3 MiB in 10 seconds. What is left over is for frames that do not wait.
 const RELAY_WINDOW_MS = 11_000;
 export const RELAY_BUDGET = { frames: 110, chars: 2_400_000 };
+export type RelayLane = 'first' | 'own' | 'answer';
+// Answers others can ask for without end stop first, so they always leave room for history, and both for new media keys.
+const LANE_BUDGETS = {
+  first: RELAY_BUDGET,
+  own: { frames: 80, chars: 2_200_000 },
+  answer: { frames: 60, chars: 2_000_000 },
+} satisfies Record<RelayLane, typeof RELAY_BUDGET>;
 
 /** What this connection has lately sent to the relay, so that answers other members ask for never get it closed. */
 export class RelayBudget {
@@ -301,16 +363,17 @@ export class RelayBudget {
   }
 
   /** Milliseconds until a frame of this size fits, 0 when it does now. */
-  wait(chars: number): number {
+  wait(chars: number, lane: RelayLane = 'first'): number {
+    const limit = LANE_BUDGETS[lane];
     const now = this.now();
     this.sent = this.sent.filter(({ at }) => now - at < RELAY_WINDOW_MS);
     let frames = this.sent.length;
     let total = this.sent.reduce((sum, frame) => sum + frame.chars, 0);
-    if (frames < RELAY_BUDGET.frames && total + chars <= RELAY_BUDGET.chars) return 0;
+    if (frames < limit.frames && total + chars <= limit.chars) return 0;
     for (const frame of this.sent) {
       frames--;
       total -= frame.chars;
-      if (frames < RELAY_BUDGET.frames && total + chars <= RELAY_BUDGET.chars) return Math.ceil(frame.at + RELAY_WINDOW_MS - now);
+      if (frames < limit.frames && total + chars <= limit.chars) return Math.ceil(frame.at + RELAY_WINDOW_MS - now);
     }
     return 0;
   }
@@ -320,16 +383,58 @@ export class RelayBudget {
   }
 }
 
+type AnswerLane = Exclude<RelayLane, 'own'>;
+type Answer<T> = { key: string; to: string; lane: AnswerLane; value: T };
+export const ANSWER_LIMITS: SenderLimits = { perSender: 32, total: 400 };
+
+/**
+ * What waits to be sent because another member did something. Handling what comes in never waits for this: an answer takes
+ * a place here and is sent when the relay budget allows. There is one place for each kind and recipient, and the newest
+ * takes it over, so each recipient gets its turn however much another one asks for.
+ */
+export class AnswerQueue<T> {
+  private answers = new Map<string, Answer<T>>();
+
+  get size(): number {
+    return this.answers.size;
+  }
+
+  put(kind: string, to: string, value: T, lane: AnswerLane = 'answer') {
+    const key = `${kind}\n${to}`;
+    this.answers.set(key, { key, to, value, lane: this.answers.get(key)?.lane === 'first' ? 'first' : lane });
+    for (const dropped of overflow(this.answers.values(), (answer) => answer.to, () => 1, ANSWER_LIMITS)) this.answers.delete(dropped.key);
+  }
+
+  waiting(lane: AnswerLane): boolean {
+    for (const answer of this.answers.values()) if (answer.lane === lane) return true;
+    return false;
+  }
+
+  take(lane: AnswerLane): T | undefined {
+    for (const [key, answer] of this.answers) {
+      if (answer.lane !== lane) continue;
+      this.answers.delete(key);
+      return answer.value;
+    }
+    return undefined;
+  }
+
+  /** Without a recipient, everyone's. `kind` is the start of the kinds that go. */
+  drop(to?: string, kind = '') {
+    for (const [key, answer] of this.answers) if ((to === undefined || answer.to === to) && key.startsWith(kind)) this.answers.delete(key);
+  }
+}
+
 const encodedBytes = (item: string) => new TextEncoder().encode(JSON.stringify(item)).length + 1;
 
-/** Splits what a member is sent into batches, keeping the newest items when everything would exceed the limits. */
+/** Splits what a member is sent into batches, a large item alone in one, keeping the newest items when everything would exceed the limits. */
 export function planSyncBatches(items: string[]): string[][] {
   const kept: { item: string; bytes: number }[] = [];
   let total = 0;
   for (let i = items.length - 1; i >= 0 && kept.length < LIVE_SYNC_MAX_ITEMS; i--) {
     const item = items[i];
     const bytes = encodedBytes(item);
-    if (bytes > LIVE_SYNC_BATCH_BYTES) continue;
+    if (bytes > LIVE_SYNC_ITEM_BYTES) continue;
     if (total + bytes > LIVE_SYNC_MAX_BYTES) break;
     total += bytes;
     kept.push({ item, bytes });
@@ -503,10 +608,10 @@ export async function screenSyncItems(
     const signed = items[i];
     let value: any = null;
     try {
-      if (signed.length <= LIVE_SYNC_BATCH_BYTES) value = JSON.parse(signed);
+      if (signed.length <= LIVE_SYNC_ITEM_BYTES) value = JSON.parse(signed);
     } catch {}
     if (value && [value._sentAt, value.createdAt].some((time) => Number.isFinite(time) && time > Date.now() + CLOCK_SKEW_MS)) continue;
-    if (!value || !SYNC_TYPES.has(value.type) || value.ttl || !validPayload(value, room, true)) {
+    if (!value || !SYNC_TYPES.has(value.type) || value.ttl || !validPayload(value, room, true) || !signedTextOk(value, signed)) {
       invalid++;
       continue;
     }
@@ -531,24 +636,32 @@ export function autoPreviewAllowed(size: unknown): boolean {
   return Number.isSafeInteger(size) && (size as number) >= 0 && (size as number) <= MAX_AUTO_PREVIEW_BYTES;
 }
 
-const PREVIEW_WINDOW_MS = 60_000;
-type PreviewSpend = { start: number; requests: number; bytes: number };
+export const PREVIEW_WINDOW_MS = 60_000;
 export type PreviewLimits = { requests: number; bytes: number };
+type PreviewSpend = PreviewLimits;
 // A member can upload 20 files a minute. All previews together stay at half of the 120 downloads and 30 Send fetches this
 // browser gets in the same time, so its own clicks still go through.
 const PREVIEWS_PER_SENDER: PreviewLimits = { requests: 20, bytes: 96 * 1024 * 1024 };
 const PREVIEWS_TOTAL: PreviewLimits = { requests: 60, bytes: 192 * 1024 * 1024 };
 export const SEND_PREVIEW_REQUESTS = 4;
+// The last part of the total is only for the first preview or two of a present member, so a few busy ones cannot use it all.
+const PREVIEWS_KEPT: PreviewLimits = { requests: 16, bytes: 32 * 1024 * 1024 };
+const FIRST_PREVIEWS: PreviewLimits = { requests: 2 * SEND_PREVIEW_REQUESTS, bytes: AUTO_PREVIEW_DOWNLOAD_BYTES };
+// How far back a chat is worked through, a few minutes' worth, once a window that was used up has passed.
+export const PREVIEW_BACKLOG = 60;
 
 /** What a preview may transfer. Padding adds at most an eighth, so a file larger than its message says is cut off. */
 export function previewTransferBytes(size: number): number {
   return Math.min(AUTO_PREVIEW_DOWNLOAD_BYTES, Math.ceil(size * 1.125) + 256 * 1024);
 }
 
-/** Counts the downloads that start without a click, for each sender and for the room, in one-minute windows. */
+/** Counts the downloads that start without a click, for each member they came from and for the room, in one-minute windows. */
 export class PreviewBudget {
   private senders = new Map<string, PreviewSpend>();
-  private total: PreviewSpend = { start: 0, requests: 0, bytes: 0 };
+  private total: PreviewSpend = { requests: 0, bytes: 0 };
+  private start = 0;
+  private served = new Map<string, number>();
+  private serial = 0;
 
   constructor(
     private readonly now: () => number = Date.now,
@@ -556,19 +669,38 @@ export class PreviewBudget {
     private readonly overall: PreviewLimits = PREVIEWS_TOTAL,
   ) {}
 
+  /** An empty sender stands for everyone who is not present. */
   take(sender: string, requests: number, bytes: number): boolean {
     const now = this.now();
-    if (now - this.total.start >= PREVIEW_WINDOW_MS) this.total = { start: now, requests: 0, bytes: 0 };
-    for (const [pk, spent] of this.senders) if (now - spent.start >= PREVIEW_WINDOW_MS) this.senders.delete(pk);
-    const own = this.senders.get(sender) ?? { start: now, requests: 0, bytes: 0 };
+    if (now - this.start >= PREVIEW_WINDOW_MS) {
+      this.start = now;
+      this.total = { requests: 0, bytes: 0 };
+      this.senders.clear();
+    }
+    const own = this.senders.get(sender) ?? { requests: 0, bytes: 0 };
     const fits = (spent: PreviewSpend, limit: PreviewLimits) => spent.requests + requests <= limit.requests && spent.bytes + bytes <= limit.bytes;
-    if (!fits(own, this.perSender) || !fits(this.total, this.overall)) return false;
+    if (!fits(own, this.perSender)) return false;
+    const kept = sender && fits(own, FIRST_PREVIEWS) ? { requests: 0, bytes: 0 } : PREVIEWS_KEPT;
+    if (!fits(this.total, { requests: this.overall.requests - kept.requests, bytes: this.overall.bytes - kept.bytes })) return false;
     for (const spent of [own, this.total]) {
       spent.requests += requests;
       spent.bytes += bytes;
     }
     this.senders.set(sender, own);
+    this.served.delete(sender);
+    this.served.set(sender, ++this.serial);
+    if (this.served.size > MAX_SYNC_PEERS) this.served.delete(this.served.keys().next().value as string);
     return true;
+  }
+
+  /** Milliseconds until the window closes and there is a budget again. */
+  wait(): number {
+    return Math.max(0, this.start + PREVIEW_WINDOW_MS - this.now());
+  }
+
+  /** Rises with each preview, so whoever has waited longest has the lowest. */
+  lastServed(sender: string): number {
+    return this.served.get(sender) ?? 0;
   }
 }
 

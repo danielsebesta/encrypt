@@ -441,6 +441,7 @@
   "chat.burnConfirm": "Delete this message for everyone?",
   "chat.burnConfirmYes": "Delete for everyone",
   "chat.burnConfirmNo": "Keep message",
+  "chat.rowsDropped": "This chat got too large for the page, so some messages are no longer shown.",
   "chat.burnWaiting": "Deleted here. The others lose it as soon as the request reaches them.",
   "chat.onceBlurVoice": "♩ ♩ ♩ ♩",
   "chat.onceBlurFile": "████ ████",

@@ -184,13 +184,14 @@ async function handle(relay: Relay, me: Peer, from: Peer, payload: any) {
 const announce = (who: Peer) => ({ clientId: who.clientId, fs: who.session.publicKey, kem: who.session.kemPublicKey });
 const memberOf = (who: Peer) => ({ clientId: who.clientId, pk: who.pk, pub: who.session.publicKey, kem: who.session.kemPublicKey });
 
-async function peer(relay: Relay, name: string, secret: Uint8Array, now?: () => number, pk = `${name}${'x'.repeat(43 - name.length)}`): Promise<Peer> {
+async function peer(relay: Relay, name: string, secret: Uint8Array, now?: () => number, pk = `${name}${'x'.repeat(43 - name.length)}`, present?: (signer: string) => boolean): Promise<Peer> {
   const self = { name, clientId: hex(8), pk, read: [], pending: 0 } as unknown as Peer;
   self.session = await ForwardSecrecySession.create({
     channel: 'room',
     self: { pk: self.pk, clientId: self.clientId },
     secret,
     send: async (payload) => relay.send(self, payload),
+    present,
     now,
   });
   return self;
@@ -533,6 +534,27 @@ test('one member filling the waiting room does not cost another member an early 
     return bob.read;
   };
   for (const [flooders, frames] of [[0, 0], [1, 300], [6, 256]]) assert.deepEqual(await run(flooders, frames), ['early']);
+});
+
+test('frames under many made-up keys do not cost a member its early messages, and only members present are asked for a key', async () => {
+  const relay = new Relay();
+  const secret = random();
+  const [alice, mallory, second] = [await peer(relay, 'alice', secret), await peer(relay, 'mallory', secret), await peer(relay, 'mallory', secret)];
+  const here = new Set([alice.pk, mallory.pk]);
+  const bob = await peer(relay, 'bob', secret, undefined, undefined, (signer) => here.has(signer));
+  for (const p of [alice, bob, mallory, second]) await join(relay, p);
+  for (let i = 0; i < 1024; i++) await bob.session.open(`key${i}`, { type: 'fs', k: hex(8), n: 0, c: 'AAAA' });
+  await leave(relay, second);
+  const grants = relay.queue.splice(0);
+  for (const text of ['one', 'two', 'three', 'four']) await say(relay, alice, text);
+  const late = relay.queue.filter(({ payload }) => payload.type !== 'fs');
+  relay.queue = relay.queue.filter(({ payload }) => payload.type === 'fs');
+  await relay.flush();
+  assert.equal(bob.pending, 4);
+  assert.deepEqual(bob.session.wanted(), [alice.pk]);
+  relay.queue = [...grants, ...late];
+  await relay.flush();
+  assert.deepEqual(bob.read, ['one', 'two', 'three', 'four']);
 });
 
 test('skipped keys of one sender do not push out those of another', async () => {

@@ -441,6 +441,7 @@
   "chat.burnConfirm": "¿Eliminar este mensaje para todos?",
   "chat.burnConfirmYes": "Eliminar para todos",
   "chat.burnConfirmNo": "Conservar el mensaje",
+  "chat.rowsDropped": "El chat se ha hecho demasiado grande para la página, así que algunos mensajes ya no se muestran.",
   "chat.burnWaiting": "Eliminado aquí. Los demás dejarán de verlo en cuanto les llegue la solicitud.",
   "chat.onceBlurVoice": "♩ ♩ ♩ ♩",
   "chat.onceBlurFile": "████ ████",
