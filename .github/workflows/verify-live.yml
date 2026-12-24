@@ -27,7 +27,6 @@ jobs:
           fetch-depth: 0
       # The site names the commit, so it is checked before anything from that commit runs.
       - name: Check out the deployed commit
-        id: deployed
         run: |
           set -euo pipefail
           if ! integrity="$(curl -fsS --max-time 30 "$SITE/build-integrity.json")"; then
@@ -36,7 +35,7 @@ jobs:
           fi
           commit="$(jq -r .commitSha <<< "$integrity")"
           if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::The site names no valid commit: $commit"
+            echo "::error::The site names no valid commit: ${commit@Q}"
             exit 1
           fi
           if ! git merge-base --is-ancestor "$commit" origin/main; then
@@ -44,7 +43,6 @@ jobs:
             exit 1
           fi
           git worktree add --detach "$RUNNER_TEMP/deployed" "$commit"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -56,16 +54,4 @@ jobs:
           pnpm build
       # The checker comes from main, so a fix to it also covers commits deployed before that fix.
       - name: Compare with what the site serves
-        env:
-          COMMIT: ${{ steps.deployed.outputs.commit }}
-        run: |
-          set +e
-          node scripts/verify-deployment.mjs "$SITE" --dist "$RUNNER_TEMP/deployed/dist/client"
-          status=$?
-          set -e
-          now="$(curl -fsS --max-time 30 "$SITE/build-integrity.json" | jq -r .commitSha)"
-          if [ "$now" != "$COMMIT" ]; then
-            echo "::notice::A new deploy went live during the check ($now); its own run compares it."
-            exit 0
-          fi
-          exit "$status"
+        run: node scripts/verify-deployment.mjs "$SITE" --dist "$RUNNER_TEMP/deployed/dist/client"

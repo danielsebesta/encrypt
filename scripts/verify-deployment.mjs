@@ -20,6 +20,8 @@ const MANIFEST_NAME = 'build-integrity.json';
 const LOCALE_PREFIX = /^\/(?:cs|de|es|fr|sk|pl)(?=\/|$)/;
 const NOT_SERVED = new Set(['/_headers', '/_redirects', '/_routes.json', '/_worker.js', '/.assetsignore']);
 const MISSING_PAGE = '/__verify-deployment-missing-page';
+const ERROR_PAGE = /\/(403|404|500)(?:\/index)?\.html$/;
+const COMMIT_ID = /^[0-9a-f]{40}$/;
 // Only the digits: the icon beside them still has to match.
 const STAR_BADGE = /(?<=<span class="site-footer__stars"[^>]*><svg\b[^>]*>(?:<path\b[^>]*>)+<\/svg>)[\d,]+(?=<\/span>)/g;
 // A build that could not reach GitHub has no badge at all. Plain shapes and digits only, so nothing active can hide in it.
@@ -88,6 +90,10 @@ function parseArgs(argv) {
   options.origin = url.origin;
   return options;
 }
+
+// Much of the report is text the checked site chose, so it must not be able to move the cursor or start a line of its own.
+const printable = (text) => String(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '?');
+const say = (line) => console.log(printable(line));
 
 const sha256 = (buffer) => createHash('sha256').update(buffer).digest('hex');
 const short = (hash) => (hash ? hash.slice(0, 12) : 'none');
@@ -174,11 +180,29 @@ function encodePath(publicPath) {
   return publicPath.split('/').map(encodeURIComponent).join('/');
 }
 
-function routeFor(publicPath, routes) {
-  if (publicPath === '/404.html') return MISSING_PAGE;
-  if (!publicPath.endsWith('.html')) return publicPath;
-  const candidates = Object.entries(routes ?? {}).filter(([, file]) => file === publicPath).map(([route]) => route);
-  return candidates.find((route) => route.endsWith('/')) ?? candidates.find((route) => route !== publicPath) ?? publicPath;
+function routesFor(publicPath, routes) {
+  if (!publicPath.endsWith('.html')) return [publicPath];
+  const addresses = Object.entries(routes).filter(([route, file]) => file === publicPath && route !== publicPath).map(([route]) => route);
+  return addresses.length > 0 ? addresses.sort((a, b) => b.length - a.length) : [publicPath];
+}
+
+function requestsFor(publicPath, routes) {
+  const addresses = routesFor(publicPath, routes);
+  const prefix = LOCALE_PREFIX.exec(addresses[0])?.[0] ?? '';
+  const errorStatus = Number(ERROR_PAGE.exec(publicPath)?.[1] ?? 0);
+  return {
+    prefixed: prefix ? addresses[0] : null,
+    language: prefix.slice(1) || 'en',
+    paths: errorStatus === 404 ? [MISSING_PAGE] : addresses.map((address) => address.slice(prefix.length) || '/'),
+    statuses: errorStatus === 404 ? [404] : errorStatus ? [200, errorStatus] : [200],
+    // Cloudflare answers /403 and /500 with the English file for every visitor.
+    english: prefix && errorStatus && errorStatus !== 404 ? [`/${errorStatus}.html`, `/${errorStatus}/index.html`] : [],
+  };
+}
+
+function routeDifferences(a, b) {
+  const other = b && typeof b === 'object' ? b : {};
+  return [...new Set([...Object.keys(a), ...Object.keys(other)])].filter((route) => a[route] !== other[route]).sort();
 }
 
 function patternRegExp(pattern) {
@@ -238,17 +262,17 @@ async function main() {
   const notes = [];
   const problem = (kind, detail, extra = []) => problems.push({ kind, detail, extra });
 
-  async function request(url, redirect = 'follow') {
+  async function request(url, { redirect = 'follow', language = 'en', statuses = [] } = {}) {
     let lastError;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         const response = await fetch(url, {
           redirect,
           cache: 'no-store',
-          headers: { 'accept': '*/*', 'accept-language': 'en', 'cache-control': 'no-cache', 'user-agent': 'encrypt-click-verify/1' },
+          headers: { 'accept': '*/*', 'accept-language': language, 'cache-control': 'no-cache', 'user-agent': 'encrypt-click-verify/1' },
           signal: AbortSignal.timeout(options.timeout),
         });
-        if ((response.status === 429 || response.status >= 500) && attempt < 3) {
+        if ((response.status === 429 || response.status >= 500) && !statuses.includes(response.status) && attempt < 3) {
           const wait = Math.min(Number(response.headers.get('retry-after')) || attempt, 10);
           await response.body?.cancel();
           await sleep(wait * 1000);
@@ -267,6 +291,8 @@ async function main() {
   console.log(`Verifying ${origin} against ${options.dist}\n`);
 
   const local = await readLocal(path.resolve(options.dist));
+  if (!local.manifest?.routes || typeof local.manifest.routes !== 'object') fail(`${options.dist} has no usable ${MANIFEST_NAME}, so the addresses to check are unknown. Run "pnpm build" first.`);
+  const localRoutes = local.manifest.routes;
 
   let liveManifest;
   try {
@@ -279,15 +305,17 @@ async function main() {
   }
   if (!liveManifest || typeof liveManifest.files !== 'object' || liveManifest.files === null) fail('The deployed build manifest has no file list');
 
-  const describe = (manifest) => manifest
-    ? `commit ${manifest.commitSha ?? 'unknown'}${manifest.sourceDate ? `, source date ${manifest.sourceDate}` : ''}${manifest.build?.node ? `, node ${manifest.build.node}` : ''}`
-    : 'no build-integrity.json found';
-  console.log(`  deployed  ${describe(liveManifest)}`);
-  console.log(`  local     ${describe(local.manifest)}\n`);
+  const describe = (manifest) => `commit ${manifest.commitSha ?? 'unknown'}${manifest.sourceDate ? `, source date ${manifest.sourceDate}` : ''}${manifest.build?.node ? `, node ${manifest.build.node}` : ''}`;
+  say(`  deployed  ${describe(liveManifest)}`);
+  say(`  local     ${describe(local.manifest)}`);
+  console.log('');
 
-  const liveSha = liveManifest.commitSha;
-  const localSha = local.manifest?.commitSha;
-  if (!liveSha || liveSha === 'unknown') {
+  const declaredSha = liveManifest.commitSha || 'unknown';
+  const liveSha = COMMIT_ID.test(declaredSha) && typeof declaredSha === 'string' ? declaredSha : 'unknown';
+  const localSha = local.manifest.commitSha;
+  if (declaredSha !== 'unknown' && liveSha === 'unknown') {
+    problem('manifest', 'the deployed manifest names no valid commit');
+  } else if (liveSha === 'unknown') {
     notes.push('The deployment does not say which commit it was built from.');
   } else if (!localSha || localSha === 'unknown') {
     notes.push('The local build does not record its commit, so the commit could not be compared.');
@@ -296,13 +324,17 @@ async function main() {
       `Check out the deployed commit and build it: git checkout ${liveSha} && pnpm install --frozen-lockfile && pnpm build`,
     ]);
   }
-  if (liveManifest.build?.lockfileSha256 && local.manifest?.build?.lockfileSha256 && liveManifest.build.lockfileSha256 !== local.manifest.build.lockfileSha256) {
+  if (liveManifest.build?.lockfileSha256 && local.manifest.build?.lockfileSha256 && liveManifest.build.lockfileSha256 !== local.manifest.build.lockfileSha256) {
     notes.push('The dependency lockfile differs from the one the deployment was built with.');
   }
 
   const declaredFiles = liveManifest.files;
   if (typeof liveManifest.rootDigest === 'string' && rootDigestOf(declaredFiles) !== liveManifest.rootDigest) {
     problem('manifest', 'the deployed manifest is not consistent with its own root digest');
+  }
+  const movedRoutes = routeDifferences(localRoutes, liveManifest.routes);
+  if (movedRoutes.length > 0) {
+    problem('manifest', `the deployed manifest maps ${movedRoutes.length} address${movedRoutes.length === 1 ? '' : 'es'} differently from the local build, first ${movedRoutes[0]}`);
   }
 
   const livePaths = Object.keys(declaredFiles).sort();
@@ -329,44 +361,22 @@ async function main() {
   const headerChecks = { paths: 0, headers: 0 };
   const headerProblems = [];
 
-  await mapLimit(toFetch, options.concurrency, async (file) => {
-    const requestPath = routeFor(file, liveManifest.routes);
-    if (LOCALE_PREFIX.test(requestPath)) {
-      try {
-        const { response } = await request(`${origin}${encodePath(requestPath)}`, 'manual');
-        const location = response.headers.get('location');
-        const target = location ? new URL(location, origin) : null;
-        const clean = requestPath.replace(LOCALE_PREFIX, '') || '/';
-        if (response.status !== 301 || !target || target.origin !== origin || target.pathname.replace(/\/$/, '') !== clean.replace(/\/$/, '')) {
-          problem('redirect', file, [`${requestPath} should redirect permanently to ${clean}, got ${response.status}${location ? ` to ${location}` : ''}`]);
-        }
-      } catch (error) {
-        problem('unreachable', file, [`${requestPath}: ${error.cause?.code ?? error.message}`]);
-      }
-      return;
-    }
-    let result;
-    try {
-      result = await request(`${origin}${encodePath(requestPath)}`);
-    } catch (error) {
-      problem('unreachable', file, [`${requestPath}: ${error.cause?.code ?? error.message}`]);
-      return;
-    }
-    const { response, body } = result;
-    const expectedStatus = file === '/404.html' ? 404 : 200;
-    if (new URL(response.url).origin !== origin) {
-      problem('redirect', file, [`${requestPath} ended up at ${response.url}`]);
-      return;
-    }
-    if (response.headers.get('cf-mitigated') === 'challenge') {
-      challenged++;
-      return;
-    }
-    if (response.status !== expectedStatus) {
-      problem('status', file, [`${requestPath} answered ${response.status}, expected ${expectedStatus}`]);
-      return;
-    }
+  const notServed = [];
 
+  async function checkLocaleRedirect(file, prefixed, clean) {
+    try {
+      const { response } = await request(`${origin}${encodePath(prefixed)}`, { redirect: 'manual' });
+      const location = response.headers.get('location');
+      const target = location ? new URL(location, origin) : null;
+      if (response.status !== 301 || !target || target.origin !== origin || target.pathname.replace(/\/$/, '') !== clean.replace(/\/$/, '')) {
+        problem('redirect', file, [`${prefixed} should redirect permanently to ${clean}, got ${response.status}${location ? ` to ${location}` : ''}`]);
+      }
+    } catch (error) {
+      problem('unreachable', file, [`${prefixed}: ${error.cause?.code ?? error.message}`]);
+    }
+  }
+
+  function compareBody(file, body) {
     const localBytes = local.files.get(file);
     const served = withoutCloudflare(file, body);
     const manifestHash = declaredFiles[file].sha256;
@@ -398,17 +408,54 @@ async function main() {
         }
       }
     }
-    if (details.length > 0) problem('mismatch', file, details);
-    else matched.push({ file, ignored });
+    return { details, ignored };
+  }
 
-    headerChecks.paths++;
-    for (const [name, expected] of expectedHeaders(headerRules.rules, requestPath)) {
-      if (PLATFORM_HEADERS.has(name)) continue;
-      headerChecks.headers++;
-      const actual = response.headers.get(name);
-      if (actual !== expected) headerProblems.push({ file: requestPath, name, expected, actual });
+  await mapLimit(toFetch, options.concurrency, async (file) => {
+    const { prefixed, language, paths, statuses, english } = requestsFor(file, localRoutes);
+    if (prefixed) await checkLocaleRedirect(file, prefixed, prefixed.replace(LOCALE_PREFIX, '') || '/');
+    const ignored = new Set();
+    for (const requestPath of paths) {
+      const shown = prefixed ? `${requestPath} in ${language}` : requestPath;
+      let result;
+      try {
+        result = await request(`${origin}${encodePath(requestPath)}`, { language, statuses });
+      } catch (error) {
+        problem('unreachable', file, [`${shown}: ${error.cause?.code ?? error.message}`]);
+        return;
+      }
+      const { response, body } = result;
+      if (new URL(response.url).origin !== origin) {
+        problem('redirect', file, [`${shown} ended up at ${response.url}`]);
+        return;
+      }
+      if (response.headers.get('cf-mitigated') === 'challenge') {
+        challenged++;
+        return;
+      }
+      if (!statuses.includes(response.status)) {
+        problem('status', file, [`${shown} answered ${response.status}, expected ${statuses.join(' or ')}`]);
+        return;
+      }
+      headerChecks.paths++;
+      for (const [name, expected] of expectedHeaders(headerRules.rules, requestPath)) {
+        if (PLATFORM_HEADERS.has(name)) continue;
+        headerChecks.headers++;
+        const actual = response.headers.get(name);
+        if (actual !== expected) headerProblems.push({ file: shown, name, expected, actual });
+      }
+
+      const compared = compareBody(file, body);
+      if (compared.details.length > 0) {
+        if (english.some((name) => local.files.has(name) && name in declaredFiles && compareBody(name, body).details.length === 0)) notServed.push(file);
+        else problem('mismatch', file, [`requested at ${shown}`, ...compared.details]);
+        return;
+      }
+      for (const note of compared.ignored) ignored.add(note);
     }
+    matched.push({ file, ignored: [...ignored] });
   });
+  if (notServed.length > 0) notes.push(`Not compared, because the site answers their address with the English page: ${notServed.sort().join(', ')}`);
   const headerGroups = new Map();
   for (const item of headerProblems.sort((a, b) => a.file.localeCompare(b.file))) {
     const key = JSON.stringify([item.name, item.expected, item.actual]);
@@ -422,14 +469,14 @@ async function main() {
   const redirects = local.files.has('/_redirects') ? parseRedirectsFile(local.files.get('/_redirects').toString('utf8')) : [];
   await mapLimit(redirects, options.concurrency, async ({ from, to, status }) => {
     try {
-      const { response } = await request(`${origin}${encodePath(from)}`, 'manual');
+      const { response } = await request(`${origin}${encodePath(from)}`, { redirect: 'manual' });
       const location = response.headers.get('location');
       const target = location ? new URL(location, origin) : null;
       const wanted = new URL(to, origin);
       const cleanFrom = from.replace(LOCALE_PREFIX, '') || '/';
       const redirected = response.status === status && target && target.origin === wanted.origin && target.pathname + target.search === wanted.pathname + wanted.search;
       const toCleanPath = LOCALE_PREFIX.test(from) && response.status === 301 && target && target.origin === origin && target.pathname === cleanFrom;
-      const servedPage = response.status === 200 && (from in (liveManifest.routes ?? {}) || `${from}/` in (liveManifest.routes ?? {}));
+      const servedPage = response.status === 200 && (from in localRoutes || `${from}/` in localRoutes);
       if (!redirected && !toCleanPath && !servedPage) {
         problem('redirect rule', `${from} -> ${to}`, [`served ${response.status}${location ? ` to ${location}` : ''}, expected ${status}`]);
       }
@@ -444,7 +491,7 @@ async function main() {
   if (options.verbose) {
     for (const item of matched.sort((a, b) => a.file.localeCompare(b.file))) {
       const notes = item.ignored.map((note) => NOTES[note].short).join(', ');
-      console.log(`  ok        ${item.file}${notes ? ` (ignored: ${notes})` : ''}`);
+      say(`  ok        ${item.file}${notes ? ` (ignored: ${notes})` : ''}`);
     }
     console.log('');
   }
@@ -452,16 +499,16 @@ async function main() {
   if (challenged > 0 && problems.length === 0) fail(`Cloudflare answered ${challenged} request${challenged === 1 ? '' : 's'} with a bot challenge, so those files could not be compared. Run this from another network.`);
   if (challenged > 0) notes.push(`Cloudflare answered ${challenged} request${challenged === 1 ? '' : 's'} with a bot challenge; those files were not compared.`);
   const failedKinds = new Set(problems.map((item) => item.kind));
-  const row = (ok, label, detail) => console.log(`  ${ok ? 'OK      ' : 'MISMATCH'} ${label.padEnd(10)} ${detail}`);
-  const commitKnown = liveSha && localSha && liveSha !== 'unknown' && localSha !== 'unknown';
+  const row = (ok, label, detail) => say(`  ${ok ? 'OK      ' : 'MISMATCH'} ${label.padEnd(10)} ${detail}`);
+  const commitKnown = liveSha !== 'unknown' && localSha && localSha !== 'unknown';
   const fileKinds = ['mismatch', 'missing locally', 'unlisted', 'unreachable', 'status', 'redirect'];
   row(!failedKinds.has('commit'), 'commit', commitKnown ? `${liveSha.slice(0, 12)} deployed, local build ${liveSha === localSha ? 'matches' : 'differs'}` : 'not comparable');
-  row(!failedKinds.has('manifest'), 'manifest', `${livePaths.length} files listed, root digest ${short(liveManifest.rootDigest)}${local.manifest?.rootDigest === liveManifest.rootDigest ? ' equals the local one' : ''}`);
+  row(!failedKinds.has('manifest'), 'manifest', `${livePaths.length} files listed, root digest ${short(liveManifest.rootDigest)}${local.manifest.rootDigest === liveManifest.rootDigest ? ' equals the local one' : ''}`);
   row(!fileKinds.some((kind) => failedKinds.has(kind)), 'files', `${[`${exact} identical`, ...Object.keys(NOTES).filter(byNote).map((note) => `${byNote(note)} ${NOTES[note].summary}`)].join(', ')}, compared with what ${origin} serves`);
   row(!failedKinds.has('header'), 'headers', `${headerChecks.headers} header values on ${headerChecks.paths} responses compared with _headers`);
   row(!failedKinds.has('redirect rule'), 'redirects', `${redirects.length} rules compared with _redirects`);
-  if (skipped.length > 0) console.log(`  note     ${skipped.join(', ')} are not served by the platform: _headers and _redirects were checked through the responses above, and each local file through the hash in the deployed manifest`);
-  for (const note of notes) console.log(`  note     ${note}`);
+  if (skipped.length > 0) say(`  note     ${skipped.join(', ')} are not served by the platform: _headers and _redirects were checked through the responses above, and each local file through the hash in the deployed manifest`);
+  for (const note of notes) say(`  note     ${note}`);
 
   if (problems.length > 0) {
     problems.sort((a, b) => a.kind.localeCompare(b.kind) || a.detail.localeCompare(b.detail));
@@ -471,8 +518,8 @@ async function main() {
       shown.set(item.kind, count + 1);
       if (count === 0) console.log('');
       if (count < MAX_PER_KIND) {
-        console.log(`  MISMATCH ${item.kind}: ${item.detail}`);
-        for (const extra of item.extra) console.log(`             ${extra}`);
+        say(`  MISMATCH ${item.kind}: ${item.detail}`);
+        for (const extra of item.extra) say(`             ${extra}`);
       }
     }
     for (const [kind, count] of shown) if (count > MAX_PER_KIND) console.log(`  ... and ${count - MAX_PER_KIND} more ${kind} problems`);
@@ -482,7 +529,8 @@ async function main() {
     console.log(`\nFAILED: ${problems.length} problem${problems.length === 1 ? '' : 's'}. ${origin} does not match this build.`);
     process.exit(1);
   }
-  console.log(`\nOK: ${origin} serves exactly this build${liveSha && liveSha !== 'unknown' ? ` (commit ${liveSha.slice(0, 12)})` : ''}.`);
+  const except = notServed.length > 0 ? `, except ${notServed.length} page${notServed.length === 1 ? '' : 's'} it does not serve, named above` : '';
+  console.log(`\nOK: ${origin} serves exactly this build${liveSha !== 'unknown' ? ` (commit ${liveSha.slice(0, 12)})` : ''}${except}.`);
 }
 
 async function mapLimit(items, limit, fn) {
@@ -492,4 +540,4 @@ async function mapLimit(items, limit, fn) {
   }));
 }
 
-main().catch((error) => fail(`Verification could not finish: ${error.message}`));
+main().catch((error) => fail(printable(`Verification could not finish: ${error.message}`)));

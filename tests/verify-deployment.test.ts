@@ -6,6 +6,9 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { StaticSite } from '../src/adapters/node/static';
+import { createApp } from '../src/server/app';
+import type { Platform } from '../src/platform/types';
 
 const root = path.resolve(import.meta.dirname, '..');
 const generator = path.join(root, 'scripts', 'generate-integrity-manifest.mjs');
@@ -86,7 +89,7 @@ function parseRules(text: string) {
   return rules;
 }
 
-async function serve(client: string, injectHtml: (html: string) => string = (html) => html): Promise<{ url: string; server: Server }> {
+async function serve(client: string, injectHtml: (html: string) => string = (html) => html, overrides: Record<string, string> = {}): Promise<{ url: string; server: Server }> {
   const rules = existsSync(path.join(client, '_headers')) ? parseRules(readFileSync(path.join(client, '_headers'), 'utf8')) : [];
   const redirects = new Map<string, [string, number]>();
   if (existsSync(path.join(client, '_redirects'))) {
@@ -120,7 +123,23 @@ async function serve(client: string, injectHtml: (html: string) => string = (htm
       response.end();
       return;
     }
-    const file = path.join(client, pathname);
+    const language = request.headers['accept-language'] ?? 'en';
+    const override = overrides[`${language} ${pathname}`];
+    if (override !== undefined) {
+      send(200, override, 'text/html; charset=utf-8');
+      return;
+    }
+    const translated = path.join(client, language, pathname, 'index.html');
+    if (language !== 'en' && existsSync(translated) && !/^\/(?:403|500)\/?$/.test(pathname)) {
+      send(200, readFileSync(translated), 'text/html; charset=utf-8');
+      return;
+    }
+    const file = path.join(client, pathname === '/500' ? '/500.html' : pathname);
+    if (pathname === '/500/') {
+      response.writeHead(307, { location: '/500' });
+      response.end();
+      return;
+    }
     const hidden = pathname === '/_headers' || pathname === '/_redirects' || pathname === '/.assetsignore';
     if (!hidden && file.startsWith(client) && existsSync(file) && !file.endsWith(path.sep) && pathname !== '/' && !existsSync(path.join(file, 'index.html'))) {
       send(200, readFileSync(file), mimeOf(file));
@@ -132,7 +151,8 @@ async function serve(client: string, injectHtml: (html: string) => string = (htm
         send(200, readFileSync(path.join(file, 'index.html')), 'text/html; charset=utf-8');
       }
     } else {
-      send(404, existsSync(path.join(client, '404.html')) ? readFileSync(path.join(client, '404.html')) : 'not found', 'text/html; charset=utf-8');
+      const missing = [path.join(client, language, '404', 'index.html'), path.join(client, '404.html')].find((name) => existsSync(name));
+      send(404, missing ? readFileSync(missing) : 'not found', 'text/html; charset=utf-8');
     }
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -149,8 +169,8 @@ function run(args: string[]): Promise<{ status: number | null; out: string }> {
   });
 }
 
-async function check(local: string, live: string, extra: string[] = [], injectHtml?: (html: string) => string) {
-  const { url, server } = await serve(live, injectHtml);
+async function check(local: string, live: string, extra: string[] = [], injectHtml?: (html: string) => string, overrides?: Record<string, string>) {
+  const { url, server } = await serve(live, injectHtml, overrides);
   try {
     return await run([url, '--dist', local, '--concurrency', '4', ...extra]);
   } finally {
@@ -187,7 +207,7 @@ test('an identical deployment verifies', async () => {
   const result = await check(build.client, liveCopy(build, () => {}));
   assert.equal(result.status, 0, result.out);
   assert.match(result.out, /OK: http:\/\/127\.0\.0\.1:\d+ serves exactly this build/);
-  assert.match(result.out, /6 identical/);
+  assert.match(result.out, /7 identical/);
 });
 
 test('a different GitHub star count in the footer is the only HTML difference tolerated', async () => {
@@ -200,7 +220,7 @@ test('a different GitHub star count in the footer is the only HTML difference to
   });
   const result = await check(build.client, live);
   assert.equal(result.status, 0, result.out);
-  assert.match(result.out, /2 identical except the GitHub star count/);
+  assert.match(result.out, /3 identical except the GitHub star count/);
 
   const other = liveCopy(build, (client) => {
     const file = path.join(client, 'index.html');
@@ -269,7 +289,7 @@ test('the bot-detection script Cloudflare appends to pages is ignored, any other
 
   const cloudflare = await check(build.client, live, [], appended(cloudflareScript('/cdn-cgi/challenge-platform/scripts/jsd/main.js')));
   assert.equal(cloudflare.status, 0, cloudflare.out);
-  assert.match(cloudflare.out, /3 served with Cloudflare's bot-detection script appended/);
+  assert.match(cloudflare.out, /4 served with Cloudflare's bot-detection script appended/);
 
   const lookalike = await check(build.client, live, [], appended(cloudflareScript('//evil.example/main.js')));
   assert.equal(lookalike.status, 1, lookalike.out);
@@ -288,7 +308,7 @@ test('both forms of the Cloudflare loader are recognised, with their own path on
   for (const script of [cloudflareRayScript(loader), cloudflareRayScript(loader, 'a1EIa9d0WtFsn8iNfonZCtJJ563JHoyf')]) {
     const result = await check(build.client, live, [], appended(script));
     assert.equal(result.status, 0, result.out);
-    assert.match(result.out, /3 served with Cloudflare's bot-detection script appended/);
+    assert.match(result.out, /4 served with Cloudflare's bot-detection script appended/);
   }
 
   const lookalike = await check(build.client, live, [], appended(cloudflareRayScript('//evil.example/main.js?ray=a52dbd174e21d270')));
@@ -388,4 +408,149 @@ test('usage errors and unreachable sites exit with status 2', async () => {
   const noDist = await run(['http://127.0.0.1:1', '--dist', path.join(work, 'nothing-here')]);
   assert.equal(noDist.status, 2, noDist.out);
   assert.match(noDist.out, /Cannot read the local build/);
+});
+
+const alter = (client: string, name: string) => {
+  const file = path.join(client, name);
+  writeFileSync(file, readFileSync(file, 'utf8').replace('</body>', '<p>altered</p></body>'));
+};
+
+function editManifest(client: string, change: (manifest: any) => void) {
+  const file = path.join(client, 'build-integrity.json');
+  const manifest = JSON.parse(readFileSync(file, 'utf8'));
+  change(manifest);
+  writeFileSync(file, JSON.stringify(manifest));
+}
+
+test('an altered translation is reported, with and without a rewritten manifest', async () => {
+  const build = newBuild();
+  for (const regenerate of [false, {}] as const) {
+    const result = await check(build.client, liveCopy(build, (client) => alter(client, 'cs/index.html'), regenerate));
+    assert.equal(result.status, 1, result.out);
+    assert.match(result.out, /MISMATCH mismatch: \/cs\/index\.html/);
+    assert.match(result.out, /requested at \/ in cs/);
+    assert.match(result.out, /FAILED: 1 problem/);
+  }
+});
+
+test('a translated page answered in English is reported', async () => {
+  const build = newBuild();
+  const result = await check(build.client, liveCopy(build, () => {}), [], undefined, { 'cs /': String(FILES['index.html']) });
+  assert.equal(result.status, 1, result.out);
+  assert.match(result.out, /MISMATCH mismatch: \/cs\/index\.html/);
+});
+
+test('the addresses to check come from the local build, not from the deployed manifest', async () => {
+  const build = newBuild();
+  const live = liveCopy(build, (client) => {
+    writeTree(client, { 'copy/index.html': FILES['index.html'] });
+    alter(client, 'index.html');
+  }, false);
+  editManifest(live, (manifest) => {
+    manifest.routes = { '/copy/': '/index.html', ...manifest.routes };
+    delete manifest.routes['/'];
+  });
+  const result = await check(build.client, live);
+  assert.equal(result.status, 1, result.out);
+  assert.match(result.out, /MISMATCH mismatch: \/index\.html/);
+  assert.match(result.out, /manifest: the deployed manifest maps 2 addresses differently from the local build/);
+});
+
+test('a page is checked with and without the trailing slash', async () => {
+  const build = newBuild();
+  const altered = String(FILES['security/index.html']).replace('</body>', '<p>altered</p></body>');
+  for (const address of ['/security', '/security/']) {
+    const result = await check(build.client, liveCopy(build, () => {}), [], undefined, { [`en ${address}`]: altered });
+    assert.equal(result.status, 1, result.out);
+    assert.match(result.out, /MISMATCH mismatch: \/security\/index\.html/);
+    assert.ok(result.out.includes(`requested at ${address}\n`), result.out);
+  }
+});
+
+test('a local build without its manifest cannot be compared', async () => {
+  const build = newBuild();
+  const live = liveCopy(build, () => {});
+  rmSync(path.join(build.client, 'build-integrity.json'));
+  const result = await check(build.client, live);
+  assert.equal(result.status, 2, result.out);
+  assert.match(result.out, /no usable build-integrity\.json/);
+});
+
+test('a commit that is not a commit id never reaches the suggested command', async () => {
+  const build = newBuild();
+  for (const commitSha of ['main; echo pwned', '$(echo pwned)', `${'f'.repeat(40)}\necho pwned`, 'f'.repeat(39), ['f'.repeat(40)], 7]) {
+    const live = liveCopy(build, () => {});
+    editManifest(live, (manifest) => { manifest.commitSha = commitSha; });
+    const result = await check(build.client, live);
+    assert.equal(result.status, 1, result.out);
+    assert.match(result.out, /manifest: the deployed manifest names no valid commit/);
+    assert.doesNotMatch(result.out, /git checkout/);
+    assert.doesNotMatch(result.out, /^echo pwned/m);
+  }
+});
+
+test('text from the checked site cannot control the terminal or add lines to the report', async () => {
+  const build = newBuild();
+  const live = liveCopy(build, () => {});
+  editManifest(live, (manifest) => {
+    manifest.sourceDate = 'x\u001b[2J\u009b1A\nOK: forged';
+    manifest.files['/a\r\n\u001b[31mOK: forged'] = { sha256: '0'.repeat(64), bytes: 1 };
+  });
+  const result = await check(build.client, live);
+  assert.equal(result.status, 1, result.out);
+  assert.doesNotMatch(result.out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+  assert.doesNotMatch(result.out, /^OK: forged/m);
+});
+
+const ERROR_FILES = {
+  ...FILES,
+  '403/index.html': page('forbidden', ''),
+  'cs/403/index.html': page('zakazano', ''),
+  '500.html': page('error', ''),
+  'cs/500/index.html': page('chyba', ''),
+  'cs/404/index.html': page('nenalezeno', ''),
+};
+
+test('translated error pages are compared where they are served and named where they are not', async () => {
+  const build = newBuild(ERROR_FILES);
+  const result = await check(build.client, liveCopy(build, () => {}));
+  assert.equal(result.status, 0, result.out);
+  assert.match(result.out, /Not compared, because the site answers their address with the English page: \/cs\/403\/index\.html, \/cs\/500\/index\.html/);
+  assert.match(result.out, /OK: .* serves exactly this build .*, except 2 pages it does not serve, named above\./);
+
+  const missing = await check(build.client, liveCopy(build, (client) => alter(client, 'cs/404/index.html')));
+  assert.equal(missing.status, 1, missing.out);
+  assert.match(missing.out, /MISMATCH mismatch: \/cs\/404\/index\.html/);
+
+  const served = await check(build.client, liveCopy(build, () => {}), [], undefined, { 'cs /403/': page('something else', '') });
+  assert.equal(served.status, 1, served.out);
+  assert.match(served.out, /MISMATCH mismatch: \/cs\/403\/index\.html/);
+});
+
+test('the Node server picks the same files for each language as the check expects', async () => {
+  const build = newBuild(ERROR_FILES);
+  const verifyNode = async (client: string) => {
+    const site = await StaticSite.load(client);
+    const app = createApp({ env: {}, clientIp: () => '' } as unknown as Platform);
+    const server = createServer(async (request, response) => {
+      const headers = { accept: '*/*', 'accept-language': request.headers['accept-language'] ?? '' };
+      const answer = await app.fetch(new Request(`http://${request.headers.host}${request.url}`, { headers }), async (inner) => site.serve(inner) ?? site.read('/404.html', new URL(inner.url).pathname)!);
+      response.writeHead(answer.status, Object.fromEntries(answer.headers));
+      response.end(Buffer.from(await answer.arrayBuffer()));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      return await run([`http://127.0.0.1:${(server.address() as AddressInfo).port}`, '--dist', build.client]);
+    } finally {
+      server.close();
+    }
+  };
+  const same = await verifyNode(liveCopy(build, () => {}));
+  assert.equal(same.status, 0, same.out);
+  assert.match(same.out, /12 identical/);
+  assert.doesNotMatch(same.out, /Not compared/);
+
+  const altered = await verifyNode(liveCopy(build, (client) => alter(client, 'cs/500/index.html')));
+  assert.equal(altered.status, 1, altered.out);
+  assert.match(altered.out, /MISMATCH mismatch: \/cs\/500\/index\.html/);
 });

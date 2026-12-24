@@ -10,6 +10,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   deploy:
+    # A manual run can name any branch or tag; only main is released.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:

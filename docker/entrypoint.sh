@@ -58,6 +58,7 @@ if [ "${TURN_ENABLED:-auto}" != "false" ] && [ -n "$turn_host" ]; then
     echo "no-tls"
     echo "no-dtls"
     echo "no-multicast-peers"
+    echo "no-tcp-relay"
     echo "no-software-attribute"
     echo "simple-log"
     echo "pidfile=$runtime/turnserver.pid"

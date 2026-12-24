@@ -68,7 +68,7 @@ Everything is set with environment variables.
 | `TURN_LOG` | `false` | `true` sends coturn's log, with client addresses, to the container log. |
 | `TURN_PROVIDER`, `TURN_URLS` | `coturn` | For another TURN service, set `TURN_ENABLED=false` and either `TURN_URLS` (comma-separated `turn:` URLs of a coturn that shares `TURN_AUTH_SECRET`) or `TURN_PROVIDER=cloudflare` with `CLOUDFLARE_TURN_TOKEN_ID` and `CLOUDFLARE_TURN_API_TOKEN`. |
 | `UPLOAD_DAILY_GB` | `100` | Upload volume per day for everyone. Uploads are kept for 1 hour, 24 hours or 7 days, as the sender chooses, and every upload counts once for each day it is kept (a 7-day upload counts seven times its size), so this is roughly the disk space uploads can take. |
-| `UPLOAD_CLIENT_DAILY_GB` | `5` | Upload volume per day for one client (IPv4 address or IPv6 /64), counted the same way. |
+| `UPLOAD_CLIENT_DAILY_GB` | `5` | Upload volume per day for one client (IPv4 address or IPv6 /64), counted the same way. As the day fills up, a client may use only the same fraction of what others left over, and one network (IPv6 /48 or IPv4 /24) may use twice this amount. |
 | `UPLOAD_MONTHLY_GB`, `UPLOAD_MONTHLY_FILES` | `1000`, `500000` | Monthly upload ceilings. |
 | `SHORTENER_URL`, `SHORTENER_TOKEN` | none | The `/api/shorten` endpoint of a deployed [`workers/shortener`](../workers/shortener/src/index.ts) and the token it expects. Without them links stay long. |
 | `SITE_NAME` | `encrypt.click` | Optional white-label display name for page titles, meta, PWA name and UI copy. The navbar and footer still show **encrypt.click** (the product). Crypto protocol labels stay `encrypt.click/…` so shares and rooms stay compatible. Leave unset on the official deploy. |
@@ -87,7 +87,7 @@ Everything is set with environment variables.
 | 3478 | UDP, TCP | TURN. |
 | 49152-49251 | UDP | TURN relay range. |
 
-Calls never connect browsers directly. The client sets `iceTransportPolicy: 'relay'`, so all call media goes through TURN, which also keeps participants' IP addresses from reaching each other. A working TURN relay is therefore required for calls, and every participant holds one port from the range, so 100 ports carry about 50 participants at once. Widen the range for bigger instances; with host networking that costs nothing. Media stays end-to-end encrypted: every audio and video frame is sealed in the browser with AES-256-GCM under keys only the call members hold, inside DTLS-SRTP, and the relay never reaches private, loopback or reserved addresses.
+Calls never connect browsers directly. The client sets `iceTransportPolicy: 'relay'`, so all call media goes through TURN, which also keeps participants' IP addresses from reaching each other. A working TURN relay is therefore required for calls, and every participant holds one port from the range, so 100 ports carry about 50 participants at once. Widen the range for bigger instances; with host networking that costs nothing. Media stays end-to-end encrypted: every audio and video frame is sealed in the browser with AES-256-GCM under keys only the call members hold, inside DTLS-SRTP, and the relay carries UDP only and never reaches private, loopback or reserved addresses.
 
 The bundled coturn denies private, loopback and other reserved peer ranges (see `docker/entrypoint.sh`). Two machines on the same LAN that share one relay therefore only reach each other through the relay's public address: set `TURN_EXTERNAL_IP` to it (required with port mappings or any NAT) and make sure the relay port range is reachable on that address. A relay that advertises a private address cannot carry calls between peers on private networks.
 
@@ -188,7 +188,7 @@ pnpm run build:node
 node scripts/verify-deployment.mjs https://your.host
 ```
 
-The script compares every listed file, the response headers from `_headers` (including the CSP script hashes) and the `_redirects` rules with what the host really serves, prints `OK` or each mismatch, and exits 1 on any mismatch. `--dist` points it at another build output, `--verbose` lists every file.
+The script compares every listed file (translated pages in their own language), the response headers from `_headers` (including the CSP script hashes) and the `_redirects` rules with what the host really serves, prints `OK` or each mismatch, and exits 1 on any mismatch. `--dist` points it at another build output, `--verbose` lists every file.
 
 - **Same commit, same operating system.** The client files are byte-identical when built from the same commit with the same `pnpm-lock.yaml` on Linux (the official deployment is built on Ubuntu with the Node version in `.nvmrc`). On Windows the bundler lays the files out differently, so build in WSL or Docker: `docker run --rm -v "$PWD":/src -w /src node:24 sh -c "corepack enable && pnpm install --frozen-lockfile && pnpm run build:node"`. Pass the commit and its date to `docker build` as `--build-arg COMMIT_SHA=$(git rev-parse HEAD) --build-arg SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)` so the image records them.
 - **Line endings.** The repository forces LF in `.gitattributes`, so a Windows checkout hashes like a Linux one.
