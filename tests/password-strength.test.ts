@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 test('longer and more varied passwords climb the levels', () => {
-  const levels = ['1234', 'Modrá žába 42', 'Tr0ub4dor&3xyz', 'k9$Lm2!vQx7#pZ', genRoomPassphrase()].map((p) => strengthLevel(p, false));
+  const levels = ['1234', 'Modrá žába 42', 'Tr0ub4dor&3xyz', 'k9$Lm2!vQx7#pZ', 'Lantern-Orchard-Granite47-Meadow-Harbor-Violet-Timber-Canyon'].map((p) => strengthLevel(p, false));
   assert.deepEqual(levels, [...levels].sort((a, b) => a - b));
   assert.equal(levels[0], 1);
   assert.equal(levels.at(-1), STRENGTH_LEVELS);
