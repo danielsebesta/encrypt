@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pixelReveal, refuse } from '../../lib/motion';
   import { readLimited } from '../../lib/httpLimits';
   import Icon from '../Icon.svelte';
   import { onMount, onDestroy, tick } from 'svelte';
@@ -22,8 +23,11 @@
   import QrScanner from '../QrScanner.svelte';
   import ProgressPulse from '../ProgressPulse.svelte';
   import { t } from '../../lib/t';
+  import { burnFrame, playFrames, scrambleTail } from '../../lib/scramble';
+  import { prefersReducedMotion } from '../../lib/appPrefs';
+  import { haptic } from '../../lib/haptics';
   import ShareLinkFacts from '../share/ShareLinkFacts.svelte';
-  import { isCapsuleFragment, parseShareFragment, splitShareKey, viewOnceMarker, type ShareLink } from '../../lib/shareLink';
+  import { isCapsuleFragment, parseShareFragment, receiveFragment, splitShareKey, viewOnceMarker, type ShareLink } from '../../lib/shareLink';
   import { parseShareDrop } from '../../lib/shareDrop';
   import { loadSharePassword } from '../../lib/sharePasswordVault';
   import { roundTime, unlockTimeSecret } from '../../lib/timelock';
@@ -448,22 +452,12 @@
     }
   }
 
-  const SCRAMBLE_GLYPHS = '!<>-_\\/[]{}=+*^?#';
   let revealText = '';
   let revealOn = false;
-  let revealRaf = 0;
-
-  function scrambleTail(text: string, from: number, cap: number): string {
-    let out = text.slice(0, from);
-    for (let i = from; i < cap; i++) {
-      out += text[i] === '\n' ? '\n' : SCRAMBLE_GLYPHS[(Math.random() * SCRAMBLE_GLYPHS.length) | 0];
-    }
-    return out;
-  }
+  let cancelReveal = () => {};
 
   function stopReveal() {
-    if (revealRaf) cancelAnimationFrame(revealRaf);
-    revealRaf = 0;
+    cancelReveal();
     revealOn = false;
     revealText = '';
   }
@@ -473,18 +467,7 @@
     if (typeof window === 'undefined' || window.matchMedia('(prefers-reduced-motion: reduce)').matches || text.length > 2000) return;
     const cap = Math.min(text.length, 400);
     revealOn = true;
-    revealText = scrambleTail(text, 0, cap);
-    const started = performance.now();
-    const frame = (now: number) => {
-      const resolved = Math.floor(Math.min((now - started) / 320, 1) * cap);
-      if (resolved >= cap) {
-        stopReveal();
-        return;
-      }
-      revealText = scrambleTail(text, resolved, cap);
-      revealRaf = requestAnimationFrame(frame);
-    };
-    revealRaf = requestAnimationFrame(frame);
+    cancelReveal = playFrames(320, (progress) => { revealText = scrambleTail(text, Math.floor(progress * cap), cap); }, stopReveal);
   }
 
   $: revealSource = openedFileName ? '' : openedText;
@@ -580,6 +563,22 @@
   let linkDraft = '';
   let linkError = '';
   let burnedNotice = '';
+  let burnText = '';
+  $: opened = !!(openedText || openedFileName);
+  $: if (opened) haptic('success');
+  let cancelBurn = () => {};
+  $: playBurn(burnedNotice);
+
+  const BURN_MS = 350;
+  const BURN_CHARS = 48;
+
+  function playBurn(notice: string) {
+    cancelBurn();
+    burnText = '';
+    if (!notice || typeof window === 'undefined' || prefersReducedMotion()) return;
+    const link = `${location.host}/u#${hashPayload}`.slice(0, BURN_CHARS);
+    cancelBurn = playFrames(BURN_MS, (progress) => { burnText = burnFrame(link, progress); }, () => { burnText = ''; });
+  }
   let passkeyLoading = false;
   let pickFileDragging = false;
   let pickLinkEntry: HTMLButtonElement | undefined;
@@ -664,6 +663,7 @@
   }
 
   onDestroy(() => {
+    cancelBurn();
     transferMeter.dispose();
     stopReveal();
   });
@@ -738,7 +738,7 @@
     pushDebug(`Page opened: path=${window.location.pathname}, hashLength=${hash.length}`);
     const queryPayload = new URLSearchParams(window.location.search).get('p');
     if (hash.length > 1) {
-      installFragment(safeDecode(hash.slice(1)), queryPayload !== null);
+      installFragment(receiveFragment(safeDecode(hash), queryPayload && safeDecode(queryPayload)), queryPayload !== null);
       pushDebug(`Hash payload detected (${hashPayload.length} chars)`);
     } else if (queryPayload) {
       installFragment(safeDecode(queryPayload), true);
@@ -971,6 +971,7 @@
     } catch (e: any) {
       console.error('Decrypt error', e);
       error = e instanceof Notice ? e.message : t(dict, 'tools.decryptForm.errorDecryptFailed');
+      if (!(e instanceof Notice)) void tick().then(() => refuse(document.getElementById('decrypt-pass')));
       pushDebug(`Decrypt failed: ${e?.message || 'unknown error'}`);
     } finally {
       activeKemSecret?.fill(0);
@@ -1261,7 +1262,7 @@
       </button>
     </div>
   {:else if entryMode === 'link'}
-    <button type="button" class="btn-ghost btn-sm justify-self-start" on:click={backToPick}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
+    <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" on:click={backToPick}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
     <form class="stack" on:submit|preventDefault={applyLinkDraft}>
       <div class="field">
         <label class="label" for="decrypt-link">{t(dict, 'tools.decryptForm.empty.linkLabel')}<span class="label__required" aria-hidden="true">*</span></label>
@@ -1286,10 +1287,10 @@
       <button type="submit" class="btn btn-block">{t(dict, 'tools.decryptForm.empty.linkApply')}</button>
     </form>
   {:else if entryMode === 'scan'}
-    <button type="button" class="btn-ghost btn-sm justify-self-start" bind:this={viewBackButton} on:click={backToPick}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
+    <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" bind:this={viewBackButton} on:click={backToPick}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
     <QrScanner {dict} />
   {:else}
-    <button type="button" class="btn-ghost btn-sm justify-self-start" bind:this={viewBackButton} disabled={loading} on:click={() => { resetReceiveState(); backToPick(); }}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
+    <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" bind:this={viewBackButton} disabled={loading} on:click={() => { resetReceiveState(); backToPick(); }}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
     <div class="grid gap-3 *:min-w-0 sm:grid-cols-2">
       {#if encryptedFile}
         <div class="dropzone dropzone--active">
@@ -1324,7 +1325,11 @@
   {/if}
 
   {#if burnedNotice}
-    <p class="status status--warn">{burnedNotice}</p>
+    <p class="status status--warn burn-notice">
+      <Icon name="flame" />
+      <span class:burn-notice__text--waiting={!!burnText}>{burnedNotice}</span>
+      {#if burnText}<span class="burn-notice__link" aria-hidden="true">{burnText}</span>{/if}
+    </p>
   {/if}
   <p class="sr-only" role="status">{resultAnnouncement}</p>
 
@@ -1344,6 +1349,8 @@
           </div>
         {/if}
         <button class="btn btn-block" type="submit" aria-busy={loading} disabled={!keyReady}><Icon name="key" />{t(dict, 'tools.decryptForm.key.unlock')}</button>
+      {:else if linkCarriedKey && !passwordError}
+        <button class="btn btn-block" type="submit" aria-busy={loading}><Icon name="lock-keyhole-open" />{t(dict, 'tools.decryptForm.open')}</button>
       {:else}
       <div class="field">
         <label class="label" for="decrypt-pass">{t(dict, 'tools.decryptForm.passwordLabel')}<span class="label__required" aria-hidden="true">*</span></label>
@@ -1367,7 +1374,7 @@
           <p id="decrypt-pass-error" class="field-error" role="alert">{passwordError}</p>
         {/if}
         {#if hasHash}
-          <button type="button" class="btn-ghost btn-sm justify-self-start" aria-busy={passkeyLoading} disabled={loading} on:click={fillPasswordFromPasskey}><Icon name="key" />{t(dict, 'tools.decryptForm.passkeyUnlock')}</button>
+          <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" aria-busy={passkeyLoading} disabled={loading} on:click={fillPasswordFromPasskey}><Icon name="key" />{t(dict, 'tools.decryptForm.passkeyUnlock')}</button>
         {/if}
       </div>
 
@@ -1424,7 +1431,7 @@
     <div class="stack">
       <p class="status status--ok">{t(dict, 'tools.decryptForm.fileDecrypted')} {openedFileName}</p>
       {#if previewType === 'image'}
-        <img src={openedFileUrl} alt={openedFileName} class="max-w-full rounded-lg border border-line-soft" />
+        <img src={openedFileUrl} alt={openedFileName} use:pixelReveal class="max-w-full rounded-lg border border-line-soft" />
       {:else if previewType === 'video' && openedFileUrl}
         {#key openedFileUrl}
           <video controls class="max-w-full rounded-lg border border-line-soft" use:loadMedia={openedFileUrl}></video>

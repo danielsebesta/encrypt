@@ -71,14 +71,16 @@
   import { forgetContacts } from '../../lib/contacts';
   import KeysPanel from '../keys/KeysPanel.svelte';
   import { PANIC_FLAG, beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, wipeRoomStorage } from '../../lib/appWipe';
+  import { inviteIntro, inviteText } from '../../lib/inviteText';
   import { takeRoomKeyFromHash } from '../../lib/roomLinkKey';
   import { asButton, asFieldError, asMenu, asSlider, asSwitch } from '../../lib/konstaA11y';
   import { identiconBackground } from '../../lib/identicon';
   import { copyText } from '../../lib/clipboard';
-  import { checkRoomPassword, roomPasswordOk, RETENTION_CHOICES, formatDuration, type ChatMode } from '../../lib/chatRoomSettings';
+  import { acceptWeakBoard, checkRoomPassword, roomPasswordOk, RETENTION_CHOICES, formatDuration, type ChatMode } from '../../lib/chatRoomSettings';
   import PasswordChecklist, { type PasswordRule } from '../PasswordChecklist.svelte';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
   import { genRoomPassphrase } from '../../lib/roomPassphrase';
+  import { suggestRoomName } from '../../lib/roomSuggestion';
   import { languages, locales, type Locale } from '../../lib/languages';
   import { t } from '../../lib/t';
   import { installSheetSwipe } from '../../lib/sheetSwipe';
@@ -221,8 +223,9 @@
   let newRoomPassword = $state('');
   let newRoomKind = $state<'chat' | 'whiteboard'>('chat');
   let newRoomAttempted = $state(false);
+  let newRoomWeakOk = $state(false);
   const newRoomNameError = $derived(newRoomAttempted && !normalizeRoomId(newRoomName));
-  const newPwInvalid = $derived(newRoomAttempted && !roomPasswordOk(newRoomPassword.trim(), normalizeRoomId(newRoomName)));
+  const newPwInvalid = $derived(newRoomAttempted && !roomPasswordOk(newRoomPassword.trim(), normalizeRoomId(newRoomName)) && !(newRoomWeakOk && newRoomPassword.trim()));
   const newPwChecks = $derived(checkRoomPassword(newRoomPassword, normalizeRoomId(newRoomName)));
   const newPwRules = $derived<PasswordRule[]>([
     { ok: newPwChecks.length, label: t(dict, 'common.passwordRuleLength') },
@@ -254,6 +257,7 @@
 
   let openOverlays: Record<string, boolean> = {};
   let childOverlay = $state(false);
+  let boardInvite = $state<() => void>();
   let closeChildOverlay = $state<() => boolean>(() => false);
   let childGuardTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -668,6 +672,7 @@
     newRoomName = '';
     newRoomPassword = '';
     newRoomAttempted = false;
+    newRoomWeakOk = false;
     newRoomMode = defaultRoomMode;
     showNewPw = false;
     newPwShownByUser = false;
@@ -677,6 +682,8 @@
   }
 
   function openNewRoom(kind: 'chat' | 'whiteboard') {
+    newRoomName = suggestRoomName();
+    newRoomPassword = genRoomPassphrase();
     newRoomKind = kind;
     newRoomMode = defaultRoomMode;
     newRoomSheetOpen = true;
@@ -975,16 +982,17 @@
   async function shareRoom() {
     const url = window.location.href;
     const title = activeRoomLabel || activeRoomId;
+    const kind = roomCallState.active ? 'call' : 'chat';
     if (typeof navigator !== 'undefined' && 'share' in navigator) {
       try {
-        await navigator.share({ title, url });
+        await navigator.share({ title, text: inviteIntro(dict, kind, true), url });
         return;
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
       }
     }
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(inviteText(dict, kind, url, true));
       showToast(`${t(dict, 'common.shareLink')} – ${t(dict, 'common.copied')}`, 'success');
     } catch {
       showToast(t(dict, 'app.error'));
@@ -1198,7 +1206,8 @@
     const id = normalizeRoomId(newRoomName);
     const password = newRoomPassword.trim();
     newRoomAttempted = true;
-    if (!id || !roomPasswordOk(password, id)) {
+    const strong = roomPasswordOk(password, id);
+    if (!id || (!strong && !(newRoomWeakOk && password))) {
       triggerHaptic('warning');
       void focusFirstInvalid(document.querySelector('[data-app-overlay="newRoom"]'));
       return;
@@ -1210,8 +1219,9 @@
     try {
       if (newRoomKind === 'whiteboard') {
         sessionStorage.setItem(`wb-pw:${id}`, password);
+        if (!strong) acceptWeakBoard(sessionStorage, id);
       } else {
-        sessionStorage.setItem('chat-room-config', JSON.stringify({ mode, authMode: 'password', createdAt: Date.now(), v: 3 }));
+        sessionStorage.setItem('chat-room-config', JSON.stringify({ mode, authMode: 'password', createdAt: Date.now(), v: 3, weakOk: !strong }));
         sessionStorage.setItem('chat-share-password', password);
         sessionStorage.setItem(`chat-pw:${id}`, password);
       }
@@ -2260,8 +2270,9 @@
         <button
           type="button"
           class="app-nav-btn shrink-0 w-11 h-11 flex items-center justify-center {platform === 'ios' ? 'rounded-full' : 'text-primary rounded-lg'}"
-          onclick={shareRoom}
-          aria-label={t(dict, 'common.shareLink')}
+          onclick={() => boardInvite?.()}
+          aria-label={t(dict, 'whiteboard.inviteTitle')}
+          aria-haspopup="dialog"
         >
           <AppIcons name={shareIcon} size={20} />
         </button>
@@ -2342,6 +2353,7 @@
             onConnStatus={(s) => (roomConn = s)}
             onHaptic={triggerHaptic}
             bind:requestReconnect={roomReconnect}
+            bind:requestInvite={boardInvite}
             onOverlayChange={onChildOverlay}
             bind:closeOverlay={closeChildOverlay}
             onClearRequest={(doClear) => {
@@ -2992,7 +3004,7 @@
           </ListInput>
         </List>
         <div class="app-pass-rules">
-          <PasswordChecklist id="app-new-pw-rules" label={t(dict, 'common.passwordRules')} rules={newPwRules} {dict} invalid={newPwInvalid} />
+          <PasswordChecklist id="app-new-pw-rules" label={t(dict, 'common.passwordRules')} rules={newPwRules} {dict} invalid={newPwInvalid} filled={!!newRoomPassword.trim()} password={newRoomPassword} bind:weakOk={newRoomWeakOk} room />
         </div>
         {#if newRoomKind === 'chat'}
           <List strong inset class="m-0! app-choices" role="radiogroup" aria-label={t(dict, 'chat.retention')} onkeydown={onNewRoomModeKeys}>

@@ -55,10 +55,10 @@
     <progress class="progress" max="1" value={progress} aria-label={t(dict, 'common.uploadChallenge.title')}></progress>
   {/if}
   {#snippet actions()}
+    <button type="button" class="btn-secondary" onclick={() => { open = false; }}>{t(dict, 'common.uploadChallenge.cancel')}</button>
     {#if failed}
       <button type="button" class="btn" onclick={prove}>{t(dict, 'common.uploadChallenge.retry')}</button>
     {/if}
-    <button type="button" class="btn-secondary" onclick={() => { open = false; }}>{t(dict, 'common.uploadChallenge.cancel')}</button>
   {/snippet}
 </Modal>
 

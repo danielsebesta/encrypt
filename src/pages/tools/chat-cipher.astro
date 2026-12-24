@@ -12,15 +12,16 @@ const clientDict = toolClientDict(dict, 'tools.chatCipher');
 <Layout
   title={t(dict, 'tools.chatCipher.meta.title')}
   description={t(dict, 'tools.chatCipher.meta.description')}
+  app={t(dict, 'tools.chatCipher.h1')}
 >
-  <div class="page">
+  <div class="page page--form">
     <header class="page-head">
       <h1 class="page-title">{t(dict, 'tools.chatCipher.h1')}</h1>
       <p class="page-lead">{t(dict, 'tools.chatCipher.subtitle')}</p>
+      <ToolAbout dict={dict} prefix="tools.chatCipher" />
     </header>
     <div class="panel">
       <ChatCipherView client:idle dict={clientDict} pageLang={locale} />
     </div>
-    <ToolAbout dict={dict} prefix="tools.chatCipher" />
   </div>
 </Layout>

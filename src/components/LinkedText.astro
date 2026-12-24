@@ -1,0 +1,16 @@
+---
+import { linkedParts } from '../lib/aboutLinks';
+
+interface Props {
+  text: string;
+}
+
+const parts = linkedParts(Astro.props.text);
+---
+
+{parts.map(({ text, href }) => {
+  if (!href) return text;
+  return href.startsWith('https:')
+    ? <a href={href} class="link" target="_blank" rel="noopener noreferrer">{text}</a>
+    : <a href={href} class="link">{text}</a>;
+})}

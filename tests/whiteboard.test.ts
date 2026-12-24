@@ -109,6 +109,8 @@ test('board chat items are bounded and well-formed', () => {
     _pk: `${'k'.repeat(42)}A.${'h'.repeat(42)}A`, _pq: `${'q'.repeat(1749)}A`, _sig: `${'s'.repeat(85)}A`, _pqsig: `${'p'.repeat(3226)}A`,
   };
   assert.equal(validBoardChatItem(ok), true);
+  assert.equal(validBoardChatItem({ ...ok, nick: 'Dan' }), true);
+  assert.equal(validBoardChatItem({ ...ok, nick: 'Dan <b>' }), false);
   assert.equal(validBoardChatItem({ ...ok, _sig: undefined }), false);
   assert.equal(validBoardChatItem({ ...ok, _pqsig: undefined }), false);
   assert.equal(validBoardChatItem({ ...ok, _pq: undefined }), false);

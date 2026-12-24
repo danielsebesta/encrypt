@@ -19,10 +19,10 @@ export const prerender = true;
     <header class="page-head">
       <h1 class="page-title">{t(dict, 'keys.h1')}</h1>
       <p class="page-lead">{t(dict, 'keys.lead')}</p>
+      <ToolAbout dict={dict} prefix="keys" />
     </header>
     <div class="panel">
       <KeysPanel client:load dict={clientDict} />
     </div>
-    <ToolAbout dict={dict} prefix="keys" />
   </div>
 </Layout>

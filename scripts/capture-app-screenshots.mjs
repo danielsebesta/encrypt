@@ -142,8 +142,8 @@ async function ensureServer() {
   }
   console.log(`Starting Astro on ${BASE}…`);
   const child = spawn(
-    'pnpm',
-    ['exec', 'astro', 'dev', '--host', '127.0.0.1', '--port', String(port), '--force'],
+    process.execPath,
+    [join(root, 'node_modules', 'astro', 'bin', 'astro.mjs'), 'dev', '--host', '127.0.0.1', '--port', String(port), '--force'],
     {
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -153,7 +153,6 @@ async function ensureServer() {
         ASTRO_TELEMETRY_DISABLED: '1',
         ASTRO_SCREENSHOTS: '1',
       },
-      shell: true,
     },
   );
   let ready = false;
@@ -251,6 +250,14 @@ async function captureSuite(browser, device, platform, shots, barBg, sizes, sche
   }, [platform, scheme]);
   const page = await context.newPage();
   await page.emulateMedia({ colorScheme: scheme });
+  // The glass skin must not depend on the transparency setting of the machine that takes the pictures.
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setEmulatedMedia', {
+    features: [
+      { name: 'prefers-color-scheme', value: scheme },
+      { name: 'prefers-reduced-transparency', value: 'no-preference' },
+    ],
+  });
   const shotCss = chromeCss(barBg);
 
   for (const shot of shots) {

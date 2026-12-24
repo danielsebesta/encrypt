@@ -72,6 +72,13 @@ export function parseNickname(value: unknown): string | null {
   return typeof value === 'string' && NICKNAME_RE.test(value) ? value : null;
 }
 
+const PLAIN: Record<string, string> = { ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ø: 'o', Ø: 'O', ß: 'ss', æ: 'ae', Æ: 'AE' };
+
+/** Turns what someone types into a valid nickname: accents go, spaces become hyphens. */
+export function cleanNickname(input: string): string {
+  return input.replace(/[łŁđĐøØßæÆ]/g, (char) => PLAIN[char]).normalize('NFKD').replace(/\s+/g, '-').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24);
+}
+
 /** Trust and presence are tracked per label; the prefix keeps a nickname such as 1-2-3 apart from an alias key. */
 export function nicknameKey(nick: string): string {
   return `nick:${nick.toLowerCase()}`;

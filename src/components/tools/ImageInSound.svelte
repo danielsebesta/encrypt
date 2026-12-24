@@ -495,7 +495,7 @@
       {/if}
     </div>
 
-    <form class="stack" novalidate on:submit|preventDefault={mode === 'encode' ? encodeImage : decodeAudio}>
+    <form class="stack" class:tool-side={mode === 'decode'} novalidate on:submit|preventDefault={mode === 'encode' ? encodeImage : decodeAudio}>
       {#if mode === 'encode'}
         {#if carrierLoaded}
           <Field id="sound-strength" label={t(dict, 'tools.imageInSound.imageStrength')} hint={t(dict, 'tools.imageInSound.strengthHint')}>
@@ -503,7 +503,7 @@
               <output class="font-mono text-sm tabular-nums text-text" for="sound-strength">{Math.round(imageStrength * 100)}%</output>
             {/snippet}
             {#snippet children(control)}
-              <input {...control} type="range" min="0.1" max="1" step="0.05" aria-valuetext={`${Math.round(imageStrength * 100)}%`} bind:value={imageStrength} />
+              <input {...control} type="range" min="0.1" max="1" step="0.05" aria-valuetext={`${Math.round(imageStrength * 100)}%`} bind:value={imageStrength} style="--fill: {(imageStrength - 0.1) / 0.9}" />
             {/snippet}
           </Field>
         {/if}

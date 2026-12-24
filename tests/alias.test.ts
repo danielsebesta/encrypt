@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { aliasName, aliasKey, parseNickname, nicknameKey } from '../src/lib/alias';
+import { aliasName, aliasKey, cleanNickname, parseNickname, nicknameKey } from '../src/lib/alias';
 
 const dict = (locale: string) => JSON.parse(readFileSync(new URL(`../src/locales/${locale}.json`, import.meta.url), 'utf8'));
 
@@ -34,6 +34,14 @@ test('nicknames allow only letters, digits, - and _ up to 24 characters', () => 
   for (const bad of ['', ' Marek', 'Marek ', 'Ma rek', 'Mаrek', 'Marek​', 'a'.repeat(25), 42, null, undefined]) {
     assert.equal(parseNickname(bad), null, JSON.stringify(bad));
   }
+});
+
+test('whatever someone types becomes a nickname the rooms accept', () => {
+  assert.equal(cleanNickname('Žofie Nováková'), 'Zofie-Novakova');
+  assert.equal(cleanNickname('Łukasz Groß'), 'Lukasz-Gross');
+  assert.equal(cleanNickname('<b>dan</b>'), 'bdanb');
+  assert.equal(cleanNickname('🦊'), '');
+  for (const typed of ['Žofie Nováková', 'a'.repeat(60), 'ß'.repeat(24)]) assert.ok(parseNickname(cleanNickname(typed)), typed);
 });
 
 test('nickname trust keys ignore case and never collide with alias keys', () => {

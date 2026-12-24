@@ -17,22 +17,22 @@ test('HomeQuickStart reserves a pending shell while chat/whiteboard chunks load'
   assert.match(quickStart, /home-quickstart-pending/);
   assert.match(quickStart, /aria-busy="true"/);
   assert.match(globalCss, /\.home-quickstart-pending\s*\{[^}]*min-height:\s*20rem/);
-  assert.match(globalCss, /\.home-hero__form\s*\{[^}]*min-height:\s*28rem/);
+  assert.match(globalCss, /\.home-hero__form\s*\{[^}]*min-height:\s*26rem/);
 });
 
-test('landing page keeps the hero, use cases, lean app teaser and tools', () => {
+test('landing page is the hero with the tool and what it can do, a strip of other tools and a lean app teaser', () => {
   assert.match(indexPage, /home-hero/);
   assert.match(indexPage, /HomeQuickStart/);
-  assert.match(indexPage, /home-uses/);
+  for (const section of ['home-hero__points', 'home-tools']) assert.match(indexPage, new RegExp(section));
   assert.match(indexPage, /AppShowcase/);
   assert.match(indexPage, /home-app__showcase/);
-  assert.match(indexPage, /home-tools/);
-  assert.doesNotMatch(indexPage, /HomeBento|HomeTools|AppQr|home-trust|home-app__card/);
+  assert.ok((indexPage.match(/<section /g) ?? []).length <= 3, 'the home page stays short');
+  assert.doesNotMatch(indexPage, /FeatureTabs|HowItWorks|home-final|HomeBento|HomeTools|AppQr|home-trust|home-app__card/);
 });
 
 test('Install guide reserves a shell before device detection', () => {
   assert.match(installGuide, /install-now--pending/);
   assert.match(installGuide, /device === 'desktop'[\s\S]*install-now__qr[\s\S]*aria-busy=\{!qrSvg\}/);
   assert.match(globalCss, /\.install-now--pending\s*\{[^}]*min-height:\s*16rem/);
-  assert.match(globalCss, /\.share-form\s*\{[^}]*min-height:\s*26rem/);
+  assert.match(globalCss, /\.share-form\s*\{[^}]*min-height:\s*16rem/);
 });

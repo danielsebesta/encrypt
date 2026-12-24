@@ -1,14 +1,15 @@
 <script lang="ts">
+  import { glide } from '../ui/glide';
   import { onMount } from 'svelte';
   import { RETENTIONS, latestUploadUnlock, type Retention } from '../../lib/retention';
   import { t } from '../../lib/t';
   import Field from '../ui/Field.svelte';
+  import { roving } from '../ui/roving';
 
   export let dict: Record<string, string>;
   export let mode: 'link' | 'upload' | 'local' = 'link';
   export let retention: Retention;
   export let burn = false;
-  export let keyInLink = false;
   export let short = false;
   export let burnUnavailable = false;
   export let deadMan = false;
@@ -16,6 +17,8 @@
   export let effectiveRetention: Retention | null = retention;
   export let unlockError = '';
   export let recipients = false;
+  /** What most people change, or the rest. */
+  export let part: 'main' | 'more' = 'main';
 
   $: if (!unlockAt) deadMan = false;
 
@@ -37,31 +40,21 @@
   $: tooFar = upload && !!unlockAt && !effectiveRetention;
 </script>
 
-{#if mode !== 'local'}
-  <div class="grid gap-6">
+{#if mode !== 'local' && part === 'main'}
+  <div class="grid gap-5">
     {#if upload}
-      <Field label={t(dict, 'tools.shareForm.options.retention')} id="share-retention" class="sm:max-w-xs">
-        {#snippet children(control)}
-          <select class="input" bind:value={retention} {...control}>
-            {#each RETENTIONS as option}
-              <option value={option}>{t(dict, `tools.shareForm.options.retention${option}`)}</option>
-            {/each}
-          </select>
-        {/snippet}
-      </Field>
+      <div class="grid gap-2">
+        <span class="label" id="share-retention-label">{t(dict, 'tools.shareForm.options.retention')}</span>
+        <div class="choice-chips" role="radiogroup" aria-labelledby="share-retention-label" use:roving use:glide>
+          {#each RETENTIONS as option (option)}
+            <button type="button" class="chip" role="radio" aria-checked={retention === option} on:click={() => (retention = option)}>{t(dict, `tools.shareForm.options.retention${option}`)}</button>
+          {/each}
+        </div>
+      </div>
     {/if}
-
     {#if recipients}
       <p class="hint">{t(dict, 'tools.shareForm.options.recipientsHint')}</p>
     {:else}
-    <div class="grid">
-      <label class="check">
-        <input type="checkbox" bind:checked={keyInLink} aria-describedby="share-key-hint" />
-        <span>{t(dict, 'tools.shareForm.options.keyInLink')}</span>
-      </label>
-      <p id="share-key-hint" class="hint -mt-1.5">{t(dict, 'tools.shareForm.options.keyInLinkHint')}</p>
-    </div>
-
     <div class="grid">
       <label class="check">
         <input type="checkbox" bind:checked={burn} aria-describedby="share-burn-hint" disabled={burnUnavailable} />
@@ -74,7 +67,10 @@
         {/if}
       </div>
     </div>
-
+    {/if}
+  </div>
+{:else if mode !== 'local' && !recipients}
+  <div class="grid gap-5">
     <div class="grid gap-1.5">
       <Field
         label={t(dict, 'tools.shareForm.options.unlockAfter')}
@@ -98,6 +94,5 @@
       </label>
       <p id="share-dead-man-hint" class="hint -mt-1.5">{t(dict, 'tools.shareForm.options.deadManHint')}</p>
     </div>
-    {/if}
   </div>
 {/if}

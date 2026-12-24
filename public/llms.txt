@@ -30,6 +30,8 @@ Contact: hello@encrypt.click for general questions. Security reports: security@e
 - [Keys](https://encrypt.click/keys): Recipient keys and identity cards
 - [Install](https://encrypt.click/install): Mobile and desktop app install guide
 - [Security & privacy](https://encrypt.click/security): What the server can and cannot see
+- [About](https://encrypt.click/about): Who builds it, how to verify it and how to help
+- [What's new](https://encrypt.click/changelog): Notable changes in plain words
 - [Licenses](https://encrypt.click/licenses): Open-source icon, font, and dependency credits
 
 ## Tools

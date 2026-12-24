@@ -20,7 +20,10 @@ const MANIFEST_NAME = 'build-integrity.json';
 const LOCALE_PREFIX = /^\/(?:cs|de|es|fr|sk|pl)(?=\/|$)/;
 const NOT_SERVED = new Set(['/_headers', '/_redirects', '/_routes.json', '/_worker.js', '/.assetsignore']);
 const MISSING_PAGE = '/__verify-deployment-missing-page';
-const STAR_BADGE = /(?<=GitHub)<span[^>]*>\xe2\x98\x85 [\d,]+<\/span>(?=<\/a>)/g;
+// Only the digits: the icon beside them still has to match.
+const STAR_BADGE = /(?<=<span class="site-footer__stars"[^>]*><svg\b[^>]*>(?:<path\b[^>]*>)+<\/svg>)[\d,]+(?=<\/span>)/g;
+// A build that could not reach GitHub has no badge at all. Plain shapes and digits only, so nothing active can hide in it.
+const WHOLE_BADGE = /<span class="site-footer__stars"(?: data-astro-cid-\w+)?><svg(?: (?:xmlns|viewBox|width|height|focusable|class|aria-hidden)="[^"<>]*"| data-astro-cid-\w+)*>(?:<path(?: (?:fill|d)="[^"<>]*")+\s*\/>)+<\/svg>[\d,]+<\/span>/g;
 // Cloudflare appends a bot-detection snippet to every HTML response when JavaScript Detections is on. The CSP has no nonce
 // for it, so browsers refuse to run it. It comes in the two loaders below; only its per-request values vary. A nonce in
 // the CSP would let it run, which the header comparison reports.
@@ -100,12 +103,14 @@ function stripFromHtml(publicPath, buffer, pattern) {
 
 const withoutCloudflare = (publicPath, buffer) => stripFromHtml(publicPath, buffer, CLOUDFLARE_INJECTION);
 const withoutStars = (publicPath, buffer) => stripFromHtml(publicPath, buffer, STAR_BADGE);
+const withoutBadge = (publicPath, buffer) => stripFromHtml(publicPath, buffer, WHOLE_BADGE);
+const hasBadge = (buffer) => buffer.includes('site-footer__stars"');
 const withoutUids = (publicPath, buffer) => stripFromHtml(publicPath, buffer, ISLAND_UID);
-const NORMALIZERS = { stars: withoutStars, uids: withoutUids };
 
 function explainDifference(publicPath, a, b) {
+  const normalizers = { stars: hasBadge(a) === hasBadge(b) ? withoutStars : withoutBadge, uids: withoutUids };
   for (const names of [['stars'], ['uids'], ['stars', 'uids']]) {
-    const normalize = (buffer) => names.reduce((current, name) => NORMALIZERS[name](publicPath, current), buffer);
+    const normalize = (buffer) => names.reduce((current, name) => normalizers[name](publicPath, current), buffer);
     if (sha256(normalize(a)) === sha256(normalize(b))) return names;
   }
   return null;

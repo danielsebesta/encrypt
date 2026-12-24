@@ -14,7 +14,7 @@ const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 
 const INLINE = '(function(){document.documentElement.className="js"})();';
 const page = (title: string, stars: string) => `<!doctype html><html><head><title>${title}</title><script>${INLINE}</script><script src="/_astro/app.abc.js" defer></script><link rel="stylesheet" href="/_astro/app.abc.css"></head><body><astro-island uid="Z1nUMGC" component-url="/_astro/app.abc.js"></astro-island><a href="https://github.com/o/r">GitHub${stars}</a></body></html>\n`;
-const starBadge = (count: string) => `<span data-astro-cid-x>★ ${count}</span>`;
+const starBadge = (count: string) => `<span class="site-footer__stars" data-astro-cid-x><svg class="icon" viewBox="0 0 24 24"><path d="M0 0h1"/></svg>${count}</span>`;
 
 const FILES: Record<string, string | Buffer> = {
   'index.html': page('home', starBadge('30')),
@@ -209,6 +209,31 @@ test('a different GitHub star count in the footer is the only HTML difference to
   const tampered = await check(build.client, other);
   assert.equal(tampered.status, 1, tampered.out);
   assert.match(tampered.out, /mismatch: \/index\.html/);
+});
+
+test('a build that could not reach GitHub has no star badge, and only a plain badge may be missing', async () => {
+  const build = newBuild();
+  const without = (badge: string) => liveCopy(build, (client) => {
+    const file = path.join(client, 'index.html');
+    writeFileSync(file, readFileSync(file, 'utf8').replace(starBadge('30'), badge));
+  });
+  const result = await check(build.client, without(''));
+  assert.equal(result.status, 0, result.out);
+  assert.match(result.out, /1 identical except the GitHub star count/);
+
+  const icon = await check(build.client, without(starBadge('30').replace('M0 0h1', 'M0 0h2')));
+  assert.equal(icon.status, 1, icon.out);
+
+  const plain = newBuild();
+  const index = path.join(plain.client, 'index.html');
+  const badged = liveCopy(plain, (client) => {
+    const file = path.join(client, 'index.html');
+    writeFileSync(file, readFileSync(file, 'utf8').replace(starBadge('30'), starBadge('30').replace('<path d', '<path onload="alert(1)" d')));
+  });
+  writeFileSync(index, readFileSync(index, 'utf8').replace(starBadge('30'), ''));
+  const active = await check(plain.client, badged);
+  assert.equal(active.status, 1, active.out);
+  assert.match(active.out, /mismatch: \/index\.html/);
 });
 
 const cloudflareWrapper = (inner: string, open = '<script>') => `${open}(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');${inner}b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script>`;

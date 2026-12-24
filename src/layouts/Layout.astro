@@ -11,6 +11,10 @@ import { getGithubStars } from '../lib/githubStars';
 import { PRODUCT_NAME, isWhitelabeled, siteContact, siteHello, siteName, siteOrigin } from '../lib/siteBrand';
 
 type Props = {
+  /** What a link preview shows when someone receives this address; the page keeps its own title. */
+  invite?: 'share' | 'chat' | 'board' | 'capsule';
+  /** The tool this page is, described to search engines as a free application of its own. */
+  app?: string;
   title?: string;
   description?: string;
   ogImage?: string;
@@ -31,7 +35,9 @@ const brand = siteName();
 const {
   title = t(dict, 'meta.defaultTitle'),
   description = t(dict, 'meta.defaultDescription'),
-  ogImage = new URL('/og.png?v=11', site).href,
+  invite,
+  app,
+  ogImage = new URL(invite ? `/og-${invite}.png?v=3` : '/og.png?v=13', site).href,
   canonical,
   mainClass = '',
   background = true,
@@ -39,6 +45,8 @@ const {
   jsonLdExtra = [],
 } = Astro.props;
 
+const previewTitle = invite ? t(dict, `og.${invite}.title`) : title;
+const previewDescription = invite ? t(dict, `og.${invite}.description`) : description;
 const path = Astro.url.pathname;
 const cleanPath = getLocalePath(path, 'en');
 const canonicalUrl = canonical || new URL(cleanPath, site).href;
@@ -101,6 +109,7 @@ const siteJsonLd = {
 			operatingSystem: 'Any',
 			browserRequirements: 'Requires JavaScript. Requires Web Crypto API.',
 			isAccessibleForFree: true,
+			featureList: ['share', 'chat', 'board'].map((id) => t(dict, `home.features.${id}.title`)),
 			keywords: [
 				'end-to-end encryption',
 				'encrypted file sharing',
@@ -125,6 +134,18 @@ const siteJsonLd = {
 				url: 'https://sebesta.dev',
 			},
 		},
+		...(app ? [{
+			'@type': 'SoftwareApplication',
+			'@id': `${canonicalUrl}#app`,
+			name: app,
+			url: canonicalUrl,
+			description,
+			applicationCategory: 'SecurityApplication',
+			operatingSystem: 'Any',
+			isAccessibleForFree: true,
+			offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+			isPartOf: { '@id': `${baseOrigin}/#webapp` },
+		}] : []),
 		...jsonLdExtra,
 	],
 };
@@ -163,16 +184,17 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 		<link rel="canonical" href={canonicalUrl} />
 		<meta property="og:type" content="website" />
 		<meta property="og:url" content={brandUrl} />
-		<meta property="og:title" content={title} />
-		<meta property="og:description" content={description} />
+		<meta property="og:title" content={previewTitle} />
+		<meta property="og:description" content={previewDescription} />
 		<meta property="og:image" content={ogImage} />
 		<meta property="og:image:width" content="1200" />
 		<meta property="og:image:height" content="630" />
+		<meta property="og:image:alt" content={previewTitle} />
 		<meta property="og:locale" content={locale} />
 		<meta property="og:site_name" content={brand} />
 		<meta name="twitter:card" content="summary_large_image" />
-		<meta name="twitter:title" content={title} />
-		<meta name="twitter:description" content={description} />
+		<meta name="twitter:title" content={previewTitle} />
+		<meta name="twitter:description" content={previewDescription} />
 		<meta name="twitter:image" content={ogImage} />
 		<meta name="theme-color" content="#f9faef" media="(prefers-color-scheme: light)" />
 		<meta name="theme-color" content="#11140e" media="(prefers-color-scheme: dark)" />
@@ -305,7 +327,7 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 				data-install-ios={t(dict, 'pwa.notice.installIos')}
 				data-install-android={t(dict, 'pwa.notice.installAndroid')}
 			>
-				<img class="app-shot app-shot--xs pwa-notice__shot" src="/screens/ios-chats-dark.webp?v=1" alt="" width="52" height="113" decoding="async" />
+				<img class="app-shot app-shot--xs pwa-notice__shot" src="/screens/ios-chats-dark.webp?v=2" alt="" width="52" height="113" decoding="async" />
 				<div class="pwa-notice__body min-w-0 flex-1">
 					<p data-pwa-notice-text></p>
 					<a class="pwa-notice__cta" href="/install">{t(dict, 'pwa.notice.cta')}</a>
@@ -323,8 +345,8 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 			{!isHome && !isInstall && <div id="pwa-promo" class="pwa-promo hidden">
 				<div class="pwa-promo__inner">
 					<div class="pwa-promo__shots" aria-hidden="true">
-						<img class="app-shot app-shot--sm" src="/screens/ios-chats-dark.webp?v=1" alt="" width="72" height="156" decoding="async" />
-						<img class="app-shot app-shot--sm" src="/screenshot-android-hub-settings.png?v=10" alt="" width="72" height="156" decoding="async" />
+						<img class="app-shot app-shot--sm" src="/screens/ios-chats-dark.webp?v=2" alt="" width="72" height="156" decoding="async" />
+						<img class="app-shot app-shot--sm" src="/screenshot-android-hub-settings.png?v=11" alt="" width="72" height="156" decoding="async" />
 					</div>
 					<div class="pwa-promo__copy min-w-0 flex-1">
 						<p class="pwa-promo__title">{t(dict, 'pwa.promo.title')}</p>
@@ -345,6 +367,8 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 					<a href="/keys">{t(dict, 'home.footer.keys')}</a>
 					<a href="/install">{t(dict, 'home.footer.install')}</a>
 					<a href="/security">{t(dict, 'home.footer.security')}</a>
+					<a href="/about">{t(dict, 'home.footer.about')}</a>
+					<a href="/changelog">{t(dict, 'home.footer.changelog')}</a>
 					<a href="mailto:hello@encrypt.click">{t(dict, 'home.footer.contact')}</a>
 					<a href={repoUrl} target="_blank" rel="noopener noreferrer">
 						<Icon name="github" /><span class="site-footer__label">GitHub</span>
@@ -361,7 +385,7 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 				</p>
 			</div>
 		</footer>
-		<script is:inline src="/ui.js?v=ui-v11" defer></script>
+		<script is:inline src="/ui.js?v=ui-v12" defer></script>
 		<script is:inline src="/pwa.js?v=pwa-v4" defer></script>
 	</body>
 </html>

@@ -1,8 +1,12 @@
 <script lang="ts">
-  import { ListItem, MenuList, MenuListItem, Popover } from 'konsta/svelte';
+  import LockIcon from '../ui/LockIcon.svelte';
+  import MorphIcon from '../ui/MorphIcon.svelte';
+  import { pulse } from '../../lib/motion';
+  import { haptic } from '../../lib/haptics';
+  import { ListItem, MenuList, MenuListItem, Popover, Sheet } from 'konsta/svelte';
   import { syncAnswerDelay } from '../../lib/whiteboardSyncElection';
   import { ReplayWindow, safeColor } from "../../lib/roomAccess";
-  import { loadAlias, newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, type Alias } from "../../lib/alias";
+  import { loadAlias, newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, loadNickname, nicknameKey, parseNickname, type Alias } from "../../lib/alias";
   import { onMount, onDestroy, tick } from 'svelte';
   import PartySocket from 'partysocket';
   import * as Y from 'yjs';
@@ -17,7 +21,7 @@
   import type { SigningIdentity } from '../../lib/roomSignature';
   import { loadRoomIdentity, loadTrustTable, saveTrustTable } from '../../lib/chatIdentity';
   import { parseMarkdown, revealSpoilers } from '../../lib/chatMarkdown';
-  import { parseBurnSuffix, roomPasswordOk } from '../../lib/chatRoomSettings';
+  import { parseBurnSuffix, roomPasswordOk, weakBoardAccepted } from '../../lib/chatRoomSettings';
   import {
     DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES,
     admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, mergeBoardImport, takeBoardPassword, BoardSyncQueue, BoardSnapshot,
@@ -28,7 +32,10 @@
   import type { IconName } from '../../lib/iconManifest';
   import SaveRoomButton from './SaveRoomButton.svelte';
   import RoomInviteCard from './RoomInviteCard.svelte';
-  import { takeRoomKeyFromHash } from '../../lib/roomLinkKey';
+  import { takeRoomKeyFromHash, withRoomKey } from '../../lib/roomLinkKey';
+  import { copyText } from '../../lib/clipboard';
+  import { dropLockPass, readLockPass, saveLockPass } from '../../lib/roomLock';
+  import { inviteText } from '../../lib/inviteText';
   import Icon from '../Icon.svelte';
   import Modal from '../Modal.svelte';
   import Field from '../ui/Field.svelte';
@@ -49,6 +56,7 @@
   export let onConnStatus: ((status: 'connected' | 'connecting' | 'loading' | 'offline') => void) | undefined = undefined;
   export let onHaptic: ((type: 'light' | 'medium' | 'success' | 'warning') => void) | undefined = undefined;
   export let requestReconnect = () => {};
+  export let requestInvite = () => {};
   export let onOverlayChange: ((open: boolean) => void) | undefined = undefined;
   export let closeOverlay: () => boolean = () => false;
 
@@ -117,13 +125,16 @@
   let ws: PartySocket | null = null;
   let cryptoKey: CryptoKey | null = null;
   const alias: Alias = typeof localStorage === 'undefined' ? newAlias() : loadAlias(roomId);
-  const identity = { name: aliasName(dict, alias), color: aliasColor(alias), key: aliasKey(alias) };
+  const nickname = typeof localStorage === 'undefined' ? null : loadNickname(roomId);
+  const identity = { name: nickname || aliasName(dict, alias), color: aliasColor(alias), key: nickname ? nicknameKey(nickname) : aliasKey(alias) };
+  const me = { alias: aliasWire(alias), ...(nickname ? { nick: nickname } : {}) };
 
-  // Every payload is signed, so a sender is named only by a validated alias; free-form names and colors would let a member pass as someone else.
+  // Every payload is signed, so a sender is named only by a validated alias or nickname; free-form names and colors would let a member pass as someone else.
   function senderInfo(p: any) {
     const al = parseAlias(p?.alias) ?? undefined;
-    const name = al ? aliasName(dict, al) : t(dict, 'whiteboard.guest');
-    return { name, color: al ? aliasColor(al) : safeColor(undefined), alias: al, key: al ? aliasKey(al) : 'guest' };
+    const nick = parseNickname(p?.nick);
+    const name = nick || (al ? aliasName(dict, al) : t(dict, 'whiteboard.guest'));
+    return { name, color: al ? aliasColor(al) : safeColor(undefined), alias: al, key: nick ? nicknameKey(nick) : al ? aliasKey(al) : 'guest' };
   }
 
   let boardKey: SigningIdentity | null = null;
@@ -165,7 +176,7 @@
     reportConn();
   };
   let verified = false;
-  let verifying = false;
+  let verifying = true;
   let needsPassword = false;
   let passwordInput = '';
   let passwordError = '';
@@ -177,8 +188,11 @@
   let myConnId = '';
 
   let sharePassword = '';
-  let shareDismissed = false;
-  let shareOpen = true;
+  let readyOpen = false;
+  let readyCopied = false;
+  let readyTimer: ReturnType<typeof setTimeout> | undefined;
+  let inviteOpen = false;
+  let inviteQr = false;
   let backupOpen = false;
   let clearConfirmOpen = false;
   let pendingClear: (() => void) | null = null;
@@ -228,8 +242,9 @@
   let themeId: 'light' | 'dark' = 'light';
   let styleOpen = false;
   let menuOpen = false;
-  $: if (appMode) onOverlayChange?.(menuOpen || styleOpen);
+  $: if (appMode) onOverlayChange?.(menuOpen || styleOpen || inviteOpen);
   closeOverlay = () => {
+    if (inviteOpen) { inviteOpen = false; return true; }
     if (menuOpen) { menuOpen = false; return true; }
     if (styleOpen) { styleOpen = false; return true; }
     return false;
@@ -254,6 +269,7 @@
   let pageHidden = false;
 
   let roomLocked = false;
+  let lockedOut = false;
 
   function genId(): string {
     const arr = crypto.getRandomValues(new Uint8Array(8));
@@ -269,6 +285,7 @@
       linkKey: takeRoomKeyFromHash,
     });
     sharePassword = share;
+    readyOpen = !!share;
     if (password) {
       passwordInput = password;
       await enterWithPassword(password);
@@ -298,6 +315,7 @@
   }
 
   function labelName(key: string): string {
+    if (key.startsWith('nick:')) return key.slice(5);
     return senderInfo({ alias: key.split('-').map(Number) }).name;
   }
 
@@ -321,7 +339,7 @@
       await setupIdentity();
       // Left or wiped while the key was derived: nothing may be stored for this board any more.
       if (destroyed) return;
-      canCreate = roomPasswordOk(pwd, roomId);
+      canCreate = roomPasswordOk(pwd, roomId) || weakBoardAccepted(sessionStorage, roomId);
       boardMissing = false;
       needsPassword = false;
       acceptedPassword = pwd;
@@ -700,6 +718,27 @@
     return location.href;
   }
 
+  $: invitePassword = sharePassword || (verified ? passwordInput.trim() : '');
+
+  function openInvite(qr = false) {
+    inviteQr = qr;
+    inviteOpen = true;
+    readyOpen = false;
+    styleOpen = false;
+    menuOpen = false;
+  }
+  requestInvite = () => openInvite();
+
+  async function copyInvite() {
+    if (!(await copyText(inviteText(dict, 'board', withRoomKey(roomLink(), sharePassword))))) {
+      openInvite();
+      return;
+    }
+    readyCopied = true;
+    clearTimeout(readyTimer);
+    readyTimer = setTimeout(() => { readyOpen = false; }, 1500);
+  }
+
   function scheduleSyncAnswer(newcomer: string) {
     const delay = syncAnswerDelay(myConnId, newcomer, onlineUsers.map(u => u.id), !!(store.size || ychat.length));
     if (delay !== null) boardSync.request(newcomer, delay);
@@ -724,8 +763,8 @@
       resetMembership();
       connected = true;
       const rejoin = verified;
-      socketSend(JSON.stringify({ type: 'join', token: accessToken }), true);
-      const verifyPayload = await seal('verify', { alias: aliasWire(alias) });
+      socketSend(JSON.stringify({ type: 'join', token: accessToken, pass: readLockPass(channelId) }), true);
+      const verifyPayload = await seal('verify', me);
       if (verifyPayload) socketSend(JSON.stringify({ type: 'envelope', kind: 'verify', payload: verifyPayload, id: 'verify-' + genId() }), true);
       if (rejoin && ydoc && (store.size || ychat.length)) boardSync.request('');
     });
@@ -733,6 +772,12 @@
     ws.addEventListener('close', (event) => {
       if (event.code === 4008 && event.reason === 'ROOM_FULL') {
         roomFull = true;
+        verifying = false;
+        try { ws?.close(); } catch {}
+      }
+      if (event.code === 4001) {
+        dropLockPass(channelId);
+        lockedOut = true;
         verifying = false;
         try { ws?.close(); } catch {}
       }
@@ -768,6 +813,8 @@
       myConnId = data.connId || '';
       serverPresence = data.presence;
       roomLocked = !!data.locked;
+      lockedOut = false;
+      if (!roomLocked) dropLockPass(channelId);
       if (verifying && serverPresence <= 1) {
         if (!canCreate && !boardHasContent()) {
           verifying = false;
@@ -790,8 +837,8 @@
       return;
     }
     if (data.type === 'presence') { serverPresence = data.count; return; }
-    if (data.type === 'locked') { roomLocked = true; return; }
-    if (data.type === 'unlocked') { roomLocked = false; return; }
+    if (data.type === 'locked') { roomLocked = true; settled('lock'); readyOpen = false; saveLockPass(channelId, data.pass); return; }
+    if (data.type === 'unlocked') { roomLocked = false; settled('unlock'); dropLockPass(channelId); return; }
     if (data.type === 'peer-leave') {
       session.leave(data.id);
       boardSync.cancel(data.id);
@@ -819,7 +866,7 @@
       if (data.kind === 'cursor') {
         if (!present()) return;
         const who = senderInfo(body);
-        const warn = !trust.note(signer, who.key, who.name);
+        const warn = !trust.note(signer, who.key, who.name, who.alias);
         if (Number.isFinite(body.x) && Number.isFinite(body.y)) upsertCursor(from, body.x as number, body.y as number, who, signer, warn);
         if ('laser' in body) {
           remoteScribbles.set(from, { list: sanitizeScribbles(body.laser), at: Date.now() });
@@ -853,9 +900,9 @@
       if (data.kind === 'verify') {
         if (session !== peers || !session.greet(from)) return;
         const who = senderInfo(body);
-        addOnlineUser(from, who, signer, !trust.note(signer, who.key, who.name));
+        addOnlineUser(from, who, signer, !trust.note(signer, who.key, who.name, who.alias));
         if (verified && ws) {
-          const ack = await seal('verify-ack', { alias: aliasWire(alias) });
+          const ack = await seal('verify-ack', me);
           if (!present()) return;
           if (ack) socketSend(JSON.stringify({ type: 'envelope', kind: 'verify-ack', payload: ack, id: 'vack-' + genId() }), true);
           scheduleSyncAnswer(from);
@@ -866,7 +913,7 @@
       if (data.kind === 'verify-ack') {
         if (!present()) return;
         const who = senderInfo(body);
-        addOnlineUser(from, who, signer, !trust.note(signer, who.key, who.name));
+        addOnlineUser(from, who, signer, !trust.note(signer, who.key, who.name, who.alias));
         return;
       }
     } catch {}
@@ -911,10 +958,6 @@
     onlineUsers = clear(onlineUsers);
   }
 
-  function memberAlias(member: BoardMember): Alias | undefined {
-    return parseAlias(member.key.split('-').map(Number)) ?? undefined;
-  }
-
   $: keyWarnings = memberList.filter((m) => !m.trusted).length;
 
   function pushRemoteScribbles() {
@@ -926,6 +969,11 @@
       else all.push(...entry.list);
     }
     editor.setRemoteScribbles(all);
+  }
+
+  function settled(kind: 'lock' | 'unlock') {
+    haptic(kind === 'lock' ? 'medium' : 'light');
+    if (kind === 'lock') pulse(rootEl);
   }
 
   function toggleLock() {
@@ -948,7 +996,7 @@
     }
     cursorSending = true;
     try {
-      const body: Record<string, unknown> = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, alias: aliasWire(alias) };
+      const body: Record<string, unknown> = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, ...me };
       if (laser) body.laser = laser;
       const payload = await seal('cursor', body);
       if (!payload || !socketSend(JSON.stringify({ type: 'envelope', kind: 'cursor', payload, id: 'c-' + genId() }))) return;
@@ -1356,10 +1404,11 @@
     const target = e.target as Element | null;
     if (styleOpen && !target?.closest('[data-wb-style]')) styleOpen = false;
     if (menuOpen && !target?.closest('[data-wb-menu]')) menuOpen = false;
+    if (readyOpen && target?.closest('.wb-board')) readyOpen = false;
   }
 
   function onWindowKeydown(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || backupOpen || clearConfirmOpen) return;
+    if (e.key !== 'Escape' || backupOpen || clearConfirmOpen || inviteOpen) return;
     if (chatOpen) {
       chatOpen = false;
       document.getElementById('wb-chat-trigger')?.focus();
@@ -1380,7 +1429,7 @@
   function toChatView(item: BoardChatItem, signer: string): ChatView {
     const who = senderInfo(item);
     const mine = signer === myPk;
-    const warn = !mine && !!trust && !trust.note(signer, who.key, who.name);
+    const warn = !mine && !!trust && !trust.note(signer, who.key, who.name, who.alias);
     return { id: item.id, html: parseMarkdown(item.text), name: who.name, color: who.color, mine, at: item.at, pk: signer, warn };
   }
 
@@ -1435,9 +1484,10 @@
     const raw = chatInput.trim().slice(0, BOARD_CHAT_MAX_TEXT);
     if (!raw || !ydoc || !boardKey) return;
     const burn = parseBurnSuffix(raw);
-    const draft: UnsignedBoardChatItem = { id: genId(), text: burn ? burn.text : raw, alias: aliasWire(alias), at: Date.now() };
+    const draft: UnsignedBoardChatItem = { id: genId(), text: burn ? burn.text : raw, ...me, at: Date.now() };
     if (burn) draft.ttl = burn.ttl;
     chatInput = '';
+    chatInputEl?.focus();
     let item: BoardChatItem;
     try { item = await signBoardItem(boardKey, draft, channelId); } catch { return; }
     if (burn) {
@@ -1548,18 +1598,19 @@
     if (persistTimer) clearTimeout(persistTimer);
     if (laserTimer) clearTimeout(laserTimer);
     if (noticeTimer) clearTimeout(noticeTimer);
+    clearTimeout(readyTimer);
     ydoc?.destroy();
   });
 </script>
 
 <div class="wb-container" class:wb-container--fullscreen={isFullscreen} bind:this={rootEl}>
-  {#if roomFull}
+  {#if roomFull || lockedOut}
     <div class="wb-center">
       <div class="stack w-full max-w-xs text-center">
-        {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name="users" size={20} /></span>{/if}
-        <ToolStatus tone="error">{t(dict, 'whiteboard.roomFull')}</ToolStatus>
-        <p class="hint">{t(dict, 'whiteboard.roomFullDetail')}</p>
-        <button type="button" class="btn btn-block" on:click={() => { roomFull = false; verifying = true; try { ws?.reconnect(); } catch {} }}>{t(dict, 'whiteboard.roomFullRetry')}</button>
+        {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name={lockedOut ? 'lock' : 'users'} size={20} /></span>{/if}
+        <ToolStatus tone={lockedOut ? 'warn' : 'error'}>{t(dict, lockedOut ? 'common.roomLock.outTitle' : 'whiteboard.roomFull')}</ToolStatus>
+        <p class="hint">{t(dict, lockedOut ? 'common.roomLock.outDetail' : 'whiteboard.roomFullDetail')}</p>
+        <button type="button" class="btn btn-block" on:click={() => { roomFull = false; lockedOut = false; verifying = true; try { ws?.reconnect(); } catch {} }}>{t(dict, 'whiteboard.roomFullRetry')}</button>
         {#if appMode}
           <button type="button" class="btn-secondary btn-block" on:click={() => onExitApp?.()}>{t(dict, 'common.back')}</button>
         {/if}
@@ -1582,7 +1633,7 @@
             <a class="btn-secondary btn-block" href={`/whiteboard?name=${encodeURIComponent(roomId)}`}>{t(dict, 'whiteboard.boardMissingCreate')}</a>
           {/if}
         {/if}
-        <Field label={t(dict, 'whiteboard.password')} hideLabel error={passwordError}>
+        <Field label={t(dict, 'whiteboard.password')} hideLabel={appMode} error={passwordError}>
           {#snippet children(control)}
             <input
               {...control}
@@ -1611,31 +1662,6 @@
     </div>
 
   {:else}
-    {#if sharePassword && !shareDismissed}
-      <div class="wb-share-banner">
-        <div class="wb-share-banner__bar">
-          <button type="button" class="btn-ghost btn-sm" aria-expanded={shareOpen} aria-controls="wb-share-card" on:click={() => { shareOpen = !shareOpen; }}>
-            <Icon name={shareOpen ? 'chevron-up' : 'chevron-down'} />{t(dict, 'chat.inviteCard.share')}
-          </button>
-          {#if !shareOpen}
-            <button type="button" class="btn-ghost btn-icon btn-sm" on:click={() => { shareDismissed = true; }} aria-label={t(dict, 'chat.inviteCard.dismiss')} title={t(dict, 'chat.inviteCard.dismiss')}>
-              <Icon name="x" />
-            </button>
-          {/if}
-        </div>
-        <div id="wb-share-card" hidden={!shareOpen}>
-          <RoomInviteCard
-            {dict}
-            title={roomId}
-            url={roomLink()}
-            password={sharePassword}
-            warning={t(dict, 'whiteboard.sharePasswordWarning')}
-            onDismiss={() => { shareDismissed = true; }}
-          />
-        </div>
-      </div>
-    {/if}
-
     <div class="wb-stage" use:stageHeight>
       <div
         class="wb-board"
@@ -1696,7 +1722,21 @@
         {/if}
       </div>
 
+      {#if readyOpen}
+        <div class="wb-pill wb-ready" role="group" aria-label={t(dict, 'whiteboard.ready')}>
+          <span class="wb-ready__text" role="status">{t(dict, 'whiteboard.ready')}</span>
+          <button type="button" class="btn-secondary btn-sm" on:click={copyInvite}><MorphIcon done={readyCopied} />{t(dict, readyCopied ? 'common.copied' : 'chat.inviteCard.copyInvite')}</button>
+          <button type="button" class="btn-ghost btn-sm btn-icon" on:click={() => openInvite(true)} aria-label={t(dict, 'common.send.qr')} title={t(dict, 'common.send.qr')}><Icon name="qr-code" /></button>
+          <button type="button" class="btn-ghost btn-sm btn-icon" on:click={() => { readyOpen = false; }} aria-label={t(dict, 'chat.inviteCard.dismiss')} title={t(dict, 'chat.inviteCard.dismiss')}><Icon name="x" /></button>
+        </div>
+      {/if}
+
       <div class="wb-bar wb-bar--end">
+        {#if !appMode}
+          <button type="button" class="btn wb-pill wb-btn--solo wb-invite" aria-haspopup="dialog" title={t(dict, 'whiteboard.inviteTitle')} on:click={() => openInvite()}>
+            <Icon name="users" size={20} /><span class="wb-invite__text">{t(dict, 'whiteboard.invite')}</span>
+          </button>
+        {/if}
         <span class="wb-anchor">
         <button
           id="wb-chat-trigger"
@@ -1885,29 +1925,29 @@
       </div>
 
       {#if chatOpen}
-        <section id="wb-chat" class="wb-chat popover" aria-labelledby="wb-chat-title">
-          <header class="wb-chat__head">
-            <h2 id="wb-chat-title" class="wb-chat__title">{t(dict, 'whiteboard.chat')}</h2>
-            <button type="button" class="btn-ghost btn-icon btn-sm wb-btn" on:click={toggleChat} aria-label={t(dict, 'whiteboard.chatClose')} title={t(dict, 'whiteboard.chatClose')}>
-              <Icon name="x" size={16} />
-            </button>
-          </header>
-          <ol class="wb-chat__list" bind:this={chatListEl} use:revealSpoilers aria-live="polite" aria-labelledby="wb-chat-title" tabindex="0">
-            {#each chatView as m (m.id)}
-              <li class="wb-chat__msg" class:wb-chat__msg--mine={m.mine}>
-                <span class="wb-chat__name">
-                  <span class="wb-chat__swatch" style="background: {m.color}" aria-hidden="true"></span>
-                  {m.name}
-                  {#if m.warn}<button type="button" class="btn-ghost btn-sm text-warn wb-key-btn" title={t(dict, 'whiteboard.keyNewHint')} aria-describedby="wb-key-hint-{m.id}" on:click={togglePeople}><Icon name="triangle-exclamation-point" />{t(dict, 'whiteboard.keyNew')}</button><span id="wb-key-hint-{m.id}" class="sr-only">{t(dict, 'whiteboard.keyNewHint')}</span>{/if}
-                </span>
-                <div class="wb-chat__text chat-md">{@html m.html}</div>
-                {#if m.expiresAt}
-                  <span class="sr-only">{t(dict, 'whiteboard.chatDisappears')}</span>
-                  <span class="wb-chat__timer" title={t(dict, 'whiteboard.chatDisappears')} aria-hidden="true">{seconds.format(Math.max(0, Math.ceil((m.expiresAt - chatNow) / 1000)))}</span>
+        <section id="wb-chat" class="wb-chat popover" aria-label={t(dict, 'whiteboard.chat')}>
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <ol class="wb-chat__list wb-chat__log" class:wb-chat__log--empty={!chatView.length} bind:this={chatListEl} use:revealSpoilers aria-live="polite" aria-label={t(dict, 'whiteboard.chat')} tabindex={chatView.length ? 0 : undefined}>
+            {#each chatView as m, i (m.id)}
+              {@const first = chatView[i - 1]?.pk !== m.pk}
+              <li class="wb-chat__msg" class:wb-chat__msg--mine={m.mine} class:wb-chat__msg--first={first}>
+                {#if m.mine}
+                  <span class="sr-only">{t(dict, 'whiteboard.you')}:</span>
+                {:else if first}
+                  <span class="wb-chat__name">
+                    <span class="wb-chat__swatch" style="background: {m.color}" aria-hidden="true"></span>
+                    {m.name}
+                    {#if m.warn}<button type="button" class="btn-ghost btn-sm text-warn wb-key-btn" title={t(dict, 'whiteboard.keyNewHint')} aria-describedby="wb-key-hint-{m.id}" on:click={togglePeople}><Icon name="triangle-exclamation-point" />{t(dict, 'whiteboard.keyNew')}</button><span id="wb-key-hint-{m.id}" class="sr-only">{t(dict, 'whiteboard.keyNewHint')}</span>{/if}
+                  </span>
                 {/if}
+                <div class="wb-chat__text">
+                  <div class="chat-md">{@html m.html}</div>
+                  {#if m.expiresAt}
+                    <span class="sr-only">{t(dict, 'whiteboard.chatDisappears')}</span>
+                    <span class="wb-chat__timer" title={t(dict, 'whiteboard.chatDisappears')} aria-hidden="true">{seconds.format(Math.max(0, Math.ceil((m.expiresAt - chatNow) / 1000)))}</span>
+                  {/if}
+                </div>
               </li>
-            {:else}
-              <li class="empty wb-chat__empty">{t(dict, 'whiteboard.chatEmpty')}</li>
             {/each}
           </ol>
           <form class="wb-chat__form" on:submit|preventDefault={sendChat}>
@@ -1921,12 +1961,15 @@
               aria-label={t(dict, 'whiteboard.chatPlaceholder')}
               autocomplete="off"
               spellcheck="false"
+              enterkeyhint="send"
               data-lpignore="true"
               data-1p-ignore
             />
-            <button type="submit" class="btn-ghost btn-icon wb-btn" disabled={!chatInput.trim() || !connected} aria-label={t(dict, 'whiteboard.chatSend')} title={t(dict, 'whiteboard.chatSend')}>
-              <Icon name="send" size={20} />
-            </button>
+            {#if chatInput.trim()}
+              <button type="submit" class="btn-ghost btn-icon btn-sm wb-chat__send" disabled={!connected} aria-label={t(dict, 'whiteboard.chatSend')} title={t(dict, 'whiteboard.chatSend')}>
+                <Icon name="send" size={20} />
+              </button>
+            {/if}
           </form>
         </section>
       {/if}
@@ -1950,7 +1993,7 @@
             </li>
             {#each memberList as member (member.pk)}
               <li class="wb-member" class:wb-member--warn={!member.trusted}>
-                <span class="wb-avatar" style="background: {gradientFor(memberAlias(member), member.name)}" aria-hidden="true"></span>
+                <span class="wb-avatar" style="background: {gradientFor(member.alias, member.name)}" aria-hidden="true"></span>
                 <div class="min-w-0 flex-1">
                   <p class="wb-member__name">
                     {member.name}
@@ -2007,8 +2050,8 @@
           {/if}
         </div>
         {#snippet actions()}
-          <button type="submit" class="btn" aria-busy={backupBusy} disabled={backupBusy}>{t(dict, backupMode === 'export' ? 'whiteboard.encryptedExportAction' : 'whiteboard.encryptedImportAction')}</button>
           <button type="button" class="btn-secondary" disabled={backupBusy} on:click={closeBackupDialog}>{t(dict, 'rooms.cancel')}</button>
+          <button type="submit" class="btn" aria-busy={backupBusy} disabled={backupBusy}>{t(dict, backupMode === 'export' ? 'whiteboard.encryptedExportAction' : 'whiteboard.encryptedImportAction')}</button>
         {/snippet}
       </Modal>
       <Modal
@@ -2024,8 +2067,8 @@
         onclose={() => { if (clearConfirmed) pendingClear?.(); clearConfirmed = false; pendingClear = null; }}
       >
         {#snippet actions()}
-          <button type="submit" class="btn-danger">{t(dict, 'whiteboard.clear')}</button>
           <button type="button" class="btn-secondary" on:click={() => { clearConfirmOpen = false; }}>{t(dict, 'rooms.cancel')}</button>
+          <button type="submit" class="btn-danger">{t(dict, 'whiteboard.clear')}</button>
         {/snippet}
       </Modal>
       {#if notice}
@@ -2109,6 +2152,7 @@
           </span>
           {#if keyWarnings}<Icon name="triangle-exclamation-point" class="wb-key-mark" />{/if}
         </button>
+        {#if !appMode}<span class="wb-room" title={roomId}>{roomId}</span>{/if}
         <span class="wb-counter">{t(dict, 'whiteboard.shapes')}: {shapeCount}</span>
         {#if syncProgress}
           <span class="wb-counter" role="status">{t(dict, 'whiteboard.syncing').replace('{received}', String(syncProgress.received)).replace('{total}', String(syncProgress.total))}</span>
@@ -2118,25 +2162,45 @@
         type="button"
         class="btn-ghost btn-sm wb-lock"
         aria-pressed={roomLocked}
-        title={t(dict, roomLocked ? 'whiteboard.unlockHint' : 'whiteboard.lockHint')}
+        title={t(dict, roomLocked ? 'common.roomLock.unlockHint' : 'common.roomLock.lockHint')}
         on:click={toggleLock}
       >
-        <Icon name={roomLocked ? 'lock' : 'lock-open'} />
-        <span class="wb-lock__text">{t(dict, 'whiteboard.lock')}</span>
+        <LockIcon locked={roomLocked} />
+        <span class="wb-lock__text">{t(dict, 'common.roomLock.lock')}</span>
       </button>
     </div>
   {/if}
 </div>
 
+{#if appMode}
+  <Sheet opened={inviteOpen} inert={!inviteOpen} onBackdropClick={() => { inviteOpen = false; }} class="app-sheet pb-safe" role="dialog" aria-modal="true" aria-label={t(dict, 'whiteboard.inviteTitle')}>
+    <div class="app-sheet__handle"></div>
+    <div class="app-invite-sheet">
+      <RoomInviteCard {dict} {appMode} kind="board" title={t(dict, 'whiteboard.inviteTitle')} url={roomLink()} password={invitePassword} onUnlock={roomLocked ? toggleLock : null} onDismiss={() => { inviteOpen = false; }} />
+    </div>
+  </Sheet>
+{:else if inviteOpen}
+  <Modal open {dict} class="invite-modal" title={t(dict, 'whiteboard.inviteTitle')} badge={roomId} initialFocus="[data-handoff-copy]" onclose={() => { inviteOpen = false; }}>
+    <RoomInviteCard {dict} kind="board" url={roomLink()} password={invitePassword} startQr={inviteQr} onUnlock={roomLocked ? toggleLock : null} />
+  </Modal>
+{/if}
+
 <style>
   .wb-container {
     display: flex;
     flex-direction: column;
-    height: clamp(22rem, calc(100dvh - 8.5rem), 1300px);
+    height: max(22rem, calc(100dvh - 5.75rem));
     border-radius: 8px;
     overflow: hidden;
     border: 1px solid var(--line-soft);
     background: var(--surface);
+  }
+  @media (max-width: 639px) {
+    .wb-container {
+      height: max(22rem, calc(100dvh - 5rem));
+      border-inline: 0;
+      border-radius: 0;
+    }
   }
   .wb-container--fullscreen {
     height: 100dvh;
@@ -2183,7 +2247,7 @@
     pointer-events: none;
     z-index: 2;
   }
-  .wb-bar--start { left: 0.5rem; right: 10.5rem; }
+  .wb-bar--start { left: 0.5rem; right: 13rem; }
   .wb-bar--end { right: 0.5rem; z-index: 3; }
 
   .wb-pill {
@@ -2380,8 +2444,8 @@
     position: absolute;
     top: 3.75rem;
     right: 0.5rem;
-    bottom: 4.5rem;
-    width: min(20rem, calc(100% - 1rem));
+    width: min(18rem, calc(100% - 1rem));
+    max-height: min(20rem, calc(100% - 8.5rem));
     display: flex;
     flex-direction: column;
     z-index: 4;
@@ -2409,21 +2473,40 @@
     gap: 0.5rem;
     padding: 0.75rem;
   }
-  .wb-chat__msg {
-    max-width: 90%;
-    align-self: flex-start;
-    display: grid;
+  .wb-chat__log {
     gap: 0.125rem;
-    padding: 0.375rem 0.625rem;
-    border-radius: 8px;
-    background: var(--surface-2);
-    font-size: 0.875rem;
-    line-height: 1.45;
-    color: var(--text);
-    word-break: break-word;
+    padding: 0.5rem 0.5rem 0;
+  }
+  .wb-chat__log--empty {
+    padding: 0;
+  }
+  .wb-chat__msg {
+    display: grid;
+    justify-items: start;
+    gap: 0.125rem;
+    max-width: 88%;
+    align-self: flex-start;
+  }
+  .wb-chat__msg--first:not(:first-child) {
+    margin-top: 0.375rem;
   }
   .wb-chat__msg--mine {
     align-self: flex-end;
+  }
+  .wb-chat__text {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.25rem 0.625rem;
+    border-radius: 8px;
+    background: var(--line-soft);
+    font-size: 0.875rem;
+    line-height: 1.45;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .wb-chat__msg--mine .wb-chat__text {
     background: var(--accent-weak);
   }
   .wb-chat__name {
@@ -2431,9 +2514,10 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.25rem;
+    padding-inline: 0.125rem;
     font-size: 0.75rem;
-    font-weight: 600;
-    color: var(--text);
+    font-weight: 500;
+    color: var(--muted);
   }
   .wb-chat__name .wb-key-btn { padding-inline: 0.5rem; }
   .wb-chat__swatch {
@@ -2445,7 +2529,7 @@
     border: 1px solid var(--line);
   }
   .wb-chat__timer {
-    justify-self: end;
+    flex: none;
     font-size: 0.75rem;
     font-weight: 500;
     color: var(--muted);
@@ -2511,20 +2595,23 @@
     gap: 0.5rem;
   }
   .wb-chat__form {
-    display: flex;
+    display: grid;
     align-items: center;
-    gap: 0.25rem;
     padding: 0.5rem;
-    border-top: 1px solid var(--line-soft);
   }
   .wb-chat__input {
-    flex: 1;
-    min-width: 0;
+    grid-area: 1 / 1;
+    padding-right: 2.75rem;
+  }
+  .wb-chat__send {
+    --btn-fg: var(--accent);
+    grid-area: 1 / 1;
+    justify-self: end;
+    margin-right: 0.25rem;
   }
 
   @container (max-width: 560px) {
     .wb-pill.wb-zoom { display: none; }
-    .wb-chat { bottom: 7rem; }
   }
 
   @container (max-width: 374px) {
@@ -2534,29 +2621,57 @@
     }
   }
 
-  .wb-share-banner {
-    flex: none;
-    max-height: min(60%, 24rem);
-    overflow-y: auto;
-    padding: 0.25rem 0.75rem;
-    border-bottom: 1px solid var(--accent-line);
-    background: var(--accent-weak);
+  .wb-ready {
+    position: absolute;
+    top: 0.5rem;
+    left: 50%;
+    max-width: calc(100% - 1rem);
+    padding-left: 0.75rem !important;
+    white-space: nowrap;
+    transform: translateX(-50%);
+    animation: wb-ready-in var(--duration-base, 180ms) var(--ease-out);
+    z-index: 2;
   }
-  @media (max-width: 399px), (max-height: 479px) {
-    .wb-share-banner {
-      max-height: min(60%, 16rem);
+  .wb-ready__text {
+    margin-right: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+  @keyframes wb-ready-in {
+    from { opacity: 0; transform: translate(-50%, -0.5rem); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wb-ready { animation: none; }
+  }
+  @container (max-width: 1000px) {
+    .wb-ready { top: 4rem; }
+  }
+  .wb-ready :global(button) { flex: none; }
+  @container (max-width: 420px) {
+    .wb-ready { padding-left: 3px !important; }
+    .wb-ready__text {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
     }
   }
-  @media (min-width: 400px) and (min-height: 480px) and (max-height: 720px) {
-    .wb-share-banner {
-      max-height: min(42%, 16rem);
+  @container (max-width: 560px) {
+    .wb-invite { width: 2.5rem; padding: 0; }
+    .wb-invite__text {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
   }
-  .wb-share-banner__bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
+  @media (pointer: coarse) {
+    @container (max-width: 560px) {
+      .wb-invite { width: 2.75rem; }
+    }
   }
   .wb-footer {
     display: flex;
@@ -2597,7 +2712,15 @@
   }
   .wb-people-trigger[aria-expanded="true"] { background: var(--surface-2); }
 
+  .wb-room {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+  }
   .wb-counter {
+    flex: none;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }

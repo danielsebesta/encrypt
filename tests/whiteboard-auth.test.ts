@@ -46,6 +46,8 @@ test('stamp validation rejects other rooms, kinds, stale, future and malformed p
   assert.equal(validEnvelope({ ...ok, _id: 'x'.repeat(65) }, 'verify', ROOM, now), false);
   assert.equal(validEnvelope({ ...ok, _sentAt: Infinity }, 'verify', ROOM, now), false);
   assert.equal(validEnvelope({ ...ok, alias: [99, 2, 3] }, 'verify', ROOM, now), false);
+  assert.equal(validEnvelope({ ...ok, nick: 'Dan_1' }, 'verify', ROOM, now), true);
+  for (const nick of ['', 'a b', '<b>', 'x'.repeat(25), 7, null]) assert.equal(validEnvelope({ ...ok, nick }, 'verify', ROOM, now), false, String(nick));
   assert.equal(validEnvelope(stampEnvelope('doc', {}, ROOM, now), 'doc', ROOM, now), false);
   assert.equal(validEnvelope(stampEnvelope('doc-part', { data: 'AAAA' }, ROOM, now), 'doc-part', ROOM, now), true);
   assert.equal(validEnvelope(stampEnvelope('chat', {}, ROOM, now), 'chat', ROOM, now), false);
@@ -128,6 +130,15 @@ test('trust is first come per label, flags changed keys and lookalike names, and
   const again = new BoardTrust(table, { pk: 'me', key: '0-0-0', name: 'Calm Owl' });
   assert.equal(again.note('alice', '1-2-3', 'Swift Fox'), true);
   assert.equal(again.note('eve', '1-2-3', 'Swift Fox'), false);
+});
+
+test('a typed name on a board is guarded like a random one', () => {
+  const trust = new BoardTrust({}, { pk: 'me', key: 'nick:dan', name: 'Dan' });
+  assert.equal(trust.note('alice', 'nick:alice', 'Alice', { a: 1, n: 2, h: 3 }), true);
+  assert.deepEqual(trust.members.get('alice')?.alias, { a: 1, n: 2, h: 3 });
+  assert.equal(trust.note('mallory', 'nick:alice', 'ALICE'), false);
+  assert.equal(trust.note('mallory2', 'nick:a1ice', 'A1ice'), false);
+  assert.equal(trust.note('mallory3', 'nick:d-a-n', 'D-a-n'), false);
 });
 
 test('lookalike folds case, accents, spacing and common character swaps', () => {

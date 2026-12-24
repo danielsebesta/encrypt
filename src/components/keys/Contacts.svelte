@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FormActions from '../ui/FormActions.svelte';
   import { onMount, tick } from 'svelte';
   import Icon from '../Icon.svelte';
   import NewPassword from './NewPassword.svelte';
@@ -31,6 +32,7 @@
   let transfer: 'none' | 'export' | 'import' = 'none';
   let exportPassword = '';
   let exportAttempted = false;
+  let weakOk = false;
   let importInput: HTMLInputElement | undefined;
   let importFile: File | null = null;
   let importPassword = '';
@@ -130,7 +132,7 @@
   async function runExport() {
     if (busy) return;
     exportAttempted = true;
-    if (!strongPassword(exportPassword)) {
+    if (!strongPassword(exportPassword) && !(weakOk && exportPassword)) {
       document.getElementById('kc-export-password')?.focus();
       return;
     }
@@ -140,6 +142,7 @@
       saveBytes(await exportContacts(exportPassword), 'encrypt-click-contacts.encryptcontacts');
       exportPassword = '';
       exportAttempted = false;
+      weakOk = false;
       transfer = 'none';
       notice = t(dict, 'keys.contacts.exported');
     } catch {
@@ -197,12 +200,11 @@
         <div class="actions"><button type="button" class="btn-ghost" on:click={() => { opened = null; }}>{t(dict, 'common.close')}</button></div>
       {:else if opened.existing}
         <p class="status status--ok">{t(dict, 'keys.card.exists').replace('{name}', opened.existing.name)}</p>
-        <div class="actions max-sm:flex-col max-sm:items-stretch">
+        <FormActions back={t(dict, 'common.close')} onback={() => { opened = null; }}>
           {#if !opened.existing.verified}
             <button type="button" class="btn" disabled={!!busy} on:click={() => save(true)}><Icon name="shield-check" />{t(dict, 'keys.card.markVerified')}</button>
           {/if}
-          <button type="button" class="btn-ghost" on:click={() => { opened = null; }}>{t(dict, 'common.close')}</button>
-        </div>
+        </FormActions>
       {:else}
         <p class="hint">{t(dict, 'keys.card.compare')}</p>
         {#if opened.clash}
@@ -217,15 +219,14 @@
           <label class="label" for="kc-opened-name">{t(dict, 'keys.card.nameLabel')}</label>
           <input id="kc-opened-name" class="input" type="text" maxlength="40" bind:value={openedName} />
         </div>
-        <div class="actions max-sm:flex-col max-sm:items-stretch">
+        <FormActions back={t(dict, 'common.close')} onback={() => { opened = null; }}>
           {#if opened.clash}
             <button type="button" class="btn-secondary" aria-busy={busy === 'save'} disabled={!!busy} on:click={() => save(false, true)}>{t(dict, 'keys.card.saveAnyway')}</button>
           {:else}
-            <button type="button" class="btn" aria-busy={busy === 'save'} disabled={!!busy} on:click={() => save(true)}><Icon name="shield-check" />{t(dict, 'keys.card.saveVerified')}</button>
             <button type="button" class="btn-secondary" disabled={!!busy} on:click={() => save(false)}>{t(dict, 'keys.card.save')}</button>
+            <button type="button" class="btn" aria-busy={busy === 'save'} disabled={!!busy} on:click={() => save(true)}><Icon name="shield-check" />{t(dict, 'keys.card.saveVerified')}</button>
           {/if}
-          <button type="button" class="btn-ghost" on:click={() => { opened = null; }}>{t(dict, 'common.close')}</button>
-        </div>
+        </FormActions>
       {/if}
     </div>
   {/if}
@@ -263,8 +264,8 @@
                 <label class="label" for="kc-name-{contact.id}">{t(dict, 'keys.card.nameLabel')}</label>
                 <input id="kc-name-{contact.id}" class="input" type="text" maxlength="40" bind:value={editName} />
               </div>
+              <button type="button" class="btn-secondary btn-sm" on:click={() => { editing = ''; }}>{t(dict, 'common.back')}</button>
               <button type="submit" class="btn btn-sm">{t(dict, 'keys.me.renameSave')}</button>
-              <button type="button" class="btn-ghost btn-sm" on:click={() => { editing = ''; }}>{t(dict, 'common.back')}</button>
             </form>
           {:else}
             <div class="flex flex-wrap items-center gap-2">
@@ -279,16 +280,16 @@
             {#if confirmDeleteId === contact.id}
               <div class="flex flex-wrap items-center gap-2">
                 <span class="text-sm text-text">{t(dict, 'keys.contact.deleteConfirm').replace('{name}', contact.name)}</span>
+                <button type="button" class="btn-secondary btn-sm" on:click={() => { confirmDeleteId = ''; }}>{t(dict, 'common.back')}</button>
                 <button type="button" class="btn-danger btn-sm" on:click={() => remove(contact)}>{t(dict, 'keys.me.deleteYes')}</button>
-                <button type="button" class="btn-ghost btn-sm" on:click={() => { confirmDeleteId = ''; }}>{t(dict, 'common.back')}</button>
               </div>
             {:else}
-              <div class="flex flex-wrap gap-1">
-                <button type="button" class="btn-ghost btn-sm" aria-pressed={contact.verified} on:click={() => setVerified(contact, !contact.verified)}>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" class="btn-secondary btn-sm" aria-pressed={contact.verified} on:click={() => setVerified(contact, !contact.verified)}>
                   <Icon name="shield-check" />{t(dict, 'keys.contact.verify')}<span class="sr-only">: {contact.name}</span>
                 </button>
-                <button type="button" class="btn-ghost btn-sm" on:click={() => startEdit(contact)}><Icon name="pencil" />{t(dict, 'keys.me.rename')}<span class="sr-only">: {contact.name}</span></button>
-                <button type="button" class="btn-ghost btn-sm" on:click={() => { confirmDeleteId = contact.id; }}><Icon name="trash" />{t(dict, 'keys.contact.delete')}<span class="sr-only">: {contact.name}</span></button>
+                <button type="button" class="btn-secondary btn-sm" on:click={() => startEdit(contact)}><Icon name="pencil" />{t(dict, 'keys.me.rename')}<span class="sr-only">: {contact.name}</span></button>
+                <button type="button" class="btn-secondary btn-sm" on:click={() => { confirmDeleteId = contact.id; }}><Icon name="trash" />{t(dict, 'keys.contact.delete')}<span class="sr-only">: {contact.name}</span></button>
               </div>
             {/if}
           {/if}
@@ -299,11 +300,10 @@
 
   {#if transfer === 'export'}
     <form class="stack" novalidate on:submit|preventDefault={runExport}>
-      <NewPassword {dict} id="kc-export-password" label={t(dict, 'keys.contacts.filePassword')} hint={t(dict, 'keys.contacts.exportHint')} bind:value={exportPassword} attempted={exportAttempted} />
-      <div class="actions max-sm:flex-col max-sm:items-stretch">
+      <NewPassword {dict} id="kc-export-password" label={t(dict, 'keys.contacts.filePassword')} hint={t(dict, 'keys.contacts.exportHint')} bind:value={exportPassword} attempted={exportAttempted} bind:weakOk />
+      <FormActions back={t(dict, 'common.back')} onback={() => { transfer = 'none'; exportAttempted = false; }}>
         <button type="submit" class="btn" aria-busy={busy === 'export'} disabled={!!busy}><Icon name="download" />{t(dict, 'keys.contacts.export')}</button>
-        <button type="button" class="btn-ghost" on:click={() => { transfer = 'none'; exportAttempted = false; }}>{t(dict, 'common.back')}</button>
-      </div>
+      </FormActions>
     </form>
   {:else if transfer === 'import'}
     <form class="stack" novalidate on:submit|preventDefault={runImport}>
@@ -315,10 +315,9 @@
         <label class="label" for="kc-import-password">{t(dict, 'keys.contacts.filePassword')}</label>
         <input id="kc-import-password" class="input" type="password" autocomplete="off" bind:value={importPassword} />
       </div>
-      <div class="actions max-sm:flex-col max-sm:items-stretch">
+      <FormActions back={t(dict, 'common.back')} onback={() => { transfer = 'none'; }}>
         <button type="submit" class="btn" aria-busy={busy === 'import'} disabled={!!busy}><Icon name="upload" />{t(dict, 'keys.contacts.import')}</button>
-        <button type="button" class="btn-ghost" on:click={() => { transfer = 'none'; }}>{t(dict, 'common.back')}</button>
-      </div>
+      </FormActions>
     </form>
   {:else}
     <div class="actions max-sm:flex-col max-sm:items-stretch">

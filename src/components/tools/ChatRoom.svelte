@@ -1,4 +1,8 @@
 <script lang="ts">
+  import LockIcon from '../ui/LockIcon.svelte';
+  import Reel from '../ui/Reel.svelte';
+  import { hop, pixelReveal, pulse } from '../../lib/motion';
+  import { haptic } from '../../lib/haptics';
   import { Button, Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Progressbar, Sheet } from 'konsta/svelte';
   import {
     AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_MESSAGES, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler,
@@ -32,6 +36,7 @@
   let channelId = "";
   const replay = new ReplayWindow();
   import { newPresenceState, presenceDeparture } from '../../lib/chatPresence';
+  import { dropLockPass, readLockPass, saveLockPass } from '../../lib/roomLock';
   import { ToggleQueue } from '../../lib/toggleQueue';
   import { onMount, onDestroy, tick as settled } from 'svelte';
   import PartySocket from 'partysocket';
@@ -61,7 +66,9 @@
   import ProgressPulse from '../ProgressPulse.svelte';
   import SaveRoomButton from './SaveRoomButton.svelte';
   import RoomInviteCard from './RoomInviteCard.svelte';
-  import { takeRoomKeyFromHash } from '../../lib/roomLinkKey';
+  import { inviteText } from '../../lib/inviteText';
+  import CopyButton from '../CopyButton.svelte';
+  import { takeRoomKeyFromHash, withRoomKey } from '../../lib/roomLinkKey';
   import { normalizeChatMode, chatModeTtlSeconds, chatModeKeepsHistory, formatDuration, parseBurnSuffix, roomPasswordOk, configStamp, roomLookup, type ChatMode } from '../../lib/chatRoomSettings';
   import { parseMarkdown, plainSnippet, revealSpoilers } from '../../lib/chatMarkdown';
   import { ReactionBook, REACTION_EMOJI, validMessageRef, type ReactionEmoji } from '../../lib/chatReactions';
@@ -437,7 +444,6 @@
     if (callSettingsOpen) { callSettingsOpen = false; return true; }
     if (membersOpen) { membersOpen = false; nameEditing = false; return true; }
     if (inviteOpen) { inviteOpen = false; return true; }
-    if (inviteHint) { inviteHint = false; return true; }
     if (activeCallNotice && !callActive) { dismissCallNotice(); return true; }
     return false;
   };
@@ -486,6 +492,8 @@
     return { name, color, alias: al, nick, initials: getInitials(name), key };
   }
   let messages: Message[] = [];
+  $: youAre = t(dict, 'chat.empty.you').split('{name}');
+  $: threadEmpty = !messages.some((m) => m.sender);
   let inputText = '';
   let connected = false;
   let verified = false;
@@ -516,6 +524,7 @@
   let blurred = false;
   let roomConfig: RoomConfig = { mode: 'live', authMode: 'password', createdAt: 0, v: 3 };
   let pendingRoomConfig: RoomConfig | null = null;
+  let weakOk = false;
   let localHistoryKey = '';
   let localHistoryLoaded = false;
   const seenMessageIds = new CappedSet<string>(50_000);
@@ -534,7 +543,6 @@
   let fileInputEl: HTMLInputElement | undefined;
   let sharePassword = '';
   let shareCopiedLink = false;
-  let inviteHint = false;
   let inviteOpen = false;
   let exportFlash = false;
   let exportFlashTimer: ReturnType<typeof setTimeout> | null = null;
@@ -567,6 +575,8 @@
   let pendingSecret: RoomSecret | null = null;
   let roomMissing = false;
   let roomFull = false;
+  let roomLocked = false;
+  let lockedOut = false;
   let configChanged = false;
   const members = new Map<string, Member>();
   let memberList: Member[] = [];
@@ -946,7 +956,7 @@
   let sheetMsg: Message | undefined;
   $: if (appMode && actionMenuFor) sheetMsg = messageIndex.get(actionMenuFor) ?? sheetMsg;
   let openOverlays: Record<string, boolean> = {};
-  $: syncOverlays({ emoji: emojiTarget !== null, header: headerMenuOpen, profile: profileOpen, composer: composerMenuOpen, action: actionMenuFor !== null, call: callSettingsOpen, members: membersOpen, invite: inviteOpen, hint: inviteHint });
+  $: syncOverlays({ emoji: emojiTarget !== null, header: headerMenuOpen, profile: profileOpen, composer: composerMenuOpen, action: actionMenuFor !== null, call: callSettingsOpen, members: membersOpen, invite: inviteOpen });
   $: if (!composerMenuOpen) scheduleMenuOpen = false;
   $: if (appMode) onOverlayChange?.(Object.values(openOverlays).some(Boolean) || Boolean(lightbox) || Boolean(activeCallNotice && !callActive));
   function syncOverlays(now: Record<string, boolean>) {
@@ -960,7 +970,6 @@
       if (keep !== 'call') callSettingsOpen = false;
       if (keep !== 'members') membersOpen = false;
       if (keep !== 'invite') inviteOpen = false;
-      if (keep !== 'hint') inviteHint = false;
       openOverlays = { [keep]: true };
     } else openOverlays = now;
   }
@@ -2503,14 +2512,15 @@
     if (storedConfig) {
       sessionStorage.removeItem('chat-room-config');
       try {
-        pendingRoomConfig = normalizeRoomConfig(JSON.parse(storedConfig));
+        const stored = JSON.parse(storedConfig);
+        weakOk = stored?.weakOk === true;
+        pendingRoomConfig = normalizeRoomConfig(stored);
         if (pendingRoomConfig) roomConfig = pendingRoomConfig;
       } catch {}
     }
     const sharePass = sessionStorage.getItem('chat-share-password');
     if (sharePass) {
       sharePassword = sharePass;
-      inviteHint = true;
       sessionStorage.removeItem('chat-share-password');
     }
     const stored = sessionStorage.getItem('chat-password');
@@ -2532,9 +2542,13 @@
     ? `${location.origin}${getLocalePrefix()}/app?room=${encodeURIComponent(roomId)}`
     : `${location.origin}${location.pathname}`;
 
+  $: inviteKind = callActive || activeCallNotice ? ('call' as const) : ('chat' as const);
+  $: inviteMessage = shareUrl ? inviteText(dict, inviteKind, invitePassword ? withRoomKey(shareUrl, invitePassword) : shareUrl, !invitePassword) : '';
+
   async function copyShareLink() {
+    if (roomLocked) { openInvite(); return; }
     try {
-      await navigator.clipboard.writeText(shareUrl);
+      await navigator.clipboard.writeText(inviteMessage);
       shareCopiedLink = true;
       setTimeout(() => { shareCopiedLink = false; }, 1500);
     } catch {}
@@ -2623,7 +2637,7 @@
     disconnectedAt = 0;
 
     joinedRoom = true;
-    ws.send(JSON.stringify({ type: 'join', token: accessToken, config: pendingRoomConfig || roomConfig }));
+    ws.send(JSON.stringify({ type: 'join', token: accessToken, pass: readLockPass(channelId), config: pendingRoomConfig || roomConfig }));
     sendPushMute();
     void syncPush();
     void flushOutbox();
@@ -2677,7 +2691,8 @@
         pendingRoomConfig = { ...pendingRoomConfig, mode: normalizeChatMode(remembered) };
       }
       // A saved entry may create the room, so a password too weak for a new one has to be checked against the server.
-      if (pendingRoomConfig && !roomPasswordOk(pwd, roomId)) pendingRoomConfig = null;
+      if (pendingRoomConfig && !weakOk && !roomPasswordOk(pwd, roomId)) pendingRoomConfig = null;
+      weakOk = false;
       if (pendingRoomConfig) {
         roomConfig = pendingRoomConfig;
         await unlockRoom(pendingRoomConfig);
@@ -2704,7 +2719,7 @@
   async function openWithConfig(config: RoomConfig | null) {
     if (!pendingSecret || cryptoKey) return;
     const next = roomLookup(config, rememberedMode());
-    if (next === 'missing' && appMode && roomPasswordOk(acceptedPassword, roomId)) {
+    if (next === 'missing' && appMode && (roomPasswordOk(acceptedPassword, roomId) || rememberedMode())) {
       const remembered = rememberedMode()?.split(':')[1];
       const created: RoomConfig = { mode: normalizeChatMode(remembered ?? roomConfig.mode), authMode: 'password', createdAt: Date.now(), v: 3 };
       pendingRoomConfig = created;
@@ -2853,6 +2868,7 @@
         verifying = false;
         try { ws?.close(); } catch {}
       }
+      if (event.code === 4001) shutOut();
       connected = false;
       joinedRoom = false;
       requeueInflight();
@@ -2877,6 +2893,37 @@
     }, 10000);
   }
 
+  function shutOut() {
+    dropLockPass(channelId);
+    roomLocked = false;
+    lockedOut = true;
+    checkingRoom = false;
+    verifying = false;
+    try { ws?.close(); } catch {}
+  }
+
+  function setRoomLocked(locked: boolean, pass?: unknown) {
+    if (locked) saveLockPass(channelId, pass);
+    else dropLockPass(channelId);
+    if (roomLocked === locked) return;
+    roomLocked = locked;
+    addSystemMessage(t(dict, locked ? 'common.roomLock.on' : 'common.roomLock.off'), 0);
+    haptic(locked ? 'medium' : 'light');
+    if (locked) pulse(messagesEl?.closest('.chat-container'));
+  }
+
+  function toggleRoomLock() {
+    if (ws?.readyState === 1) ws.send(JSON.stringify({ type: roomLocked ? 'unlock' : 'lock' }));
+  }
+
+  function retryRoom() {
+    roomFull = false;
+    lockedOut = false;
+    checkingRoom = !cryptoKey;
+    if (cryptoKey && !verified) verifying = true;
+    try { ws?.reconnect(); } catch {}
+  }
+
   async function handleServerMessage(event: MessageEvent) {
     let data: any;
     try { data = JSON.parse(event.data); } catch { return; }
@@ -2885,7 +2932,18 @@
       if (typeof data.id === 'string') onRelayAck(data.id, data.type === 'ack');
       return;
     }
+    if (data.type === 'locked' || data.type === 'unlocked') {
+      setRoomLocked(data.type === 'locked', data.pass);
+      return;
+    }
     if (data.type === 'init') {
+      if (data.locked === true && !readLockPass(channelId)) {
+        shutOut();
+        return;
+      }
+      lockedOut = false;
+      if (roomLocked && data.locked !== true) setRoomLocked(false);
+      roomLocked = data.locked === true;
       relayAcks = data.acks === true;
       pushKey = typeof data.push === 'string' ? data.push : '';
       serverPresence = typeof data.presence === 'number' ? data.presence : 0;
@@ -5756,28 +5814,19 @@
   function openInvite() {
     closeHeaderMenu();
     if (!appMode) document.getElementById('chat-room-menu-trigger')?.focus({ preventScroll: true });
-    inviteHint = false;
     inviteOpen = true;
   }
 
-  function keepInView(node: HTMLElement) {
-    const place = () => {
-      node.style.translate = '';
-      const rect = node.getBoundingClientRect();
-      const edge = 8;
-      const shift = rect.left < edge ? edge - rect.left : rect.right > innerWidth - edge ? innerWidth - edge - rect.right : 0;
-      if (shift) node.style.translate = `${shift}px 0`;
-    };
-    place();
-    addEventListener('resize', place);
-    return { destroy() { removeEventListener('resize', place); } };
-  }
-
   function closeHeaderMenuOnEscape(event: KeyboardEvent) {
-    if (event.key === 'Escape' && inviteHint && !appMode) inviteHint = false;
     if (event.key !== 'Escape' || !headerMenuOpen) return;
     headerMenuOpen = false;
     document.getElementById('chat-room-menu-trigger')?.focus();
+  }
+
+  async function rerollName() {
+    nickInput = '';
+    previewAlias = newAlias();
+    await applyProfile();
   }
 
   async function applyProfile() {
@@ -5807,7 +5856,7 @@
     }
     if (!verified) return;
     await sendEncryptedControl({ type: 'rename', alias: aliasWire(alias), nick: nickname || undefined, prev });
-    if (identity.name !== oldName) void sendMemberEvent('renamed', { from: oldName, to: identity.name });
+    if (identity.name !== oldName && !(threadEmpty && serverPresence <= 1)) void sendMemberEvent('renamed', { from: oldName, to: identity.name });
   }
 
   // The clock advances once a minute, so a time ahead of it is judged against the current one.
@@ -6045,10 +6094,10 @@
 {#snippet identityCard()}
   <section class="chat-me" aria-label={t(dict, 'chat.yourProfile')}>
     <div class="chat-me__row">
-      <span class="chat-avatar chat-me__avatar" style="background: {aliasGradient(alias, identity.name)}" aria-hidden="true"></span>
+      <span class="chat-avatar chat-me__avatar" use:hop={aliasKey(alias)} style="background: {aliasGradient(alias, identity.name)}" aria-hidden="true"></span>
       <div class="chat-me__text">
         <p class="chat-me__label">{t(dict, 'chat.youAppearAs')}</p>
-        <p class="chat-me__name">{identity.name}</p>
+        <p class="chat-me__name"><Reel text={identity.name} /></p>
         {#if myKeyCode}<p class="chat-me__code" title={t(dict, 'chat.safetyNumberHint')}>{t(dict, 'chat.keyCode')} <span>{myKeyCode}</span></p>{/if}
       </div>
     </div>
@@ -6107,13 +6156,13 @@
       </div>
     </div>
 
-  {:else if roomFull}
+  {:else if roomFull || lockedOut}
     <div class="chat-center">
       <div class="space-y-4 max-w-xs w-full text-center">
-        {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name="users" size={20} /></span>{/if}
-        <p class="status status--error" role="alert">{t(dict, 'chat.roomFull')}</p>
-        <p class="hint">{t(dict, 'chat.roomFullDetail')}</p>
-        <button type="button" class="btn btn-block" on:click={() => { roomFull = false; checkingRoom = true; try { ws?.reconnect(); } catch {} }}>{t(dict, 'chat.roomFullRetry')}</button>
+        {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name={lockedOut ? 'lock' : 'users'} size={20} /></span>{/if}
+        <p class="status {lockedOut ? 'status--warn' : 'status--error'}" role="alert">{t(dict, lockedOut ? 'common.roomLock.outTitle' : 'chat.roomFull')}</p>
+        <p class="hint">{t(dict, lockedOut ? 'common.roomLock.outDetail' : 'chat.roomFullDetail')}</p>
+        <button type="button" class="btn btn-block" on:click={retryRoom}>{t(dict, 'chat.roomFullRetry')}</button>
         {#if appMode}
           <button type="button" class="btn-secondary btn-block" on:click={() => onExitApp?.()}>{t(dict, 'common.back')}</button>
         {/if}
@@ -6146,13 +6195,13 @@
 
   {:else if needsPassword}
     <div class="chat-center">
-      <div class="space-y-4 max-w-xs w-full">
+      <div class="stack max-w-xs w-full">
         <div class="text-center space-y-2">
           {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name="lock-keyhole" size={20} /></span>{/if}
           <h2 class="text-base font-bold text-text">{t(dict, 'chat.roomRequiresPassword')}</h2>
           <p id="chat-password-hint" class="hint">{t(dict, 'chat.roomPasswordHint')}</p>
         </div>
-        <form class="space-y-4" novalidate on:submit|preventDefault={submitPassword}>
+        <form class="stack" novalidate on:submit|preventDefault={submitPassword}>
           {#if appMode && onSavedPassword && savedPasswordReady}
             <button type="button" class="btn btn-block" on:click={() => void usePasskeyPassword(true)}>{t(dict, 'rooms.unlock')}</button>
           {/if}
@@ -6216,6 +6265,7 @@
         <span class="sr-only" aria-live="polite">{connected ? t(dict, 'chat.connected') : cryptoKey ? t(dict, 'chat.connecting') : t(dict, 'common.working')}</span>
         <div class="chat-room-chips" role="group" aria-label={getRoomModeLabel()}>
           <span class="badge" title={t(dict, 'chat.chip.online').replace('{n}', String(serverPresence))}>{t(dict, 'chat.chip.online').replace('{n}', String(Math.max(0, serverPresence)))}</span>
+          {#if roomLocked}<span class="badge badge--accent" title={t(dict, 'common.roomLock.on')}><LockIcon locked /><span class="chat-lock-label">{t(dict, 'common.roomLock.badge')}</span></span>{/if}
         </div>
         <button type="button" class="btn-ghost btn-sm btn-icon" title={t(dict, 'chat.callStart')} aria-label={t(dict, 'chat.callStart')} on:click={() => { closeHeaderMenu(); startCall(); }} disabled={!connected || !verified || callJoining || callActive}>
           {#if callJoining}
@@ -6238,20 +6288,10 @@
             aria-haspopup="menu"
             aria-expanded={headerMenuOpen}
             aria-controls="chat-room-menu"
-            aria-describedby={inviteHint ? 'chat-invite-hint' : undefined}
             on:click={() => { headerMenuOpen = !headerMenuOpen; membersOpen = false; burnConfirmMsg = null; profileOpen = false; }}
           >
             <Icon name="ellipsis-vertical" />
           </button>
-          {#if inviteHint}
-            <div id="chat-invite-hint" class="popover chat-invite-hint" role="note" use:keepInView>
-              <p>{t(dict, 'chat.inviteHint')}</p>
-              <div class="chat-invite-hint__actions">
-                <button type="button" class="btn-ghost btn-sm" on:click={() => { inviteHint = false; }}>{t(dict, 'chat.inviteHintDismiss')}</button>
-                <button type="button" class="btn btn-sm" on:click={openInvite}>{t(dict, 'chat.invite')}</button>
-              </div>
-            </div>
-          {/if}
           <div id="chat-room-menu" class="menu menu--end chat-header-menu__panel" class:menu--open={headerMenuOpen} role="menu" tabindex="-1" aria-label={t(dict, 'chat.roomMenu')} bind:this={roomMenuEl} use:menu={{ open: headerMenuOpen, onclose: closeHeaderMenu, trigger: roomMenuTriggerEl, autofocus: false }}>
             <button type="button" class="menu__item" role="menuitem" on:click={openInvite}>
               <Icon name="share-2" />
@@ -6259,11 +6299,16 @@
             </button>
             <button type="button" class="menu__item" role="menuitem" on:click={() => { closeHeaderMenu(); copyShareLink(); }}>
               <Icon name="link" />
-              {shareCopiedLink ? t(dict, 'common.copied') : t(dict, 'chat.copyRoomLink')}
+              {shareCopiedLink ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyInvite')}
             </button>
             <div role="none" on:click={closeHeaderMenu}>
               <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="menu" />
             </div>
+            <button type="button" class="menu__item" role="menuitemcheckbox" aria-checked={roomLocked} title={t(dict, roomLocked ? 'common.roomLock.unlockHint' : 'common.roomLock.lockHint')} disabled={!connected || !verified} on:click={() => { toggleRoomLock(); closeHeaderMenu(); }}>
+              <LockIcon locked={roomLocked} />
+              {t(dict, 'common.roomLock.lock')}
+              {#if roomLocked}<Icon name="check" class="ml-auto text-accent" />{/if}
+            </button>
           <button type="button" class="menu__item" role="menuitemcheckbox" aria-checked={blurWhenAway} on:click={() => { setBlurWhenAway(!blurWhenAway); closeHeaderMenu(); }}>
               <Icon name="eye" />
               {t(dict, 'chat.blurWhenAway')}
@@ -6297,18 +6342,26 @@
             {/snippet}
           </MenuListItem>
           {#if onShareApp}
-            <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button' }} title={t(dict, 'common.shareLink')} onClick={() => { closeHeaderMenu(); onShareApp(); }}>
+            <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button' }} title={t(dict, 'common.shareLink')} onClick={() => { closeHeaderMenu(); if (roomLocked) openInvite(); else onShareApp(); }}>
               {#snippet media()}
                 <Icon name="share-2" size={20} />
               {/snippet}
             </MenuListItem>
           {/if}
-          <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button' }} title={shareCopiedLink ? t(dict, 'common.copied') : t(dict, 'chat.copyRoomLink')} onClick={() => { closeHeaderMenu(); copyShareLink(); }}>
+          <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button' }} title={shareCopiedLink ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyInvite')} onClick={() => { closeHeaderMenu(); copyShareLink(); }}>
             {#snippet media()}
               <Icon name="link" size={20} />
             {/snippet}
           </MenuListItem>
           <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="konsta" onopen={closeHeaderMenu} />
+          <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'switch', 'aria-checked': roomLocked, disabled: !connected || !verified }} title={t(dict, 'common.roomLock.lock')} onClick={() => { toggleRoomLock(); closeHeaderMenu(); }}>
+            {#snippet media()}
+              <LockIcon locked={roomLocked} size={20} />
+            {/snippet}
+            {#snippet after()}{#if roomLocked}
+              <Icon name="check" size={20} />
+            {/if}{/snippet}
+          </MenuListItem>
           <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'switch', 'aria-checked': blurWhenAway }} title={t(dict, 'chat.blurWhenAway')} onClick={() => { setBlurWhenAway(!blurWhenAway); closeHeaderMenu(); }}>
             {#snippet media()}
               <Icon name="eye" size={20} />
@@ -6433,8 +6486,8 @@
           onclose={() => { burnConfirmMsg = null; }}
         >
           {#snippet actions()}
-            <button type="submit" class="btn-danger">{t(dict, 'chat.burnConfirmYes')}</button>
             <button type="button" class="btn-secondary" on:click={() => { burnConfirmMsg = null; }}>{t(dict, 'chat.burnConfirmNo')}</button>
+            <button type="submit" class="btn-danger">{t(dict, 'chat.burnConfirmYes')}</button>
           {/snippet}
         </Modal>
       {/if}
@@ -6462,25 +6515,17 @@
     {/if}
 
     {#if appMode}
-      <Popover class="w-72!" opened={inviteHint} inert={!inviteHint} target="#chat-room-menu-trigger" angle backdrop={false} role="note" aria-label={t(dict, 'chat.invite')}>
-        <div class="app-invite-hint">
-          <p>{t(dict, 'chat.inviteHint')}</p>
-          <div class="app-invite-hint__actions">
-            <Button small rounded tonal class="flex-1" onClick={() => { inviteHint = false; }}>{t(dict, 'chat.inviteHintDismiss')}</Button>
-            <Button small rounded class="flex-1" onClick={openInvite}>{t(dict, 'chat.invite')}</Button>
-          </div>
-        </div>
-      </Popover>
       <Sheet opened={inviteOpen} inert={!inviteOpen} onBackdropClick={() => { inviteOpen = false; }} class="app-sheet pb-safe">
         <div class="app-sheet__handle"></div>
         <div class="app-invite-sheet">
           <RoomInviteCard
             {dict}
+            kind={inviteKind}
             {appMode}
             title={roomId}
             url={shareUrl}
             password={invitePassword}
-            warning={invitePassword ? t(dict, 'chat.sharePasswordWarning') : ''}
+            onUnlock={roomLocked ? toggleRoomLock : null}
             onDismiss={() => { inviteOpen = false; }}
           />
         </div>
@@ -6489,12 +6534,13 @@
       <Modal
         open
         {dict}
-        icon="share-2"
+        class="invite-modal"
         title={t(dict, 'chat.invite')}
-        description={invitePassword ? t(dict, 'chat.sharePasswordWarning') : t(dict, 'chat.inviteNoPassword')}
+        badge={roomId}
+        initialFocus="[data-handoff-copy]"
         onclose={() => { inviteOpen = false; }}
       >
-        <RoomInviteCard {dict} plain url={shareUrl} password={invitePassword} />
+        <RoomInviteCard {dict} kind={inviteKind} url={shareUrl} password={invitePassword} onUnlock={roomLocked ? toggleRoomLock : null} />
       </Modal>
     {/if}
 
@@ -6617,14 +6663,31 @@
         ></div>
       {/if}
 
-      <div class="chat-thread" class:chat-thread--drop={dragDepth > 0} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop}>
+      <div class="chat-thread" class:chat-away={blurWhenAway && blurred} class:chat-thread--drop={dragDepth > 0} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop}>
         <div class="chat-messages-shell">
-        <div class="chat-messages" class:chat-messages--blurred={blurWhenAway && blurred} bind:this={messagesEl} on:scroll={updateStickToBottom} on:wheel={cancelPin} on:touchstart|passive={cancelPin} use:revealSpoilers role="log" aria-live="polite" aria-label={t(dict, 'chat.messagesLabel')} tabindex="0">
-      {#if messages.length === 0 && historyReady}
-        <div class="empty max-w-sm mx-auto my-auto">
-          {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name="message-circle" size={20} /></span>{/if}
-          <p class="empty__title">{t(dict, serverPresence > 1 ? 'chat.emptyRoomNoticeOthers' : 'chat.emptyRoomNotice')}</p>
-          <p class="text-text">{t(dict, 'chat.emptyRoomNotice2')}</p>
+        <div class="chat-messages" bind:this={messagesEl} on:scroll={updateStickToBottom} on:wheel={cancelPin} on:touchstart|passive={cancelPin} use:revealSpoilers role="log" aria-live="polite" aria-label={t(dict, 'chat.messagesLabel')} tabindex="0">
+      {#if threadEmpty && historyReady}
+        <div class="empty chat-empty">
+          <span class="chat-avatar chat-empty__avatar" use:hop={aliasKey(alias)} style="background: {aliasGradient(alias, identity.name)}" aria-hidden="true"></span>
+          <p class="empty__title">{youAre[0]}<Reel text={identity.name} />{youAre[1] ?? ''}</p>
+          <p class="text-text">{t(dict, serverPresence > 1 ? 'chat.empty.together' : 'chat.empty.alone')}</p>
+          <div class="chat-empty__actions">
+            {#if serverPresence <= 1}
+              {#if appMode}
+                <Button rounded class="app-hit-btn px-5 w-auto! whitespace-nowrap" onClick={openInvite}><span class="app-btn-label"><Icon name="users" />{t(dict, 'chat.invite')}</span></Button>
+              {:else}
+                {#if !roomLocked}<CopyButton text={inviteMessage} label={t(dict, 'chat.inviteCard.copyInvite')} copiedLabel={t(dict, 'chat.inviteCard.copiedInvite')} errorLabel={t(dict, 'common.uploadChallenge.retry')} variant="primary" />{/if}
+                <button type="button" class="btn-secondary" on:click={openInvite}><Icon name="qr-code" />{t(dict, 'chat.inviteCard.more')}</button>
+              {/if}
+            {/if}
+            {#if !nickname}
+              {#if appMode}
+                <Button rounded tonal class="app-hit-btn app-tonal-btn px-5 w-auto! whitespace-nowrap" onClick={rerollName}><span class="app-btn-label"><Icon name="dices" />{t(dict, 'chat.empty.reroll')}</span></Button>
+              {:else}
+                <button type="button" class="btn-ghost" on:click={rerollName}><Icon name="dices" />{t(dict, 'chat.empty.reroll')}</button>
+              {/if}
+            {/if}
+          </div>
           <p class="hint">{t(dict, roomConfig.mode === 'live' ? 'chat.emptyRoomNotice3' : 'chat.emptyRoomNotice3Ttl')}</p>
         </div>
       {/if}
@@ -6729,10 +6792,10 @@
                 {#if msg.preview.type === 'image' && msg.preview.url}
                   {#if appMode}
                     <button type="button" class="chat-preview-img-btn" on:click={() => openLightbox(msg.preview!.url!, msg.file?.name)} aria-label={t(dict, 'app.lightbox.image')}>
-                      <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
+                      <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" use:pixelReveal style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
                     </button>
                   {:else}
-                    <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
+                    <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" use:pixelReveal style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
                   {/if}
                 {:else if msg.preview.type === 'text' && msg.preview.text}
                   <div class="chat-preview-text">
@@ -6905,7 +6968,7 @@
               {/if}
               {#if msg.preview}
                 {#if msg.preview.type === 'image' && msg.preview.url}
-                  <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
+                  <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" use:pixelReveal style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
                 {:else if msg.preview.type === 'text' && msg.preview.text}
                   <div class="chat-preview-text">
                     <pre class="chat-preview-code" tabindex="0">{msg.preview.expanded ? msg.preview.text : msg.preview.text.slice(0, PREVIEW_TEXT_LIMIT)}{!msg.preview.expanded && msg.preview.text.length > PREVIEW_TEXT_LIMIT ? '…' : ''}</pre>
@@ -7087,6 +7150,7 @@
 {#if appMode && lightbox}
   <div
     class="chat-lightbox"
+    class:chat-away={blurWhenAway && blurred}
     role="dialog"
     aria-modal="true"
     aria-label={t(dict, 'app.lightbox.image')}
@@ -7279,23 +7343,15 @@
     font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
   }
-  .chat-invite-hint {
-    position: absolute;
-    top: calc(100% + 0.5rem);
-    right: 0;
-    z-index: var(--z-menu);
-    width: min(18rem, calc(100vw - 2rem));
-    padding: 0.75rem;
-    font-size: 0.875rem;
-    line-height: 1.4;
-    text-align: left;
-  }
-  .chat-invite-hint__actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    margin-top: 0.75rem;
+  @media (max-width: 479px) {
+    .chat-lock-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
   .chat-room-chips {
     display: inline-flex;
@@ -7318,6 +7374,14 @@
   @keyframes chat-emoji-pop-in { from { opacity: 0; transform: translateY(4px) scale(0.98); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) { .chat-emoji-pop { animation: none; } }
   .chat-react-btn--more { color: var(--muted); }
+  .chat-empty { max-width: 24rem; margin: auto; padding-block: 1rem; }
+  .chat-empty .chat-empty__avatar { width: 56px; height: 56px; margin-bottom: 0.25rem; }
+  @media (max-height: 760px) {
+    .chat-empty { padding-block: 0.25rem; gap: 0.25rem; }
+    .chat-empty .chat-empty__avatar { width: 40px; height: 40px; }
+    .chat-empty .chat-empty__actions { margin-block: 0.375rem; }
+  }
+  .chat-empty__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin-block: 0.75rem; }
   .chat-me-pill { max-width: 14rem; padding-block: 0; padding-inline: 0.25rem 0.625rem; }
   .chat-me-pill[aria-expanded="true"] { --btn-fg: var(--text); background: var(--surface-2); }
   .chat-me-pill__name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -7441,7 +7505,6 @@
     scrollbar-color: auto;
     flex: 1; min-height: 0; overflow-y: auto; padding: 1.25rem;
     display: flex; flex-direction: column; gap: 0.6rem;
-    transition: opacity var(--duration-slow) var(--ease-out);
   }
   .chat-messages::-webkit-scrollbar { width: 12px; }
   .chat-messages::-webkit-scrollbar-track { background: transparent; }
@@ -7452,10 +7515,6 @@
     background: var(--line) padding-box;
   }
   .chat-messages::-webkit-scrollbar-thumb:hover { background: var(--accent) padding-box; }
-  .chat-messages--blurred { opacity: 0.45; }
-  @media (prefers-reduced-motion: reduce) {
-    .chat-messages { transition: none; }
-  }
   .chat-thread--drop { outline: 1px dashed var(--control-line); outline-offset: -6px; border-radius: 8px; }
   .chat-avatar {
     width: 34px; height: 34px; border-radius: 50%;

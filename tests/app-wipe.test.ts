@@ -70,6 +70,7 @@ test('wipeRoomStorage removes room traces and keeps app preferences', () => {
     'chat-pw:alpha-room': 'secret',
     'wb-pw:board': 'secret',
     'encrypt-click:once:abc': '1',
+    'wb-weak-ok:board': '1',
     'encrypt.click:chat-draft:alpha': 'x',
     ...Object.fromEntries(WIPE_SS_KEYS.map((k) => [k, 'secret'])),
     'encrypt-app-redirect': 'install',

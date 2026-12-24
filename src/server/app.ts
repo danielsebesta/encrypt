@@ -184,7 +184,13 @@ export function createApp(platform: Platform) {
       }
 
       const localized = localizedRequest(request);
-      const response = await render(localized ?? request);
+      let response = await render(localized ?? request);
+      if (localized && response.status === 404) {
+        const missing = new URL(localized.url);
+        missing.pathname = `/${localeInPath(missing.pathname)}/404/`;
+        const page = await render(new Request(missing, localized));
+        if ((page.headers.get('Content-Type') ?? '').includes('text/html')) response = new Response(page.body, { status: 404, headers: page.headers });
+      }
       if (varyByLanguage(request)) {
         const headers = new Headers(response.headers);
         const location = headers.get('Location');

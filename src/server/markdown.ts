@@ -2,6 +2,8 @@ import { getTranslations, t, type Locale } from '../lib/i18n';
 import { REPO_URL } from '../lib/repo';
 import { isWhitelabeled, siteContact, siteHello, siteName } from '../lib/siteBrand';
 import { SITEMAP_PATHS } from '../lib/sitemap';
+import { linkedParts } from '../lib/aboutLinks';
+import { CHANGELOG, formatChangeDate } from '../lib/changelog';
 import { tools } from '../lib/tools';
 
 const KNOWN_PATHS = new Set<string>(SITEMAP_PATHS);
@@ -120,35 +122,40 @@ export function renderMarkdownPage(pathname: string, origin: string, locale: Loc
       '',
       `# ${brand}`,
       '',
-      t(dict, 'home.tagline.1'),
+      t(dict, 'home.hero.title'),
       '',
       t(dict, 'landing.hero.subtitle'),
       '',
-      '## Core guarantees',
+      ...[1, 2, 3, 4, 5].map((n) => `- ${t(dict, `home.hero.point.${n}`)}`),
+      `- AES-256-GCM, ECDH P-256, ML-KEM-768, Ed25519, ML-DSA, Argon2id, HKDF, drand`,
       '',
-      `- ${t(dict, 'home.hero.point.1')}`,
-      `- ${t(dict, 'home.hero.point.2')}`,
-      `- ${t(dict, 'home.hero.point.3')}`,
-      `- ${t(dict, 'home.hero.stack')}: AES-256-GCM, ECDH P-256, ML-KEM-768, Ed25519, ML-DSA, Argon2id, HKDF, drand`,
+      `## ${t(dict, 'home.features.title')}`,
       '',
-      `## ${t(dict, 'home.uses.lead')}`,
-      '',
-      `- [${t(dict, 'nav.send')}](${base}/share): ${t(dict, 'home.uses.1')}`,
-      `- [${t(dict, 'nav.chat')}](${base}/chat): ${t(dict, 'home.uses.2')}`,
-      `- [${t(dict, 'nav.whiteboard')}](${base}/whiteboard): ${t(dict, 'home.uses.3')}`,
+      ...([['share', '/share'], ['chat', '/chat'], ['board', '/whiteboard']] as const).flatMap(([id, href]) => [
+        `- [${t(dict, `home.features.${id}.title`)}](${base}${href}): ${t(dict, `home.features.${id}.text`)}`,
+        ...[1, 2, 3].map((n) => `  - ${t(dict, `home.features.${id}.${n}`)}`),
+      ]),
       `- [${t(dict, 'home.footer.decrypt')}](${base}/u)`,
       `- [${t(dict, 'home.footer.keys')}](${base}/keys)`,
       `- [${t(dict, 'pwa.promo.title')}](${base}/app) ([${t(dict, 'home.footer.install')}](${base}/install))`,
       '',
-      `## ${t(dict, 'home.tools.title')}`,
+      `## ${t(dict, 'home.safe.title')}`,
       '',
-      t(dict, 'home.tools.subtitle'),
+      t(dict, 'home.safe.lead'),
+      '',
+      `## ${t(dict, 'home.limits.title')}`,
+      '',
+      ...[1, 2, 3, 4, 5, 6].map((n) => `- ${t(dict, `home.limits.${n}.title`)}: ${t(dict, `home.limits.${n}.text`)}`),
+      '',
+      `## ${t(dict, 'nav.tools')}`,
       '',
       ...tools.map((tool) => `- [${t(dict, tool.navLabelKey)}](${base}/tools/${tool.slug}): ${t(dict, `${tool.i18nPrefix}.subtitle`)}`),
       '',
       '## Reference',
       '',
       `- [${t(dict, 'home.footer.security')}](${base}/security)`,
+      `- [${t(dict, 'home.footer.about')}](${base}/about)`,
+      `- [${t(dict, 'home.footer.changelog')}](${base}/changelog)`,
       `- [Licenses](${base}/licenses)`,
       `- [llms.txt](${base}/llms.txt)`,
       `- [Sitemap](${base}/sitemap.xml)`,
@@ -290,6 +297,48 @@ export function renderMarkdownPage(pathname: string, origin: string, locale: Loc
       '',
       `- [${t(dict, 'home.footer.install')}](${base}/install)`,
       '',
+    ].join('\n');
+  }
+
+  if (cleanPath === '/about') {
+    const linked = (key: string) => linkedParts(t(dict, key))
+      .map(({ text, href }) => (href ? `[${text}](${href.startsWith('/') ? base + href : href})` : text))
+      .join('');
+    return [
+      frontmatter(t(dict, 'about.meta.title'), t(dict, 'about.meta.description'), url, locale),
+      '',
+      `# ${t(dict, 'about.h1')}`,
+      '',
+      linked('about.lead'),
+      '',
+      `## ${t(dict, 'about.what.title')}`,
+      '',
+      linked('about.what.body'),
+      '',
+      `## ${t(dict, 'about.check.title')}`,
+      '',
+      linked('about.check.body'),
+      '',
+      `## ${t(dict, 'about.help.title')}`,
+      '',
+      ...[1, 2, 3, 4].map((n) => `- ${linked(`about.help.${n}`)}`),
+      '',
+      `## ${t(dict, 'about.thanks.title')}`,
+      '',
+      linked('about.thanks.body'),
+      '',
+    ].join('\n');
+  }
+
+  if (cleanPath === '/changelog') {
+    return [
+      frontmatter(t(dict, 'changelog.meta.title'), t(dict, 'changelog.meta.description'), url, locale),
+      '',
+      `# ${t(dict, 'changelog.h1')}`,
+      '',
+      t(dict, 'changelog.lead'),
+      '',
+      ...CHANGELOG.flatMap(({ date, id }) => [`## ${t(dict, `changelog.${id}.title`)}`, '', formatChangeDate(date, locale), '', t(dict, `changelog.${id}.text`), '']),
     ].join('\n');
   }
 

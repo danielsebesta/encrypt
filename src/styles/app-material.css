@@ -281,6 +281,11 @@
     letter-spacing: 0.5px;
     color: var(--md-sys-color-on-surface-variant);
 }
+@media (max-width: 359px) {
+    :root[data-app-platform="material"] .app-tabbar .k-link > span > span:not(.k-tabbar-link-icon) {
+        letter-spacing: 0;
+    }
+}
 :root[data-app-platform="material"] .app-tabbar .k-link.k-tabbar-link-active > span > span:not(.k-tabbar-link-icon) {
     color: var(--md-sys-color-secondary);
 }

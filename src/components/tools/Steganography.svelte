@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { pixelReveal, refuse } from '../../lib/motion';
+  import Disclosure from '../ui/Disclosure.svelte';
   import Button from '../ui/Button.svelte';
   import Field from '../ui/Field.svelte';
   import Tabs from '../ui/Tabs.svelte';
@@ -10,6 +12,9 @@
   import Icon from '../Icon.svelte';
   import { dropFiles } from './dropFiles';
   import PassphraseField from '../PassphraseField.svelte';
+  import CopyButton from '../CopyButton.svelte';
+  import Steps from '../ui/Steps.svelte';
+  import { onMount } from 'svelte';
   import PasswordChecklist from '../PasswordChecklist.svelte';
   import ToolResult from './ToolResult.svelte';
   import ToolStatus from './ToolStatus.svelte';
@@ -19,6 +24,31 @@
   let imageFiles: File[] = [];
   let imageUrl: string | null = null;
   let message = '';
+  let step = 0;
+  let detailsOpen = false;
+
+  onMount(() => {
+    if (!password) password = generatePassphrase();
+  });
+
+  function checkStep(id: string): boolean {
+    attempted = true;
+    if (id === 'picture') {
+      attempted = !imageFiles.length;
+      return imageFiles.length > 0;
+    }
+    const passwordOk = !!password && (weakOk || passwordLongEnough(password));
+    if (!passwordOk) detailsOpen = true;
+    return !!message && passwordOk;
+  }
+
+  function again() {
+    setMode('decode');
+    setMode('encode');
+    message = '';
+    weakOk = false;
+  }
+
   let password = '';
   let canvas: HTMLCanvasElement;
   let fileInput: HTMLInputElement;
@@ -33,6 +63,7 @@
   const MAX_BYTES = 10 * 1024 * 1024;
   const MAGIC = 'ECMD';
 
+  let weakOk = false;
   $: passwordChecks = checkRoomPassword(password, '');
   $: passwordRules = [
     { ok: passwordChecks.length, label: t(dict, 'common.passwordRuleLength') },
@@ -40,7 +71,7 @@
     { ok: passwordChecks.strength, label: t(dict, 'common.passwordRuleStrength'), recommended: true },
   ];
   $: multiEncode = mode === 'encode' && imageFiles.length > 1;
-  $: passwordError = attempted && !password ? t(dict, 'common.fieldRequired') : attempted && mode === 'encode' && !passwordLongEnough(password) ? t(dict, 'common.passwordTooShort') : '';
+  $: passwordError = attempted && !password ? t(dict, 'common.fieldRequired') : attempted && mode === 'encode' && !weakOk && !passwordLongEnough(password) ? t(dict, 'common.passwordTooShort') : '';
   $: messageError = attempted && !message ? t(dict, 'common.fieldRequired') : '';
   $: imageError = attempted && !imageFiles.length ? t(dict, 'common.fieldRequired') : '';
 
@@ -63,6 +94,8 @@
     decodedMessage = '';
     status = '';
     attempted = false;
+    step = 0;
+    password = next === 'encode' ? generatePassphrase() : '';
     if (fileInput) fileInput.value = '';
   }
 
@@ -103,8 +136,10 @@
     const loaded = ok.length === 1
       ? t(dict, 'tools.steganography.imageLoaded')
       : t(dict, 'tools.steganography.batchSelected').replace('{count}', String(ok.length));
+    attempted = false;
+    step = 1;
     if (skipped) say(`${loaded} ${t(dict, 'tools.steganography.imageTooLarge')}`, 'warn');
-    else say(loaded);
+    else say(ok.length > 1 ? loaded : '');
   }
 
   function loadImageFromFile(file: File): Promise<HTMLImageElement> {
@@ -173,7 +208,7 @@
 
   async function encode() {
     attempted = true;
-    if (!canvas || !imageFiles.length || !message || !password || !passwordLongEnough(password)) {
+    if (!canvas || !imageFiles.length || !message || !password || (!weakOk && !passwordLongEnough(password))) {
       void focusFirstInvalid(panelEl);
       return;
     }
@@ -189,7 +224,7 @@
       try {
         const img = await loadImageFromFile(imageFiles[i]);
         const dataUrl = await encodeIntoDataUrl(img);
-        downloadDataUrl(dataUrl, outName(imageFiles[i], i));
+        if (total > 1) downloadDataUrl(dataUrl, outName(imageFiles[i], i));
         ok++;
         if (total === 1) encodedImageUrl = dataUrl;
         else if (i === total - 1) encodedImageUrl = dataUrl;
@@ -205,12 +240,12 @@
       }
       if (total > 1) await new Promise((r) => setTimeout(r, 120));
     }
+    if (ok) step = 2;
     if (failed === 0) {
-      say(total === 1
-        ? t(dict, 'tools.steganography.messageHidden')
-        : t(dict, 'tools.steganography.batchDone')
-          .replace('{ok}', String(ok))
-          .replace('{total}', String(total)), 'ok');
+      if (total === 1) say('');
+      else say(t(dict, 'tools.steganography.batchDone')
+        .replace('{ok}', String(ok))
+        .replace('{total}', String(total)), 'ok');
     } else {
       say(t(dict, 'tools.steganography.batchPartial')
         .replace('{ok}', String(ok))
@@ -277,6 +312,7 @@
         say(t(dict, 'tools.steganography.decryptSuccess'), 'ok');
       } catch (e) {
         say(t(dict, 'tools.steganography.decryptFailed'), 'error');
+        refuse(panelEl.querySelector('form input[type=password]'));
         decodedMessage = '';
       } finally {
         processing = false;
@@ -290,53 +326,82 @@
   }
 </script>
 <div class="stack" bind:this={panelEl}>
-  <Tabs items={[{ id: 'encode', label: t(dict, 'tools.steganography.encode') }, { id: 'decode', label: t(dict, 'tools.steganography.decode') }]} value={mode} label={t(dict, 'tools.steganography.h1')} idBase="stego" panelClass="grid items-start gap-6 md:grid-cols-2" onchange={setMode}>
-    <div class="stack">
-      <Field label={t(dict, 'tools.steganography.sourceImage')} error={imageError} required>
+  <Tabs items={[{ id: 'encode', label: t(dict, 'tools.steganography.encode') }, { id: 'decode', label: t(dict, 'tools.steganography.decode') }]} value={mode} label={t(dict, 'tools.steganography.h1')} idBase="stego" panelClass="stack" onchange={setMode}>
+    {#if mode === 'encode'}
+      <Steps
+        {dict}
+        bind:step
+        result
+        busy={processing}
+        steps={[
+          { id: 'picture', title: t(dict, 'tools.steganography.step.1.title'), sub: t(dict, 'tools.steganography.step.1.sub') },
+          { id: 'secret', title: t(dict, 'tools.steganography.step.2.title'), sub: t(dict, 'tools.steganography.step.2.sub') },
+          { id: 'done', title: t(dict, 'tools.steganography.step.3.title'), sub: t(dict, 'tools.steganography.step.3.sub') },
+        ]}
+        finishLabel={t(dict, 'tools.steganography.injectPixels')}
+        check={checkStep}
+        onfinish={encode}
+      >
+        {#snippet children(id)}
+          {#if id === 'picture'}
+      <Field label={t(dict, 'tools.steganography.sourceImage')} error={imageError} hideLabel required>
         {#snippet children(control)}
           <div class="dropzone aspect-video" use:dropFiles class:dropzone--active={!!imageUrl}>
-            {#if encodedImageUrl && !multiEncode}
-              <img src={encodedImageUrl} alt={t(dict, 'tools.steganography.encodedResultAlt')} />
-            {:else if imageUrl}
+            {#if imageUrl}
               <img src={imageUrl} alt={t(dict, 'tools.steganography.previewAlt')} />
             {:else}
               <Icon name="image" size={20} />
               <span class="dropzone__title">{t(dict, 'common.dropOrChoose')}</span>
-              <span>{mode === 'encode' ? t(dict, 'tools.steganography.batchHint') : t(dict, 'tools.steganography.pngRecommended')}</span>
+              <span>{t(dict, 'tools.steganography.batchHint')}</span>
             {/if}
-            <input {...control} bind:this={fileInput} type="file" accept="image/*" multiple={mode === 'encode'} on:change={handleImageFile} class="sr-only" />
+            <input {...control} bind:this={fileInput} type="file" accept="image/*" multiple on:change={handleImageFile} class="sr-only" />
             <label class="absolute inset-0 cursor-pointer" for={control.id} aria-hidden="true"></label>
           </div>
         {/snippet}
       </Field>
-      {#if multiEncode}
-        <p class="hint">{t(dict, 'tools.steganography.batchSelected').replace('{count}', String(imageFiles.length))}</p>
-      {/if}
-      {#if status}
-        <ToolStatus tone={processing ? 'busy' : statusTone}>{status}</ToolStatus>
-      {/if}
-    </div>
-
-    <form class="stack" novalidate on:submit|preventDefault={mode === 'encode' ? encode : decode}>
-      {#if mode === 'encode'}
-        <Field label={t(dict, 'tools.steganography.secretMessage')} error={messageError} required>
+          {:else if id === 'secret'}
+        <Field label={t(dict, 'tools.steganography.secretMessage')} error={messageError} hideLabel required>
           {#snippet children(control)}
             <textarea {...control} bind:value={message} placeholder={t(dict, 'tools.steganography.messagePlaceholder')} class="input" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
           {/snippet}
         </Field>
-        <Field label={t(dict, 'tools.steganography.securityPassword')} error={passwordError} required>
-          {#snippet children(control)}
-            <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.steganography.encPasswordPlaceholder')} describedby={[control['aria-describedby'], 'stego-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
-          {/snippet}
-          {#snippet below()}
-            <PasswordChecklist id="stego-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} />
-          {/snippet}
-        </Field>
-        <Button type="submit" block busy={processing}>{t(dict, 'tools.steganography.injectPixels')}</Button>
-        {#if encodedImageUrl && !multiEncode}
-          <Button variant="secondary" block icon="download" onclick={downloadEncoded}>{t(dict, 'tools.steganography.downloadEncrypted')}</Button>
-        {/if}
-      {:else}
+        <Disclosure title={t(dict, 'tools.steganography.securityPassword')} bind:open={detailsOpen}>
+          <Field label={t(dict, 'tools.steganography.securityPassword')} error={passwordError} hideLabel required>
+            {#snippet children(control)}
+              <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.steganography.encPasswordPlaceholder')} describedby={[control['aria-describedby'], 'stego-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
+            {/snippet}
+            {#snippet below()}
+              <PasswordChecklist id="stego-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} {password} bind:weakOk />
+            {/snippet}
+          </Field>
+        </Disclosure>
+          {:else}
+            {#if encodedImageUrl && !multiEncode}
+              <img class="wizard__picture" use:pixelReveal src={encodedImageUrl} alt={t(dict, 'tools.steganography.encodedResultAlt')} />
+              <Button block icon="download" onclick={downloadEncoded}>{t(dict, 'tools.steganography.downloadEncrypted')}</Button>
+            {/if}
+            <CopyButton text={password} label={t(dict, 'tools.steganography.copyPassword')} copiedLabel={t(dict, 'common.copied')} variant="secondary" block />
+            <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" on:click={again}><Icon name="plus" />{t(dict, 'tools.steganography.again')}</button>
+          {/if}
+        {/snippet}
+      </Steps>
+    {:else}
+      <form class="stack" novalidate on:submit|preventDefault={decode}>
+      <Field label={t(dict, 'tools.steganography.sourceImage')} error={imageError} required>
+        {#snippet children(control)}
+          <div class="dropzone aspect-video" use:dropFiles class:dropzone--active={!!imageUrl}>
+            {#if imageUrl}
+              <img src={imageUrl} alt={t(dict, 'tools.steganography.previewAlt')} />
+            {:else}
+              <Icon name="image" size={20} />
+              <span class="dropzone__title">{t(dict, 'common.dropOrChoose')}</span>
+              <span>{t(dict, 'tools.steganography.pngRecommended')}</span>
+            {/if}
+            <input {...control} bind:this={fileInput} type="file" accept="image/*" on:change={handleImageFile} class="sr-only" />
+            <label class="absolute inset-0 cursor-pointer" for={control.id} aria-hidden="true"></label>
+          </div>
+        {/snippet}
+      </Field>
         <Field label={t(dict, 'tools.steganography.securityPassword')} error={passwordError} required>
           {#snippet children(control)}
             <input {...control} type="password" bind:value={password} placeholder={t(dict, 'tools.steganography.decPasswordPlaceholder')} class="input" autocomplete="current-password" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore />
@@ -346,8 +411,11 @@
         {#if decodedMessage}
           <ToolResult {dict} id="stego-out" label={t(dict, 'tools.steganography.foundMessage')} text={decodedMessage} prose class="min-h-32" />
         {/if}
-      {/if}
-    </form>
+      </form>
+    {/if}
+    {#if status}
+      <ToolStatus tone={processing ? 'busy' : statusTone}>{status}</ToolStatus>
+    {/if}
   </Tabs>
   <canvas bind:this={canvas} class="hidden"></canvas>
 </div>

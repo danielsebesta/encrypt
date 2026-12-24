@@ -1,0 +1,26 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { CHANGELOG, formatChangeDate } from '../lib/changelog';
+import { getTranslations, t, type Locale } from '../lib/i18n';
+
+const locale = (Astro.currentLocale ?? 'en') as Locale;
+const dict = getTranslations(locale);
+
+export const prerender = true;
+---
+
+<Layout title={t(dict, 'changelog.meta.title')} description={t(dict, 'changelog.meta.description')}>
+  <article class="page article">
+    <header class="page-head">
+      <h1 class="page-title">{t(dict, 'changelog.h1')}</h1>
+      <p class="page-lead">{t(dict, 'changelog.lead')}</p>
+    </header>
+    {CHANGELOG.map(({ date, id }) => (
+      <section id={id} class="sec-block">
+        <time class="hint" datetime={date}>{formatChangeDate(date, locale)}</time>
+        <h2>{t(dict, `changelog.${id}.title`)}</h2>
+        <p>{t(dict, `changelog.${id}.text`)}</p>
+      </section>
+    ))}
+  </article>
+</Layout>

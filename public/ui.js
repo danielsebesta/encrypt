@@ -1,6 +1,10 @@
 (function () {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
+  try {
+    console.log('%cChecking that we tell the truth? Good.%c\nThe Network tab shows everything that leaves this page.\nThe source is at https://github.com/danielsebesta/encrypt', 'font-size:16px;font-weight:600', '');
+  } catch (e) {}
+
   var themeBtn = document.getElementById('theme-toggle');
   if (themeBtn) {
     var syncTheme = function () {

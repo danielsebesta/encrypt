@@ -12,15 +12,16 @@ const clientDict = toolClientDict(dict, 'tools.steganography');
 <Layout
   title={t(dict, 'tools.steganography.meta.title')}
   description={t(dict, 'tools.steganography.meta.description')}
+  app={t(dict, 'tools.steganography.h1')}
 >
-  <div class="page">
+  <div class="page page--form">
     <header class="page-head">
       <h1 class="page-title">{t(dict, 'tools.steganography.h1')}</h1>
       <p class="page-lead">{t(dict, 'tools.steganography.subtitle')}</p>
+      <ToolAbout dict={dict} prefix="tools.steganography" />
     </header>
     <div class="panel">
       <SteganographyView client:idle dict={clientDict} />
     </div>
-    <ToolAbout dict={dict} prefix="tools.steganography" />
   </div>
 </Layout>

@@ -13,10 +13,10 @@ const dict = getTranslations(locale);
 const homeHref = '/';
 ---
 
-<Layout title={t(dict, `${code}.meta.title`)} description={t(dict, `${code}.meta.description`)} robots="noindex, follow">
-  <div class="page text-center">
+<Layout title={t(dict, `${code}.meta.title`)} description={t(dict, `${code}.meta.description`)} robots="noindex, follow" mainClass="grid content-center">
+  <div class="page py-10 text-center md:py-10">
     <p class="error-code">{code}</p>
-    <h1 class="page-title mt-1">{t(dict, `${code}.h1`)}</h1>
+    <h1 class="page-title">{t(dict, `${code}.h1`)}</h1>
     <p class="page-lead mx-auto">{t(dict, `${code}.text`)}</p>
     <div class="actions mt-8 justify-center">
       <a href={homeHref} class="btn">{t(dict, `${code}.ctaPrimary`)}</a>

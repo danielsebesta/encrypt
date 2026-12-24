@@ -29,16 +29,20 @@ Wrangler loads `.env` automatically, so do not name a local variable `CF_API_TOK
 
 Bindings: `SECURITY_BUDGET` (one Durable Object per budget scope: per-minute request ceilings, upload quotas, proof-of-work replay; the expensive routes fail closed if it is unreachable), `CHAT` and `WHITEBOARD` (rooms at `/parties/main|whiteboard/<room>`; they relay encrypted envelopes and keep at most a small room config, never a message), and `BUCKET`, the R2 bucket `encrypt-r2` in the EU jurisdiction (pass `--jurisdiction eu` to every `wrangler r2` command). Uploads are stored under one key prefix per retention class, `t1h/`, `t1d/` and `t7d/`, with the expiry time and the one-time flag in the object's custom metadata; the Worker refuses anything past its expiry, an hourly cron deletes it, and one lifecycle rule per prefix catches anything the cron missed. `SHORTENER_URL` in `wrangler.production.json` and the `SHORTENER_TOKEN` secret enable short links. The ceilings are in `src/server/app.ts`. `/api/*`, `/upload*`, `/dl/*` and `/parties/*` reject cross-site browser requests, and Worker logs are off.
 
-Lifecycle rules for the upload bucket. R2 counts in whole days, so the 1-hour class is deleted after a day while the Worker already refuses it after an hour. Uploads from before the retention classes sit under their bare UUID; the rules for the prefixes `0` to `f` delete those after a day and can be removed two days after the deploy. Add the new rules first, then remove the old rule that covered the whole bucket (its name is in the `list` output), then deploy:
+Lifecycle rules for the upload bucket. R2 counts in whole days, so the 1-hour class is deleted after a day while the Worker already refuses it after an hour, and the hourly cron sweeps what has expired. A new bucket comes with one rule that covers every prefix; if it expires objects after a day, week-long shares are lost. Add these first, check them with `list`, then remove that rule:
 
 ```bash
-pnpm exec wrangler r2 bucket lifecycle list encrypt-r2 --jurisdiction eu
 pnpm exec wrangler r2 bucket lifecycle add encrypt-r2 uploads-1h t1h/ --expire-days 1 --jurisdiction eu --force
 pnpm exec wrangler r2 bucket lifecycle add encrypt-r2 uploads-1d t1d/ --expire-days 1 --jurisdiction eu --force
 pnpm exec wrangler r2 bucket lifecycle add encrypt-r2 uploads-7d t7d/ --expire-days 7 --jurisdiction eu --force
-for p in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do pnpm exec wrangler r2 bucket lifecycle add encrypt-r2 uploads-legacy-$p $p --expire-days 1 --jurisdiction eu --force; done
-pnpm exec wrangler r2 bucket lifecycle remove encrypt-r2 --name <old whole-bucket rule> --jurisdiction eu
+pnpm exec wrangler r2 bucket lifecycle add encrypt-r2 safety-net --expire-days 8 --abort-multipart-days 1 --jurisdiction eu --force
+pnpm exec wrangler r2 bucket lifecycle list encrypt-r2 --jurisdiction eu
+pnpm exec wrangler r2 bucket lifecycle remove encrypt-r2 --name "Default Multipart Abort Rule" --jurisdiction eu
 ```
+
+`safety-net` has no prefix and catches anything stored outside the three classes. It has to stay above the longest class, because the shortest matching rule wins.
+
+Keep the bucket private: no custom domain and no `r2.dev` URL. Either one hands out objects past the Worker, so burn after reading, expiry and rate limits stop applying.
 
 ## Short links
 
@@ -78,7 +82,7 @@ The same goes for the `encrypt-click-dist` artifact of a deploy run (client file
 
 ## Operational notes
 
-- Room passwords derive an authorization capability that the relay receives, so it could try to guess a weak password offline. Room creation therefore requires a password of at least 16 characters that passes a strength check. Every room works this way; a room URL carries no secret, so links can be shared through anything.
+- Room passwords derive an authorization capability that the relay receives, so it could try to guess a weak password offline. Room creation therefore asks for a password of at least 16 characters that passes a strength check. The person creating the room can switch the check off after a warning, which leaves that room only as safe as its password. Every room works this way; a plain room URL carries no secret. An invite link adds the password after `#`, which browsers never send to the server, so whoever gets that link can join.
 - TURN credentials are valid for one hour and are only issued against a signed grant. Set bandwidth quotas and billing alerts at the TURN provider; a request budget cannot cap traffic on an already allocated relay.
 - The deployment manifest checked by `integrity-check.js` is a same-origin consistency check, not proof against a compromised host; `scripts/verify-deployment.mjs` and the attestations above are the independent check. Pages never contact GitHub from a visitor's browser; the star count is fetched at build time.
 - Empty chat rooms delete their stored configuration — the only thing a chat room ever stores — after seven days. A whiteboard room writes nothing to server storage: connected members relay encrypted updates, and each browser that has opened the board keeps a sealed local snapshot so the drawing survives leave/rejoin on that device.

@@ -79,6 +79,7 @@ test('opening a short link redirects without caching and is rate limited', async
 
   const hit = await open('/badokemufita');
   assert.equal(hit.status, 302);
+  assert.equal(hit.headers.get('Location')?.includes('#'), false, 'a fragment here would replace the password the browser carries over');
   assert.equal(hit.headers.get('Location'), LINK);
   assert.equal(hit.headers.get('Cache-Control'), 'no-store');
   assert.equal(hit.headers.get('Referrer-Policy'), 'no-referrer');

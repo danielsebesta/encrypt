@@ -19,6 +19,7 @@
     title: string;
     description?: string;
     eyebrow?: string;
+    badge?: string;
     icon?: IconName;
     tone?: 'default' | 'danger' | 'warn';
     role?: 'dialog' | 'alertdialog';
@@ -42,6 +43,7 @@
     title,
     description = '',
     eyebrow = '',
+    badge = '',
     icon,
     tone = 'default',
     role = 'dialog',
@@ -152,7 +154,10 @@
     {/if}
     <div class="modal__titles">
       {#if eyebrow}<p class="modal__eyebrow">{eyebrow}</p>{/if}
-      <h2 id={titleId} class="modal__title">{title}</h2>
+      <div class="modal__title-row">
+        <h2 id={titleId} class="modal__title">{title}</h2>
+        {#if badge}<span class="badge">{badge}</span>{/if}
+      </div>
       {#if description}<p id={descId} class="modal__description">{description}</p>{/if}
     </div>
     {#if closeButton && dismissible}
@@ -166,7 +171,7 @@
   {/if}
   {#if actions || footer}
     <footer class="modal__footer">
-      {#if actions}<div class="modal__actions">{@render actions()}</div>{/if}
+      {#if actions}<div class="modal__actions form-actions">{@render actions()}</div>{/if}
       {#if footer}<div class="modal__aside">{@render footer()}</div>{/if}
     </footer>
   {/if}

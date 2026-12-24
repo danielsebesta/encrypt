@@ -1,0 +1,48 @@
+---
+import Layout from '../layouts/Layout.astro';
+import LinkedText from '../components/LinkedText.astro';
+import { getTranslations, t, type Locale } from '../lib/i18n';
+
+const locale = (Astro.currentLocale ?? 'en') as Locale;
+const dict = getTranslations(locale);
+
+export const prerender = true;
+---
+
+<Layout title={t(dict, 'about.meta.title')} description={t(dict, 'about.meta.description')}>
+  <article class="page article">
+    <header class="page-head">
+      <h1 class="page-title">{t(dict, 'about.h1')}</h1>
+      <p class="page-lead"><LinkedText text={t(dict, 'about.lead')} /></p>
+    </header>
+    <section id="what" class="sec-block">
+      <h2>{t(dict, 'about.what.title')}</h2>
+      <p><LinkedText text={t(dict, 'about.what.body')} /></p>
+    </section>
+    <section id="check" class="sec-block">
+      <h2>{t(dict, 'about.check.title')}</h2>
+      <p><LinkedText text={t(dict, 'about.check.body')} /></p>
+    </section>
+    <section id="limits" class="sec-block home-limits">
+      <h2>{t(dict, 'home.limits.title')}</h2>
+      <dl class="home-limits__list">
+        {[1, 2, 3, 4, 5, 6].map((n) => (
+          <div>
+            <dt>{t(dict, `home.limits.${n}.title`)}</dt>
+            <dd>{t(dict, `home.limits.${n}.text`)}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+    <section id="help" class="sec-block">
+      <h2>{t(dict, 'about.help.title')}</h2>
+      <ul>
+        {[1, 2, 3, 4].map((n) => <li><LinkedText text={t(dict, `about.help.${n}`)} /></li>)}
+      </ul>
+    </section>
+    <section id="thanks" class="sec-block">
+      <h2>{t(dict, 'about.thanks.title')}</h2>
+      <p><LinkedText text={t(dict, 'about.thanks.body')} /></p>
+    </section>
+  </article>
+</Layout>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pixelReveal, refuse } from '../../lib/motion';
   import Button from '../ui/Button.svelte';
   import Field from '../ui/Field.svelte';
   import Tabs from '../ui/Tabs.svelte';
@@ -28,6 +29,7 @@
   const MIN_DIM = 800;
   const MAX_DIM = 2048;
 
+  let weakOk = false;
   $: passwordChecks = checkRoomPassword(password, '');
   $: passwordRules = [
     { ok: passwordChecks.length, label: t(dict, 'common.passwordRuleLength') },
@@ -35,7 +37,7 @@
     { ok: passwordChecks.strength, label: t(dict, 'common.passwordRuleStrength'), recommended: true },
   ];
   $: multiEncode = mode === 'encode' && imageFiles.length > 1;
-  $: passwordError = attempted && !password ? t(dict, 'common.fieldRequired') : attempted && mode === 'encode' && !passwordLongEnough(password) ? t(dict, 'common.passwordTooShort') : '';
+  $: passwordError = attempted && !password ? t(dict, 'common.fieldRequired') : attempted && mode === 'encode' && !weakOk && !passwordLongEnough(password) ? t(dict, 'common.passwordTooShort') : '';
   $: messageError = attempted && !message ? t(dict, 'common.fieldRequired') : '';
   $: imageError = attempted && !imageFiles.length ? t(dict, 'common.fieldRequired') : '';
 
@@ -318,7 +320,7 @@
 
   async function encode() {
     attempted = true;
-    if (!imageFiles.length || !message || !password || !passwordLongEnough(password)) {
+    if (!imageFiles.length || !message || !password || (!weakOk && !passwordLongEnough(password))) {
       void focusFirstInvalid(panelEl);
       return;
     }
@@ -423,6 +425,7 @@
       say(t(dict, 'tools.photoCipher.decryptSuccess'), 'ok');
     } catch {
       say(t(dict, 'tools.photoCipher.decryptFailed'), 'error');
+      refuse(panelEl.querySelector('input[type=password]'));
       decodedMessage = '';
     }
     processing = false;
@@ -435,7 +438,7 @@
         {#snippet children(control)}
           <div class="dropzone aspect-video" use:dropFiles class:dropzone--active={!!imageUrl}>
             {#if encodedImageUrl && !multiEncode}
-              <img src={encodedImageUrl} alt={t(dict, 'tools.photoCipher.encodedAlt')} />
+              <img src={encodedImageUrl} use:pixelReveal alt={t(dict, 'tools.photoCipher.encodedAlt')} />
             {:else if imageUrl}
               <img src={imageUrl} alt={t(dict, 'tools.photoCipher.previewAlt')} />
             {:else}
@@ -471,7 +474,7 @@
             <PassphraseField {dict} id={control.id} bind:value={password} placeholder={t(dict, 'tools.photoCipher.encPasswordPlaceholder')} describedby={[control['aria-describedby'], 'photo-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
           {/snippet}
           {#snippet below()}
-            <PasswordChecklist id="photo-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} />
+            <PasswordChecklist id="photo-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} {password} bind:weakOk />
           {/snippet}
         </Field>
         <Button type="submit" block busy={processing}>{t(dict, 'tools.photoCipher.burnIntoPixels')}</Button>

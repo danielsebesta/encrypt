@@ -48,7 +48,7 @@ export const MAX_PENDING = 16;
 export const MAX_PENDING_PER_CLIENT = 4;
 export const AUTH_TIMEOUT_MS = 5000;
 
-type AccessState = { joined?: boolean; revoked?: boolean; locker?: boolean; authDeadline?: number };
+type AccessState = { joined?: boolean; revoked?: boolean; lock?: string; authDeadline?: number };
 
 export class RoomAccess {
   private left = new WeakSet<RoomConnection>();
@@ -100,13 +100,27 @@ export class RoomAccess {
     return true;
   }
   full(conn: RoomConnection) { return !this.has(conn) && this.joinedCount(conn) >= MAX_JOINED; }
-  isLocker(conn: RoomConnection) { return this.stateOf(conn).locker === true; }
-  locked() { for (const conn of this.room.getConnections()) if (!this.closed(conn) && this.isLocker(conn)) return true; return false; }
-  setLocker(conn: RoomConnection, locker: boolean) { this.patch(conn, { locker }); }
-  async join(conn: RoomConnection, token: unknown, locked: () => boolean) {
-    if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token) || await accessChannel(token) !== this.room.name || locked() ||
+  // Every member holds the same pass while the room is locked, in the connection's own state: the lock survives
+  // hibernation and any single member leaving, ends with the last one, is never stored and does not tell members apart.
+  private lockPass() {
+    for (const conn of this.room.getConnections()) if (this.has(conn)) { const { lock } = this.stateOf(conn); if (lock) return lock; }
+    return undefined;
+  }
+  locked() { return this.lockPass() !== undefined; }
+  lock() {
+    if (this.locked()) return;
+    const pass = crypto.randomUUID();
+    for (const conn of this.room.getConnections()) if (this.has(conn)) { this.patch(conn, { lock: pass }); conn.send(JSON.stringify({ type: 'locked', pass })); }
+  }
+  unlock() {
+    if (!this.locked()) return;
+    for (const conn of this.room.getConnections()) if (this.has(conn)) { this.patch(conn, { lock: undefined }); conn.send(JSON.stringify({ type: 'unlocked' })); }
+  }
+  shutOut(conn: RoomConnection, pass: unknown) { const lock = this.lockPass(); return lock !== undefined && !this.has(conn) && pass !== lock; }
+  async join(conn: RoomConnection, token: unknown, pass?: unknown) {
+    if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token) || await accessChannel(token) !== this.room.name || this.shutOut(conn, pass) ||
       this.closed(conn) || ![...this.room.getConnections()].some(c => c === conn)) return false;
-    this.patch(conn, { joined: true, authDeadline: undefined });
+    this.patch(conn, { joined: true, authDeadline: undefined, lock: this.lockPass() });
     this.disarm(conn);
     return true;
   }
