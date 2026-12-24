@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isTransientUploadStatus, sendWithUploadPass } from '../src/lib/firstPartyUpload';
+import { isTransientUploadStatus, sendWithUploadPass, uploadFirstParty } from '../src/lib/firstPartyUpload';
 
 test('transient upload statuses cover rate limits and gateway blips', () => {
   assert.equal(isTransientUploadStatus(429), true);
@@ -63,5 +63,31 @@ test('sendWithUploadPass reports each wait before retrying a 429', async () => {
     assert.ok(waits[0] >= 250);
   } finally {
     globalThis.fetch = original;
+  }
+});
+
+test('a one-time upload asks for its deletion on both routes, with or without a retention', async () => {
+  const original = globalThis.fetch;
+  const hadLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { value: { origin: 'https://example.test' }, configurable: true });
+  const seen: [string, string | null, string | null][] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    const headers = new Headers(init.headers);
+    seen.push([url, headers.get('X-Upload-Burn'), headers.get('X-Upload-Retention')]);
+    return Response.json({ success: true, mode: 'relay' });
+  }) as typeof fetch;
+  try {
+    await uploadFirstParty(new Uint8Array(64), {}, { burn: true });
+    await uploadFirstParty(new Uint8Array(64), {}, { burn: true, retention: '7d' });
+    await uploadFirstParty(new Uint8Array(64), {}, {});
+    assert.deepEqual(seen, [
+      ['/upload/direct', '1', null], ['/upload', '1', null],
+      ['/upload/direct', '1', '7d'], ['/upload', '1', '7d'],
+      ['/upload/direct', '0', null], ['/upload', '0', null],
+    ]);
+  } finally {
+    globalThis.fetch = original;
+    if (hadLocation) Object.defineProperty(globalThis, 'location', hadLocation);
+    else delete (globalThis as any).location;
   }
 });

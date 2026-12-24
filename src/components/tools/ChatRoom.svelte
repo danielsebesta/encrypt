@@ -5,9 +5,9 @@
   import { haptic } from '../../lib/haptics';
   import { Button, Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Progressbar, Sheet } from 'konsta/svelte';
   import {
-    AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_MESSAGES, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler,
+    AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler,
     autoPreviewAllowed, claimedClient, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, previewableImage, relayedContentOk,
-    screenSyncItems, speaksForClient, stampPayload, syncPauseMs, validPayload,
+    screenSyncItems, speaksForClient, stampPayload, syncPauseMs, trimBurns, validPayload,
   } from '../../lib/chatProtocol';
   import {
     MEMBER_LEAVE_GRACE_MS,
@@ -834,9 +834,9 @@
   let outboxPersistEpoch = 0;
   const burnedIds = new Set<string>();
   const MAX_BURNED = 10_000;
-  const pendingBurns = new Map<string, Set<string>>();
+  const pendingBurns = new Set<string>();
   const MAX_PENDING_BURNS = 2000;
-  const MAX_PENDING_BURN_SIGNERS = 8;
+  let burnLog: { target: string; signed: string }[] = [];
   let scheduleClock = Date.now();
   let safetyPrompt: Member | null = null;
   let onlinePks = new Set<string>();
@@ -1067,6 +1067,7 @@
   const CAMERA_MAX_BITRATE = 1_200_000;
   const SCREEN_MAX_BITRATE = 2_500_000;
   const LOCAL_HISTORY_LIMIT = 1000;
+  const BURN_RECORD_PREFIX = 'burn:';
   const LOCAL_HISTORY_PREFIX = 'encrypt.click:chat-history:v3:';
   const MODE_PREFIX = 'encrypt.click:chat-mode:';
   const CALL_DEBUG_STORAGE_KEY = 'encrypt.click:call-debug';
@@ -2049,17 +2050,24 @@
     return bytesToB64url(new Uint8Array(digest));
   }
 
+  const isBurnRecord = (item: { id: string }) => item.id.startsWith(BURN_RECORD_PREFIX);
+
+  function trimLocalHistory(items: LocalHistoryEnvelope[]): LocalHistoryEnvelope[] {
+    return [
+      ...trimBurns(items.filter(isBurnRecord), (item) => item.id, LIVE_SYNC_BURNS),
+      ...items.filter((item) => !isBurnRecord(item)).slice(-LOCAL_HISTORY_LIMIT),
+    ];
+  }
+
   function readLocalHistory(): LocalHistoryEnvelope[] {
     if (!localHistoryKey || typeof localStorage === 'undefined') return [];
     try {
       const raw = localStorage.getItem(localHistoryKey);
       const parsed = raw ? JSON.parse(raw) : [];
       if (!Array.isArray(parsed)) return [];
-      return parsed
-        .filter((item): item is LocalHistoryEnvelope =>
-          item?.type === 'message' && typeof item.id === 'string' && item.v === 3 && typeof item.sealed === 'string'
-        )
-        .slice(-LOCAL_HISTORY_LIMIT);
+      return trimLocalHistory(parsed.filter((item): item is LocalHistoryEnvelope =>
+        item?.type === 'message' && typeof item.id === 'string' && item.v === 3 && typeof item.sealed === 'string'
+      ));
     } catch {
       return [];
     }
@@ -2068,7 +2076,7 @@
   function writeLocalHistory(items: LocalHistoryEnvelope[]) {
     if (!localHistoryKey || typeof localStorage === 'undefined') return;
     try {
-      localStorage.setItem(localHistoryKey, JSON.stringify(items.slice(-LOCAL_HISTORY_LIMIT)));
+      localStorage.setItem(localHistoryKey, JSON.stringify(trimLocalHistory(items)));
     } catch {}
   }
 
@@ -2090,7 +2098,7 @@
     localHistoryLoaded = true;
     const items = readLocalHistory();
     if (!items.length) return;
-    for (const item of [...items].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))) {
+    for (const item of [...items].sort((a, b) => Number(isBurnRecord(b)) - Number(isBurnRecord(a)) || (a.createdAt || 0) - (b.createdAt || 0))) {
       const text = await openLocal(localKey, item.id, item.sealed);
       if (!text) continue;
       try {
@@ -2238,14 +2246,26 @@
     if (!item) return;
     inflight.delete(id);
     sendTries.delete(id);
-    if (burnedIds.has(burnKey(mySignerId, id))) return;
+    if (cancelled(id)) return;
     if (!ok) {
-      failedPayloads.set(id, item.payload);
-      patchMessage(id, { pending: false, unacked: false, slow: false, failed: true });
+      sendFailed(item.payload);
+      return;
+    }
+    if (item.payload.type === 'message-burn') {
+      burnDelivered(item.payload.target!);
       return;
     }
     if (item.keep) void storeLocalSigned(id, item.signed, item.createdAt).catch(() => {});
     patchMessage(id, { pending: false, unacked: false, slow: false, failed: false, signed: item.signed });
+  }
+
+  function sendFailed(payload: ChatPayload) {
+    if (payload.type === 'message-burn') {
+      if (ownsId(mySignerId, payload.target)) noteBurnWaiting();
+      return;
+    }
+    failedPayloads.set(payload.id!, payload);
+    patchMessage(payload.id!, { pending: false, unacked: false, slow: false, failed: true });
   }
 
   function requeueInflight(countTry = false) {
@@ -2259,8 +2279,7 @@
       sendTries.set(id, tries);
       if (tries >= ACK_MAX_TRIES) {
         sendTries.delete(id);
-        failedPayloads.set(id, item.payload);
-        patchMessage(id, { pending: false, unacked: false, slow: false, failed: true });
+        sendFailed(item.payload);
         continue;
       }
       back.push(item.payload);
@@ -2287,12 +2306,14 @@
           const { signed, wire } = await buildContent(payload);
           if (cancelled(msgId)) continue;
           if (!transmit(wire, msgId, createdAt)) { requeue.push(payload); continue; }
-          const keepIt = !payload.once && !payload.ttl;
+          const burning = payload.type === 'message-burn';
+          const keepIt = !burning && !payload.once && !payload.ttl;
           if (relayAcks) {
             awaitAck(payload, signed, createdAt, keepIt);
             patchMessage(msgId, { pending: false, unacked: true, failed: false });
             continue;
           }
+          if (burning) burnDelivered(payload.target!);
           if (keepIt) void storeLocalSigned(msgId, signed, createdAt).catch(() => {});
           messages = messages.map((m) => (m.id === msgId ? { ...m, pending: false, failed: false, signed } : m));
         } catch {
@@ -2305,9 +2326,9 @@
       fileOutbox = [];
       for (const item of files) {
         if (cancelled(item.msgId)) continue;
-        if (netOffline || !ws || ws.readyState !== 1 || !joinedRoom) { fileOutbox = [item, ...fileOutbox]; continue; }
+        if (netOffline || uploading || !ws || ws.readyState !== 1 || !joinedRoom) { fileOutbox = [item, ...fileOutbox]; continue; }
         try {
-          await sendFile(item.file, item.voiceSeconds, item.msgId);
+          await sendFile(item.file, { voiceSeconds: item.voiceSeconds, queued: item });
         } catch {
           if (!cancelled(item.msgId)) fileOutbox = [...fileOutbox, item];
         }
@@ -2317,17 +2338,23 @@
     }
   }
 
-  type FileOutboxItem = { msgId: string; file: File; voiceSeconds?: number };
+  type FileOutboxItem = { msgId: string; file: File; voiceSeconds?: number; once: boolean; ttl?: number };
   let fileOutbox: FileOutboxItem[] = [];
 
-  function queueFileMessage(file: File, voiceSeconds?: number) {
+  // A lifetime asked for with !N replaces the room's.
+  function messageLifetime(once: boolean, asked?: number): number {
+    const ttl = asked ?? (roomConfig.mode === 'live' ? 0 : getRoomTtlSeconds());
+    if (!once) return ttl;
+    return ttl > 0 ? Math.min(ttl, ONCE_TTL_SECONDS) : ONCE_TTL_SECONDS;
+  }
+
+  function queueFileMessage(file: File, voiceSeconds?: number, ttl?: number) {
     const msgId = genMessageId();
     const createdAt = Date.now();
-    fileOutbox = [...fileOutbox, { msgId, file, voiceSeconds }];
-    seenMessageIds.add(seenKey(mySignerId, msgId));
     const once = onceEnabled;
-    let fileTtl = roomConfig.mode === 'live' ? 0 : getRoomTtlSeconds();
-    if (once) fileTtl = fileTtl > 0 ? Math.min(fileTtl, ONCE_TTL_SECONDS) : ONCE_TTL_SECONDS;
+    fileOutbox = [...fileOutbox, { msgId, file, voiceSeconds, once, ttl }];
+    seenMessageIds.add(seenKey(mySignerId, msgId));
+    const fileTtl = messageLifetime(once, ttl);
     const voiceMeta = voiceSeconds === undefined ? {} : { voice: true as const, duration: voiceSeconds };
     messages = [...messages, {
       id: msgId, text: '', sender: identity.name, initials: myInitials, alias, nick: nickname || undefined,
@@ -2423,12 +2450,12 @@
     const socket = ws;
     if (roomConfig.mode !== 'live' || !session) return;
     const shared = messages
-      .filter((msg) => !msg.whiteboard && !msg.ttl && msg.pk && msg.signed && (msg.text || msg.file))
+      .filter((msg) => !msg.whiteboard && !msg.ttl && msg.pk && msg.signed && (msg.text || msg.file) && !burnedIds.has(msg.id))
       .slice(-LIVE_SYNC_MESSAGES);
     const ids = new Set(shared.map((msg) => msg.id));
     const items = [...reactionLog.filter((entry) => ids.has(entry.target)).map((entry) => entry.signed), ...shared.map((msg) => msg.signed!)];
     const stillThere = () => fsSession === session && ws === socket && socket?.readyState === 1 && Boolean(liveClients.get(member.pk)?.has(member.clientId));
-    for (const batch of planSyncBatches(items)) {
+    for (const batch of [...planSyncBatches(burnLog.map((entry) => entry.signed)), ...planSyncBatches(items)]) {
       if (!stillThere()) return;
       await sendEncryptedControl(await session.sealSync(member, batch));
       await new Promise((resolve) => setTimeout(resolve, syncPauseMs(batch)));
@@ -2447,6 +2474,7 @@
     const screened = await screenSyncItems(items, channelId, (value) => seenMessageIds.has(seenKey(String(value._pk), String(value.id))));
     if (!screened) return false;
     const before = messages.length;
+    screened.sort((a, b) => Number(b.value.type === 'message-burn') - Number(a.value.type === 'message-burn'));
     for (const { value, signer, signed } of screened) {
       try {
         await processSigned(value, { fromHistory: true, origin: 'sync', signed, signer });
@@ -2647,6 +2675,7 @@
     ws.send(JSON.stringify({ type: 'join', token: accessToken, pass: readLockPass(channelId), config: pendingRoomConfig || roomConfig }));
     sendPushMute();
     void syncPush();
+    queueOwedBurns();
     void flushOutbox();
 
     historyReady = serverPresence <= 1;
@@ -2809,7 +2838,7 @@
     trustRoom = room;
     trustTable = loadTrustTable(trustRoom);
     verifiedPks = loadVerified(trustRoom);
-    loadBurnedOnce(trustRoom);
+    loadBurned(trustRoom);
     const mine = myLabelKey();
     if (!trustTable[mine]?.includes(mySignerId)) {
       trustTable[mine] = [...(trustTable[mine] || []), mySignerId];
@@ -3189,7 +3218,7 @@
       if (fromHistory) return true;
       const id = parsed.id;
       const invite = normalizeWhiteboardInvite(parsed);
-      if (!invite || wasBurned(signer, id, false)) return true;
+      if (!invite || wasBurned(id, false)) return true;
       const trusted = signer === mySignerId || noteMember(signer, senderInfo(parsed));
       addWhiteboardInviteMessage(invite, id, false, { pk: signer, keyWarning: !trusted });
       return true;
@@ -3227,12 +3256,12 @@
       return true;
     }
     if (parsed.type === 'message-burn') {
-      applyBurn(parsed.target, signer);
+      applyBurn(parsed.target, signer, ctx.signed, sentAt, origin === 'local');
       return true;
     }
     const once = parsed.once === true;
-    if (wasBurned(signer, id, once)) {
-      burnedIds.add(burnKey(signer, id));
+    if (wasBurned(id, once)) {
+      noteBurned(id);
       forgetLocalMessage(id);
       return true;
     }
@@ -3409,8 +3438,7 @@
 
     const burn = parseBurnSuffix(trimmed);
     const once = opts.once === true;
-    let finalTtl = burn ? burn.ttl : roomConfig.mode === 'live' ? 0 : getRoomTtlSeconds();
-    if (once) finalTtl = finalTtl > 0 ? Math.min(finalTtl, ONCE_TTL_SECONDS) : ONCE_TTL_SECONDS;
+    const finalTtl = messageLifetime(once, burn?.ttl);
     const body = burn ? burn.text : trimmed;
     const msgId = genMessageId();
     const createdAt = Date.now();
@@ -3492,62 +3520,79 @@
   }
 
   const seenKey = (signer: string, id: string) => `${signer}\n${id}`;
-  const burnKey = seenKey;
-  const cancelled = (id: string) => burnedIds.has(burnKey(mySignerId, id));
+  const cancelled = (id: string) => burnedIds.has(id);
 
-  function noteBurned(...keys: string[]) {
-    for (const key of keys) burnedIds.add(key);
+  function noteBurned(id: string) {
+    burnedIds.add(id);
     while (burnedIds.size > MAX_BURNED) burnedIds.delete(burnedIds.values().next().value!);
   }
 
-  // A relay may deliver a view-once message again after a reload, so opened ones are remembered for as long as one is accepted.
-  const BURNED_ONCE_PREFIX = 'encrypt.click:chat-burned:';
-  const MAX_BURNED_ONCE = 500;
+  // Outlives a reload, since a relay may repeat a message and history sync offers old ones again. Entries are the id, the
+  // time it may be forgotten (0 for never) and whether the relay has yet to confirm this member's own burn.
+  const BURNED_PREFIX = 'encrypt.click:chat-burned:';
+  const MAX_STORED_BURNS = 2000;
+  type StoredBurn = [id: string, until: number, owed: 0 | 1];
 
-  function readBurnedOnce(room: string): [string, number][] {
+  function readBurned(room: string): StoredBurn[] {
     try {
-      const parsed = JSON.parse(localStorage.getItem(`${BURNED_ONCE_PREFIX}${room}`) || '[]');
+      const parsed = JSON.parse(localStorage.getItem(`${BURNED_PREFIX}${room}`) || '[]');
       const now = Date.now();
       return Array.isArray(parsed)
-        ? parsed.filter((entry): entry is [string, number] => Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'number' && entry[1] > now)
+        ? parsed.filter((entry): entry is StoredBurn => Array.isArray(entry) && validMessageRef(entry[0]) && (entry[1] === 0 || entry[1] > now))
         : [];
     } catch {
       return [];
     }
   }
 
-  function loadBurnedOnce(room: string) {
-    noteBurned(...readBurnedOnce(room).map(([key]) => key));
+  function loadBurned(room: string) {
+    for (const [id] of readBurned(room)) noteBurned(id);
   }
 
-  function rememberBurnedOnce(key: string) {
-    if (!trustRoom) return;
-    const entries = [...readBurnedOnce(trustRoom).filter(([k]) => k !== key), [key, Date.now() + MESSAGE_MAX_AGE_MS + CLOCK_SKEW_MS] as [string, number]].slice(-MAX_BURNED_ONCE);
-    try { localStorage.setItem(`${BURNED_ONCE_PREFIX}${trustRoom}`, JSON.stringify(entries)); } catch {}
+  function rememberBurned(id: string, lasting: boolean, owed?: boolean) {
+    if (!trustRoom || isWipeInProgress()) return;
+    const entries = readBurned(trustRoom);
+    const known = entries.find((entry) => entry[0] === id);
+    const until = lasting || known?.[1] === 0 ? 0 : Date.now() + MESSAGE_MAX_AGE_MS + CLOCK_SKEW_MS;
+    const next: StoredBurn = [id, until, (owed ?? known?.[2] === 1) ? 1 : 0];
+    const kept = trimBurns([...entries.filter((entry) => entry !== known), next], (entry) => entry[0], MAX_STORED_BURNS);
+    try { localStorage.setItem(`${BURNED_PREFIX}${trustRoom}`, JSON.stringify(kept)); } catch {}
   }
 
-  function wasBurned(author: string, id: string, once: boolean): boolean {
-    if (burnedIds.has(burnKey(author, id))) return true;
-    const signers = pendingBurns.get(id);
-    return Boolean(signers && (once || signers.has(author)));
+  // Only a message without a timer can come back through history sync at any age.
+  function burnLasts(msg?: Message): boolean {
+    return shouldKeepParticipantHistory() && !msg?.once && !msg?.ttl;
   }
 
-  // Burn-for-everyone is honored only from the author; a view-once message may be consumed by whoever opens it.
-  function applyBurn(target: string, signer: string) {
-    const hits = messages.filter((msg) => msg.id === target && (msg.once || msg.pk === signer));
-    for (const msg of hits) removeBurnedMessage(msg.id);
-    if (hits.length) return;
-    // The message may still be on its way. Who wrote it is unknown until then, so nothing stored is touched yet.
-    const signers = pendingBurns.get(target) ?? new Set<string>();
-    if (signers.size >= MAX_PENDING_BURN_SIGNERS) return;
-    signers.add(signer);
-    pendingBurns.set(target, signers);
-    if (pendingBurns.size > MAX_PENDING_BURNS) pendingBurns.delete(pendingBurns.keys().next().value!);
+  function wasBurned(id: string, once: boolean): boolean {
+    return burnedIds.has(id) || (once && pendingBurns.has(id));
+  }
+
+  // An id names its author, so an author's burn counts even before the message arrives. A view-once message may be consumed by whoever opens it.
+  function applyBurn(target: string, signer: string, signed?: string, createdAt = Date.now(), stored = false) {
+    const hit = messages.find((msg) => msg.id === target);
+    const byAuthor = ownsId(signer, target);
+    if (!byAuthor && !hit?.once) {
+      if (hit) return;
+      pendingBurns.add(target);
+      if (pendingBurns.size > MAX_PENDING_BURNS) pendingBurns.delete(pendingBurns.values().next().value!);
+      return;
+    }
+    const repeated = !hit && burnedIds.has(target);
+    if (byAuthor && signed && burnLasts(hit)) keepBurn(target, signed, createdAt, stored);
+    if (!repeated) removeBurnedMessage(target);
+  }
+
+  // Kept signed, so members who were away for the burn, and members who join later, get it with the history.
+  function keepBurn(target: string, signed: string, createdAt: number, stored = false) {
+    if (burnLog.some((entry) => entry.target === target)) return;
+    burnLog = trimBurns([...burnLog, { target, signed }], (entry) => entry.target, LIVE_SYNC_BURNS);
+    if (!stored) void storeLocalSigned(`${BURN_RECORD_PREFIX}${target}`, signed, createdAt).catch(() => {});
   }
 
   // A message burned before it left must never leave.
   function cancelOutgoing(id: string) {
-    noteBurned(burnKey(mySignerId, id), id);
+    noteBurned(id);
     outbox = outbox.filter((payload) => payload.id !== id);
     fileOutbox = fileOutbox.filter((item) => item.msgId !== id);
     failedPayloads.delete(id);
@@ -3559,9 +3604,9 @@
   function removeBurnedMessage(id: string) {
     clearOnceTimer(id);
     const target = messages.find((msg) => msg.id === id);
-    noteBurned(id, ...(target?.pk ? [burnKey(target.pk, id)] : []));
-    if (target?.once && target.pk && !target.mine) rememberBurnedOnce(burnKey(target.pk, id));
+    noteBurned(id);
     forgetLocalMessage(id);
+    rememberBurned(id, burnLasts(target));
     previewAborts.get(id)?.abort();
     if (burnConfirmMsg?.id === id) burnConfirmMsg = null;
     if (!target) return;
@@ -3583,26 +3628,43 @@
     Promise.race([burn.finished, new Promise((resolve) => setTimeout(resolve, 380))]).catch(() => {}).then(drop);
   }
 
-  async function sendMessageBurn(target: string) {
-    if (!cryptoKey || !ws || !connected) return;
+  function burnPayload(target: string): ChatPayload {
     const id = genMessageId();
-    const createdAt = Date.now();
-    const payload: ChatPayload = {
-      type: 'message-burn',
-      id,
-      target,
-      alias: aliasWire(alias),
-      nick: nickname || undefined,
-      ttl: ONCE_TTL_SECONDS,
-      createdAt,
-    };
-    try {
-      await sendContent(payload, createdAt);
-    } catch {
-      fileError = t(dict, 'chat.sendFailed');
-      return;
-    }
     seenMessageIds.add(seenKey(mySignerId, id));
+    return { type: 'message-burn', id, target, alias: aliasWire(alias), nick: nickname || undefined, createdAt: Date.now() };
+  }
+
+  /** False when the burn could not leave now and waits in the outbox. */
+  async function sendMessageBurn(target: string): Promise<boolean> {
+    const payload = burnPayload(target);
+    const createdAt = payload.createdAt!;
+    const keep = ownsId(mySignerId, target) && burnLasts(messages.find((msg) => msg.id === target));
+    const built = await buildContent(payload).catch(() => null);
+    if (built && keep) keepBurn(target, built.signed, createdAt);
+    if (!built || !transmit(built.wire, payload.id!, createdAt)) {
+      outbox = [...outbox, payload];
+      return false;
+    }
+    if (relayAcks) awaitAck(payload, built.signed, createdAt, false);
+    else burnDelivered(target);
+    return true;
+  }
+
+  function burnDelivered(target: string) {
+    if (ownsId(mySignerId, target)) rememberBurned(target, false, false);
+  }
+
+  function noteBurnWaiting() {
+    const text = t(dict, 'chat.burnWaiting');
+    if (onNotice) onNotice(text);
+    else fileError = text;
+  }
+
+  function queueOwedBurns() {
+    const waiting = new Set([...outbox, ...[...inflight.values()].map((item) => item.payload)].map((payload) => payload.target));
+    for (const [id, , owed] of readBurned(trustRoom)) {
+      if (owed && !waiting.has(id) && ownsId(mySignerId, id)) outbox = [...outbox, burnPayload(id)];
+    }
   }
 
   async function revealOnce(msg: Message) {
@@ -3611,6 +3673,7 @@
     if (autoPreviews(msg)) msg.previewState = 'loading';
     messages = messages;
     if (autoPreviews(msg)) void autoPreview(msg);
+    rememberBurned(msg.id, false);
     await sendMessageBurn(msg.id);
     clearOnceTimer(msg.id);
     onceClearTimers.set(msg.id, setTimeout(() => {
@@ -3620,7 +3683,7 @@
   }
 
   function burnOwnMessage(msg: Message) {
-    if (!msg.mine || msg.whiteboard || !connected) return;
+    if (!msg.mine || msg.whiteboard || !cryptoKey) return;
     actionMenuFor = null;
     if (!appMode) document.querySelector<HTMLElement>(`#chat-msg-${msg.id} .msg-actions__trigger`)?.focus();
     burnConfirmMsg = msg;
@@ -3629,10 +3692,12 @@
   async function confirmBurnOwnMessage() {
     const msg = burnConfirmMsg;
     burnConfirmMsg = null;
-    if (!msg || !msg.mine || msg.whiteboard || !connected) return;
+    if (!msg || !msg.mine || msg.whiteboard || !cryptoKey) return;
     cancelOutgoing(msg.id);
-    await sendMessageBurn(msg.id);
+    rememberBurned(msg.id, burnLasts(msg), true);
+    const sent = await sendMessageBurn(msg.id);
     removeBurnedMessage(msg.id);
+    if (!sent) noteBurnWaiting();
     if (!appMode) inputEl?.focus();
   }
 
@@ -3857,8 +3922,11 @@
     return true;
   }
 
+  const sealedOnce = (msg: Message) => Boolean(msg.once && !msg.mine && !msg.revealed);
+
   async function copyMessageText(msg: Message) {
     actionMenuFor = null;
+    if (sealedOnce(msg)) return;
     try {
       await navigator.clipboard.writeText(msg.text);
       onNotice?.(t(dict, 'common.copied'));
@@ -3874,7 +3942,7 @@
   function quoteOf(id: string | undefined, index: Map<string, Message>): { name: string; color: string; text: string } {
     const target = id ? index.get(id) : undefined;
     if (!target) return { name: '', color: '', text: t(dict, 'chat.replyUnavailable') };
-    const text = target.once && !target.mine && !target.revealed ? t(dict, 'chat.onceBadge')
+    const text = sealedOnce(target) ? t(dict, 'chat.onceBadge')
       : target.text ? plainSnippet(target.text)
       : target.file?.voice ? `${t(dict, 'chat.voiceMessage')} · ${formatClock(target.file.duration ?? 0)}`
       : target.file ? target.file.name
@@ -3899,10 +3967,12 @@
     const text = inputText.trim();
     if (!text) return;
 
-    if (text.length > TEXT_AS_FILE_LIMIT) {
-      const blob = new Blob([text], { type: 'text/plain' });
+    const timed = parseBurnSuffix(text);
+    const body = timed?.text ?? text;
+    if (body.length > TEXT_AS_FILE_LIMIT) {
+      const blob = new Blob([body], { type: 'text/plain' });
       const file = new File([blob], 'message.txt', { type: 'text/plain' });
-      await sendFile(file);
+      await sendFile(file, { ttl: timed?.ttl });
       inputText = '';
       return;
     }
@@ -3979,16 +4049,20 @@
       fileError = t(dict, 'chat.fileTooLarge').replace('{max}', String(MAX_FILE / (1024 * 1024)));
       return;
     }
-    await sendFile(file, recording.seconds);
+    await sendFile(file, { voiceSeconds: recording.seconds });
   }
 
-  async function sendFile(file: File, voiceSeconds?: number, queueId?: string) {
+  async function sendFile(file: File, { voiceSeconds, ttl, queued }: { voiceSeconds?: number; ttl?: number; queued?: FileOutboxItem } = {}) {
     if (!cryptoKey || uploading) return;
-    if (!queueId && (netOffline || !ws || ws.readyState !== 1)) {
-      queueFileMessage(file, voiceSeconds);
+    if (!queued && (netOffline || !ws || ws.readyState !== 1)) {
+      queueFileMessage(file, voiceSeconds, ttl);
       return;
     }
     if (!ws) return;
+    const queueId = queued?.msgId;
+    const once = queued ? queued.once : onceEnabled;
+    let sent = false;
+    if (!queued) onceEnabled = false;
     uploading = true;
     fileError = '';
     uploadMeter.reset();
@@ -4001,7 +4075,7 @@
       const encrypted = await encryptDataWithKey(buffer, fileKeyBytes, file.name);
 
       const uploadUrls: string[] = [];
-      const once = onceEnabled;
+      if (once) await membersKnown();
       const burn = once && soleRecipient();
       const onProgress = (loaded: number, total: number) => {
         uploadSnap = uploadMeter.report(loaded, total);
@@ -4038,8 +4112,8 @@
       if (queueId && cancelled(queueId)) return;
 
       if (uploadUrls.length === 0) {
-        if (queueId) {
-          fileOutbox = [...fileOutbox, { msgId: queueId, file, voiceSeconds }];
+        if (queued) {
+          fileOutbox = [...fileOutbox, queued];
           messages = messages.map((m) => (m.id === queueId ? { ...m, pending: false, failed: true } : m));
         } else {
           fileError = t(dict, 'chat.fileUploadFailed');
@@ -4047,8 +4121,7 @@
         return;
       }
 
-      let fileTtl = roomConfig.mode === 'live' ? 0 : getRoomTtlSeconds();
-      if (once) fileTtl = fileTtl > 0 ? Math.min(fileTtl, ONCE_TTL_SECONDS) : ONCE_TTL_SECONDS;
+      const fileTtl = messageLifetime(once, queued ? queued.ttl : ttl);
       const keep = !once && !fileTtl;
       const voiceMeta = voiceSeconds === undefined ? {} : { voice: true as const, duration: voiceSeconds };
       const msgId = queueId ?? genMessageId();
@@ -4071,14 +4144,15 @@
         if (cancelled(msgId)) return;
         if (!transmit(built.wire, msgId, createdAt)) throw new Error('send');
       } catch {
-        if (queueId) {
-          fileOutbox = [...fileOutbox, { msgId: queueId, file, voiceSeconds }];
+        if (queued) {
+          fileOutbox = [...fileOutbox, queued];
           messages = messages.map((m) => (m.id === queueId ? { ...m, pending: false, failed: true } : m));
         } else {
           fileError = t(dict, 'chat.sendFailed');
         }
         return;
       }
+      sent = true;
       if (keep) void storeLocalSigned(msgId, signed, createdAt).catch(() => {});
       seenMessageIds.add(seenKey(mySignerId, msgId));
 
@@ -4088,6 +4162,8 @@
         ttl: fileTtl, remaining: fileTtl,
         file: { name: file.name, size: file.size, urls: uploadUrls, key: fileKey, ...voiceMeta },
         once, revealed: true, pk: mySignerId, signed,
+        // The sender's own download would use up the only one.
+        ...(once ? { fileData: { data: buffer, name: file.name } } : {}),
       };
       if (isPreviewable(ownMsg)) ownMsg.previewState = 'loading';
       if (queueId) {
@@ -4095,14 +4171,23 @@
         void autoPreview(ownMsg, file);
       } else {
         messages = [...messages, ownMsg];
-        onceEnabled = false;
         scrollToBottom(true);
         void autoPreview(ownMsg, file);
       }
     } finally {
+      if (once && !queued && !sent) onceEnabled = true;
       uploading = false;
       uploadSnap = null;
       uploadMeter.reset();
+    }
+  }
+
+  // Right after joining, the others have not announced themselves yet.
+  async function membersKnown() {
+    for (let i = 0; i < 20; i++) {
+      const known = [...liveClients.values()].reduce((sum, ids) => sum + ids.size, 0);
+      if (verified && known >= serverPresence - 1) return;
+      await new Promise((resolve) => setTimeout(resolve, 200));
     }
   }
 
@@ -5940,7 +6025,7 @@
     let changed = false;
     const alive: Message[] = [];
     for (const msg of messages) {
-      if (!msg.ttl || msg.ttl <= 0) { alive.push(msg); continue; }
+      if (!msg.ttl || msg.ttl <= 0 || (msg.file && (msg.pending || msg.failed))) { alive.push(msg); continue; }
       const elapsed = (now - msg.time) / 1000;
       const rem = Number.isFinite(elapsed) ? Math.max(0, msg.ttl - elapsed) : 0;
       if (rem <= 0) { changed = true; clearOnceTimer(msg.id); previewAborts.get(msg.id)?.abort(); reactionBook.forget(msg.id); continue; }
@@ -6416,7 +6501,7 @@
                 <Icon name="reply" size={20} />
               {/snippet}
             </ListItem>
-            {#if sheetMsg.text}
+            {#if sheetMsg.text && !sealedOnce(sheetMsg)}
               <ListItem link linkComponent="button" linkProps={{ type: 'button' }} chevron={false} title={t(dict, 'chat.copyMessage')} onClick={() => { if (sheetMsg) void copyMessageText(sheetMsg); }}>
                 {#snippet media()}
                   <Icon name="copy" size={20} />
@@ -6732,9 +6817,9 @@
                 {@const quote = quoteOf(msg.replyTo, messageIndex)}
                 <ChatQuote {dict} {appMode} name={quote.name} color={quote.color} text={quote.text} onjump={quote.name ? () => jumpTo(msg.replyTo) : undefined} />
               {/if}
-              {#if msg.once && !msg.mine && !msg.revealed}
+              {#if sealedOnce(msg)}
                 <button type="button" class="chat-once-reveal" on:click={() => revealOnce(msg)}>
-                  <span class="chat-once-reveal__blur" aria-hidden="true">{msg.file?.voice ? t(dict, 'chat.onceBlurVoice') : msg.file ? t(dict, 'chat.onceBlurFile') : (msg.text || t(dict, 'chat.onceBlurText'))}</span>
+                  <span class="chat-once-reveal__blur" aria-hidden="true">{msg.file?.voice ? t(dict, 'chat.onceBlurVoice') : msg.file ? t(dict, 'chat.onceBlurFile') : t(dict, 'chat.onceBlurText')}</span>
                   <span class="chat-once-reveal__label">{t(dict, 'chat.onceReveal')}</span>
                 </button>
               {:else}
@@ -6910,9 +6995,9 @@
                 {@const quote = quoteOf(msg.replyTo, messageIndex)}
                 <ChatQuote {dict} {appMode} name={quote.name} color={quote.color} text={quote.text} onjump={quote.name ? () => jumpTo(msg.replyTo) : undefined} />
               {/if}
-              {#if msg.once && !msg.mine && !msg.revealed}
+              {#if sealedOnce(msg)}
                 <button type="button" class="btn-secondary btn-block chat-once-veil" on:click={() => revealOnce(msg)}>
-                  <span class="chat-once-reveal__blur" aria-hidden="true">{msg.file?.voice ? t(dict, 'chat.onceBlurVoice') : msg.file ? t(dict, 'chat.onceBlurFile') : (msg.text || t(dict, 'chat.onceBlurText'))}</span>
+                  <span class="chat-once-reveal__blur" aria-hidden="true">{msg.file?.voice ? t(dict, 'chat.onceBlurVoice') : msg.file ? t(dict, 'chat.onceBlurFile') : t(dict, 'chat.onceBlurText')}</span>
                   <span class="chat-once-reveal__label">{t(dict, 'chat.onceReveal')}</span>
                 </button>
               {:else}

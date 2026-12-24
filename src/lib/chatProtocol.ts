@@ -1,5 +1,5 @@
 import { NICKNAME_RE } from './alias';
-import { validSignerId, verifyPayload } from './roomSignature';
+import { idTag, ownsId, validSignerId, verifyPayload } from './roomSignature';
 import { MAX_SYNC_ITEMS, type FsMember } from './chatRatchet';
 import { MAX_SINGLE_UPLOAD_BYTES } from './httpLimits';
 import { validPad } from './padding';
@@ -178,6 +178,7 @@ export class JoinChallenge {
 }
 
 export const LIVE_SYNC_MESSAGES = 200;
+export const LIVE_SYNC_BURNS = 100;
 export const LIVE_SYNC_BATCH_CHARS = 300_000;
 export const LIVE_SYNC_MAX_ITEMS = 700;
 // Every signed item carries about 5 KB of hybrid signatures, so 700 short items take about 4.5 MB.
@@ -190,7 +191,19 @@ const SYNC_CHUNK = 25;
 const SYNC_CHARS_PER_MS = 100;
 const MAX_SYNC_PEERS = 256;
 const MAX_SYNC_QUEUE = 64;
-const SYNC_TYPES = new Set(['chat-message', 'reaction', 'member-event']);
+const SYNC_TYPES = new Set(['chat-message', 'reaction', 'member-event', 'message-burn']);
+
+/** Drops the oldest entries of whichever author has the most, so one member cannot push out what others deleted. */
+export function trimBurns<T>(entries: T[], idOf: (entry: T) => string, max: number): T[] {
+  const kept = [...entries];
+  while (kept.length > max) {
+    const counts = new Map<string, number>();
+    for (const entry of kept) counts.set(idTag(idOf(entry)), (counts.get(idTag(idOf(entry))) ?? 0) + 1);
+    const most = Math.max(...counts.values());
+    kept.splice(kept.findIndex((entry) => counts.get(idTag(idOf(entry))) === most), 1);
+  }
+  return kept;
+}
 
 export function syncPauseMs(batch: string[]): number {
   return Math.ceil(batch.reduce((sum, item) => sum + item.length, 0) / SYNC_CHARS_PER_MS);
@@ -379,7 +392,7 @@ export async function screenSyncItems(
     }
     if (known(value)) continue;
     const signer = await verifyPayload(value);
-    if (signer) accepted.push({ value, signer, signed });
+    if (signer && (value.type !== 'message-burn' || ownsId(signer, value.target))) accepted.push({ value, signer, signed });
     else invalid++;
   }
   return invalid > MAX_SYNC_INVALID ? null : accepted;

@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import {
-  AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, ConnectionClients, JoinChallenge, LiveSyncInbox, autoPreviewAllowed, claimedClient, isContent,
-  liveExpiry, messageTime, messageTtl, relayedContentOk, previewableImage, screenSyncItems, speaksForClient, stampPayload, validPayload,
+  AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, ConnectionClients, JoinChallenge, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, LiveSyncInbox, MESSAGE_MAX_AGE_MS, autoPreviewAllowed,
+  claimedClient, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, relayedContentOk, previewableImage, screenSyncItems, speaksForClient, stampPayload,
+  trimBurns, validPayload,
 } from '../src/lib/chatProtocol';
 import { generateSigningIdentity, idNonce, idTag, ownedId, ownsId, signPayload, signerTag } from '../src/lib/roomSignature';
 import { MAX_OFFERS_PER_WINDOW, OFFER_WINDOW_MS, RateWindow, admitCallClient } from '../src/lib/callCrypto';
@@ -19,7 +20,7 @@ import { ForwardSecrecySession, validEphemeralKey } from '../src/lib/chatRatchet
 import { validKemKey } from '../src/lib/hybridKem';
 import ChatRelay from '../party/chat';
 import { validVoiceDuration } from '../src/lib/voiceMessage';
-import { normalizeChatMode, roomLookup, roomPasswordOk } from '../src/lib/chatRoomSettings';
+import { normalizeChatMode, parseBurnSuffix, roomLookup, roomPasswordOk } from '../src/lib/chatRoomSettings';
 
 const globals = new Set(Object.getOwnPropertyNames(globalThis));
 const component = readFileSync(new URL('../src/components/tools/ChatRoom.svelte', import.meta.url), 'utf8');
@@ -62,13 +63,22 @@ function memoryStorage() {
   };
 }
 
+const BURNS = [
+  'noteBurned', 'cancelled', 'BURNED_PREFIX', 'MAX_STORED_BURNS', 'readBurned', 'loadBurned', 'rememberBurned', 'burnLasts', 'wasBurned', 'applyBurn', 'keepBurn',
+];
+const HISTORY = ['BURN_RECORD_PREFIX', 'isBurnRecord', 'trimLocalHistory', 'readLocalHistory', 'writeLocalHistory', 'storeLocalSigned', 'forgetLocalMessage'];
+const burnScope = () => ({
+  burnedIds: new Set<string>(), MAX_BURNED: 100, pendingBurns: new Set<string>(), burnLog: [] as any[], trimBurns, LIVE_SYNC_BURNS, BURN_RECORD_PREFIX: 'burn:',
+  localStorage: memoryStorage(), trustRoom: 'trust', isWipeInProgress, MESSAGE_MAX_AGE_MS, CLOCK_SKEW_MS, ownsId, validMessageRef,
+  shouldKeepParticipantHistory: () => true,
+});
+
 function inbox() {
   const stored: string[] = [];
   const scope: any = {
-    validPayload, isContent, claimedClient, speaksForClient, ownsId, relayedContentOk, liveExpiry, messageTime, messageTtl, validMessageRef, validVoiceDuration,
+    validPayload, isContent, claimedClient, speaksForClient, relayedContentOk, liveExpiry, messageTime, messageTtl, validVoiceDuration,
     channelId: 'room', replay: new ReplayWindow(), connectionClients: new ConnectionClients(),
-    seenMessageIds: new Set(), burnedIds: new Set(), pendingBurns: new Map(), previewAborts: new Map(), messages: [],
-    MAX_BURNED: 100, MAX_PENDING_BURNS: 3, MAX_PENDING_BURN_SIGNERS: 8, mySignerId: 'me', roomIdentity: { publicKey: 'me' },
+    seenMessageIds: new Set(), previewAborts: new Map(), messages: [], ...burnScope(), MAX_PENDING_BURNS: 3, mySignerId: 'me', roomIdentity: { publicKey: 'me' },
     fsSession: null, burnConfirmMsg: null, roomConfig: { mode: 'live' }, roomTtl: 0, trusted: new Set(['alice', 'me']),
     reactionBook: { forget: noop }, reactions: [] as unknown[], onlineUsers: [], trustTable: {}, typers: [],
     callSignals: Promise.resolve(), handled: [] as string[],
@@ -85,7 +95,7 @@ function inbox() {
     genId: () => 'generated',
   };
   const fns = load([
-    'processSigned', 'seenKey', 'burnKey', 'noteBurned', 'wasBurned', 'applyBurn', 'removeBurnedMessage',
+    'processSigned', 'seenKey', ...BURNS, 'removeBurnedMessage',
     'normalizeWhiteboardInvite', 'addWhiteboardInviteMessage',
   ], scope);
   const deliver = (signer: string, value: Record<string, unknown>, conn?: string) => {
@@ -148,13 +158,13 @@ test('rows, replies, reactions and stored entries stay together across a reload'
   const attach = (box: ReturnType<typeof inbox>) => {
     Object.assign(box.scope, {
       localStorage: storage, localHistoryKey: 'k', localKey: {}, cryptoKey: {}, localHistoryLoaded: false, LOCAL_HISTORY_LIMIT: 100, getWipeEpoch, wipedSince,
-      shouldKeepParticipantHistory: () => true, scrollToBottom: noop, sealLocal: async (_key: unknown, _id: string, text: string) => text,
+      scrollToBottom: noop, sealLocal: async (_key: unknown, _id: string, text: string) => text,
       openLocal: async (_key: unknown, _id: string, text: string) => text, reactionBook: new ReactionBook(), reactionLog: [], REACTION_LOG_LIMIT: 10, reactionTick: 0,
     });
     delete box.scope.applyReaction;
-    Object.assign(box.scope, load(['readLocalHistory', 'writeLocalHistory', 'storeLocalSigned', 'forgetLocalMessage', 'applyReaction'], box.scope));
+    Object.assign(box.scope, load([...HISTORY, 'applyReaction'], box.scope));
     const { processSigned, restoreLocalHistory } = load([
-      'processSigned', 'seenKey', 'burnKey', 'noteBurned', 'wasBurned', 'applyBurn', 'removeBurnedMessage', 'restoreLocalHistory',
+      'processSigned', 'seenKey', ...BURNS, 'removeBurnedMessage', 'restoreLocalHistory',
     ], box.scope);
     const send = async (signer: string, value: Record<string, unknown>) => {
       const parsed = { ...JSON.parse(stampPayload(JSON.stringify({ nick: signer, ...value }), 'room')), _pk: signer };
@@ -179,7 +189,7 @@ test('rows, replies, reactions and stored entries stay together across a reload'
   assert.equal(second.scope.reactionBook.summary(target, 'me')[0].count, 1);
 
   await reloaded.send('mallory', { type: 'message-burn', id: own('mallory', 'b'), target: own('mallory', 'x') });
-  const kept = () => JSON.parse(storage.getItem('k')!).map((item: any) => item.id);
+  const kept = () => JSON.parse(storage.getItem('k')!).map((item: any) => item.id).filter((id: string) => !id.startsWith('burn:'));
   assert.deepEqual(kept(), [target, own('bob', 'r'), `reaction:bob:${own('bob', 'e')}`]);
   await reloaded.send('alice', { type: 'message-burn', id: own('alice', 'b'), target });
   assert.deepEqual(kept(), [own('bob', 'r'), `reaction:bob:${own('bob', 'e')}`]);
@@ -191,7 +201,7 @@ test('rows, replies, reactions and stored entries stay together across a reload'
 test('one member cannot use up the replay id of another', async () => {
   for (const origin of ['sync', null] as const) {
     const { scope, texts } = inbox();
-    const { processSigned } = load(['processSigned', 'seenKey', 'burnKey', 'wasBurned'], scope);
+    const { processSigned } = load(['processSigned', 'seenKey', 'wasBurned'], scope);
     const genuine = { ...JSON.parse(stampPayload(JSON.stringify(says('alice', 'a', 'hello')), 'room')), _pk: 'alice' };
     const hostile = { ...JSON.parse(stampPayload(JSON.stringify({ type: 'x' }), 'room')), _id: genuine._id, _pk: 'mallory' };
     await processSigned(hostile, { fromHistory: false, origin: null });
@@ -423,7 +433,7 @@ test('an unsent message kept under a foreign or older id is sent under an id of 
     ownsId, ownedId, mySignerId: 'me', genId: () => Math.random().toString(16).slice(2).padEnd(16, '0').slice(0, 16), burnedIds: new Set(), seenMessageIds: new Set(),
     messages: [], outbox: [], aliasWire: noop, alias: {}, nickname: null, identity: {}, myInitials: '', scrollToBottom: noop, flushOutbox: noop, persistOutboxSoon: noop,
   };
-  await load(['restoreOutbox', 'genMessageId', 'seenKey', 'burnKey', 'cancelled'], scope).restoreOutbox();
+  await load(['restoreOutbox', 'genMessageId', 'seenKey', 'cancelled'], scope).restoreOutbox();
   assert.equal(scope.outbox.length, 3);
   assert.equal(scope.outbox[0].id, mine);
   assert.ok(scope.outbox.every((payload: any) => ownsId('me', payload.id)));
@@ -495,16 +505,16 @@ function sender() {
   const storage = memoryStorage();
   const building = new Map<string, Promise<void>>();
   const scope: any = {
-    burnedIds: new Set(), MAX_BURNED: 100, mySignerId: 'me', outbox: [], fileOutbox: [], failedPayloads: new Map(), inflight: new Map(),
+    ...burnScope(), mySignerId: 'me', outbox: [], fileOutbox: [], failedPayloads: new Map(), inflight: new Map(),
     sendTries: new Map(), outboxFlush: false, cryptoKey: {}, ws: { readyState: 1 }, joinedRoom: true, netOffline: false, relayAcks: false,
     roomConfig: { mode: 'live' }, fsSession: {}, messages: [], sessionStorage: storage, roomId: 'r', channelId: 'c', outboxRestoredFor: 'c',
     outboxPersistTimer: undefined, outboxWrite: Promise.resolve(), writeSealedOutbox, getWipeEpoch,
     sealMessage: async (_key: unknown, text: string) => text, storeLocalSigned: async () => {},
     buildContent: async (payload: any) => { await building.get(payload.id); return { signed: payload.id, wire: payload.id }; },
     transmit: (wire: string) => { sent.push(wire); return true; },
-    sendFile: async (_file: unknown, _voice: unknown, id: string) => { sent.push(id); },
+    sendFile: async (_file: unknown, { queued }: any) => { sent.push(queued.msgId); }, uploading: false,
   };
-  const fns = load(['flushOutbox', 'cancelOutgoing', 'cancelled', 'noteBurned', 'seenKey', 'burnKey', 'unsentEntries', 'writeOutbox', 'persistOutboxNow'], scope);
+  const fns = load([...BURNS, 'flushOutbox', 'cancelOutgoing', 'seenKey', 'unsentEntries', 'writeOutbox', 'persistOutboxNow', 'burnDelivered'], scope);
   const queue = (...ids: string[]) => { scope.outbox = ids.map((id) => ({ type: 'chat-message', id, text: id, createdAt: Date.now() })); };
   return Object.assign(fns, { scope, sent, storage, building, queue });
 }
@@ -560,6 +570,305 @@ test('history is not written for a message burned, or an app wiped, while it was
   assert.equal(written.length, 0);
   await storeLocalSigned('c', 'signed', 1);
   assert.equal(written.length, 1);
+});
+
+const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+async function historyMember(identity?: Awaited<ReturnType<typeof generateSigningIdentity>>, storage = memoryStorage()) {
+  const me = identity ?? await generateSigningIdentity();
+  const box = inbox();
+  const { scope } = box;
+  Object.assign(scope, {
+    localStorage: storage, localHistoryKey: 'k', localKey: {}, cryptoKey: {}, localHistoryLoaded: false, LOCAL_HISTORY_LIMIT: 1000, getWipeEpoch, wipedSince,
+    sealLocal: async (_key: unknown, _id: string, text: string) => text, openLocal: async (_key: unknown, _id: string, text: string) => text,
+    scrollToBottom: noop, mySignerId: me.publicKey, roomIdentity: me, screenSyncItems, reactionLog: [], planSyncBatches, LIVE_SYNC_MESSAGES, syncPauseMs: () => 0,
+    noteMember: () => true, authenticate: async (value: any) => ({ id: value._pk, ed: value._pk }),
+    fsSession: { sealSync: async (_member: unknown, batch: string[]) => batch }, ws: { readyState: 1 }, liveClients: new Map([['peer', new Set(['id'])]]),
+    sendEncryptedControl: async (batch: string[]) => { scope.batches.push(batch); }, batches: [] as string[][],
+  });
+  Object.assign(scope, load(HISTORY, scope));
+  const fns = load(['processSigned', 'seenKey', ...BURNS, 'removeBurnedMessage', 'restoreLocalHistory', 'applyLiveHistorySync', 'sendLiveHistorySync'], scope);
+  fns.loadBurned('trust');
+  await fns.restoreLocalHistory();
+  const receive = async (signed: string) => {
+    const session = scope.fsSession;
+    scope.fsSession = null;
+    await fns.processSigned(JSON.parse(signed), { fromHistory: false, origin: null, signed });
+    scope.fsSession = session;
+    await settled();
+  };
+  const syncTo = async (other: { take: (batches: string[][]) => Promise<void> }) => {
+    scope.batches = [];
+    await fns.sendLiveHistorySync({ pk: 'peer', clientId: 'id' });
+    await other.take(scope.batches);
+  };
+  const take = async (batches: string[][]) => {
+    for (const batch of batches) assert.equal(await fns.applyLiveHistorySync(batch), true);
+    await settled();
+  };
+  const sign = (value: Record<string, unknown>) => signPayload(me, stampPayload(JSON.stringify(value), 'room'));
+  return { ...box, fns, me, storage, receive, syncTo, take, sign, reload: () => historyMember(me, storage) };
+}
+
+test('a deleted message stays deleted after a reload, and history tells members who missed it', async () => {
+  const [author, applied, away] = await Promise.all([historyMember(), historyMember(), historyMember()]);
+  const target = own(author.me.publicKey, 'x');
+  const original = await author.sign({ type: 'chat-message', id: target, text: 'secret' });
+  const burn = await author.sign({ type: 'message-burn', id: own(author.me.publicKey, 'b'), target });
+  for (const member of [author, applied, away]) await member.receive(original);
+  for (const member of [author, applied]) await member.receive(burn);
+  assert.deepEqual(applied.texts(), []);
+
+  const early = await historyMember();
+  await away.syncTo(early);
+  assert.deepEqual(early.texts(), ['secret']);
+  for (const member of [author, applied]) {
+    const back = await member.reload();
+    await away.syncTo(back);
+    assert.deepEqual(back.texts(), [], 'a reloaded member refuses it');
+    assert.doesNotMatch(member.storage.getItem('k')!, /secret/);
+  }
+
+  const again = await applied.reload();
+  await again.syncTo(early);
+  assert.deepEqual(early.texts(), [], 'a newcomer who already took it drops it');
+  const late = await historyMember();
+  await again.syncTo(late);
+  await away.syncTo(late);
+  assert.deepEqual(late.texts(), []);
+  await late.syncTo(away);
+  assert.deepEqual(away.texts(), []);
+  assert.deepEqual((await away.reload()).texts(), []);
+
+  again.scope.localStorage.removeItem('encrypt.click:chat-burned:trust');
+  const signedOnly = await again.reload();
+  assert.ok(signedOnly.scope.burnedIds.has(target), 'the signed burn alone is enough');
+});
+
+test('history sync takes a burn only from the author of its target', async () => {
+  const [author, mallory] = await Promise.all([historyMember(), historyMember()]);
+  const target = own(author.me.publicKey, 'x');
+  await author.receive(await author.sign({ type: 'chat-message', id: target, text: 'mine' }));
+  await author.take([[await mallory.sign({ type: 'message-burn', id: own(mallory.me.publicKey, 'b'), target })]]);
+  assert.deepEqual(author.texts(), ['mine']);
+  assert.equal(author.scope.burnedIds.size + author.scope.pendingBurns.size, 0);
+});
+
+test('a burned message with a timer is remembered for a day and never passed on', async () => {
+  const { scope, deliver } = inbox();
+  const until = (id: string) => JSON.parse(scope.localStorage.getItem('encrypt.click:chat-burned:trust')).find((entry: any) => entry[0] === id)[1];
+  for (const [name, extra] of [['timed', { ttl: 30 }], ['once', { ttl: 30, once: true }], ['plain', {}]] as const) {
+    await deliver('alice', says('alice', name, name, extra));
+    await deliver('alice', { type: 'message-burn', id: own('alice', `b${name}`), target: own('alice', name) });
+  }
+  assert.ok(until(own('alice', 'timed')) > Date.now() + MESSAGE_MAX_AGE_MS);
+  assert.ok(until(own('alice', 'once')) > Date.now() + MESSAGE_MAX_AGE_MS);
+  assert.equal(until(own('alice', 'plain')), 0);
+  assert.deepEqual(scope.burnLog.map((entry: any) => entry.target), [own('alice', 'plain')]);
+});
+
+test('one member burning made-up messages does not push out what others deleted', () => {
+  const ids = [own('alice', 'a'), ...Array.from({ length: 6 }, (_, i) => own('mallory', `m${i}`)), own('bob', 'b')];
+  const kept = trimBurns(ids, (id) => id, 4);
+  assert.deepEqual(kept, [own('alice', 'a'), own('mallory', 'm4'), own('mallory', 'm5'), own('bob', 'b')]);
+});
+
+function burner(storage = memoryStorage()) {
+  const app = sender();
+  const { scope, sent } = app;
+  const target = own('me', 'x');
+  Object.assign(scope, {
+    localStorage: storage, seenMessageIds: new Set(), messages: [{ id: target, mine: true, text: 'x', pk: 'me' }], burnConfirmMsg: null, appMode: true, dict: {},
+    t: (_dict: unknown, key: string) => key, notices: [] as string[], onNotice: (text: string) => scope.notices.push(text), alias: {}, aliasWire: noop, nickname: null,
+    ownedId, genId: () => Math.random().toString(16).slice(2).padEnd(16, '0').slice(0, 16), clearOnceTimer: noop, previewAborts: new Map(), reactionBook: { forget: noop },
+    document: { getElementById: () => null }, prefersReducedMotion: () => true, forgetLocalMessage: noop, markSlowLater: noop, patchMessage: noop, setInterval: () => 1,
+    ackWatch: undefined, ACK_MAX_TRIES: 3, onceClearTimers: new Map(), ONCE_CLEAR_MS: 1, autoPreviews: () => false,
+    buildContent: async (payload: any) => ({ signed: 'signed', wire: `${payload.type} ${payload.target}` }),
+    transmit: (wire: string) => { if (scope.netOffline || !scope.joinedRoom) return false; sent.push(wire); return true; },
+  });
+  const fns = load([
+    ...BURNS, 'cancelOutgoing', 'unsentEntries', 'writeOutbox', 'persistOutboxNow', 'flushOutbox', 'seenKey', 'genMessageId', 'removeBurnedMessage', 'burnPayload', 'sendMessageBurn',
+    'burnDelivered', 'noteBurnWaiting', 'queueOwedBurns', 'confirmBurnOwnMessage', 'awaitAck', 'onRelayAck', 'sendFailed', 'requeueInflight', 'revealOnce',
+  ], scope);
+  const confirm = async () => { scope.burnConfirmMsg = scope.messages[0]; await fns.confirmBurnOwnMessage(); };
+  const owed = () => JSON.parse(storage.getItem('encrypt.click:chat-burned:trust') ?? '[]').filter((entry: any) => entry[2]).map((entry: any) => entry[0]);
+  return Object.assign(fns, { scope, sent, target, confirm, owed, wire: `message-burn ${target}` });
+}
+
+test('a burn that cannot leave waits in the outbox, says so and is sent after rejoining', async () => {
+  for (const blocked of [{ netOffline: true }, { joinedRoom: false }]) {
+    const app = burner();
+    Object.assign(app.scope, blocked);
+    await app.confirm();
+    assert.deepEqual(app.sent, []);
+    assert.deepEqual(app.scope.notices, ['chat.burnWaiting']);
+    assert.deepEqual(app.owed(), [app.target]);
+    Object.assign(app.scope, { netOffline: false, joinedRoom: true, relayAcks: true });
+    app.queueOwedBurns();
+    await app.flushOutbox();
+    assert.deepEqual(app.sent, [app.wire]);
+    assert.deepEqual(app.owed(), [app.target], 'sent is not yet delivered');
+    app.onRelayAck([...app.scope.inflight.keys()][0], true);
+    assert.deepEqual(app.owed(), []);
+  }
+});
+
+test('a burn the relay never confirmed is sent again, on the next connection and after a reload', async () => {
+  const storage = memoryStorage();
+  const app = burner(storage);
+  app.scope.relayAcks = true;
+  await app.confirm();
+  assert.deepEqual(app.scope.notices, []);
+  app.requeueInflight();
+  await app.flushOutbox();
+  assert.deepEqual(app.sent, [app.wire, app.wire]);
+  for (let i = 0; i < 3; i++) {
+    app.requeueInflight(true);
+    await app.flushOutbox();
+  }
+  assert.deepEqual(app.scope.notices, ['chat.burnWaiting']);
+  assert.equal(app.scope.failedPayloads.size, 0);
+
+  const reloaded = burner(storage);
+  reloaded.scope.messages = [];
+  reloaded.queueOwedBurns();
+  reloaded.queueOwedBurns();
+  await reloaded.flushOutbox();
+  assert.deepEqual(reloaded.sent, [app.wire]);
+  assert.deepEqual(reloaded.owed(), []);
+});
+
+test('opening a view-once message while the connection is down still burns it later', async () => {
+  const app = burner();
+  app.scope.joinedRoom = false;
+  const msg = { id: own('alice', 'x'), once: true, mine: false, revealed: false, text: 'secret' };
+  app.scope.messages = [msg];
+  await app.revealOnce(msg);
+  app.scope.joinedRoom = true;
+  await app.flushOutbox();
+  assert.deepEqual(app.sent, [`message-burn ${msg.id}`]);
+  for (const timer of app.scope.onceClearTimers.values()) clearTimeout(timer);
+});
+
+test('an unopened view-once message cannot be copied and its text is not in the page', async () => {
+  const copied: string[] = [];
+  const { copyMessageText } = load(['copyMessageText', 'sealedOnce'], { actionMenuFor: null, navigator: { clipboard: { writeText: async (text: string) => { copied.push(text); } } } });
+  const msg = { text: 'secret', once: true, mine: false, revealed: false };
+  await copyMessageText(msg);
+  assert.deepEqual(copied, []);
+  await copyMessageText({ ...msg, revealed: true });
+  await copyMessageText({ ...msg, mine: true });
+  assert.equal(copied.length, 2);
+  assert.match(component, /\{#if sheetMsg\.text && !sealedOnce\(sheetMsg\)\}/);
+  const veils = [...component.matchAll(/<span class="chat-once-reveal__blur"[^>]*>(.*)<\/span>/g)];
+  assert.equal(veils.length, 2);
+  for (const veil of veils) assert.doesNotMatch(veil[1], /msg\.text/);
+});
+
+function uploader() {
+  const payloads: any[] = [];
+  const uploads: any[] = [];
+  const stored: string[] = [];
+  const scope: any = {
+    cryptoKey: {}, uploading: false, netOffline: false, ws: { readyState: 1 }, joinedRoom: true, verified: true, serverPresence: 2, liveClients: new Map([['peer', new Set(['id'])]]),
+    roomConfig: { mode: 'live' }, roomTtl: 0, getRoomTtlSeconds: () => scope.roomTtl, ONCE_TTL_SECONDS: 60, onceEnabled: false, fileOutbox: [], outbox: [], outboxFlush: false,
+    fsSession: {}, messages: [], identity: {}, myInitials: '', alias: {}, aliasWire: noop, nickname: null, mySignerId: 'me', genId: () => Math.random().toString(16).slice(2).padEnd(16, '0').slice(0, 16),
+    ownedId, seenMessageIds: new Set(), burnedIds: new Set(), scrollToBottom: noop, t: (_dict: unknown, key: string) => key, dict: {}, uploadMeter: { reset: noop, report: noop },
+    arrayToB64url: () => 'key', encryptDataWithKey: async (bytes: Uint8Array) => bytes, FIRST_PARTY_ENVELOPE_LIMIT: 1e9, SEND_ENVELOPE_LIMIT: 0,
+    uploadFirstParty: async (body: Uint8Array, _dict: unknown, options: any) => { uploads.push({ text: new TextDecoder().decode(body), burn: options.burn }); return scope.refuse ? null : { url: 'u' }; },
+    buildContent: async (payload: any) => { payloads.push(payload); return { signed: 'signed', wire: 'wire' }; }, transmit: () => true,
+    storeLocalSigned: async (id: string) => { stored.push(id); }, isPreviewable: () => false, autoPreview: noop, TEXT_AS_FILE_LIMIT: 2000, parseBurnSuffix, inputText: '',
+    onNotice: noop, fileError: '', uploadSnap: null,
+    sendMessage: async () => { payloads.push('text'); }, clock: Date.now(), scheduleClock: Date.now(), scheduledDrafts: [], clearOnceTimer: noop, previewAborts: new Map(), reactionBook: { forget: noop },
+  };
+  const fns = load([
+    'sendFile', 'queueFileMessage', 'flushOutbox', 'messageLifetime', 'soleRecipient', 'membersKnown', 'cancelled', 'seenKey', 'genMessageId', 'handleSend', 'tick', 'retryQueued', 'markSlowLater', 'SLOW_SEND_MS', 'slowTimers', 'failedPayloads',
+  ], scope);
+  return Object.assign(fns, { scope, payloads, uploads, stored });
+}
+const file = () => new File(['data'], 'a.bin');
+
+test('a queued attachment keeps the view-once choice it was made with', async () => {
+  const app = uploader();
+  Object.assign(app.scope, { netOffline: true, onceEnabled: true });
+  await app.sendFile(file());
+  assert.equal(app.scope.onceEnabled, false);
+  await app.sendFile(file());
+  app.scope.messages[0].time -= 120_000;
+  app.tick();
+  assert.equal(app.scope.messages.length, 2, 'a file still waiting does not run out');
+
+  Object.assign(app.scope, { netOffline: false, onceEnabled: true });
+  await app.flushOutbox();
+  assert.deepEqual(app.payloads.map((payload) => [payload.once, payload.ttl]), [[true, 60], [undefined, 0]]);
+  assert.deepEqual(app.uploads.map((upload) => upload.burn), [true, false]);
+  assert.equal(app.stored.length, 1);
+  assert.equal(app.scope.onceEnabled, true, 'the switch belongs to the next message');
+  assert.ok(app.scope.messages[0].time > Date.now() - 60_000);
+  assert.equal(new TextDecoder().decode(app.scope.messages[0].fileData.data), 'data', 'the sender opens its own copy');
+});
+
+test('a failed view-once attachment is retried as view once, and an unsent one gives the switch back', async () => {
+  const app = uploader();
+  Object.assign(app.scope, { netOffline: true, onceEnabled: true, refuse: true });
+  await app.sendFile(file());
+  app.scope.netOffline = false;
+  await app.flushOutbox();
+  assert.equal(app.scope.messages[0].failed, true);
+  app.scope.refuse = false;
+  app.scope.transmit = () => false;
+  await app.flushOutbox();
+  app.scope.transmit = () => true;
+  await app.flushOutbox();
+  assert.ok(app.payloads.every((payload) => payload.once === true && payload.ttl === 60));
+  assert.equal(app.payloads.length, 2);
+
+  Object.assign(app.scope, { refuse: true, onceEnabled: true });
+  await app.sendFile(file());
+  assert.equal(app.scope.onceEnabled, true);
+});
+
+test('turning view once on during an upload does not change that upload or get lost', async () => {
+  const app = uploader();
+  const sending = app.sendFile(file());
+  app.scope.onceEnabled = true;
+  await sending;
+  assert.equal(app.payloads[0].once, undefined);
+  assert.equal(app.scope.onceEnabled, true);
+});
+
+test('a view-once file sent right after rejoining waits to learn who is there', async () => {
+  const app = uploader();
+  Object.assign(app.scope, { liveClients: new Map(), verified: false, onceEnabled: true });
+  const sending = app.sendFile(file());
+  await settled();
+  assert.equal(app.uploads.length, 0);
+  Object.assign(app.scope, { liveClients: new Map([['peer', new Set(['id'])]]), verified: true });
+  await sending;
+  assert.equal(app.uploads[0].burn, true);
+});
+
+test('a long message keeps the timer it ends with', async () => {
+  const long = 'x'.repeat(2001);
+  for (const netOffline of [false, true]) {
+    const app = uploader();
+    Object.assign(app.scope, { netOffline, inputText: `${long} !30` });
+    await app.handleSend();
+    app.scope.netOffline = false;
+    await app.flushOutbox();
+    assert.equal(app.payloads[0].ttl, 30);
+    assert.equal(app.uploads[0].text, long);
+    assert.equal(app.scope.messages[0].ttl, 30);
+    assert.deepEqual(app.stored, []);
+  }
+  const app = uploader();
+  app.scope.onceEnabled = true;
+  app.scope.inputText = `${long} !300`;
+  await app.handleSend();
+  assert.equal(app.payloads[0].ttl, 60);
+  app.scope.inputText = `${'x'.repeat(1999)} !30`;
+  await app.handleSend();
+  assert.equal(app.payloads[1], 'text');
 });
 
 test('attachments are fetched from a bounded list under a preview budget and stop when cancelled', async () => {

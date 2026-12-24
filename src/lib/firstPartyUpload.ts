@@ -125,13 +125,17 @@ export type FirstPartyUpload = { id: string; url: string; expires: number | null
 export async function uploadFirstParty(body: Uint8Array, dict: Dict, options?: UploadOptions): Promise<FirstPartyUpload | null> {
   try {
     const payload = prependEclkMagic(body);
+    const optionHeaders: Record<string, string> = {
+      ...(options?.retention ? { [RETENTION_HEADER]: options.retention } : {}),
+      [BURN_HEADER]: options?.burn ? '1' : '0',
+    };
 
     try {
       const directRes = await sendWithUploadPass('/upload/direct', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(options?.retention ? { [RETENTION_HEADER]: options.retention, [BURN_HEADER]: options.burn ? '1' : '0' } : {}),
+          ...optionHeaders,
         },
         body: JSON.stringify({ size: payload.length }),
       }, dict, undefined, options?.onWait);
@@ -161,7 +165,7 @@ export async function uploadFirstParty(body: Uint8Array, dict: Dict, options?: U
       method: 'POST',
       headers: {
         'Content-Type': 'application/octet-stream',
-        ...(options?.retention ? { [RETENTION_HEADER]: options.retention, [BURN_HEADER]: options.burn ? '1' : '0' } : {}),
+        ...optionHeaders,
       },
       body: payload as BodyInit,
     }, dict, options?.onProgress, options?.onWait);

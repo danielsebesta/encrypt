@@ -209,6 +209,21 @@ test('a same-origin upload is stored and downloads as the bare ciphertext', asyn
   assert.equal((await app.fetch(new Request('https://example.test/dl/not-an-id', { headers: browser }), render)).status, 404);
 });
 
+test('a one-time upload without a retention is served once and deleted', async () => {
+  const { value, app, blobs } = platform();
+  const pending: Promise<unknown>[] = [];
+  value.waitUntil = (work) => { pending.push(work); };
+  const res = await app.fetch(upload(envelope(80), { ...browser, 'X-Upload-Burn': '1' }), render);
+  const { id, burn } = await res.json() as { id: string; burn: boolean };
+  assert.equal(burn, true);
+  const get = () => app.fetch(new Request(`https://example.test/dl/${id}`, { headers: browser }), render);
+  const [first, second] = [await get(), await get()];
+  assert.deepEqual([first.status, second.status], [200, 404]);
+  await first.arrayBuffer();
+  await Promise.all(pending);
+  assert.equal(blobs.stored.size, 0);
+});
+
 test('only encrypted envelopes and stego PNGs are stored', async () => {
   const { app, blobs } = platform();
   const zip = new Uint8Array(64);

@@ -6,7 +6,7 @@ import {
   LIVE_SYNC_MIN_GAP_MS, LIVE_SYNC_RETURN_GAP_MS, LiveSyncInbox, LiveSyncScheduler, SYNC_EXPECT_MS, planSyncBatches,
   screenSyncItems, stampPayload,
 } from '../src/lib/chatProtocol';
-import { generateSigningIdentity, signPayload } from '../src/lib/roomSignature';
+import { generateSigningIdentity, ownedId, signPayload } from '../src/lib/roomSignature';
 
 const hex = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 const pk = (name: string) => name.padEnd(43, 'x');
@@ -176,11 +176,13 @@ test('a history batch is checked as a whole, in chunks, and refused when it is m
   const good = await Promise.all(Array.from({ length: 60 }, (_, i) => item({ type: 'chat-message', id: `m${i}`, text: 'hi' })));
   const forged = JSON.stringify({ ...JSON.parse(good[0]), text: 'changed', id: 'forged' });
   const timed = await item({ type: 'chat-message', id: 'timed', text: 'x', ttl: 30 });
-  const burn = await item({ type: 'message-burn', id: 'burn', target: 'm1' });
+  const foreignBurn = await item({ type: 'message-burn', id: 'burn', target: 'm1' });
+  const burn = await item({ type: 'message-burn', id: 'own-burn', target: ownedId(identity.publicKey, '0123456789abcdef') });
 
   let pauses = 0;
-  const accepted = await screenSyncItems([...good, forged, timed, burn], 'room', (value) => value.id === 'm0', async () => { pauses++; });
-  assert.equal(accepted!.length, 59);
+  const accepted = await screenSyncItems([burn, ...good, forged, timed, foreignBurn], 'room', (value) => value.id === 'm0', async () => { pauses++; });
+  assert.equal(accepted!.length, 60);
+  assert.deepEqual(accepted!.filter((entry) => entry.value.type === 'message-burn').map((entry) => entry.signed), [burn]);
   assert.ok(accepted!.every((entry) => entry.signer === identity.publicKey));
   assert.ok(pauses >= 2);
 
