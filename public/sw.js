@@ -4,6 +4,7 @@ const SHELL_MAX_ENTRIES = 160;
 const SHARE_INBOX = 'share-target-inbox';
 const MAX_SHARED_FILES = 100;
 const MAX_WAITING_SHARES = 5;
+const MAX_SHARE_BYTES = 256 * 1024 * 1024;
 const SHARE_MAX_AGE_MS = 10 * 60 * 1000;
 const NETWORK_WAIT_MS = 4000;
 
@@ -150,8 +151,9 @@ function openShareForm(id) {
 }
 
 // A share sheet launch has no website behind it: the referrer is empty or an app and Origin is missing or "null".
-// A site can hide itself the same way. So a share never touches the ones still waiting, only the page this very request
-// opens learns its id, and takeSharedContent hands it over in the installed app's window alone.
+// A site can hide itself the same way. So only the page this very request opens learns the id of a share,
+// takeSharedContent hands it over in the installed app's window alone, and a share such a window waits to show is never
+// removed to make room for another.
 function fromOtherSite(request) {
   if (request.mode !== 'navigate' || request.destination !== 'document') return true;
   return [request.referrer, request.headers.get('origin')].some(source =>
@@ -167,10 +169,13 @@ async function receiveShare(request) {
       return typeof value === 'string' ? value : '';
     };
     const files = form.getAll('files').filter(file => typeof file !== 'string').slice(0, MAX_SHARED_FILES);
+    const text = { title: field('title'), text: field('text'), url: field('url') };
+    const bytes = files.reduce((sum, file) => sum + file.size, 0) + Object.values(text).reduce((sum, value) => sum + value.length, 0);
+    if (bytes > MAX_SHARE_BYTES) return openShareForm();
     const inbox = await caches.open(SHARE_INBOX);
     await clearShares(inbox);
     await Promise.all(files.map((file, index) => inbox.put(`/share-target/${id}/file/${index}`, new Response(file))));
-    const meta = { at: Date.now(), title: field('title'), text: field('text'), url: field('url'), files: files.map(file => ({ name: file.name, type: file.type })) };
+    const meta = { at: Date.now(), ...text, files: files.map(file => ({ name: file.name, type: file.type })) };
     await inbox.put(`/share-target/${id}/meta`, new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }));
   } catch {
     await caches.open(SHARE_INBOX).then(inbox => clearShares(inbox, id)).catch(() => {});
@@ -179,12 +184,23 @@ async function receiveShare(request) {
   return openShareForm(id);
 }
 
+// Held by the app windows that were opened for a share and have not shown it yet, see holdShare in shareTarget.ts.
+async function heldShares() {
+  try {
+    return new Set((await self.navigator.locks.query()).held.map(lock => lock.name));
+  } catch {
+    return new Set();
+  }
+}
+
 // Ids start with the time of the share, so the newest ones sort last.
 async function clearShares(inbox, failed) {
   const keys = await inbox.keys();
   const idOf = key => new URL(key.url).pathname.split('/')[2];
   const fresh = [...new Set(keys.map(idOf))].filter(id => id !== failed && Date.now() - parseInt(id, 10) <= SHARE_MAX_AGE_MS).sort();
-  const kept = new Set(fresh.slice(1 - MAX_WAITING_SHARES));
+  const held = await heldShares();
+  const awaited = id => held.has(`/share-target/${id}`);
+  const kept = new Set([...fresh.filter(awaited), ...fresh.filter(id => !awaited(id)).slice(1 - MAX_WAITING_SHARES)]);
   await Promise.all(keys.filter(key => !kept.has(idOf(key))).map(key => inbox.delete(key)));
 }
 

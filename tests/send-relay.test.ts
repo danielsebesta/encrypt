@@ -112,6 +112,21 @@ function arriving(bytes: number, thenStall = false): { body: ReadableStream<Uint
   return { body, pulled: () => sent };
 }
 
+async function withMemory<T>(value: string | undefined, work: () => Promise<T>): Promise<T> {
+  const saved = process.env.RELAY_MEMORY_MB;
+  const set = (next: string | undefined) => { if (next === undefined) delete process.env.RELAY_MEMORY_MB; else process.env.RELAY_MEMORY_MB = next; };
+  set(value);
+  try { return await work(); } finally { set(saved); }
+}
+
+/** A body whose bytes arrive when the test says so. */
+function sending(): { body: ReadableStream<Uint8Array>; send: (bytes: number) => void; end: () => void } {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  let open = true;
+  const body = new ReadableStream<Uint8Array>({ start(c) { controller = c; }, cancel() { open = false; } });
+  return { body, send: bytes => { if (open) controller.enqueue(new Uint8Array(bytes)); }, end: () => { if (open) controller.close(); } };
+}
+
 const from = (ip: string) => ({ 'CF-Connecting-IP': ip });
 
 async function until(condition: () => boolean): Promise<void> {
@@ -212,7 +227,7 @@ test('announcing a large body and not sending it keeps nobody else out', async (
 });
 
 test('one network cannot fill the memory the relay shares between everyone', async () => {
-  await withSlowInstances(async (outbound, finish) => {
+  await withMemory('96', () => withSlowInstances(async (outbound, finish) => {
     const full = upload(arriving(MAX_TRANSFER_BYTES).body, from('198.51.100.7'), MAX_TRANSFER_BYTES);
     await until(() => outbound() === 1);
     for (const neighbour of ['198.51.100.7', '198.51.100.200']) {
@@ -233,11 +248,11 @@ test('one network cannot fill the memory the relay shares between everyone', asy
     finish();
     for (const answer of [full, other, third]) assert.equal((await answer).status, 200);
     assert.equal((await upload(arriving(MAX_TRANSFER_BYTES).body, from('198.51.100.7'), MAX_TRANSFER_BYTES)).status, 200);
-  });
+  }));
 });
 
 test('a body that arrives while the memory is full waits, and goes on once there is room', async () => {
-  await withSlowInstances(async (outbound, finish) => {
+  await withMemory('96', () => withSlowInstances(async (outbound, finish) => {
     const size = 40 * MiB;
     const slow = arriving(size);
     const gated = new ReadableStream<Uint8Array>({
@@ -261,12 +276,12 @@ test('a body that arrives while the memory is full waits, and goes on once there
     finish();
     assert.equal((await first).status, 200);
     assert.equal((await second).status, 200);
-  });
+  }));
 });
 
 test('a body that finds no room for too long is refused as busy and gives back what it held', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  await withSlowInstances(async (outbound, finish) => {
+  await withMemory('96', () => withSlowInstances(async (outbound, finish) => {
     let go = () => {};
     const started = new Promise<void>(resolve => { go = resolve; });
     let begun = false;
@@ -299,29 +314,100 @@ test('a body that finds no room for too long is refused as busy and gives back w
     finish();
     assert.equal((await first).status, 200);
     assert.equal((await small).status, 200);
+  }));
+});
+
+test('by default two of the largest uploads from different networks fit, however much one network holds', async () => {
+  for (const memory of [undefined, '128', '140', '160']) {
+    await withMemory(memory, () => withSlowInstances(async (outbound, finish) => {
+      const greedy = [upload(arriving(MAX_TRANSFER_BYTES).body, from('198.51.100.7'), MAX_TRANSFER_BYTES)];
+      await until(() => outbound() === 1);
+      const answers: number[] = [];
+      for (let i = 0; i < 40; i++) {
+        const more = upload(arriving(MiB).body, from(`198.51.100.${i}`), MiB);
+        greedy.push(more);
+        void more.then(({ status }) => answers.push(status));
+        await until(() => outbound() + answers.length === i + 2);
+      }
+      assert.ok(answers.length > 0 && answers.every(status => status === 503));
+      const before = outbound();
+      const other = upload(arriving(MAX_TRANSFER_BYTES).body, from('203.0.113.9'), MAX_TRANSFER_BYTES);
+      await until(() => outbound() === before + 1);
+      finish();
+      assert.equal((await other).status, 200);
+      await Promise.all(greedy);
+    }));
+  }
+});
+
+test('a Workers isolate, which has little memory, keeps to one of the largest uploads unless told otherwise', async (t) => {
+  t.mock.getter(globalThis, 'navigator', () => ({ userAgent: 'Cloudflare-Workers' }) as Navigator);
+  const second = (memory: string | undefined) => withMemory(memory, async () => {
+    let status = 0;
+    await withSlowInstances(async (outbound, finish) => {
+      const first = upload(arriving(MAX_TRANSFER_BYTES).body, from('198.51.100.7'), MAX_TRANSFER_BYTES);
+      await until(() => outbound() === 1);
+      const other = upload(arriving(MAX_TRANSFER_BYTES).body, from('203.0.113.9'), MAX_TRANSFER_BYTES);
+      void other.then(response => { status = response.status; });
+      await until(() => outbound() === 2 || status > 0);
+      finish();
+      await Promise.all([first, other]);
+    });
+    return status;
   });
+  assert.equal(await second(undefined), 503);
+  assert.equal(await second('128'), 200);
 });
 
 test('RELAY_MEMORY_MB makes room for more, and never less than one full upload', async () => {
-  const saved = process.env.RELAY_MEMORY_MB;
-  try {
-    process.env.RELAY_MEMORY_MB = '200';
-    await withSlowInstances(async (outbound, finish) => {
-      const both = ['198.51.100.7', '203.0.113.9'].map(ip => upload(arriving(MAX_TRANSFER_BYTES).body, from(ip), MAX_TRANSFER_BYTES));
-      await until(() => outbound() === 2);
-      finish();
-      for (const answer of both) assert.equal((await answer).status, 200);
-    });
-    for (const value of ['10', '-1', 'lots']) {
-      process.env.RELAY_MEMORY_MB = value;
-      await withFetch(accepted, async () => {
-        assert.equal((await upload(new Uint8Array(1), {}, MAX_TRANSFER_BYTES)).status, 200);
-      });
-    }
-  } finally {
-    if (saved === undefined) delete process.env.RELAY_MEMORY_MB;
-    else process.env.RELAY_MEMORY_MB = saved;
+  await withMemory('200', () => withSlowInstances(async (outbound, finish) => {
+    const both = ['198.51.100.7', '198.51.100.8'].map(ip => upload(arriving(MAX_TRANSFER_BYTES).body, from(ip), MAX_TRANSFER_BYTES));
+    await until(() => outbound() === 2);
+    finish();
+    for (const answer of both) assert.equal((await answer).status, 200);
+  }));
+  for (const value of ['10', '-1', 'lots']) {
+    await withMemory(value, () => withFetch(accepted, async () => {
+      assert.equal((await upload(new Uint8Array(1), {}, MAX_TRANSFER_BYTES)).status, 200);
+    }));
   }
+});
+
+test('memory stays taken only while bytes keep coming in proportion to it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const turns = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve)); };
+  /** Sends `first` bytes at once and then `bytesPerSecond`, and says when it was answered. */
+  const run = async (size: number, first: number, bytesPerSecond: number, everySeconds = 1) => {
+    const { body, send, end } = sending();
+    let status = 0;
+    const answer = upload(body, from('198.51.100.7'), size).then(response => { status = response.status; });
+    let left = size;
+    const next = (bytes: number) => { const part = Math.min(left, bytes); left -= part; if (part > 0) send(part); if (left === 0) { left = -1; end(); } };
+    if (first) next(first);
+    await turns();
+    let seconds = 0;
+    while (!status && seconds < 3600) {
+      t.mock.timers.tick(1000);
+      seconds++;
+      if (seconds % everySeconds === 0 && left > 0) next(bytesPerSecond * everySeconds);
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    await answer;
+    return { status, seconds };
+  };
+  await withFetch(accepted, async () => {
+    for (const [first, rate, every] of [[22 * MiB, 1, 25], [22 * MiB, 4000, 1], [49 * MiB, 1000, 10], [22 * MiB, 32_000, 1]]) {
+      const trickle = await run(MAX_TRANSFER_BYTES, first, rate, every);
+      assert.equal(trickle.status, 502);
+      assert.ok(trickle.seconds <= 75, `${first} then ${rate} B/s held for ${trickle.seconds} s`);
+      assert.equal((await upload(arriving(MAX_TRANSFER_BYTES).body, from('203.0.113.9'), MAX_TRANSFER_BYTES)).status, 200);
+    }
+    for (const [size, rate] of [[MAX_TRANSFER_BYTES, 125_000], [10 * MiB, 32_000], [MiB, 4096]]) {
+      assert.equal((await run(size, 0, rate)).status, 200, `${size} at ${rate} B/s`);
+    }
+    assert.equal((await run(20 * MiB, 0, 125_000, 20)).status, 200);
+  });
 });
 
 test('a relay upload that fails, stalls or is abandoned gives its memory share back', async (t) => {
@@ -341,7 +427,7 @@ test('a relay upload that fails, stalls or is abandoned gives its memory share b
   const turns = async (done: () => boolean) => { for (let i = 0; i < 5000 && !done(); i++) await new Promise(resolve => setImmediate(resolve)); };
   await turns(() => quiet.pulled() === 49 * MiB);
   await turns(() => false);
-  assert.equal((await upload(new Uint8Array(2 * MiB))).status, 503);
+  assert.equal((await upload(new Uint8Array(5 * MiB))).status, 503);
   t.mock.timers.tick(31_000);
   assert.equal((await stalled).status, 502);
   await withFetch(accepted, async () => { assert.equal((await full()).status, 200); });
@@ -350,7 +436,7 @@ test('a relay upload that fails, stalls or is abandoned gives its memory share b
   await withFetch(() => new Promise<Response>(() => {}), async () => {
     void full();
     await turns(() => false);
-    assert.equal((await upload(new Uint8Array(1))).status, 503);
+    assert.equal((await upload(new Uint8Array(4 * MiB))).status, 503);
   });
   t.mock.timers.tick(5 * 60_000);
   await withFetch(accepted, async () => { assert.equal((await full()).status, 200); });

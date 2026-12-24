@@ -1,4 +1,5 @@
-import { clientPrefix, readBlocks, fetchNoRedirect, MAX_TRANSFER_BYTES, SLOW_TRANSFER_TIMEOUT_MS } from '../../../lib/httpLimits';
+import { clientPrefix, readBlocks, fetchNoRedirect, MAX_TRANSFER_BYTES, type BodyPace } from '../../../lib/httpLimits';
+import { MIN_BYTES_PER_MS } from '../../../lib/httpProgress';
 import type { APIRoute } from 'astro';
 import type { SendInstance } from '../../../lib/sendClient';
 import { proxySendUpload, SendRefusedError, sendUploadTimeoutMs, validSendUploadHeaders } from '../../../lib/sendClient';
@@ -32,20 +33,31 @@ const recentFailures = new Map<string, number>();
 
 const BUSY_RETRY_SECONDS = 20;
 const STALL_MS = 30_000;
+const BODY_PACE: BodyPace = { timeoutMs: 600_000, graceMs: STALL_MS, holdMs: 300_000, minBytesPerMs: MIN_BYTES_PER_MS };
 const HOLD_MARGIN_MS = 5_000;
 const ROOM_WAIT_MS = 20_000;
 const ROOM_POLL_MS = 250;
-const RELAY_MEMORY_BYTES = 96 * MiB;
+const MIN_RELAY_MEMORY_BYTES = 96 * MiB;
+const RELAY_MEMORY_BYTES = 128 * MiB;
 const CLIENT_SHARE = 2 / 3;
+const ROOM_FOR_LARGEST = MAX_TRANSFER_BYTES / CLIENT_SHARE;
 // Tells the server in front that no byte of the body was taken, so the client need not be charged for it.
 const RELAY_UNREAD_HEADER = 'X-Relay-Unread';
 
 type HeldBody = { client: string; bytes: number; until: number };
 const heldBodies = new Set<HeldBody>();
 
-// Never below the default: the largest body has to fit into one client's share while others hold a little.
+// A Workers isolate has 128 MB for everything, so there the default is the minimum, which lets the largest body fit
+// into one client's share while others hold a little.
 function relayMemory(): number {
-  return Math.max(RELAY_MEMORY_BYTES, (Number(envString('RELAY_MEMORY_MB')) || 0) * MiB);
+  const isolate = globalThis.navigator?.userAgent === 'Cloudflare-Workers';
+  const configured = Number(envString('RELAY_MEMORY_MB')) * MiB;
+  return Math.max(MIN_RELAY_MEMORY_BYTES, configured || (isolate ? MIN_RELAY_MEMORY_BYTES : RELAY_MEMORY_BYTES));
+}
+
+// One client leaves room for a largest body of someone else wherever the memory is big enough for two.
+function clientCap(memory: number): number {
+  return Math.max(MAX_TRANSFER_BYTES, Math.min(memory / 2, memory - ROOM_FOR_LARGEST));
 }
 
 // Everyone may hold the same fraction of what others left over, so no client can take all of it. Only bytes that have
@@ -60,7 +72,7 @@ function roomFor(client: string): number {
     else others += held.bytes;
   }
   const memory = relayMemory();
-  return Math.max(0, Math.min((memory - others) * CLIENT_SHARE, Math.max(MAX_TRANSFER_BYTES, memory / 2))) - own;
+  return Math.max(0, Math.min((memory - others) * CLIENT_SHARE, clientCap(memory))) - own;
 }
 
 class RelayBusyError extends Error {}
@@ -175,7 +187,7 @@ export const POST: APIRoute = async ({ request }) => {
   const held: HeldBody = { client, bytes: 0, until: 0 };
 
   try {
-    const blocks = await readBlocks(request, size, SLOW_TRANSFER_TIMEOUT_MS, STALL_MS, bytes => growHeld(held, bytes));
+    const blocks = await readBlocks(request, size, BODY_PACE, bytes => growHeld(held, bytes));
     if (blocks.length === 0) return json({ error: 'File missing' }, 400);
 
     try {

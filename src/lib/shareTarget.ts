@@ -58,6 +58,17 @@ export function sharedIdInHash(hash: string): string {
 // Read when the page loads, because the app rewrites its address and may show the form only after it is unlocked.
 const openedWith = typeof location === 'undefined' ? '' : sharedIdInHash(location.hash);
 
+/** While this page still waits to show its share, the lock tells the service worker not to make room by removing it. */
+export function holdShare(id: string): () => void {
+  let release = () => {};
+  if (!id || !inAppWindow() || !navigator.locks) return release;
+  const done = new Promise<void>((resolve) => { release = resolve; });
+  void navigator.locks.request(`${SHARE_PATH}${id}`, () => done).catch(() => {});
+  return release;
+}
+
+const releaseShare = holdShare(openedWith);
+
 /** Hands over only the share this page was opened for. One left behind elsewhere is never shown, only removed once it is old. */
 export async function takeSharedContent(id = openedWith): Promise<SharedContent | null> {
   let inbox: Cache;
@@ -83,6 +94,7 @@ export async function takeSharedContent(id = openedWith): Promise<SharedContent 
     return null;
   } finally {
     await dropShares(inbox, id).catch(() => {});
+    if (id === openedWith) releaseShare();
   }
 }
 

@@ -67,11 +67,16 @@ export async function readLimited(source: Request | Response, limit: number, tim
 
 const BODY_BLOCK_BYTES = 256 * 1024;
 
+/** `graceMs` bounds each stall, `holdMs` is how long the bytes received so far may take, `timeoutMs` bounds the whole body. */
+export type BodyPace = { timeoutMs: number; graceMs: number; holdMs: number; minBytesPerMs: number };
+
 /**
  * Collects a body of at most `size` bytes in blocks that are allocated as it arrives, so it never exists twice.
+ * The pace asked for grows with what is already held, and a fast start saves up no more than `graceMs`: whoever keeps
+ * memory taken has to go on sending in proportion to it, while a small body may be slow.
  * `onChunk` runs before each chunk is stored, with the bytes that have to be allocated for it, and may wait or throw.
  */
-export async function readBlocks(source: Request, size: number, timeoutMs: number, stallMs: number, onChunk: (newBytes: number) => Promise<void>): Promise<Uint8Array[]> {
+export async function readBlocks(source: Request, size: number, pace: BodyPace, onChunk: (newBytes: number) => Promise<void>): Promise<Uint8Array[]> {
   if (!source.body) return [];
   const reader = source.body.getReader();
   const blocks: Uint8Array[] = [];
@@ -79,11 +84,12 @@ export async function readBlocks(source: Request, size: number, timeoutMs: numbe
   let allocated = 0;
   let expired = false;
   const expire = () => { expired = true; void reader.cancel().catch(() => {}); };
-  const timer = setTimeout(expire, timeoutMs);
+  const timer = setTimeout(expire, pace.timeoutMs);
   let stall: ReturnType<typeof setTimeout> | undefined;
+  let due = Date.now() + pace.graceMs;
   try {
     for (;;) {
-      stall = setTimeout(expire, stallMs);
+      stall = setTimeout(expire, Math.max(0, due - Date.now()));
       const { done, value } = await reader.read();
       clearTimeout(stall);
       if (expired) throw new Error('Body timeout');
@@ -91,7 +97,10 @@ export async function readBlocks(source: Request, size: number, timeoutMs: numbe
       if (received + value.length > size) throw new Error('Body too large');
       const missing = received + value.length - allocated;
       const grown = missing > 0 ? Math.min(size - allocated, Math.ceil(missing / BODY_BLOCK_BYTES) * BODY_BLOCK_BYTES) : 0;
+      const arrived = Date.now();
+      due = Math.min(arrived + pace.graceMs, due + value.length / Math.max(pace.minBytesPerMs, (received + value.length) / pace.holdMs));
       await onChunk(grown);
+      due += Date.now() - arrived;
       for (let left = grown; left > 0; left -= BODY_BLOCK_BYTES) blocks.push(new Uint8Array(Math.min(left, BODY_BLOCK_BYTES)));
       allocated += grown;
       for (let offset = 0; offset < value.length;) {

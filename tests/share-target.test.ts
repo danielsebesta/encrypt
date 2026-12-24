@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { SHARE_INBOX, SHARE_MAX_AGE_MS, SHARE_MAX_FILES, composeSharedText, parseSharedMeta, safeFileName, sharedIdInHash, takeSharedContent } from '../src/lib/shareTarget';
+import { SHARE_INBOX, SHARE_MAX_AGE_MS, SHARE_MAX_FILES, composeSharedText, holdShare, parseSharedMeta, safeFileName, sharedIdInHash, takeSharedContent } from '../src/lib/shareTarget';
 import { createApp } from '../src/server/app';
 import type { Platform } from '../src/platform/types';
 
@@ -118,17 +118,31 @@ function memoryCaches() {
   };
 }
 
-function shareWorker(caches: ReturnType<typeof memoryCaches>, now = Date.now()) {
+function sizedFile(size: number): File {
+  const file = new File(['data'], 'a.txt', { type: 'text/plain' });
+  Object.defineProperty(file, 'size', { value: size });
+  return file;
+}
+
+function memoryLocks() {
+  const held = new Map<string, Promise<void>>();
+  return {
+    query: async () => ({ held: [...held.keys()].map((name) => ({ name, mode: 'exclusive' })), pending: [] }),
+    request: async (name: string, work: () => Promise<void>) => { const done = work(); held.set(name, done); await done; held.delete(name); },
+  };
+}
+
+function shareWorker(caches: ReturnType<typeof memoryCaches>, now = Date.now(), locks?: ReturnType<typeof memoryLocks>) {
   const listeners: Record<string, (event: unknown) => void> = {};
   runInNewContext(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'), {
     URL, Response, caches, crypto,
     Date: { now: () => now++ },
-    self: { location: { origin: 'https://example.test' }, addEventListener: (type: string, listener: (event: unknown) => void) => { listeners[type] = listener; } },
+    self: { navigator: { locks }, location: { origin: 'https://example.test' }, addEventListener: (type: string, listener: (event: unknown) => void) => { listeners[type] = listener; } },
   });
-  return async (text: string, { referrer = '', origin = '', mode = 'navigate', destination = 'document' } = {}): Promise<Response> => {
+  return async (text: string, { referrer = '', origin = '', mode = 'navigate', destination = 'document', size = 4 } = {}): Promise<Response> => {
     const form = new FormData();
     form.set('text', text);
-    form.append('files', new File(['data'], 'a.txt', { type: 'text/plain' }));
+    form.append('files', sizedFile(size));
     let answer: Promise<Response> | undefined;
     listeners.fetch({
       request: { url: 'https://example.test/share-target', method: 'POST', mode, destination, referrer, headers: new Headers(origin ? { origin } : {}), formData: async () => form },
@@ -139,6 +153,21 @@ function shareWorker(caches: ReturnType<typeof memoryCaches>, now = Date.now()) 
 }
 
 const openedId = (response: Response) => sharedIdInHash(new URL(response.headers.get('Location')!).hash);
+
+function hold(locks: ReturnType<typeof memoryLocks> | undefined, displayMode: string, id: string): () => void {
+  const scope = globalThis as any;
+  const saved = { navigator: Object.getOwnPropertyDescriptor(scope, 'navigator'), matchMedia: Object.getOwnPropertyDescriptor(scope, 'matchMedia') };
+  Object.defineProperty(scope, 'navigator', { value: { locks }, configurable: true });
+  Object.defineProperty(scope, 'matchMedia', { value: (query: string) => ({ matches: query.includes(`(display-mode: ${displayMode})`) }), configurable: true });
+  try {
+    return holdShare(id);
+  } finally {
+    for (const [name, descriptor] of Object.entries(saved)) {
+      if (descriptor) Object.defineProperty(scope, name, descriptor);
+      else delete scope[name];
+    }
+  }
+}
 
 async function take(caches: ReturnType<typeof memoryCaches>, displayMode: string, id: string) {
   const scope = globalThis as any;
@@ -210,6 +239,46 @@ test('shares nobody opened are removed once they are old, and only a few wait at
   for (let i = 0; i < 8; i++) ids.push(openedId(await post(`share ${i}`)));
   assert.deepEqual([...new Set(caches.waiting().map((path) => path.split('/')[2]))].sort(), ids.slice(-5));
   assert.equal((await take(caches, 'standalone', ids[7]))?.text, 'share 7');
+});
+
+test('a share an open app window waits to show is not pushed out by any number of others', async () => {
+  const caches = memoryCaches();
+  const locks = memoryLocks();
+  const post = shareWorker(caches, Date.now(), locks);
+  const waiting = () => [...new Set(caches.waiting().map((path) => path.split('/')[2]))];
+  const mine = openedId(await post('mine'));
+  const release = hold(locks, 'standalone', mine);
+  const flood = async () => {
+    for (let i = 0; i < 12; i++) {
+      const theirs = openedId(await post(`theirs ${i}`, { origin: 'null' }));
+      hold(locks, 'browser', theirs);
+    }
+  };
+  await flood();
+  assert.ok(waiting().includes(mine));
+  assert.equal(waiting().length, 6);
+  assert.equal((await take(caches, 'standalone', mine))?.text, 'mine');
+  const abandoned = openedId(await post('abandoned'));
+  hold(locks, 'standalone', abandoned)();
+  release();
+  await flood();
+  assert.ok(!waiting().includes(abandoned));
+  assert.equal(waiting().length, 5);
+});
+
+test('waiting shares work without the Web Locks API', async () => {
+  assert.doesNotThrow(() => hold(undefined, 'standalone', '1800000000000-0b9ad0a4-7d1c-4f5e-9d3b-2f1f1c9f0a11')());
+});
+
+test('a share larger than the form could ever use is not stored and leaves the waiting ones alone', async () => {
+  const caches = memoryCaches();
+  const post = shareWorker(caches);
+  const mine = openedId(await post('mine'));
+  const response = await post('huge', { size: 256 * 1024 * 1024 + 1 });
+  assert.equal(response.status, 303);
+  assert.equal(openedId(response), '');
+  assert.equal((await take(caches, 'standalone', mine))?.text, 'mine');
+  assert.deepEqual(caches.waiting(), []);
 });
 
 test('the address names a share only in the form the service worker writes it', () => {
