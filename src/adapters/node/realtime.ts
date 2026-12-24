@@ -62,6 +62,7 @@ interface Backlog {
 // What one client keeps waiting in one room. A message it receives there on several connections counts once.
 interface ClientBacklog extends Backlog {
   readonly client: string;
+  readonly room: string;
 }
 
 interface Outgoing extends Backlog {
@@ -162,6 +163,7 @@ export class RealtimeRooms {
   private readonly unsent = new Map<WebSocket, Outgoing>();
   private unsentTotal = 0;
   private readonly backlogs = new Map<string, ClientBacklog>();
+  private readonly roomBacklogs = new Map<string, Backlog>();
   private latest: { text: string; message: Message } | null = null;
   private readonly sendLimits: typeof SEND_LIMITS;
 
@@ -263,7 +265,7 @@ export class RealtimeRooms {
     return message;
   }
 
-  private charge({ client, holder }: Outgoing, { data, at, receivers }: Message, change: 1 | -1) {
+  private charge({ client, room, holder }: Outgoing, { data, at, receivers }: Message, change: 1 | -1) {
     const before = receivers.get(holder) ?? 0;
     const others = receivers.size - (before ? 1 : 0);
     const after = before + change;
@@ -271,17 +273,22 @@ export class RealtimeRooms {
     else receivers.delete(holder);
     const first = before === 0 || after === 0;
     const overhead = this.sendLimits.messageBytes;
-    this.unsentTotal += change * ((first && others === 0 ? data.length : 0) + overhead);
+    const held = change * ((first && others === 0 ? data.length : 0) + overhead);
+    this.unsentTotal += held;
+    let whole = this.roomBacklogs.get(room);
+    if (!whole) this.roomBacklogs.set(room, whole = { bytes: 0, since: 0 });
+    count(whole, held, at);
+    if (whole.bytes === 0) this.roomBacklogs.delete(room);
     let backlog = this.backlogs.get(holder);
-    if (!backlog) this.backlogs.set(holder, backlog = { client, bytes: 0, since: 0 });
+    if (!backlog) this.backlogs.set(holder, backlog = { client, room, bytes: 0, since: 0 });
     count(backlog, change * ((first ? data.length : 0) + overhead), at);
     if (backlog.bytes === 0) this.backlogs.delete(holder);
   }
 
-  // The client that has kept the most bytes waiting for the longest pays, with its heaviest room and there its heaviest
-  // connection. Size alone would pick members who read a burst, age or reading speed alone a slow member with little waiting,
-  // the room alone an honest one next to a client that spreads over many. Behind a proxy that hides addresses everyone
-  // is one client, and the room decides.
+  // The client or the room that has kept the most bytes waiting for the longest pays: a client with its heaviest room, a room
+  // with its heaviest client, and there the heaviest connection. Size alone would pick members who read a burst, age or
+  // reading speed alone a slow member with little waiting. Rooms alone would miss a client that spreads over many, clients
+  // alone a room filled from many addresses. Behind a proxy that hides addresses everyone is one client, and the room decides.
   private makeRoom() {
     while (this.unsentTotal > this.sendLimits.totalBytes) {
       const clients = new Map<string, Backlog>();
@@ -290,8 +297,8 @@ export class RealtimeRooms {
         if (sum) { sum.bytes += bytes; sum.since += since; }
         else clients.set(client, { bytes, since });
       }
-      const client = heaviest(clients);
-      const holder = heaviest([...this.backlogs].filter(([, backlog]) => backlog.client === client));
+      const payer = heaviest([...clients, ...this.roomBacklogs]);
+      const holder = heaviest([...this.backlogs].filter(([, { client, room }]) => client === payer || room === payer));
       const ws = heaviest([...this.unsent].filter(([, out]) => out.holder === holder));
       if (!ws) return;
       this.drop(ws);
