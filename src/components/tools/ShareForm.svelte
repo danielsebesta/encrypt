@@ -844,12 +844,13 @@
     shortening = true;
     shortenFailed = false;
     await requestShortUrl(url);
+    if (shortenableUrl !== url) return;
     shortening = false;
     shortenFailed = !shortUrl;
   }
 
   async function requestShortUrl(url: string): Promise<void> {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 2 && shortenableUrl === url; attempt++) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 4000);
       try {
@@ -862,7 +863,7 @@
         const data = (await res.json().catch(() => null)) as { shorturl?: unknown } | null;
         pushDebug(`Shortener: HTTP ${res.status}`);
         if (res.ok && typeof data?.shorturl === 'string') {
-          shortUrl = data.shorturl;
+          if (shortenableUrl === url) shortUrl = data.shorturl;
           return;
         }
       } catch (e: any) {
@@ -885,6 +886,7 @@
     resultUrl = '';
     shortUrl = '';
     shortenableUrl = '';
+    shortening = false;
     shortenFailed = false;
     error = '';
     resultPassword = '';

@@ -475,14 +475,22 @@
   else stopReveal();
 
   const JSON_TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"?|[{}[\],:]|[^\s"{}[\],:]+/gs;
+  const JSON_VALUE = /^(?:"|-?\d[\d.eE+-]*$|(?:true|false|null)$)/;
 
-  /** Indents JSON as it is read and stops at the preview limit: indenting a deep document in full can take gigabytes. */
+  /**
+   * Indents JSON as it is read and stops at the preview limit: indenting a deep document in full can take gigabytes.
+   * Throws on text that is not one JSON document, where dropping the space between tokens would change what it says.
+   */
   function indentJson(text: string): { pretty: string; truncated: boolean } {
     let pretty = '';
     let depth = 0;
     let previous = '';
-    for (const [token] of text.matchAll(JSON_TOKEN)) {
+    for (const { 0: token, index } of text.matchAll(JSON_TOKEN)) {
       const closes = token === '}' || token === ']';
+      if (!closes && token !== ',' && token !== ':') {
+        const cutOff = index + token.length === text.length;
+        if (!['', '{', '[', ',', ':'].includes(previous) || (token !== '{' && token !== '[' && !cutOff && !JSON_VALUE.test(token))) throw new SyntaxError('Not a JSON document');
+      }
       const opened = previous === '{' || previous === '[';
       if (closes) depth = Math.max(0, depth - 1);
       if (closes ? !opened : opened || previous === ',') pretty += `\n${'  '.repeat(depth)}`;

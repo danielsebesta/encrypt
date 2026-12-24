@@ -272,7 +272,7 @@ test('unclosed delimiters cannot stall a code preview', () => {
 
 const textPreview = () => componentScope('DecryptForm', [
   'escapeHtml', 'words', 'DECIMAL', 'VARIABLE', 'syntaxes', 'stickyEnd', 'cssNameEnd', 'tokenEnd', 'tokenizeAndHighlight',
-  'TEXT_PREVIEW_LIMIT', 'JSON_TOKEN', 'indentJson', 'prepareTextualPreview', 'extensionFromName', 'plainTextExtensions', 'codeExtensions', 'codeLanguageMap', 'isProbablyText',
+  'TEXT_PREVIEW_LIMIT', 'JSON_TOKEN', 'JSON_VALUE', 'indentJson', 'prepareTextualPreview', 'extensionFromName', 'plainTextExtensions', 'codeExtensions', 'codeLanguageMap', 'isProbablyText',
 ], { pushDebug() {} }, "previewTruncated = false, previewType = 'none', openedCodeHtml = '', openedCodeLanguage = '', openedText = ''");
 
 test('a JSON preview is indented the usual way', () => {
@@ -299,6 +299,32 @@ test('a deep or large JSON file cannot stall the preview', () => {
   const small = shown('{"a":1}');
   assert.deepEqual([small.truncated, small.html.includes('\n')], [false, true]);
   assert.equal(shown('{"a":1').html.includes('\n'), false, 'broken JSON is shown as it is');
+});
+
+test('a large file that is not one JSON document is shown as it is', () => {
+  const shown = (text: string) => {
+    const view = textPreview();
+    assert.equal(view.prepareTextualPreview(new TextEncoder().encode(text), 'x.json'), true);
+    assert.deepEqual([view.previewType, view.previewTruncated], ['code', true]);
+    return view.openedCodeHtml.replace(/<[^>]*>/g, '').replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+  };
+  const rows = '{"a": 1, "b": [true, null]},\n'.repeat(20_000);
+  for (const text of [
+    '{"a": 1}\n'.repeat(40_000),
+    '"a"\n'.repeat(80_000),
+    `// a plain note with words\n[${rows}{}]`,
+    `[ //note\n${rows}{}]`,
+    `[${rows.slice(0, 3000)} // last, one\n${rows}{}]`,
+    `/* note */ [${rows}{}]`,
+    `{ key: 'two  words', "rows": [${rows}{}]}`,
+  ]) assert.equal(shown(text), text.slice(0, 200_000), text.slice(0, 30));
+
+  const { indentJson } = textPreview();
+  const whole = '{"a":[true,-1.5e+3,"x y"]}';
+  for (let end = 1; end <= whole.length; end++) {
+    assert.equal(indentJson(whole.slice(0, end)).pretty.replace(/\s/g, ''), whole.slice(0, end).replace(/\s/g, ''), 'a document cut at the limit is still indented');
+  }
+  assert.match(shown(`[${rows}{}]`), /^\[\n  \{\n    "a": 1,\n/);
 });
 
 const SEND_URL = 'https://upload.nolog.cz/download/0123456789abcdef/#c2VjcmV0c2VjcmV0c2VjcmV0';
@@ -541,6 +567,48 @@ test('a message carried in its link reaches the shortener only after a click', a
   const share = source('ShareForm');
   assert.match(share.slice(share.indexOf('async function encryptInline'), share.indexOf('async function prepareUpload')), /resultHasTemporaryUpload = false;/);
   assert.match(share, /\{#if shortenableUrl && !shortUrl && \(shortenFailed \|\| !resultHasTemporaryUpload\)\}/);
+});
+
+test('a short link that arrives late never lands on a newer share', async () => {
+  const answers: ((response: Response) => void)[] = [];
+  const env = {
+    fetch: () => new Promise<Response>((resolve) => answers.push(resolve)),
+    prefersReducedMotion: () => true, haptic() {}, tick: async () => {}, pushDebug() {}, setProgress() {},
+    useGeneratedPassphrase() {}, forgetIdentityKeys() {}, DEFAULT_RETENTION: '7', document: { getElementById: () => null },
+  };
+  const cleared = [...source('ShareForm').match(/async function reset\(\) \{([\s\S]*?)\n  \}/)![1].matchAll(/^    (\w+) = /gm)].map((m) => m[1]);
+  const names = [...new Set([...cleared, 'pendingSigner', 'dropUrl', 'localFileUrl', 'orbDone', 'sealFrom'])];
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  for (const late of [Response.json({ shorturl: 'https://s.example/first' }), new Response('{}', { status: 502 })]) {
+    answers.length = 0;
+    const page = componentScope('ShareForm', ['goToResult', 'shortenLink', 'requestShortUrl', 'reset'], env, names.map((name) => `${name} = ''`).join(', '));
+    page.shortenableUrl = 'https://x.example/u/?p=first';
+    await page.goToResult();
+    const first = page.shortenLink();
+    await page.reset();
+    assert.equal(page.shortening, false);
+
+    page.shortenableUrl = 'https://x.example/u/?p=second';
+    await page.goToResult();
+    const second = page.shortenLink();
+    assert.equal(answers.length, 2);
+    answers[0](late);
+    await first;
+    await settled();
+    assert.deepEqual([page.shortUrl, page.shortening, page.shortenFailed, answers.length], ['', true, false, 2]);
+    answers[1](Response.json({ shorturl: 'https://s.example/second' }));
+    await second;
+    assert.deepEqual([page.shortUrl, page.shortening, page.shortenFailed], ['https://s.example/second', false, false]);
+  }
+});
+
+test('the security page says whose code is in the repository right after naming the service', () => {
+  for (const locale of ['en', 'cs', 'de', 'es', 'fr', 'sk', 'pl']) {
+    const text = JSON.parse(readFileSync(new URL(`../src/locales/${locale}.json`, import.meta.url), 'utf8'))['security.shortening.p1'] as string;
+    const sentences = text.split('. ');
+    assert.equal(sentences.findIndex((s) => s.includes('workers/shortener')), sentences.findIndex((s) => s.includes('l.encrypt.click')) + 1, locale);
+  }
 });
 
 test('a time lock is refused, never dropped, when the file is too large for a link', async () => {
