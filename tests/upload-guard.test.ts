@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { ClientLedger, PASS_ALLOWANCE, PASS_TTL_MS, SUSPICION, browserFetch, issuePass, suspicious, verifyPass, type SqlLike } from '../src/lib/uploadPass';
 import { createApp } from '../src/server/app';
 import { clientNetwork, runBudgetCommand, type UploadStatus } from '../src/server/budget';
-import { reconcileUploads, uploadLimits } from '../src/server/upload';
+import { MAX_UPLOAD_MS, reconcileUploads, uploadLimits } from '../src/server/upload';
 import { clientPrefix } from '../src/lib/httpLimits';
 import { createChallenge, verifySolution, powDifficulty, type PowChallenge } from '../src/server/pow';
 import type { BlobMeta, BlobStore, Platform } from '../src/platform/types';
@@ -632,6 +632,12 @@ test('networks are the /48 of an IPv6 client and the /24 of an IPv4 one', () => 
   assert.equal(clientNetwork(clientPrefix('2001:db8:5:ffff::1')), '2001:db8:5::/48');
   assert.equal(clientNetwork('203.0.113.9'), '203.0.113.0/24');
   assert.equal(clientNetwork('local'), 'local');
+  for (const ip of ['192.168.1.20', '10.1.2.3', '172.16.0.9', '172.31.0.9', '127.0.0.1', '169.254.1.1', '100.64.0.1', '100.127.255.1', 'fd12:3456:789a:1::5', 'fe80::1']) {
+    assert.equal(clientNetwork(clientPrefix(ip)), clientPrefix(ip), ip);
+  }
+  for (const [ip, network] of [['172.32.0.9', '172.32.0.0/24'], ['100.128.0.1', '100.128.0.0/24'], ['192.169.1.1', '192.169.1.0/24'], ['1.10.0.1', '1.10.0.0/24'], ['fd::1', 'fd:0:0::/48']]) {
+    assert.equal(clientNetwork(clientPrefix(ip)), network);
+  }
 });
 
 test('a few clients filling a route do not lock out one that has not used it', async (t) => {
@@ -780,4 +786,185 @@ test('a failed relayed upload is refunded in the day and month it was charged in
   assert.deepEqual([status.today, status.month], [{ bytes: 1000, uploads: 1 }, { bytes: 1000, uploads: 1 }]);
   t.mock.timers.setTime(Date.UTC(2026, 10, 30, 23, 59, 59));
   assert.deepEqual((await today(value)).month, { bytes: 0, uploads: 0 });
+});
+
+const directMode = async (app: ReturnType<typeof createApp>, ip: string, size: number, retention = '1d') => {
+  const pass = (await issuePass(SECRET, clientPrefix(ip))).pass;
+  const res = await app.fetch(new Request('https://example.test/upload/direct', {
+    method: 'POST', body: JSON.stringify({ size }),
+    headers: { 'Content-Type': 'application/json', ...browser, 'X-Upload-Retention': retention, 'X-Upload-Pass': pass, 'X-Test-IP': ip },
+  }), render);
+  return { status: res.status, ...await res.json() as Presign & { mode: string } };
+};
+const confirm = (app: ReturnType<typeof createApp>, id: unknown, headers: Record<string, string> = {}) => app.fetch(new Request('https://example.test/upload/confirm', {
+  method: 'POST', body: JSON.stringify({ id }), headers: { 'Content-Type': 'application/json', ...browser, ...headers },
+}), render);
+
+test('one network cannot take every open presigned upload', async (t) => {
+  const { app, tick } = directSetup(t);
+  let granted = 0;
+  for (let client = 1; client <= 10; client++) {
+    for (let i = 0; i < 20; i++) if ((await directMode(app, `2001:db8:1:${client}::1`, 21)).mode === 'r2-direct') granted++;
+    tick(MINUTE);
+  }
+  assert.equal(granted, 40);
+  assert.equal((await directMode(app, '198.51.100.1', 21)).mode, 'r2-direct');
+});
+
+test('small presigned uploads leave room for the ones a relay may not carry', async (t) => {
+  const { app, tick } = directSetup(t);
+  const modes: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    for (let j = 0; j < 20; j++) modes.push((await directMode(app, `203.0.${i}.1`, 21)).mode);
+    tick(MINUTE);
+  }
+  assert.equal(modes.filter(mode => mode === 'r2-direct').length, 100);
+  assert.equal((await directMode(app, '198.51.100.1', 21)).mode, 'relay');
+  assert.equal((await directMode(app, '198.51.100.1', MAX_BYTES)).mode, 'r2-direct');
+});
+
+test('a confirmed presigned upload keeps its charge and frees its place at once', async (t) => {
+  const { app, value, put, get, reconcile, tick } = directSetup(t);
+  const ip = '198.51.100.1';
+  const first = await directMode(app, ip, MAX_BYTES, '7d');
+  assert.equal((await directMode(app, ip, MAX_BYTES, '7d')).mode, 'relay');
+  put(first, envelope(MAX_BYTES));
+  assert.equal((await confirm(app, first.id, { 'X-Test-IP': ip })).status, 204);
+  assert.equal((await directMode(app, ip, MAX_BYTES, '7d')).mode, 'r2-direct');
+  assert.equal((await today(value)).today.bytes, 14 * MAX_BYTES);
+  tick(91 * MINUTE);
+  assert.equal((await reconcile()).today.bytes, 7 * MAX_BYTES);
+  const res = await get(first.id);
+  assert.equal(res.status, 200);
+  await res.body?.cancel();
+});
+
+test('confirming tells nothing and settles only a stored upload of the client that asks', async (t) => {
+  const { app, value, blobs, presign, put, reconcile, tick } = directSetup(t);
+  const [missing, short, foreign] = [await presign(500), await presign(600), await presign(700)];
+  put(short, envelope(599));
+  put(foreign, envelope(700));
+  const lookups: string[] = [];
+  const get = blobs.get;
+  blobs.get = (id, past) => { lookups.push(id); return get(id, past); };
+  const answers = [
+    await confirm(app, missing.id), await confirm(app, short.id), await confirm(app, crypto.randomUUID()),
+    await confirm(app, foreign.id, { 'X-Test-IP': '198.51.100.1' }),
+  ];
+  for (const res of answers) assert.deepEqual([res.status, await res.text()], [204, '']);
+  assert.deepEqual(lookups, [missing.id, short.id]);
+  assert.equal(await value.budget('uploads', { op: 'open', id: foreign.id, client: '' }), null);
+  assert.equal(blobs.stored.size, 2);
+  await blobs.delete(foreign.id);
+  tick(91 * MINUTE);
+  assert.deepEqual((await reconcile()).month, { bytes: 0, uploads: 0 });
+
+  assert.equal((await confirm(app, 'nonsense')).status, 400);
+  assert.equal((await confirm(app, 5)).status, 400);
+  assert.equal((await confirm(app, missing.id, { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  assert.equal((await app.fetch(new Request('https://example.test/upload/confirm', { headers: browser }), render)).status, 405);
+  let last = 0;
+  for (let i = 0; i < 21; i++) last = (await confirm(app, missing.id)).status;
+  assert.equal(last, 429);
+});
+
+test('a steady upload at 64 kbit/s is accepted, one that stops after a fast start is not', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 11, 1, 12) });
+  for (const steady of [true, false]) {
+    const { app, value } = platform();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start(controller) { source = controller; } });
+    const chunk = 800_000;
+    const pending = app.fetch(new Request('https://example.test/upload', {
+      method: 'POST', body, duplex: 'half', headers: { ...browser, 'Content-Length': String(25 * chunk) },
+    } as RequestInit), render);
+    await charged(value, 25 * chunk);
+    source.enqueue(envelope(chunk));
+    if (!steady) {
+      for (let i = 0; i < 10; i++) source.enqueue(new Uint8Array(chunk));
+      await settled();
+      t.mock.timers.tick(121_000);
+      assert.equal((await pending).status, 500);
+      assert.equal((await today(value)).today.bytes, 0);
+      continue;
+    }
+    for (let i = 1; i < 25; i++) {
+      await settled();
+      t.mock.timers.tick(100_000);
+      source.enqueue(new Uint8Array(chunk));
+    }
+    source.close();
+    assert.equal((await pending).status, 200);
+  }
+});
+
+test('the largest upload fits the accepted pace, and the Node server waits that long', () => {
+  assert.ok(MAX_UPLOAD_MS >= MAX_BYTES / 4);
+  assert.match(readFileSync(new URL('../src/adapters/node/server.ts', import.meta.url), 'utf8'), /requestTimeout: MAX_UPLOAD_MS,/);
+});
+
+test('uploads count as unavailable once a new client would be refused, and that refusal is not one to retry', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 1, 12) });
+  const now = Date.now();
+  const { app, value } = platform();
+  const available = async () => (await today(value)).available;
+  const fill = (bytes: number, id: string) => value.budget('uploads', {
+    op: 'reserve', id, direct: false, client: id, network: id, bytes, size: bytes, burn: false, browser: true, pass: id,
+    closes: now + 60_000, expires: now + 120_000, limits: { ...uploadLimits({}), dailyBytesPerClient: 100 * GB },
+  });
+  for (let i = 0; i < 48; i++) assert.equal(await fill(2 * GB, `a${i}`), 'ok');
+  assert.equal(await available(), true);
+  assert.equal(await fill(1.5 * GB, 'b'), 'ok');
+  assert.equal(await available(), false);
+  const { pass } = await issuePass(SECRET, '198.51.100.1');
+  const res = await app.fetch(new Request('https://example.test/upload', {
+    method: 'POST', body: envelope(), headers: { ...browser, 'Content-Length': String(MAX_BYTES), 'X-Test-IP': '198.51.100.1', 'X-Upload-Pass': pass },
+  }), render);
+  assert.equal(res.status, 507);
+});
+
+test('an instance that gives each client less than one largest file still offers uploads', () => {
+  const status = runBudgetCommand(sqlite(), { op: 'status', limits: uploadLimits({ UPLOAD_CLIENT_DAILY_GB: '0.1' }) }) as UploadStatus;
+  assert.equal(status.available, true);
+});
+
+test('a store that fails after saving leaves nothing uncounted', async (t) => {
+  for (const deletable of [true, false]) {
+    const { app, value, blobs, reconcile, tick } = directSetup(t);
+    const { put, delete: remove } = blobs;
+    blobs.put = async (...args) => { await put(...args); throw new Error('answer lost'); };
+    if (!deletable) blobs.delete = async () => { throw new Error('unreachable'); };
+    assert.equal((await app.fetch(upload(envelope(700)), render)).status, 500);
+    assert.deepEqual([blobs.stored.size, (await today(value)).month.bytes], deletable ? [0, 0] : [1, 700]);
+    blobs.delete = remove;
+    tick(60 * MINUTE);
+    const { month } = await reconcile();
+    assert.equal(month.bytes, blobs.stored.size * 700);
+    t.mock.timers.reset();
+  }
+});
+
+test('routes that cost money stay near their shared ceiling however many networks ask', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 1, 12) });
+  const { app } = platform();
+  for (const [path, most] of [['/api/shorten', 360], ['/api/turn', 360], ['/api/send/upload', 180], ['/api/send/fetch', 360]] as const) {
+    let passed = 0;
+    for (let i = 0; i < 200; i++) {
+      while ((await app.fetch(new Request(`https://example.test${path}`, { headers: { ...browser, 'X-Test-IP': `2001:db8:${i.toString(16)}::1` } }), render)).status !== 429) passed++;
+    }
+    assert.equal(passed, most, path);
+  }
+});
+
+test('who made an upload is forgotten with its refund, and at the latest the next day', () => {
+  const now = Date.UTC(2026, 11, 1, 23, 58);
+  const sql = sqlite();
+  const owners = () => sql.exec('SELECT client, network FROM pending ORDER BY id').toArray().map(row => `${row.client}|${row.network}`);
+  runBudgetCommand(sql, { op: 'salt' }, now);
+  const [first] = [reserveDirectly(sql, '203.0.113.1', GB, now), reserveDirectly(sql, '203.0.113.1', GB, now)];
+  runBudgetCommand(sql, { op: 'settle', id: first.id, outcome: 'void' }, now + 10 * MINUTE);
+  assert.deepEqual(owners().sort(), ['203.0.113.1|203.0.113.0/24', '|']);
+  runBudgetCommand(sql, { op: 'salt' }, now + 10 * MINUTE);
+  assert.deepEqual(owners(), ['|', '|']);
+  assert.equal((runBudgetCommand(sql, { op: 'status', limits: uploadLimits({}) }, now) as UploadStatus).today.bytes, GB);
 });

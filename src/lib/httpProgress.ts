@@ -3,7 +3,7 @@ import { MAX_FIRST_PARTY_BYTES, SLOW_TRANSFER_TIMEOUT_MS } from './httpLimits';
 export type ByteProgress = (loaded: number, total: number) => void;
 export type ReadLimits = { maxBytes?: number; timeoutMs?: number };
 
-const MIN_BYTES_PER_MS = 4;
+export const MIN_BYTES_PER_MS = 4;
 
 function headersToObject(headers?: HeadersInit): Record<string, string> {
   if (!headers) return {};

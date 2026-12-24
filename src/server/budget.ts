@@ -21,14 +21,15 @@ const HOUR_MS = 60 * 60 * 1000;
 const RECHECK_MS = 10 * 60 * 1000;
 const DUE_BATCH = 10;
 
-// A full route still answers clients that hardly used it, up to a second, much higher ceiling.
+// A full route still answers clients that hardly used it, up to the route's last ceiling.
 const RATE_RESERVED_SHARE = 0.25;
-const RATE_EMERGENCY_FACTOR = 10;
 const RATE_CLIENTS_PER_NETWORK = 3;
 
 const QUOTA_CLIENTS_PER_NETWORK = 2;
 // Presigned uploads are charged before a byte is sent, so they may only ever hold a small part of the quotas.
 const OPEN_DIRECT = { share: 0.2, uploads: 200, uploadsPerClient: 20 };
+// Cloudflare refuses request bodies over 100 MB on some plans, so uploads the relay can surely carry leave the other half to larger ones.
+const RELAYABLE = { bytes: 90 * 1024 * 1024, share: 0.5 };
 
 const periods = (now: number) => {
   const iso = new Date(now).toISOString();
@@ -52,14 +53,17 @@ function prepare(sql: SqlLike) {
   prepared.add(sql);
 }
 
-/** The network around a client prefix: the /48 of an IPv6 /64, the /24 of an IPv4 address. */
+const PRIVATE_PREFIX = /^(?:10\.|127\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/;
+
+/** The network around a client prefix: the /48 of an IPv6 /64, the /24 of an IPv4 address. On a private network everyone would share one, so there each client is its own. */
 export function clientNetwork(prefix: string): string {
+  if (PRIVATE_PREFIX.test(prefix)) return prefix;
   if (prefix.includes(':')) return `${prefix.split(':').slice(0, 3).join(':')}::/48`;
   const octets = prefix.split('.');
   return octets.length === 4 ? `${octets.slice(0, 3).join('.')}.0/24` : prefix;
 }
 
-function rate(sql: SqlLike, { key, network, limit, globalLimit }: Rate, now: number): boolean {
+function rate(sql: SqlLike, { key, network, limit, globalLimit, ceiling }: Rate, now: number): boolean {
   const { minute } = periods(now);
   sql.exec('DELETE FROM rate WHERE minute < ?', minute);
   const count = (k: string) => sql.exec('SELECT count FROM rate WHERE minute = ? AND key = ?', minute, k).toArray()[0]?.count ?? 0;
@@ -68,7 +72,7 @@ function rate(sql: SqlLike, { key, network, limit, globalLimit }: Rate, now: num
   const total = count('*');
   if (own >= limit || around >= limit * RATE_CLIENTS_PER_NETWORK) return false;
   if (total >= globalLimit
-    && (total >= globalLimit * RATE_EMERGENCY_FACTOR || own >= Math.ceil(limit * RATE_RESERVED_SHARE) || around >= limit)) return false;
+    && (total >= ceiling || own >= Math.ceil(limit * RATE_RESERVED_SHARE) || around >= limit)) return false;
   for (const k of ['*', key, network]) sql.exec('INSERT INTO rate (minute, key, count) VALUES (?, ?, 1) ON CONFLICT(minute, key) DO UPDATE SET count = count + 1', minute, k);
   return true;
 }
@@ -99,16 +103,28 @@ function salt(sql: SqlLike, now: number): string {
   if (existing) return existing;
   const fresh = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
   sql.exec('INSERT INTO salts (day, salt) VALUES (?, ?)', day, fresh);
+  sql.exec("UPDATE pending SET client = '', network = ''");
   return fresh;
 }
 
-function directHasRoom(sql: SqlLike, { client, bytes, limits }: Reserve): boolean {
+function directHasRoom(sql: SqlLike, { client, network, bytes, size, limits }: Reserve): boolean {
   const open = (where: string, ...bindings: string[]) =>
     sql.exec(`SELECT COUNT(*) AS uploads, COALESCE(SUM(charged), 0) AS bytes FROM pending WHERE charged > 0 AND direct = 1${where}`, ...bindings).toArray()[0];
-  const all = open('');
-  const own = open(' AND client = ?', client);
-  return all.uploads < OPEN_DIRECT.uploads && all.bytes + bytes <= limits.dailyBytes * OPEN_DIRECT.share
-    && own.uploads < OPEN_DIRECT.uploadsPerClient && own.bytes + bytes <= limits.dailyBytesPerClient * OPEN_DIRECT.share;
+  const fits = (held: { uploads: number; bytes: number }, uploads: number, quota: number, share = 1) =>
+    held.uploads < uploads * share && held.bytes + bytes <= quota * OPEN_DIRECT.share * share;
+  return fits(open(''), OPEN_DIRECT.uploads, limits.dailyBytes, size <= RELAYABLE.bytes ? RELAYABLE.share : 1)
+    && fits(open(' AND client = ?', client), OPEN_DIRECT.uploadsPerClient, limits.dailyBytesPerClient)
+    && fits(open(' AND network = ?', network), OPEN_DIRECT.uploadsPerClient * QUOTA_CLIENTS_PER_NETWORK, limits.dailyBytesPerClient * QUOTA_CLIENTS_PER_NETWORK);
+}
+
+// Everyone may take the same fraction of what the others left over, so a few heavy clients never use up the whole day.
+const fairShare = (limits: UploadLimits, dayBytes: number, mine: number, cap: number) =>
+  Math.round((limits.dailyBytes - Math.max(0, dayBytes - mine)) * Math.min(1, cap / limits.dailyBytes));
+
+// Whether a client that uploaded nothing yet could store the largest file for a day, or a tenth of its allowance where that is less.
+function available(used: ReturnType<typeof usage>, limits: UploadLimits): boolean {
+  const bytes = Math.min(limits.maxFileBytes, limits.dailyBytesPerClient / 10);
+  return hasRoom(used, bytes, limits) && bytes <= fairShare(limits, used.day.bytes, 0, limits.dailyBytesPerClient);
 }
 
 function reserve(sql: SqlLike, command: Reserve, now: number): Reservation {
@@ -128,10 +144,8 @@ function reserve(sql: SqlLike, command: Reserve, now: number): Reservation {
   const around = sql.exec('SELECT bytes FROM networks WHERE day = ? AND network = ?', day, network).toArray()[0]?.bytes ?? 0;
   const networkCap = Math.min(limits.dailyBytesPerClient * QUOTA_CLIENTS_PER_NETWORK, limits.dailyBytes);
   if (around + bytes > networkCap) return 'client';
-  // Everyone may take the same fraction of what the others left over, so a few heavy clients never use up the whole day.
-  const fairShare = (mine: number, cap: number) =>
-    Math.round((limits.dailyBytes - Math.max(0, used.day.bytes - mine)) * Math.min(1, cap / limits.dailyBytes));
-  if (own + bytes > fairShare(own, limits.dailyBytesPerClient) || around + bytes > fairShare(around, networkCap)) return 'full';
+  if (own + bytes > fairShare(limits, used.day.bytes, own, limits.dailyBytesPerClient)
+    || around + bytes > fairShare(limits, used.day.bytes, around, networkCap)) return 'full';
   if (verdict !== 'ok') return verdict;
 
   ledger.add(request);
@@ -177,6 +191,10 @@ export function runBudgetCommand(sql: SqlLike, command: BudgetCommand, now = Dat
       for (const row of rows) sql.exec('UPDATE pending SET due = ? WHERE id = ?', now + Math.max(RECHECK_MS, row.charged > 0 ? 0 : now - row.closes), row.id);
       return rows.map((row): DueUpload => ({ id: row.id, charged: row.charged, size: row.size, burn: row.burn === 1, expires: row.expires }));
     }
+    case 'open': {
+      const row = sql.exec('SELECT id, charged, size, burn, expires FROM pending WHERE id = ? AND client = ? AND direct = 1 AND charged > 0', command.id, command.client).toArray()[0];
+      return row ? { id: row.id, charged: row.charged, size: row.size, burn: row.burn === 1, expires: row.expires } satisfies DueUpload : null;
+    }
     case 'settle': {
       const row = pendingRow(sql, command.id);
       if (!row) return true;
@@ -186,7 +204,7 @@ export function runBudgetCommand(sql: SqlLike, command: BudgetCommand, now = Dat
       } else if (row.charged > 0 && now >= row.closes) {
         refund(sql, row);
         // The row stays: a write that started in time may still finish, and an unpaid object must not be served.
-        sql.exec('UPDATE pending SET charged = 0, due = ? WHERE id = ?', now + RECHECK_MS, command.id);
+        sql.exec("UPDATE pending SET charged = 0, client = '', network = '', due = ? WHERE id = ?", now + RECHECK_MS, command.id);
       }
       return true;
     }
@@ -199,7 +217,7 @@ export function runBudgetCommand(sql: SqlLike, command: BudgetCommand, now = Dat
     case 'status': {
       const used = usage(sql, now);
       return {
-        available: hasRoom(used, command.limits.maxFileBytes, command.limits),
+        available: available(used, command.limits),
         maxFileSize: command.limits.maxFileBytes,
         today: { bytes: used.day.bytes, uploads: used.day.uploads },
         month: { bytes: used.month.bytes, uploads: used.month.uploads },

@@ -8,10 +8,13 @@ import { pageLinkHeader, renderMarkdownNotFound, renderMarkdownPage, resolveMark
 import { handleStatus } from './status';
 import { UPLOAD_SCOPE, challengeResponse, challengeSecret, handleUploadRoute } from './upload';
 
-const LIMITS: Record<string, [number, number]> = {
-  '/api/send/upload': [10, 60], '/api/send/fetch': [30, 120],
-  '/api/turn': [12, 120], '/api/shorten': [20, 120], '/api/drand': [120, 1200], '/parties': [60, 600],
-  '/upload': [20, 120], '/upload/status': [30, 1200], '/upload/challenge': [10, 600], '/upload/pass': [10, 600],
+// Per client, for everyone together, and how many times the latter clients that hardly used the route may still take it to.
+// That last factor stays low where a request costs money or stores something.
+const LAST_CEILING = 10;
+const LIMITS: Record<string, [number, number, number?]> = {
+  '/api/send/upload': [10, 60, 3], '/api/send/fetch': [30, 120, 3],
+  '/api/turn': [12, 120, 3], '/api/shorten': [20, 120, 3], '/api/drand': [120, 1200], '/parties': [60, 600],
+  '/upload': [20, 120], '/upload/status': [30, 1200], '/upload/challenge': [10, 600], '/upload/pass': [10, 600], '/upload/confirm': [20, 120],
   '/dl': [120, 1_000_000], '/status': [30, 600],
 };
 
@@ -61,6 +64,7 @@ function routeOf(path: string): string | null {
     if (lower === '/upload/status') return '/upload/status';
     if (lower === '/upload/challenge') return '/upload/challenge';
     if (lower === '/upload/pass') return '/upload/pass';
+    if (lower === '/upload/confirm') return '/upload/confirm';
     return '/upload';
   }
   if (lower.startsWith('/api/')) return path;
@@ -82,13 +86,13 @@ export function createApp(platform: Platform) {
   }
 
   async function withinBudget(route: string, request: Request): Promise<Response | null> {
-    const limit = LIMITS[route];
-    if (!limit) return new Response('Not found', { status: 404 });
+    if (!LIMITS[route]) return new Response('Not found', { status: 404 });
+    const [limit, globalLimit, factor = LAST_CEILING] = LIMITS[route];
     try {
       const minute = Math.floor(Date.now() / 60_000);
       const prefix = prefixOf(request);
       const [key, network] = await Promise.all([clientKey(String(minute), prefix), clientKey(`network:${minute}`, clientNetwork(prefix))]);
-      const ok = await platform.budget<boolean>(route, { op: 'rate', key, network, limit: limit[0], globalLimit: limit[1] });
+      const ok = await platform.budget<boolean>(route, { op: 'rate', key, network, limit, globalLimit, ceiling: globalLimit * factor });
       if (!ok) return new Response('Too many requests', { status: 429, headers: { 'Retry-After': '60', 'Cache-Control': 'no-store' } });
     } catch {
       // Prefer availability when the Durable Object rate gate blips; hard refusals still come from reserve/challenge.

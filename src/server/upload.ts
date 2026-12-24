@@ -4,6 +4,7 @@ import {
   clientPrefix,
   readJsonLimited,
 } from '../lib/httpLimits';
+import { MIN_BYTES_PER_MS } from '../lib/httpProgress';
 import { KEY_ENVELOPE_MAGIC } from '../lib/keyEnvelope';
 import { PASSWORD_ENVELOPE_MAGIC } from '../lib/passwordEnvelope';
 import { RECIPIENT_ENVELOPE_MAGIC } from '../lib/recipientMagic';
@@ -35,8 +36,6 @@ const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const FORMATS = [PASSWORD_ENVELOPE_MAGIC, KEY_ENVELOPE_MAGIC, RECIPIENT_ENVELOPE_MAGIC, PNG_SIGNATURE];
 const HEAD_BYTES = MAGIC_BYTES.length + Math.max(...FORMATS.map(format => format.length));
 const PRESIGN_MAX_SECONDS = 60 * 60;
-const MIN_UPLOAD_BYTES_PER_MS = 32;
-const MAX_UPLOAD_MS = 30 * 60 * 1000;
 const STORE_MARGIN_MS = 5 * 60 * 1000;
 const SCHEDULED_BATCHES = 20;
 
@@ -90,6 +89,16 @@ function directStorage(env: Platform['env']) {
   return { accountId, accessKeyId, secretAccessKey, bucketName, jurisdiction: env.R2_JURISDICTION || undefined };
 }
 
+/** Whether what is stored is a valid upload that matches its reservation; `null` when nothing is stored. */
+async function storedAsReserved(platform: Platform, entry: DueUpload): Promise<boolean | null> {
+  const blob = await platform.blobs.get(entry.id, true);
+  if (!blob) return null;
+  const reader = blob.body.getReader();
+  const head = await readHead(reader);
+  await reader.cancel().catch(() => {});
+  return knownFormat(head) && blob.size === entry.size && blob.burn === entry.burn && blob.expires <= entry.expires;
+}
+
 // A presigned PUT happens out of the server's sight, and a request can end before it settles its own upload. Once nothing
 // can be written any more the object is looked up: a valid one that matches what was reserved keeps its charge, anything
 // else is removed and refunded.
@@ -97,16 +106,9 @@ async function reconcile(platform: Platform): Promise<number> {
   const entries = await platform.budget<DueUpload[]>(UPLOAD_SCOPE, { op: 'due' });
   for (const entry of entries) {
     try {
-      const blob = await platform.blobs.get(entry.id, true);
-      let kept = false;
-      if (blob) {
-        const reader = blob.body.getReader();
-        const head = await readHead(reader);
-        await reader.cancel().catch(() => {});
-        kept = entry.charged > 0 && knownFormat(head)
-          && blob.size === entry.size && blob.burn === entry.burn && blob.expires <= entry.expires;
-        if (!kept) await platform.blobs.delete(entry.id);
-      }
+      const stored = await storedAsReserved(platform, entry);
+      const kept = stored === true && entry.charged > 0;
+      if (stored !== null && !kept) await platform.blobs.delete(entry.id);
       if (entry.charged > 0) await platform.budget(UPLOAD_SCOPE, { op: 'settle', id: entry.id, outcome: kept ? 'commit' : 'void' });
     } catch {}
   }
@@ -132,9 +134,12 @@ function knownFormat(head: Uint8Array): boolean {
 
 type ByteReader = Pick<ReadableStreamDefaultReader<Uint8Array>, 'read' | 'cancel'>;
 
-const uploadTime = (bytes: number) => Math.min(MAX_UPLOAD_MS, SLOW_TRANSFER_TIMEOUT_MS + bytes / MIN_UPLOAD_BYTES_PER_MS);
+const uploadTime = (bytes: number) => SLOW_TRANSFER_TIMEOUT_MS + bytes / MIN_BYTES_PER_MS;
 
-// An upload holds its quota while it arrives, so a body that stalls or trickles is cut off.
+/** How long the largest upload may take at the slowest accepted pace. A server has to accept requests for that long. */
+export const MAX_UPLOAD_MS = uploadTime(MAX_FIRST_PARTY_BYTES);
+
+// An upload holds its quota while it arrives, so a body that stalls, or falls behind the slowest accepted pace, is cut off.
 function pacedReader(reader: ReadableStreamDefaultReader<Uint8Array>): ByteReader {
   const started = Date.now();
   let received = 0;
@@ -142,7 +147,7 @@ function pacedReader(reader: ReadableStreamDefaultReader<Uint8Array>): ByteReade
     async read() {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Body timeout')), Math.max(0, started + uploadTime(received) - Date.now()));
+        timer = setTimeout(() => reject(new Error('Body timeout')), Math.max(0, Math.min(SLOW_TRANSFER_TIMEOUT_MS, started + uploadTime(received) - Date.now())));
       });
       try {
         const chunk = await Promise.race([reader.read(), late]);
@@ -213,7 +218,7 @@ async function reserveUpload(
   const browser = browserFetch(request.headers, ['same-origin']);
   const bytes = pending.size * retentionDays(retention);
   const reservation = await platform.budget<Reservation>(UPLOAD_SCOPE, { ...pending, op: 'reserve', client, network, bytes, browser, pass, limits });
-  if (reservation === 'full') return json({ error: 'Upload storage is full. Try again later.' }, 503);
+  if (reservation === 'full') return json({ error: 'Upload storage is full. Try again later.' }, 507);
   if (reservation === 'relay') return json({ success: true, mode: 'relay' });
   if (reservation === 'client') return json({ error: 'Daily upload limit reached.' }, 429, { 'Retry-After': secondsUntilTomorrow() });
   if (reservation === 'challenge') return challengeResponse(platform.env);
@@ -277,6 +282,20 @@ async function directUpload(request: Request, platform: Platform): Promise<Respo
   });
 }
 
+// Tells the server that a presigned PUT went through, so its charge no longer counts as one for an unused URL. The answer
+// is always the same: whether an upload exists, and whose it is, stays between the server and the client that reserved it.
+async function confirmUpload(request: Request, platform: Platform): Promise<Response> {
+  let id: unknown;
+  try { id = (await readJsonLimited(request, 256))?.id; } catch {}
+  if (typeof id !== 'string' || !BLOB_ID_RE.test(id)) return json({ error: 'Invalid request' }, 400);
+  try {
+    const client = await clientId(platform, clientPrefix(platform.clientIp(request)));
+    const entry = await platform.budget<DueUpload | null>(UPLOAD_SCOPE, { op: 'open', id, client });
+    if (entry && await storedAsReserved(platform, entry)) await platform.budget(UPLOAD_SCOPE, { op: 'settle', id, outcome: 'commit' });
+  } catch {}
+  return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+}
+
 async function upload(request: Request, platform: Platform): Promise<Response> {
   const options = uploadOptions(request.headers);
   if (!options) return json({ error: 'Invalid upload options' }, 400);
@@ -312,7 +331,8 @@ async function upload(request: Request, platform: Platform): Promise<Response> {
   try {
     await platform.blobs.put(id, exactly(head, reader, length), length, { expires, burn: options.burn });
   } catch {
-    await release();
+    // The object may have been stored all the same. Unless it is surely gone, its charge stays for reconcile() to settle.
+    await platform.blobs.delete(id).then(release, () => {});
     return json({ error: 'Storage error' }, 500);
   }
   if (!await platform.budget<boolean>(UPLOAD_SCOPE, { op: 'settle', id, outcome: 'commit' }).catch(() => true)) {
@@ -448,6 +468,7 @@ export async function handleUploadRoute(request: Request, path: string, platform
   }
   if (path === '/upload/challenge') return method === 'GET' ? challenge(request, platform) : json({ error: 'Method not allowed' }, 405, { Allow: 'GET' });
   if (path === '/upload/pass') return method === 'POST' ? redeem(request, platform) : json({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
+  if (path === '/upload/confirm') return method === 'POST' ? confirmUpload(request, platform) : json({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
   if (path.startsWith('/dl/')) {
     // No HEAD: it would show whether a one-time upload has been taken without taking it.
     if (method !== 'GET') return json({ error: 'Method not allowed' }, 405, { Allow: 'GET' });

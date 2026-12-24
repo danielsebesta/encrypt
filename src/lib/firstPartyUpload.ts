@@ -7,6 +7,7 @@ import { PASS_HEADER } from './uploadPass';
 type Dict = Record<string, string>;
 
 const TRANSIENT_RETRIES = 6;
+const CONFIRM_TIMEOUT_MS = 5000;
 
 let held: { pass: string; expires: number } | null = null;
 let challenging: Promise<string | null> | null = null;
@@ -113,6 +114,16 @@ export async function sendWithUploadPass(
   }
 }
 
+async function confirmUpload(id: string): Promise<void> {
+  await fetch('/upload/confirm', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id }),
+    keepalive: true,
+    signal: AbortSignal.timeout(CONFIRM_TIMEOUT_MS),
+  }).catch(() => {});
+}
+
 export type UploadOptions = {
   retention?: Retention;
   burn?: boolean;
@@ -140,6 +151,7 @@ export async function uploadFirstParty(body: Uint8Array, dict: Dict, options?: U
         body: JSON.stringify({ size: payload.length }),
       }, dict, undefined, options?.onWait);
 
+      if (directRes.status === 507) return null;
       if (directRes.ok) {
         const directData = await directRes.json().catch(() => null) as any;
         if (directData?.success && directData.mode === 'r2-direct' && directData.uploadUrl && typeof directData.id === 'string' && BLOB_ID_RE.test(directData.id)) {
@@ -150,6 +162,7 @@ export async function uploadFirstParty(body: Uint8Array, dict: Dict, options?: U
           }, options?.onProgress);
 
           if (putRes.ok) {
+            await confirmUpload(directData.id);
             return {
               id: directData.id,
               url: `${location.origin}/dl/${directData.id}`,

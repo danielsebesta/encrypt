@@ -68,7 +68,7 @@ Everything is set with environment variables.
 | `TURN_LOG` | `false` | `true` sends coturn's log, with client addresses, to the container log. |
 | `TURN_PROVIDER`, `TURN_URLS` | `coturn` | For another TURN service, set `TURN_ENABLED=false` and either `TURN_URLS` (comma-separated `turn:` URLs of a coturn that shares `TURN_AUTH_SECRET`) or `TURN_PROVIDER=cloudflare` with `CLOUDFLARE_TURN_TOKEN_ID` and `CLOUDFLARE_TURN_API_TOKEN`. |
 | `UPLOAD_DAILY_GB` | `100` | Upload volume per day for everyone. Uploads are kept for 1 hour, 24 hours or 7 days, as the sender chooses, and every upload counts once for each day it is kept (a 7-day upload counts seven times its size), so this is roughly the disk space uploads can take. |
-| `UPLOAD_CLIENT_DAILY_GB` | `5` | Upload volume per day for one client (IPv4 address or IPv6 /64), counted the same way. As the day fills up, a client may use only the same fraction of what others left over, and one network (IPv6 /48 or IPv4 /24) may use twice this amount. |
+| `UPLOAD_CLIENT_DAILY_GB` | `5` | Upload volume per day for one client (IPv4 address or IPv6 /64), counted the same way. As the day fills up, a client may use only the same fraction of what others left over, and one network (IPv6 /48 or IPv4 /24) may use twice this amount. Clients with private addresses are never grouped into a network. |
 | `UPLOAD_MONTHLY_GB`, `UPLOAD_MONTHLY_FILES` | `1000`, `500000` | Monthly upload ceilings. |
 | `SHORTENER_URL`, `SHORTENER_TOKEN` | none | The `/api/shorten` endpoint of a deployed [`workers/shortener`](../workers/shortener/src/index.ts) and the token it expects. Without them links stay long. |
 | `SITE_NAME` | `encrypt.click` | Optional white-label display name for page titles, meta, PWA name and UI copy. The navbar and footer still show **encrypt.click** (the product). Crypto protocol labels stay `encrypt.click/…` so shares and rooms stay compatible. Leave unset on the official deploy. |
@@ -94,7 +94,7 @@ The bundled coturn denies private, loopback and other reserved peer ranges (see 
 ## HTTPS options
 
 - **Bundled Caddy.** Set `DOMAIN` and open ports 80 and 443. Certificates and the ACME account are kept in `$DATA_DIR/caddy`.
-- **Your own reverse proxy.** Leave `DOMAIN` unset and set `PUBLIC_URL=https://your.host`, `TRUST_PROXY=1` and `TURN_HOST=your.host`. Make sure only the proxy can reach port 8080. The proxy has to pass WebSocket upgrades (rooms live under `/parties/`), accept request bodies of at least 130 MB (the largest upload, `maxFileBytes`, is 135266304 bytes, about 129 MB), replace rather than append to `X-Forwarded-For`, and keep no access logs, because URLs can carry encrypted payloads. For nginx:
+- **Your own reverse proxy.** Leave `DOMAIN` unset and set `PUBLIC_URL=https://your.host`, `TRUST_PROXY=1` and `TURN_HOST=your.host`. Make sure only the proxy can reach port 8080. The proxy has to pass WebSocket upgrades (rooms live under `/parties/`), accept request bodies of at least 130 MB (the largest upload, `maxFileBytes`, is 135266304 bytes, about 129 MB), replace rather than append to `X-Forwarded-For`, not limit how long a request may take in total (uploads are accepted down to 32 kbit/s, so the largest may take over nine hours), and keep no access logs, because URLs can carry encrypted payloads. For nginx:
 
   ```nginx
   map $http_upgrade $connection_upgrade { default upgrade; '' close; }

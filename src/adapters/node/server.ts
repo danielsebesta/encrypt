@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../../server/app';
 import { runBudgetCommand } from '../../server/budget';
-import { reconcileUploads } from '../../server/upload';
+import { MAX_UPLOAD_MS, reconcileUploads } from '../../server/upload';
 import { setRuntimeEnv } from '../../platform/env';
 import { isWhitelabeled, siteName } from '../../lib/siteBrand';
 import type { Platform, SqlLike } from '../../platform/types';
@@ -128,7 +128,7 @@ const errorPage = async (url: string) => {
 const render = async (request: Request) =>
   site.serve(request) ?? astro.render(request, request.headers.get('CF-Connecting-IP') ?? '', errorPage);
 
-const server = createServer({ requestTimeout: 30 * 60 * 1000, headersTimeout: 60_000, keepAliveTimeout: 65_000 }, async (req, res) => {
+const server = createServer({ requestTimeout: MAX_UPLOAD_MS, headersTimeout: 60_000, keepAliveTimeout: 65_000 }, async (req, res) => {
   if (!req.url?.startsWith('/')) {
     res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end('Bad request');
