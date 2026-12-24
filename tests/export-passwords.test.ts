@@ -50,7 +50,7 @@ test('an encrypted board is exported only under a strong password or after optin
     const scope = {
       backupBusy: false, backupError: '', backupAttempted: false, backupWrongPassword: false, backupMode: mode, backupPassword: password, backupPasswordConfirm: confirm,
       backupTooWeak: mode === 'export' && !backupWeakOk && !roomPasswordOk(password, ''), backupFieldsEl: null, pendingEncryptedImport: 'file', roomId: 'r',
-      ydoc: {}, Y: { encodeStateAsUpdate: () => new Uint8Array(1) }, flushToDoc() {}, saveFile() {}, closeBackupDialog() {}, showNotice() {}, focusFirstInvalid() {},
+      ydoc: {}, liveBoard: () => new Uint8Array(1), flushToDoc() {}, saveFile() {}, closeBackupDialog() {}, showNotice() {}, focusFirstInvalid() {},
       encodeEncryptedBoardBackup: async (_: unknown, value: string) => { used.push(value); return '{}'; },
       decodeEncryptedBoardBackup: async (_: unknown, value: string) => { used.push(value); return new Uint8Array(1); },
       applyBoardUpdate: async () => {}, t: (_: unknown, key: string) => key, dict: {},
@@ -142,7 +142,7 @@ test('a board key pasted into an open tab leaves the address bar and is asked ab
 });
 
 test('a password in the link wins over one handed to a board that never opened, and leaves the address bar', async () => {
-  const stored = new Map([['whiteboard-password', 'handed']]);
+  const stored = new Map([['whiteboard-share', 'team'], ['wb-pw:team', 'handed']]);
   const entered: string[] = [];
   await withAddress(withRoomKey('https://x.test/whiteboard/team', 'from link'), async (address) => {
     const scope = {
@@ -155,5 +155,5 @@ test('a password in the link wins over one handed to a board that never opened, 
     assert.equal(address.hash, '');
   });
   assert.deepEqual(entered, ['from link']);
-  assert.equal(stored.size, 0);
+  assert.equal(stored.has('whiteboard-share'), false);
 });

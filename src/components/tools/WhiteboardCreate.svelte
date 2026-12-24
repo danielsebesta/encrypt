@@ -16,6 +16,7 @@
   import { copyText } from '../../lib/clipboard';
   import { withRoomKey } from '../../lib/roomLinkKey';
   import { inviteText } from '../../lib/inviteText';
+  import { handOffPassword } from '../../lib/roomVault';
 
   export let locale = 'en';
   export let dict: Record<string, string>;
@@ -138,9 +139,8 @@
       setupOpen = true;
       return;
     }
-    const typed = password.trim();
-    sessionStorage.setItem('whiteboard-password', typed);
-    sessionStorage.setItem('whiteboard-share-password', typed);
+    handOffPassword('whiteboard', roomId, password.trim());
+    sessionStorage.setItem('whiteboard-share', roomId);
     if (!strong) acceptWeakBoard(sessionStorage, roomId);
     window.location.href = `${window.location.origin}/whiteboard/${roomId}`;
   }

@@ -1179,6 +1179,7 @@
   "whiteboard.imageUnreadable": "Tento obrázek se nepodařilo načíst ani zmenšit natolik, aby se na tabuli vešel.",
   "whiteboard.imageBoardFull": "Tabule už obsahuje téměř {size} MB obrázků. Než přidáš další, některé smaž.",
   "whiteboard.boardFull": "Tabule dosáhla limitu {size} MB. Nové změny se můžou ztratit a kopie v tomto zařízení se nemusí uložit. Něco smaž, ať je zase místo. Když to nepomůže, použij Smazat vše.",
+  "whiteboard.boardSpent": "Tabule je plná. Skoro celých {size} MB zabírají zbytky smazaného obsahu a ani Smazat vše je neuvolní. Nové změny se můžou ztratit a kopie v tomto zařízení se nemusí uložit. Jestli chceš pokračovat, zvol Exportovat tabuli, vytvoř novou a soubor do ní importuj.",
   "whiteboard.linkOtherPassword": "Tenhle odkaz má jiné heslo než tabule otevřená tady. Otevři ho v nové kartě.",
   "whiteboard.importNoRoom": "Tenhle import se nevejde, tabule pojme nejvýš {size} MB. Nejdřív něco smaž.",
   "whiteboard.exportEncrypted": "Exportovat šifrovanou zálohu",

@@ -5,7 +5,7 @@ import {
   validShapeRecord, validAssetRecord, validBoardChatItem, validBoardId, assetBytes, BOARD_ASSET_BYTES, BOARD_CHAT_KEEP,
   type BoardAsset, type BoardChatItem,
 } from './whiteboardRecords';
-import { validEdition, verifyBoardItem } from './whiteboardProtocol';
+import { verifyBoardItem } from './whiteboardProtocol';
 import { clearLocalBoard, loadLocalBoard, saveLocalBoard } from './whiteboardLocalStore';
 import { getWipeEpoch, wipedSince } from './appWipe';
 
@@ -298,6 +298,11 @@ export class BoardDocLimit {
     return this.bound;
   }
 
+  /** Whether deleted entries alone fill the document. Yjs never lets go of them entirely, so clearing the board makes no room. */
+  get spent(): boolean {
+    return this.measure() - liveBoard(this.doc).length >= this.maxBytes * 0.9;
+  }
+
   /** False when some of the update was left out. Deletions always pass, or a full board could not be emptied. */
   apply(update: Uint8Array, origin: unknown): boolean {
     const { update: fresh, adds } = admitBoardUpdate(Y.diffUpdate(update, Y.encodeStateVector(this.doc)));
@@ -361,43 +366,18 @@ export class BoardRefetch {
   }
 }
 
-/** What deleted entries may still take up after a board is cleared before its document is started over. */
-export const BOARD_RESIDUE_BYTES = 1024 * 1024;
-
-/** The live content as a document of its own, without what Yjs keeps of deleted entries. Null when that would free little. */
-export function rebuiltBoard(doc: Y.Doc, force = false): Uint8Array | null {
+/** The content as a document of its own, without what Yjs keeps of deleted entries. */
+export function liveBoard(doc: Y.Doc): Uint8Array {
   const probe = new Y.Doc();
   try {
     probe.transact(() => {
       for (const root of ['records', 'assets']) for (const [key, value] of doc.getMap<unknown>(root)) probe.getMap(root).set(key, value);
-      probe.getArray('chat').push(doc.getArray<unknown>('chat').toArray());
+      probe.getArray('chat').push(doc.getArray<unknown>('chat').toArray().filter(validSavedChatItem));
     });
-    const update = Y.encodeStateAsUpdate(probe);
-    return force || Y.encodeStateAsUpdate(doc).length - update.length > BOARD_RESIDUE_BYTES ? update : null;
+    return Y.encodeStateAsUpdate(probe);
   } finally {
     probe.destroy();
   }
-}
-
-/** What this client added to the document itself and nobody has deleted yet, to take along into a document that was started over. */
-export function ownBoardContent(doc: Y.Doc): BoardImport {
-  const own = (item: Y.Item | null | undefined) => !!item && !item.deleted && item.id.client === doc.clientID;
-  const records: ShapeRecord[] = [];
-  const assets = new Map<string, BoardAsset>();
-  const pictures = doc.getMap<unknown>('assets');
-  const shapes = doc.getMap<unknown>('records');
-  for (const [key, value] of shapes) {
-    if (!own(shapes._map.get(key)) || !admittedShape(value, key)) continue;
-    records.push(value);
-    const assetId = (value.props as { assetId?: string }).assetId ?? '';
-    const asset = pictures.get(assetId);
-    if (admittedAsset(asset, assetId)) assets.set(assetId, asset);
-  }
-  const chat: BoardChatItem[] = [];
-  for (let item = doc.getArray<unknown>('chat')._start; item; item = item.right) {
-    if (own(item)) chat.push(...item.content.getContent().filter(validSavedChatItem));
-  }
-  return { records, assets: [...assets], chat };
 }
 
 export type SignedChat = { item: BoardChatItem; signer: string };
@@ -503,29 +483,20 @@ export function mergeBoardImport(doc: Y.Doc, content: BoardImport, origin: unkno
 }
 
 /**
- * The password a board opens with, or an empty string to ask for it. Handoffs that do not name a room are used at
- * most once and never in /app, and nothing stored is read while the app lock is engaged.
+ * The password a board opens with, or an empty string to ask for it. `share` is set once, for the board that was just
+ * created in this tab. Nothing stored is read while the app lock is engaged.
  */
 export function takeBoardPassword(
   storage: Pick<Storage, 'getItem' | 'removeItem'>,
   room: string,
   from: { given: string; appMode: boolean; locked: boolean; linkKey: () => string | null },
 ): { password: string; share: string } {
-  const take = (key: 'whiteboard-password' | 'whiteboard-share-password') => {
-    const value = storage.getItem(key) ?? '';
-    storage.removeItem(key);
-    return value;
-  };
-  if (from.given) {
-    take('whiteboard-password');
-    take('whiteboard-share-password');
-    return { password: from.given, share: '' };
-  }
-  const handed = from.locked ? '' : take('whiteboard-password');
-  const share = from.locked ? '' : take('whiteboard-share-password');
-  const password = from.linkKey() || (from.appMode ? '' : handed) || (from.locked ? '' : storage.getItem(`wb-pw:${room}`)) || '';
-  // The invite card only ever shows the password this board is opened with.
-  return { password, share: share === password ? share : '' };
+  const created = storage.getItem('whiteboard-share') === room;
+  storage.removeItem('whiteboard-share');
+  const chosen = from.given || from.linkKey();
+  if (chosen) return { password: chosen, share: '' };
+  const password = (!from.locked && storage.getItem(`wb-pw:${room}`)) || '';
+  return { password, share: created && !from.appMode ? password : '' };
 }
 
 /** At most one waiting full-board send per target, encoded only when its turn comes. An empty target means everyone. */
@@ -558,22 +529,9 @@ export class BoardSyncQueue {
   }
 }
 
-// No board update starts with a zero byte, because that would be one without content, so it can mark a copy that names its edition.
-function packCopy(edition: string, update: Uint8Array): Uint8Array {
-  if (!edition) return update;
-  const name = new TextEncoder().encode(edition);
-  const copy = new Uint8Array(2 + name.length + update.length);
-  copy[1] = name.length;
-  copy.set(name, 2);
-  copy.set(update, 2 + name.length);
-  return copy;
-}
-
-function unpackCopy(copy: Uint8Array): { edition: string; update: Uint8Array } | null {
-  if (copy[0] !== 0) return { edition: '', update: copy };
-  const end = 2 + copy[1];
-  const edition = new TextDecoder().decode(copy.subarray(2, end));
-  return validEdition(edition) ? { edition, update: copy.slice(end) } : null;
+// No board update starts with a zero byte. A copy that does was written with a name in front of its update: its length, then the name.
+function copyUpdate(copy: Uint8Array): Uint8Array {
+  return copy[0] === 0 ? copy.slice(2 + copy[1]) : copy;
 }
 
 /** The sealed copy of one board on this device. Clearing, emptying or leaving moves it on, so an older write cannot land. */
@@ -581,8 +539,6 @@ export class BoardSnapshot {
   private revision = 0;
   private held = false;
   private loading = false;
-  /** The edition the copy belongs to, known after `load` and kept up to date by the board. */
-  edition = '';
 
   constructor(private key: CryptoKey, readonly channel: string) {}
 
@@ -591,10 +547,8 @@ export class BoardSnapshot {
     try {
       const record = await loadLocalBoard(this.channel);
       const opened = record ? await openLocalBoard(this.key, this.channel, record.sealed) : null;
-      const copy = opened && unpackCopy(opened);
-      if (!copy || copy.update.length > BOARD_DOC_MAX_BYTES) return null;
-      this.edition = copy.edition;
-      return copy.update;
+      const update = opened && copyUpdate(opened);
+      return update && update.length <= BOARD_DOC_MAX_BYTES ? update : null;
     } finally {
       this.loading = false;
     }
@@ -632,7 +586,7 @@ export class BoardSnapshot {
     const wipeEpoch = getWipeEpoch();
     const stale = () => revision !== this.revision || wipedSince(wipeEpoch);
     if (stale()) return true;
-    const sealed = await sealLocalBoard(this.key, this.channel, packCopy(this.edition, update));
+    const sealed = await sealLocalBoard(this.key, this.channel, update);
     if (!stale()) await saveLocalBoard(this.channel, sealed, wipeEpoch);
     return true;
   }

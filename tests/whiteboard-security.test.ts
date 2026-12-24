@@ -1,20 +1,22 @@
 import { test, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 import * as Y from 'yjs';
+import { handOffPassword } from '../src/lib/roomVault';
 import { generateSigningIdentity } from '../src/lib/roomSignature';
 import { aliasName, parseAlias } from '../src/lib/alias';
 import type { TrustTable } from '../src/lib/chatIdentity';
 import { ReplayWindow } from '../src/lib/roomAccess';
 import {
-  BoardItemSigners, BoardTrust, PeerSession, compareEdition, freshEnvelope, nextEdition, validEdition, FUTURE_SKEW_MS, signBoardItem, stampEnvelope, LIVE_MAX_AGE_MS,
+  BoardItemSigners, BoardTrust, PeerSession, freshEnvelope, signBoardItem, stampEnvelope, LIVE_MAX_AGE_MS,
 } from '../src/lib/whiteboardProtocol';
 import {
-  BOARD_DOC_MAX_BYTES, BoardDocLimit, BoardRefetch, ownBoardContent, rebuiltBoard, BoardSnapshot, BoardSyncQueue, admitBoardChat, boardImportBytes, encodeBoardBackup, guardBoardDoc, parseBoardBackup, splitDocUpdate, mergeBoardImport, readBoardImport, refusedAssets, takeBoardPassword,
+  BOARD_DOC_MAX_BYTES, BoardDocLimit, BoardRefetch, liveBoard, BoardSnapshot, BoardSyncQueue, admitBoardChat, boardImportBytes, encodeBoardBackup, guardBoardDoc, parseBoardBackup, splitDocUpdate, mergeBoardImport, readBoardImport, refusedAssets, takeBoardPassword,
 } from '../src/lib/whiteboardSync';
 import { BOARD_ASSET_BYTES, BOARD_CHAT_KEEP, assetBytes, type BoardChatItem } from '../src/lib/whiteboardRecords';
-import { boardLocalKey, openLocalBoard } from '../src/lib/whiteboardCrypto';
-import { allowLocalBoards, forgetLocalBoards, loadLocalBoard, suppressLocalBoards } from '../src/lib/whiteboardLocalStore';
+import { boardLocalKey, openLocalBoard, sealLocalBoard } from '../src/lib/whiteboardCrypto';
+import { allowLocalBoards, forgetLocalBoards, loadLocalBoard, saveLocalBoard, suppressLocalBoards } from '../src/lib/whiteboardLocalStore';
 import { PANIC_FLAG, beginWipeEpoch, endWipeEpoch } from '../src/lib/appWipe';
 import { hkdfKey } from '../src/lib/kdf';
 import { webpPicture } from './boardPictures';
@@ -365,56 +367,30 @@ test('members who met refused entries on different ways keep the same board', ()
   assert.equal(sizeOf(alice.doc), sizeOf(bob.doc));
 });
 
-test('a cleared board is rebuilt without what deleted entries leave behind', () => {
-  const { doc, limit } = limited();
+test('the live content is read out without what deleted entries leave behind, and a board they fill is known as spent', () => {
+  const { doc, limit } = limited(1_600_000);
   const spam = new Y.Doc();
   const id = (i: number) => `shape:${String(i).padStart(58, '0')}`;
   spam.transact(() => { for (let i = 0; i < 20_000; i++) spam.getMap('records').set(id(i), 1); });
   emptyMaps(spam);
-  limit.apply(Y.encodeStateAsUpdate(spam), 'remote');
+  assert.equal(limit.apply(Y.encodeStateAsUpdate(spam), 'remote'), true);
   const message = fakeItem('kept');
-  doc.transact(() => doc.getArray('chat').push([message]), 'local');
-  assert.ok(sizeOf(doc) > 1_400_000, 'valid keys stay as well');
-  const rebuilt = rebuiltBoard(doc);
-  assert.ok(rebuilt && rebuilt.length < 10_000);
-  const next = limited();
-  next.limit.apply(rebuilt, 'remote');
-  assert.deepEqual(next.doc.toJSON(), { records: {}, assets: {}, chat: [message] });
-  assert.equal(rebuiltBoard(next.doc), null, 'little to gain');
-  assert.ok(rebuiltBoard(next.doc, true));
-});
-
-test('only what this client drew and nobody deleted moves along', () => {
-  const { doc, limit } = limited();
-  limit.apply(updateOf(doc, (source) => {
-    source.getMap('records').set('shape:theirs', shape('shape:theirs'));
-    source.getMap('assets').set('asset:shared', picture());
-    source.getMap('records').set('shape:taken', shape('shape:taken'));
-    source.getArray('chat').push([fakeItem('theirs')]);
-  }), 'remote');
   doc.transact(() => {
-    for (const key of ['shape:mine', 'shape:gone', 'shape:taken']) doc.getMap('records').set(key, shape(key));
-    doc.getMap('records').set('shape:pic', image('shape:pic', 'asset:shared'));
-    doc.getArray('chat').push([fakeItem('mine')]);
+    doc.getMap('records').set('shape:kept', shape('shape:kept'));
+    doc.getMap('assets').set('asset:kept', picture());
+    doc.getArray('chat').push([message, new Y.Map()]);
   }, 'local');
-  limit.apply(updateOf(doc, (source) => source.getMap('records').delete('shape:gone')), 'remote');
-  const own = ownBoardContent(doc);
-  assert.deepEqual(own.records.map((r) => r.id).sort(), ['shape:mine', 'shape:pic', 'shape:taken']);
-  assert.deepEqual(own.assets.map(([key]) => key), ['asset:shared']);
-  assert.deepEqual(own.chat.map((item) => item.id), ['mine']);
-});
+  const live = liveBoard(doc);
+  assert.ok(sizeOf(doc) - live.length > 1_400_000, 'valid keys stay as well');
+  assert.equal(limit.spent, true);
+  const next = limited(1_600_000);
+  next.limit.apply(live, 'remote');
+  assert.deepEqual(next.doc.toJSON(), { records: { 'shape:kept': shape('shape:kept') }, assets: { 'asset:kept': picture() }, chat: [message] });
+  assert.equal(next.limit.spent, false);
 
-test('the later edition of a board wins, and none can be set so far ahead that no other follows', () => {
-  const now = 1_760_000_000_000;
-  const first = nextEdition('', now);
-  const second = nextEdition(first, now - 5000);
-  assert.ok(validEdition('') && validEdition(first) && validEdition(second));
-  assert.equal(compareEdition(first, '', now), 'newer');
-  assert.equal(compareEdition(second, first, now), 'newer', 'a slow clock still moves the board on');
-  assert.equal(compareEdition(first, second, now), 'older');
-  assert.equal(compareEdition(first, first, now), 'same');
-  assert.equal(compareEdition(nextEdition('', now + FUTURE_SKEW_MS + 1), first, now), 'early');
-  for (const bad of [null, 1, 'zzzzzzzzz', `${first}0`, first.toUpperCase()]) assert.equal(validEdition(bad), false);
+  const full = limited(100_000);
+  for (let i = 0; i < 9; i++) full.doc.getMap('records').set(`shape:${i}`, bulky(`shape:${i}`));
+  assert.equal(full.limit.spent, false, 'a board full of drawings can be emptied');
 });
 
 test('a board with something left out is fetched again as soon as there is room, and repeats are spaced out', () => {
@@ -612,20 +588,19 @@ test('emptying the board drops the stored copy, an empty board before its first 
   assert.equal(await new BoardSnapshot(key, channel).load(), null, 'an offline reopen brings nothing back');
 });
 
-test('the stored copy remembers the edition of its board', async () => {
+test('a stored copy that names an edition in front of its update still opens and is written without it from then on', async () => {
   const key = await localKey();
   const channel = 'e'.repeat(64);
   const { doc } = limited();
   doc.transact(() => doc.getMap('records').set('shape:a', shape('shape:a')), 'local');
   const update = Y.encodeStateAsUpdate(doc);
-  for (const edition of ['', nextEdition('')]) {
-    const snapshot = new BoardSnapshot(key, channel);
-    snapshot.edition = edition;
-    await snapshot.save(update);
-    const reopened = new BoardSnapshot(key, channel);
-    assert.deepEqual(await reopened.load(), update);
-    assert.equal(reopened.edition, edition);
-  }
+  const name = new TextEncoder().encode('0mgxkq7a1-0123456789abcdef');
+  await saveLocalBoard(channel, await sealLocalBoard(key, channel, new Uint8Array([0, name.length, ...name, ...update])));
+  const snapshot = new BoardSnapshot(key, channel);
+  assert.deepEqual(await snapshot.load(), update);
+  await snapshot.save(update);
+  assert.deepEqual(await openLocalBoard(key, channel, (await loadLocalBoard(channel))!.sealed), update);
+  assert.deepEqual(await new BoardSnapshot(key, channel).load(), update);
 });
 
 test('a board too large to keep takes its older copy with it', async () => {
@@ -696,33 +671,50 @@ const from = (over: Partial<Parameters<typeof takeBoardPassword>[2]> = {}) =>
   ({ given: '', appMode: false, locked: false, linkKey: () => null, ...over });
 
 test('a password handed over for one board never opens another', () => {
-  const app = session({ 'whiteboard-password': 'for-a', 'whiteboard-share-password': 'for-a', 'wb-pw:a': 'for-a' });
+  const app = session({ 'whiteboard-share': 'a', 'wb-pw:a': 'for-a' });
   assert.deepEqual(takeBoardPassword(app, 'a', from({ given: 'for-a', appMode: true })), { password: 'for-a', share: '' });
   assert.deepEqual([...app.data.keys()], ['wb-pw:a']);
   assert.deepEqual(takeBoardPassword(app, 'b', from({ appMode: true })), { password: '', share: '' });
-  assert.equal(app.data.has('wb-pw:b'), false);
 
-  const unscoped = session({ 'whiteboard-password': 'for-a' });
-  assert.equal(takeBoardPassword(unscoped, 'b', from({ appMode: true })).password, '');
-  assert.equal(unscoped.data.size, 0);
+  const link = session({ 'whiteboard-share': 'a', 'wb-pw:a': 'for-a' });
+  assert.deepEqual(takeBoardPassword(link, 'a', from({ linkKey: () => 'from-link' })), { password: 'from-link', share: '' });
+  assert.equal(link.data.has('whiteboard-share'), false);
+});
 
-  const created = session({ 'whiteboard-password': 'new', 'whiteboard-share-password': 'new' });
-  assert.deepEqual(takeBoardPassword(created, 'c', from()), { password: 'new', share: 'new' });
-  assert.equal(takeBoardPassword(created, 'd', from()).password, '');
+const declarations = (name: string) => {
+  const source = ts.createSourceFile('t.ts', /<script lang="ts">([\s\S]*?)<\/script>/.exec(readFileSync(new URL(`../src/components/tools/${name}.svelte`, import.meta.url), 'utf8'))![1], ts.ScriptTarget.ES2022, true);
+  return (fn: string) => ts.transpileModule(source.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === fn)!.getText(source), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+};
 
-  const link = session({ 'whiteboard-password': 'for-a', 'whiteboard-share-password': 'for-a' });
-  assert.deepEqual(takeBoardPassword(link, 'b', from({ linkKey: () => 'from-link' })), { password: 'from-link', share: '' }, 'a board that was set up and never opened does not get in the way of a link');
-  assert.equal(link.data.size, 0);
+/** Presses the create button of the setup page for `room`; what it leaves in the tab is in the storage it returns. */
+function createBoard(room: string, password: string) {
+  const tab = session({});
+  const storage = { ...tab, setItem: (k: string, v: string) => { tab.data.set(k, v); } };
+  const scope = {
+    roomName: room, customRoomId: room, password, suggested: '', attempted: false, weakOk: true, setupStep: 0, setupOpen: false, sessionStorage: storage,
+    roomPasswordOk: () => true, acceptWeakBoard() {}, genRoomId: () => room, genPassphrase: () => password,
+    handOffPassword: (kind: 'whiteboard', id: string, typed: string) => handOffPassword(kind, id, typed, storage), window: { location: { origin: 'https://x.test', href: '' } },
+  };
+  new Function('scope', `with (scope) { ${declarations('WhiteboardCreate')('openBoard')}\nopenBoard(); }`)(scope);
+  assert.equal(scope.window.location.href, `https://x.test/whiteboard/${room}`);
+  return storage;
+}
 
-  const stale = session({ 'whiteboard-share-password': 'other', 'wb-pw:e': 'mine' });
-  assert.deepEqual(takeBoardPassword(stale, 'e', from()), { password: 'mine', share: '' });
+test('a board from the setup page opens with its password and shows the invite once, no other board picks the password up', () => {
+  const created = createBoard('mine', ' new password ');
+  assert.deepEqual(takeBoardPassword(created, 'mine', from()), { password: 'new password', share: 'new password' });
+  assert.deepEqual(takeBoardPassword(created, 'mine', from()), { password: 'new password', share: '' }, 'a reload opens it without the invite');
+  assert.equal(takeBoardPassword(created, 'other', from()).password, '');
+
+  const abandoned = createBoard('mine', 'new password');
+  assert.deepEqual(takeBoardPassword(abandoned, 'other', from()), { password: '', share: '' });
+  assert.deepEqual(Object.fromEntries(abandoned.data), { 'wb-pw:mine': 'new password' });
 });
 
 test('stored board passwords stay put while the app lock is engaged', () => {
-  const stored = { 'whiteboard-password': 'secret', 'whiteboard-share-password': 'secret', 'wb-pw:a': 'secret' };
-  const storage = session(stored);
+  const storage = session({ 'whiteboard-share': 'a', 'wb-pw:a': 'secret' });
   assert.deepEqual(takeBoardPassword(storage, 'a', from({ locked: true })), { password: '', share: '' });
-  assert.deepEqual(Object.fromEntries(storage.data), stored);
+  assert.deepEqual(Object.fromEntries(storage.data), { 'wb-pw:a': 'secret' });
   assert.equal(takeBoardPassword(storage, 'a', from({ locked: true, linkKey: () => 'from-link' })).password, 'from-link');
 });
 

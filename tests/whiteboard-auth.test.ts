@@ -5,7 +5,7 @@ import { hkdfKey } from '../src/lib/kdf';
 import type { TrustTable } from '../src/lib/chatIdentity';
 import {
   stampEnvelope, validEnvelope, sealEnvelope, openEnvelope, signBoardItem, verifyBoardItem,
-  ConnectionKeys, BoardTrust, LatestFrames, LIVE_MAX_AGE_MS, FUTURE_SKEW_MS, nextEdition,
+  ConnectionKeys, BoardTrust, LatestFrames, LIVE_MAX_AGE_MS, FUTURE_SKEW_MS,
 } from '../src/lib/whiteboardProtocol';
 import { validBoardChatItem } from '../src/lib/whiteboardRecords';
 import { DOC_PART_BYTES } from '../src/lib/whiteboardSync';
@@ -51,8 +51,7 @@ test('stamp validation rejects other rooms, kinds, stale, future and malformed p
   assert.equal(validEnvelope({ ...ok, nick: 'Dan_1' }, 'verify', ROOM, now), true);
   for (const nick of ['', 'a b', '<b>', 'x'.repeat(25), 7, null]) assert.equal(validEnvelope({ ...ok, nick }, 'verify', ROOM, now), false, String(nick));
   assert.equal(validEnvelope(stampEnvelope('doc', {}, ROOM, now), 'doc', ROOM, now), false);
-  assert.equal(validEnvelope(stampEnvelope('doc-part', { data: 'AAAA', edition: '' }, ROOM, now), 'doc-part', ROOM, now), true);
-  for (const edition of [undefined, 7, 'x', '0'.repeat(26)]) assert.equal(validEnvelope(stampEnvelope('doc', { data: 'AAAA', edition }, ROOM, now), 'doc', ROOM, now), false, String(edition));
+  assert.equal(validEnvelope(stampEnvelope('doc-part', { data: 'AAAA' }, ROOM, now), 'doc-part', ROOM, now), true);
   assert.equal(validEnvelope(stampEnvelope('chat', {}, ROOM, now), 'chat', ROOM, now), false);
   assert.equal(validEnvelope(null, 'verify', ROOM, now), false);
   assert.equal(validEnvelope([ok], 'verify', ROOM, now), false);
@@ -247,7 +246,7 @@ test('a full signed doc part still fits under the relay payload cap', async () =
   const key = await boardKey();
   const me = await generateSigningIdentity();
   const part = new Uint8Array(DOC_PART_BYTES + 13).map((_, i) => (i * 7) % 256);
-  const sealed = await sealEnvelope(key, me, 'doc-part', { data: bytesToB64(part), edition: nextEdition('') }, 'c'.repeat(64));
+  const sealed = await sealEnvelope(key, me, 'doc-part', { data: bytesToB64(part) }, 'c'.repeat(64));
   assert.ok(sealed.length < 720000, String(sealed.length));
   const opened = await openEnvelope(key, sealed, 'doc-part', 'c'.repeat(64));
   assert.deepEqual(b64ToBytes(opened!.body.data as string), part);

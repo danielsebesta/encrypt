@@ -4,17 +4,16 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import * as Y from 'yjs';
 import { Store } from '@quickdrawjs/core';
-import { compareEdition, nextEdition } from '../src/lib/whiteboardProtocol';
 import { BOARD_ASSET_BYTES, assetBytes } from '../src/lib/whiteboardRecords';
-import { SYNC_BACKUP_SLOTS, SYNC_BACKUP_STEP_MS, syncAnswerDelay } from '../src/lib/whiteboardSyncElection';
+import { syncAnswerDelay } from '../src/lib/whiteboardSyncElection';
 import {
-  BoardDocLimit, BoardRefetch, BoardSyncQueue, DOC_PART_BYTES, DocPartAssembler, admittedAsset, admittedShape, guardBoardDoc, mergeBoardImport, ownBoardContent, rebuiltBoard, splitDocUpdate,
+  BoardDocLimit, BoardRefetch, BoardSyncQueue, DOC_PART_BYTES, DocPartAssembler, admittedAsset, admittedShape, guardBoardDoc, liveBoard, mergeBoardImport, readBoardImport, splitDocUpdate,
 } from '../src/lib/whiteboardSync';
 
 const text = readFileSync(new URL('../src/components/tools/Whiteboard.svelte', import.meta.url), 'utf8');
 const source = ts.createSourceFile('board.ts', /<script lang="ts">([\s\S]*?)<\/script>/.exec(text)![1], ts.ScriptTarget.ES2022, true);
 const NAMES = [
-  'setupYjs', 'openDoc', 'applyRemote', 'startOver', 'correctOlderBoard', 'scheduleRefetch', 'noteBoardSize', 'noteBoardFull', 'docHasContent', 'scheduleLocalPersist', 'clearAll',
+  'setupYjs', 'openDoc', 'applyRemote', 'restoreLocalBoard', 'boardHasContent', 'docUsed', 'scheduleSyncAnswer', 'scheduleRefetch', 'noteBoardSize', 'noteBoardFull', 'markFull', 'boardFullText', 'megabytes', 'docHasContent', 'captureLocalUpdate', 'persistLocalBoard', 'exportBoard', 'scheduleLocalPersist', 'clearAll',
   'scheduleFlush', 'flushToDoc', 'shareAsset', 'releaseAsset', 'boardAssetBytes', 'toAssetRecord', 'fromAssetRecord', 'dropRefusedImages', 'queueDocUpdate', 'sendDocUpdate', 'docParts',
 ];
 const code = source.statements.filter((node) => ts.isFunctionDeclaration(node) && NAMES.includes(node.name?.text ?? '')).map((node) => node.getText(source));
@@ -32,26 +31,30 @@ type Client = ReturnType<typeof client>;
 function client(relay: Set<any>, id: string) {
   const store = new Store();
   const scope: Record<string, any> = {
-    Y, BoardDocLimit: SmallLimit, guardBoardDoc, admittedShape, admittedAsset, assetBytes, compareEdition, nextEdition, mergeBoardImport, ownBoardContent, rebuiltBoard, splitDocUpdate, syncAnswerDelay,
-    SYNC_BACKUP_SLOTS, SYNC_BACKUP_STEP_MS, DOC_PART_BYTES, BOARD_ASSET_BYTES, BOARD_DOC_MAX_BYTES: LIMIT, RATE_MAX_MESSAGES: 1e9, RATE_MAX_BYTES: 1e12, RATE_DOC_HEADROOM: 0, DOC_FLUSH_MS: 1e6, CORRECTION_MS: 30_000,
+    Y, BoardDocLimit: SmallLimit, guardBoardDoc, admittedShape, admittedAsset, assetBytes, liveBoard, mergeBoardImport, splitDocUpdate,
+    syncAnswerDelay: (...args: Parameters<typeof syncAnswerDelay>) => (syncAnswerDelay(...args) === null ? null : 0), DOC_PART_BYTES, BOARD_ASSET_BYTES, BOARD_DOC_MAX_BYTES: LIMIT, RATE_MAX_MESSAGES: 1e9, RATE_MAX_BYTES: 1e12, RATE_DOC_HEADROOM: 0, DOC_FLUSH_MS: 1e6, LOCAL_PERSIST_MS: 1e6, BOARD_BACKUP_MAX_BYTES: LIMIT, dict: {}, t: (_: unknown, key: string) => key, roomId: 'team',
     LOCAL_ORIGIN: 'local', IMPORT_ORIGIN: 'import', RESTORE_ORIGIN: 'local-restore', PRUNE_ORIGIN: 'prune',
     store, editor: { clearBoard: () => store.clear(), fitContent() {} }, dirty: new Set(), flushTimer: 1, pendingFit: false, snapshot: null, destroyed: false, persistTimer: null, persistingLocal: false, persistAgain: false,
-    ydoc: undefined, yrecords: undefined, yassets: undefined, ychat: undefined, docLimit: undefined, boardEdition: '', sendFloor: '', stopStoreListener: undefined, entryCount: 0,
-    boardFull: false, fullNotice: false, refetch: new BoardRefetch(), refetchTimer: undefined, correctedAt: 0, docQueue: Promise.resolve(), assembler: new DocPartAssembler(),
-    rateUsage: () => ({ count: 0, bytes: 0 }), showNotice() {}, boardFullText: () => 'full', boardFullNotice() {}, refreshSavedChat() {}, focusBoard() {}, peers: { left: () => false },
+    ydoc: undefined, yrecords: undefined, yassets: undefined, ychat: undefined, docLimit: undefined, stopStoreListener: undefined, entryCount: 0,
+    boardFull: false, boardSpent: false, fullNotice: false, refetch: new BoardRefetch(), refetchTimer: undefined, docQueue: Promise.resolve(), assembler: new DocPartAssembler(),
+    rateUsage: () => ({ count: 0, bytes: 0 }), showNotice() {}, boardFullNotice() {}, refreshSavedChat() {}, focusBoard() {}, peers: { left: () => false },
     cryptoKey: {}, verified: true, ws: {}, onlineUsers: [], myConnId: id, menuOpen: false, appMode: false, onHaptic: undefined, pendingClear: null, clearConfirmOpen: false, needsPassword: false, roomFull: false, lockedOut: false,
     genId: () => id, clearTimeout: () => {}, setTimeout: () => 1,
-    sendDocEnvelope: async (_kind: string, bytes: Uint8Array, edition: string) => {
-      if (scope.ws) for (const other of relay) if (other !== scope && other.ws) other.applyRemote(id, bytes, edition);
+    sent: 0,
+    sendDocEnvelope: async (_kind: string, bytes: Uint8Array, to?: string) => {
+      if (!scope.ws) return;
+      scope.sent++;
+      for (const other of relay) if (other !== scope && other.ws && (!to || other.myConnId === to)) other.applyRemote(bytes);
     },
   };
-  scope.boardSync = new BoardSyncQueue((task) => { scope.docQueue = scope.docQueue.then(task); }, async () => {
+  scope.boardSync = new BoardSyncQueue((task) => { scope.docQueue = scope.docQueue.then(task); }, async (to) => {
     scope.flushToDoc();
-    await scope.sendDocUpdate(Y.encodeStateAsUpdate(scope.ydoc));
+    await scope.sendDocUpdate(Y.encodeStateAsUpdate(scope.ydoc), to || undefined);
   });
   Object.assign(scope, new Function('scope', `with (scope) { {\n${js}\nreturn { ${NAMES.join(', ')} };\n} }`)(scope));
   scope.setupYjs();
   relay.add(scope);
+  const answered = () => { for (const other of relay) if (other !== scope && other.ws) other.scheduleSyncAnswer(id); };
   return {
     scope,
     draw: (name: string, size = 10) => {
@@ -60,6 +63,19 @@ function client(relay: Set<any>, id: string) {
     },
     clear: () => { scope.clearAll(); scope.pendingClear?.(); scope.pendingClear = null; },
     sync: () => scope.boardSync.request(''),
+    leave: () => { scope.ws = null; },
+    /** What the socket's open handler does after a dropped connection, and how the others answer it. */
+    rejoin: () => {
+      scope.ws = {};
+      if (scope.docUsed()) scope.boardSync.request('');
+      answered();
+    },
+    /** A page opened with the copy an earlier one left on the device. */
+    open: async (copy: Uint8Array) => {
+      scope.snapshot = { load: async () => copy, follow: () => false };
+      await scope.restoreLocalBoard();
+      answered();
+    },
     shapes: () => [...scope.yrecords.keys()].map((key: string) => key.slice(6)).sort(),
   };
 }
@@ -72,7 +88,6 @@ function same(clients: Client[], shapes: string[]) {
   for (const { scope, shapes: names } of clients) {
     assert.deepEqual(names(), shapes);
     assert.deepEqual(scope.store.ids().sort(), shapes.map((name) => `shape:${name}`), 'the canvas shows what the document holds');
-    assert.equal(scope.boardEdition, clients[0].scope.boardEdition);
   }
 }
 
@@ -90,36 +105,6 @@ function fill(target: Client) {
   assert.equal(target.scope.docLimit.apply(residue, 'remote'), true);
 }
 
-test('clearing a board filled up with deleted entries makes it usable again for everyone', async () => {
-  const relay = new Set<any>();
-  const [alice, bob, carol] = ['a', 'b', 'c'].map((id) => client(relay, id));
-  const all = [alice, bob, carol];
-  alice.draw('one');
-  bob.draw('two');
-  await settle(all);
-  same(all, ['one', 'two']);
-  for (const each of all) fill(each);
-  alice.draw('big', 5000);
-  await settle(all);
-  assert.deepEqual(bob.shapes(), ['one', 'two']);
-  assert.equal(bob.scope.fullNotice, true);
-
-  bob.clear();
-  await settle(all);
-  // Bob never got to see it, so clearing did not delete it, and now it reaches everyone.
-  same(all, ['big']);
-  assert.notEqual(alice.scope.boardEdition, '');
-  for (const each of all) assert.ok(each.scope.docLimit.measure() < 6000);
-  alice.draw('after', 9000);
-  carol.draw('too');
-  await settle(all);
-  same(all, ['after', 'big', 'too']);
-  bob.scope.store.undo();
-  bob.scope.flushToDoc(true);
-  await settle(all);
-  same(all, ['after', 'big', 'one', 'too', 'two']);
-});
-
 test('an ordinary clear keeps the document and with it what others draw at the same moment', async () => {
   const relay = new Set<any>();
   const [alice, bob] = ['a', 'b'].map((id) => client(relay, id));
@@ -129,55 +114,155 @@ test('an ordinary clear keeps the document and with it what others draw at the s
   bob.draw('new');
   await settle([alice, bob]);
   same([alice, bob], ['new']);
-  assert.equal(alice.scope.boardEdition, '');
 });
 
-test('nobody is left on the older document: late strokes move along, returning members switch', async () => {
+test('what was cleared stays gone for a member whose connection dropped, and what that member drew since is kept', async () => {
   const relay = new Set<any>();
   const [alice, bob, carol] = ['a', 'b', 'c'].map((id) => client(relay, id));
   const all = [alice, bob, carol];
-  alice.draw('old');
+  alice.draw('secret');
+  carol.draw('hers');
   await settle(all);
-  carol.scope.ws = null;
   for (const each of all) fill(each);
+  alice.leave();
+  alice.draw('offline');
+  bob.clear();
+  await settle(all);
+  same([bob, carol], []);
+  alice.rejoin();
+  await settle(all);
+  same(all, ['offline']);
+});
+
+test('a board cleared without a connection is cleared for everyone after the reconnect', async () => {
+  const relay = new Set<any>();
+  const [alice, bob, carol] = ['a', 'b', 'c'].map((id) => client(relay, id));
+  const all = [alice, bob, carol];
+  for (const name of ['one', 'two', 'three']) { alice.draw(name); carol.draw(`${name}-c`); }
+  await settle(all);
+  bob.leave();
+  bob.clear();
+  carol.draw('unseen');
+  await settle(all);
+  same([bob], []);
+  assert.equal(alice.shapes().length, 7);
+  bob.rejoin();
+  await settle(all);
+  same(all, ['unseen']);
+  assert.match(text, /const rejoin = verified;[\s\S]*?if \(rejoin && docUsed\(\)\) boardSync\.request\(''\);/);
+});
+
+test('drawings restored from a device copy survive whatever board they meet', async () => {
+  const relay = new Set<any>();
+  const earlier = client(new Set(), 'd');
+  for (const name of ['v', 'w', 'x', 'y', 'z']) earlier.draw(name);
+  const copy = Y.encodeStateAsUpdate(earlier.scope.ydoc);
+
+  const [alice, bob] = ['a', 'b'].map((id) => client(relay, id));
+  alice.draw('stale');
+  bob.draw('old');
+  await settle([alice, bob]);
+  bob.clear();
+  bob.draw('fresh');
+  await settle([alice, bob]);
+  const dave = client(relay, 'd');
+  await dave.open(copy);
+  await settle([alice, bob, dave]);
+  same([dave], ['fresh', 'v', 'w', 'x', 'y', 'z']);
+  bob.clear();
+  await settle([alice, bob, dave]);
+  same([dave], ['v', 'w', 'x', 'y', 'z']);
+  for (const frame of [new Uint8Array([0, 0]), Y.encodeStateAsUpdate(new Y.Doc())]) dave.scope.applyRemote(frame);
+  dave.rejoin();
+  await settle([alice, bob, dave]);
+  same([alice, bob, dave], ['v', 'w', 'x', 'y', 'z']);
+});
+
+test('a member who opens an old device copy of a cleared board learns what was cleared', async () => {
+  const relay = new Set<any>();
+  const [alice, bob] = ['a', 'b'].map((id) => client(relay, id));
+  alice.draw('secret');
+  await settle([alice, bob]);
+  const copy = Y.encodeStateAsUpdate(alice.scope.ydoc);
+  bob.clear();
+  await settle([alice, bob]);
+  const carol = client(relay, 'c');
+  await carol.open(copy);
+  await settle([alice, bob, carol]);
+  same([alice, bob, carol], []);
+});
+
+test('a board frame is never answered with the board, and a join only by the few in line and only to the newcomer', async () => {
+  const relay = new Set<any>();
+  const members = ['a', 'b', 'c', 'd', 'e'].map((id) => client(relay, id));
+  for (const { scope } of members) scope.onlineUsers = members.filter((m) => m.scope !== scope).map((m) => ({ id: m.scope.myConnId }));
+  members[0].draw('one');
+  await settle(members);
+  const sent = () => members.map(({ scope }) => scope.sent);
+  const before = sent();
+  for (let i = 0; i < 20; i++) {
+    for (const { scope } of members) for (const frame of [new Uint8Array([0, 0]), residue]) scope.applyRemote(frame);
+    await settle(members);
+  }
+  assert.deepEqual(sent(), before);
+  same(members, ['one']);
+  const late = client(relay, 'z');
+  for (const { scope } of members) scope.scheduleSyncAnswer('z');
+  await settle([...members, late]);
+  assert.deepEqual(sent().map((count, i) => count - before[i]), [1, 1, 1, 0, 0]);
+  same([...members, late], ['one']);
+});
+
+test('a board filled up with deleted entries says so to everyone, and its content moves to a new board through an export', async () => {
+  const relay = new Set<any>();
+  const [alice, bob] = ['a', 'b'].map((id) => client(relay, id));
+  alice.draw('one');
+  bob.draw('two');
+  await settle([alice, bob]);
+  for (const each of [alice, bob]) fill(each);
   alice.draw('big', 5000);
-  await settle(all);
+  await settle([alice, bob]);
+  same([bob], ['one', 'two']);
+  alice.scope.snapshot = { follow: () => false, clear() {}, save: async (update: Uint8Array) => update.length <= LIMIT };
+  await alice.scope.persistLocalBoard();
+  for (const { scope } of [alice, bob]) {
+    assert.equal(scope.boardFullText(), 'whiteboard.boardSpent');
+    assert.equal(scope.fullNotice, true, 'the notice stays until it is dismissed');
+  }
 
-  bob.draw('late');
+  let exported: Uint8Array | undefined;
+  const saved: string[] = [];
+  Object.assign(alice.scope, { encodeBoardBackup: (update: Uint8Array) => { exported = update; return ''; }, saveFile: (_: Blob, name: string) => saved.push(name) });
+  alice.scope.exportBoard();
+  assert.deepEqual(saved, ['team.board.json']);
+  assert.ok(exported!.length < 6000, 'the export leaves the deleted entries behind');
+  const next = client(new Set(), 'n');
+  assert.equal(mergeBoardImport(next.scope.ydoc, (await readBoardImport(exported!, 'channel'))!, 'import'), true);
+  next.draw('after', 9000);
+  assert.deepEqual(next.shapes(), ['after', 'big', 'one', 'two']);
+  assert.equal(next.scope.boardFull, false);
+
+  bob.scope.fullNotice = false;
   bob.clear();
-  alice.draw('meanwhile');
-  await settle(all);
-  same([alice, bob], ['big', 'meanwhile']);
-
-  carol.draw('offline');
-  await settle(all);
-  carol.scope.ws = {};
-  carol.sync();
-  await settle(all);
-  same(all, ['big', 'meanwhile', 'offline']);
+  assert.equal(bob.scope.fullNotice, true, 'clearing makes no room, so the notice is back');
+  assert.equal(bob.scope.boardFullText(), 'whiteboard.boardSpent');
 });
 
-test('members who clear at the same time end up on one board', async () => {
+test('a board full of live content asks to delete something, and clearing it makes it usable again', async () => {
   const relay = new Set<any>();
   const [alice, bob] = ['a', 'b'].map((id) => client(relay, id));
-  for (const each of [alice, bob]) { fill(each); each.scope.boardFull = true; }
-  alice.clear();
+  for (let i = 0; i < 6; i++) bob.draw(`b${i}`, 9000);
+  await settle([alice, bob]);
+  alice.draw('big', 9000);
+  await settle([alice, bob]);
+  assert.equal(bob.scope.boardFull, true);
+  assert.equal(bob.scope.boardFullText(), 'whiteboard.boardFull');
   bob.clear();
-  alice.draw('a');
-  bob.draw('b');
+  assert.equal(bob.scope.boardFull, false);
   await settle([alice, bob]);
-  same([alice, bob], ['a', 'b']);
-});
-
-test('a broken update under a newer edition does not take own drawings away', async () => {
-  const relay = new Set<any>();
-  const [alice, bob] = ['a', 'b'].map((id) => client(relay, id));
-  alice.draw('mine');
+  bob.draw('again', 9000);
   await settle([alice, bob]);
-  const edition = nextEdition('');
-  for (const each of [alice, bob]) each.scope.applyRemote('m', new Uint8Array([9, 9, 9]), edition);
-  await settle([alice, bob]);
-  same([alice, bob], ['mine']);
+  assert.equal(alice.shapes().includes('again'), true);
 });
 
 test('a drawing that was left out is fetched as soon as something is deleted, and the notice stays until then', async () => {

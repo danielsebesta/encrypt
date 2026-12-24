@@ -4,7 +4,7 @@
   import { pulse } from '../../lib/motion';
   import { haptic } from '../../lib/haptics';
   import { ListItem, MenuList, MenuListItem, Popover, Sheet } from 'konsta/svelte';
-  import { syncAnswerDelay, SYNC_BACKUP_SLOTS, SYNC_BACKUP_STEP_MS } from '../../lib/whiteboardSyncElection';
+  import { syncAnswerDelay } from '../../lib/whiteboardSyncElection';
   import { ReplayWindow, safeColor } from "../../lib/roomAccess";
   import { newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, loadLabel, takeChosenLabel, nicknameKey, parseNickname, type Alias, type RoomLabel } from "../../lib/alias";
   import { onMount, onDestroy, tick } from 'svelte';
@@ -16,7 +16,7 @@
   import { deriveBoardAccess, boardLocalKey, bytesToB64, b64ToBytes } from '../../lib/whiteboardCrypto';
   import { assetBytes, burningEntry, sanitizeScribbles, validBoardChatItem, BOARD_CHAT_MAX_TEXT, BOARD_CHAT_KEEP, BOARD_ASSET_BYTES, type BoardAsset, type BoardChatItem, type UnsignedBoardChatItem } from '../../lib/whiteboardRecords';
   import { encodeBoardImage } from '../../lib/whiteboardImages';
-  import { sealEnvelope, openEnvelope, freshEnvelope, signBoardItem, verifyBoardItem, BoardItemSigners, ConnectionKeys, LatestFrames, PeerSession, BoardTrust, compareEdition, nextEdition, type WhiteboardKind, type BoardMember } from '../../lib/whiteboardProtocol';
+  import { sealEnvelope, openEnvelope, freshEnvelope, signBoardItem, verifyBoardItem, BoardItemSigners, ConnectionKeys, LatestFrames, PeerSession, BoardTrust, type WhiteboardKind, type BoardMember } from '../../lib/whiteboardProtocol';
   import { safetyNumber, keyCode } from '../../lib/chatCrypto';
   import type { SigningIdentity } from '../../lib/roomSignature';
   import { loadRoomIdentity, loadTrustTable, saveTrustTable } from '../../lib/chatIdentity';
@@ -28,7 +28,7 @@
   import {
     DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES, BOARD_DOC_MAX_BYTES,
     admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, boardImportBytes, mergeBoardImport, takeBoardPassword, BoardSyncQueue, BoardSnapshot, BoardDocLimit,
-    BoardRefetch, ownBoardContent, rebuiltBoard,
+    BoardRefetch, liveBoard,
   } from '../../lib/whiteboardSync';
   import { encodeEncryptedBoardBackup, decodeEncryptedBoardBackup } from '../../lib/whiteboardBackupCrypto';
   import { isAppLocked } from '../../lib/appLock';
@@ -87,7 +87,6 @@
   const PRUNE_ORIGIN = 'prune';
   const LOCAL_PERSIST_MS = 800;
   const NOTICE_MS = 6000;
-  const CORRECTION_MS = 30_000;
 
   const TOOL_ICONS: Record<Exclude<ToolId, 'geo'>, IconName> = {
     select: 'mouse-pointer-2',
@@ -249,8 +248,6 @@
   let yassets: Y.Map<BoardAsset>;
   let ychat: Y.Array<BoardChatItem>;
   let docLimit: BoardDocLimit;
-  let boardEdition = '';
-  let sendFloor = '';
   let stopStoreListener: (() => void) | undefined;
 
   type ChatView = { id: string; html: string; name: string; color: string; mine: boolean; at: number; expiresAt?: number; pk: string; warn: boolean };
@@ -468,7 +465,6 @@
     const update = await target.load();
     if (!update || target !== snapshot || destroyed) return;
     try {
-      boardEdition = target.edition;
       docLimit.apply(update, RESTORE_ORIGIN);
       if (boardHasContent()) pendingFit = true;
     } catch {}
@@ -476,73 +472,42 @@
   }
 
   let boardFull = false;
+  // Deleted entries alone fill the board, so only a new one helps.
+  let boardSpent = false;
   let fullNotice = false;
   const refetch = new BoardRefetch();
   let refetchTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function boardFullText(): string {
-    return t(dict, 'whiteboard.boardFull').replace('{size}', megabytes(BOARD_DOC_MAX_BYTES));
+  function boardFullText(spent = boardSpent): string {
+    return t(dict, spent ? 'whiteboard.boardSpent' : 'whiteboard.boardFull').replace('{size}', megabytes(BOARD_DOC_MAX_BYTES));
   }
 
-  $: shownNotice = notice ?? (fullNotice ? { text: boardFullText(), error: true } : null);
+  $: shownNotice = notice ?? (fullNotice ? { text: boardFullText(boardSpent), error: true } : null);
+
+  function markFull(): boolean {
+    if (boardFull && (boardSpent || entryCount)) return false;
+    boardFull = true;
+    boardSpent = docLimit.spent;
+    if (boardSpent) fullNotice = true;
+    return true;
+  }
 
   function noteBoardFull() {
-    if (boardFull) return;
-    boardFull = true;
-    showNotice(boardFullText());
+    if (markFull() && !boardSpent) showNotice(boardFullText());
   }
 
   function megabytes(bytes: number): string {
     return String(Math.floor(bytes / 1024 / 1024));
   }
 
-  function applyRemote(from: string, update: Uint8Array, edition: string) {
-    const order = compareEdition(edition, boardEdition);
-    if (order === 'older') {
-      correctOlderBoard(from);
-      return;
-    }
-    if (order === 'early') {
-      refetch.miss(0);
-      scheduleRefetch();
-      return;
-    }
-    if (order === 'newer') sendFloor = edition;
-    if (order === 'newer' ? startOver(edition, update, 'remote') : docLimit.apply(update, 'remote')) return;
+  function applyRemote(update: Uint8Array) {
+    if (docLimit.apply(update, 'remote')) return;
     if (docLimit.refused) {
       if (!refetch.pending) fullNotice = true;
-      boardFull = true;
+      markFull();
     }
     refetch.miss(docLimit.refused);
     scheduleRefetch();
-  }
-
-  /** Continues on a document of its own. Content this client drew that has not been deleted by now moves along. */
-  function startOver(edition: string, update: Uint8Array, origin: string): boolean {
-    flushToDoc(true);
-    const own = ownBoardContent(ydoc);
-    boardEdition = edition;
-    if (snapshot) snapshot.edition = edition;
-    refetch.forget();
-    boardFull = false;
-    fullNotice = false;
-    openDoc();
-    let complete = false;
-    try { complete = docLimit.apply(update, origin); } catch {}
-    if (!mergeBoardImport(ydoc, own, IMPORT_ORIGIN)) boardFullNotice();
-    store.remove(store.all().filter((r) => !(r.typeName === 'asset' ? yassets : yrecords).has(r.id)).map((r) => r.id), 'remote');
-    void refreshSavedChat(false);
-    scheduleLocalPersist();
-    return complete;
-  }
-
-  let correctedAt = 0;
-
-  // Everyone who still holds the older document switches at once, so one answer serves them all.
-  function correctOlderBoard(from: string) {
-    if (Date.now() - correctedAt < CORRECTION_MS) return;
-    correctedAt = Date.now();
-    boardSync.request('', syncAnswerDelay(myConnId, from, onlineUsers.map(u => u.id), true) ?? (SYNC_BACKUP_SLOTS + 1) * SYNC_BACKUP_STEP_MS);
   }
 
   function scheduleRefetch() {
@@ -560,7 +525,8 @@
   }
 
   function noteBoardSize(bytes: number) {
-    if (bytes < BOARD_DOC_MAX_BYTES * 0.9) boardFull = false;
+    if (bytes < BOARD_DOC_MAX_BYTES * 0.9) boardFull = boardSpent = false;
+    else if (boardFull && !entryCount) noteBoardFull();
     scheduleRefetch();
   }
 
@@ -774,9 +740,8 @@
   }
 
   function setupYjs() {
-    boardEdition = '';
-    sendFloor = '';
     boardFull = false;
+    boardSpent = false;
     fullNotice = false;
     refetch.forget();
     openDoc();
@@ -865,7 +830,6 @@
   // Everything known about the others belongs to one relay connection.
   function resetMembership() {
     peers = new PeerSession();
-    correctedAt = 0;
     boardSync.clear();
     assembler = new DocPartAssembler();
     syncProgress = null;
@@ -877,8 +841,7 @@
   }
 
   function queueDocUpdate(update: Uint8Array) {
-    const edition = boardEdition;
-    docQueue = docQueue.then(() => sendDocUpdate(update, undefined, edition)).catch(() => {});
+    docQueue = docQueue.then(() => sendDocUpdate(update)).catch(() => {});
   }
 
   async function waitForBudget(bytes: number) {
@@ -895,9 +858,9 @@
   }
 
   // Parts are stamped only once the rate budget allows sending them, so a long sync never goes out with a stale stamp.
-  async function sendDocEnvelope(kind: 'doc' | 'doc-part', bytes: Uint8Array, edition: string, to?: string, id = genId()) {
+  async function sendDocEnvelope(kind: 'doc' | 'doc-part', bytes: Uint8Array, to?: string, id = genId()) {
     await waitForBudget(Math.ceil(bytes.length * 16 / 9) + 1024);
-    const payload = await seal(kind, { data: bytesToB64(bytes), edition });
+    const payload = await seal(kind, { data: bytesToB64(bytes) });
     if (!payload) return;
     const message = JSON.stringify(to
       ? { type: 'envelope-to', to, kind, payload, id }
@@ -909,7 +872,7 @@
     return update.length <= DOC_PART_BYTES ? [update] : splitDocUpdate(update);
   }
 
-  async function sendDocUpdate(update: Uint8Array, to?: string, edition = boardEdition) {
+  async function sendDocUpdate(update: Uint8Array, to?: string) {
     if (!cryptoKey || !ws || !verified) return;
     const parts = docParts(update);
     if (!parts) {
@@ -918,9 +881,8 @@
     }
     const kind = parts.length === 1 ? 'doc' : 'doc-part';
     for (const part of parts) {
-      // What is still of use from before the board was started over has moved along and is sent under its new edition.
-      if (edition < sendFloor || (to && peers.left(to))) return;
-      await sendDocEnvelope(kind, part, edition, to);
+      if (to && peers.left(to)) return;
+      await sendDocEnvelope(kind, part, to);
     }
   }
 
@@ -950,8 +912,13 @@
     readyTimer = setTimeout(() => { readyOpen = false; }, 1500);
   }
 
+  // An emptied board still knows what was deleted, and whoever missed that has to hear about it.
+  function docUsed(): boolean {
+    return !!ydoc?.store.clients.size;
+  }
+
   function scheduleSyncAnswer(newcomer: string) {
-    const delay = syncAnswerDelay(myConnId, newcomer, onlineUsers.map(u => u.id), !!(store.size || ychat.length || boardEdition));
+    const delay = syncAnswerDelay(myConnId, newcomer, onlineUsers.map(u => u.id), docUsed());
     if (delay !== null) boardSync.request(newcomer, delay);
   }
 
@@ -977,7 +944,7 @@
       socketSend(JSON.stringify({ type: 'join', token: accessToken, pass: readLockPass(channelId) }), true);
       const verifyPayload = await seal('verify', me);
       if (verifyPayload) socketSend(JSON.stringify({ type: 'envelope', kind: 'verify', payload: verifyPayload, id: 'verify-' + genId() }), true);
-      if (rejoin && ydoc && (store.size || ychat.length || boardEdition)) boardSync.request('');
+      if (rejoin && docUsed()) boardSync.request('');
     });
 
     ws.addEventListener('close', (event) => {
@@ -1087,7 +1054,7 @@
       }
 
       if (data.kind === 'doc') {
-        applyRemote(from, b64ToBytes(body.data as string), body.edition as string);
+        applyRemote(b64ToBytes(body.data as string));
         return;
       }
 
@@ -1106,7 +1073,7 @@
         const result = assembler.accept(from, b64ToBytes(body.data as string));
         if (!result) return;
         syncProgress = result.update ? null : { received: result.received, total: result.total };
-        if (result.update) applyRemote(from, result.update, body.edition as string);
+        if (result.update) applyRemote(result.update);
         return;
       }
 
@@ -1423,7 +1390,7 @@
 
   function clearAll() {
     menuOpen = false;
-    if (!editor || !(store.size || entryCount || boardFull)) return;
+    if (!editor || !(store.size || entryCount)) return;
     const doClear = () => {
       onHaptic?.('medium');
       editor?.clearBoard();
@@ -1432,15 +1399,11 @@
       ydoc.transact(() => {
         for (const map of [yrecords, yassets]) for (const key of [...map.keys()]) map.delete(key);
       }, LOCAL_ORIGIN);
-      // The deletions above still go out under the old edition, so the others know what was cleared before they switch.
-      const rebuilt = rebuiltBoard(ydoc, boardFull);
-      if (rebuilt) {
-        startOver(nextEdition(boardEdition), rebuilt, RESTORE_ORIGIN);
-        boardSync.request('');
-      }
       focusBoard();
       void snapshot?.clear();
       scheduleLocalPersist();
+      if (boardFull) noteBoardSize(docLimit.measure());
+      if (boardSpent) fullNotice = true;
     };
     if (appMode && onClearRequest) return onClearRequest(doClear);
     pendingClear = doClear;
@@ -1478,7 +1441,7 @@
     menuOpen = false;
     if (!ydoc) return;
     flushToDoc();
-    const update = Y.encodeStateAsUpdate(ydoc);
+    const update = liveBoard(ydoc);
     if (update.length > BOARD_BACKUP_MAX_BYTES) {
       showNotice(boardFullText());
       return;
@@ -1546,7 +1509,7 @@
     if (!content) { showNotice(t(dict, 'whiteboard.importInvalid')); return; }
     flushToDoc(true);
     if (!docLimit.fits(boardImportBytes(doc, content))) {
-      showNotice(t(dict, 'whiteboard.importNoRoom').replace('{size}', megabytes(BOARD_DOC_MAX_BYTES)));
+      showNotice(docLimit.spent ? boardFullText(true) : t(dict, 'whiteboard.importNoRoom').replace('{size}', megabytes(BOARD_DOC_MAX_BYTES)));
       return;
     }
     if (!mergeBoardImport(doc, content, IMPORT_ORIGIN)) { boardFullNotice(); return; }
@@ -1585,7 +1548,7 @@
       try {
         flushToDoc();
         const name = roomId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'whiteboard';
-        const text = await encodeEncryptedBoardBackup(Y.encodeStateAsUpdate(ydoc), password);
+        const text = await encodeEncryptedBoardBackup(liveBoard(ydoc), password);
         saveFile(new Blob([text], { type: 'application/json' }), `${name}.board.sealed.json`);
         closeBackupDialog();
         showNotice(t(dict, 'whiteboard.encryptedExportDone'), false);
@@ -2152,7 +2115,7 @@
                     {#snippet media()}<Icon name={isFullscreen ? 'minimize-2' : 'maximize-2'} size={20} />{/snippet}
                   </MenuListItem>
                 {/if}
-                <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: !shapeCount && !entryCount && !boardFull }} title={t(dict, 'whiteboard.clear')} colors={{ menuListItemTextIos: 'text-ios-danger', menuListItemTextMaterial: 'text-md-light-error dark:text-md-dark-error' }} onClick={clearAll}>
+                <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: !shapeCount && !entryCount }} title={t(dict, 'whiteboard.clear')} colors={{ menuListItemTextIos: 'text-ios-danger', menuListItemTextMaterial: 'text-md-light-error dark:text-md-dark-error' }} onClick={clearAll}>
                   {#snippet media()}<Icon name="trash" size={20} />{/snippet}
                 </MenuListItem>
               </MenuList>
@@ -2196,7 +2159,7 @@
                   <Icon name={isFullscreen ? 'minimize-2' : 'maximize-2'} />{t(dict, isFullscreen ? 'whiteboard.exitFullscreen' : 'whiteboard.fullscreen')}
                 </button>
               {/if}
-              <button type="button" class="menu__item menu__item--danger" role="menuitem" on:click={clearAll} disabled={!shapeCount && !entryCount && !boardFull}>
+              <button type="button" class="menu__item menu__item--danger" role="menuitem" on:click={clearAll} disabled={!shapeCount && !entryCount}>
                 <Icon name="trash" />{t(dict, 'whiteboard.clear')}
               </button>
             </div>
