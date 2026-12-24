@@ -29,7 +29,7 @@ export function validEnvelope(value: unknown, kind: unknown, room: string, now =
   const aged = now - v._sentAt > LIVE_MAX_AGE_MS;
   if (v._sentAt > now + FUTURE_SKEW_MS || aged || !validPad(v._pad)) return false;
   if (ALIAS_KINDS.has(kind) && (!parseAlias(v.alias) || (v.nick !== undefined && !parseNickname(v.nick)))) return false;
-  if ((kind === 'doc' || kind === 'doc-part') && typeof v.data !== 'string') return false;
+  if ((kind === 'doc' || kind === 'doc-part') && (typeof v.data !== 'string' || (v.board !== undefined && v.board !== true))) return false;
   if (kind === 'chat' && (!v.item || typeof v.item !== 'object')) return false;
   return true;
 }
@@ -119,6 +119,11 @@ export class PeerSession {
     if (this.gone.has(id) || this.greeted.has(id)) return false;
     this.greeted.add(id);
     return true;
+  }
+
+  /** Whether that connection joined after this client did. */
+  joinedLater(id: string): boolean {
+    return this.greeted.has(id);
   }
 
   leave(id: string) {

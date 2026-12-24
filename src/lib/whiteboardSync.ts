@@ -16,9 +16,13 @@ export const MAX_DOC_PARTS = 72;
 export const BOARD_SYNC_MAX_BYTES = MAX_DOC_PARTS * DOC_PART_BYTES;
 /** How far the others can fill the document. The rest up to a full sync stays free for what this member draws on a full board. */
 export const BOARD_DOC_MAX_BYTES = 64 * DOC_PART_BYTES;
+/** What a member who has just joined accepts, because the others may have drawn on a full board. It must stay below a full sync by what that member may want to draw. */
+export const BOARD_JOIN_MAX_BYTES = 68 * DOC_PART_BYTES;
 const HEADER = 13;
 const VERSION = 1;
 const MAX_ASSEMBLIES = 8;
+// A picture may arrive while the board of the same sender is still on its way.
+const MAX_SENDER_ASSEMBLIES = 2;
 const ASSEMBLY_TTL_MS = 120_000;
 
 export function splitDocUpdate(update: Uint8Array, partBytes = DOC_PART_BYTES): Uint8Array[] | null {
@@ -59,18 +63,16 @@ export class DocPartAssembler {
 
     let a = this.assemblies.get(key);
     if (!a) {
-      this.drop(from);
-      if (this.assemblies.size >= MAX_ASSEMBLIES) {
-        let stalest: string | null = null;
-        for (const [k, other] of this.assemblies) if (!stalest || other.at < this.assemblies.get(stalest)!.at) stalest = k;
-        if (stalest) this.assemblies.delete(stalest);
-      }
+      const own = this.keysOf(from);
+      const full = this.assemblies.size >= MAX_ASSEMBLIES;
+      if (own.length >= MAX_SENDER_ASSEMBLIES || (own.length && full)) this.dropStalest(own);
+      else if (full) this.dropStalest([...this.assemblies.keys()]);
       a = { parts: new Array(total), got: 0, bytes: 0, at: now };
       this.assemblies.set(key, a);
     }
     if (a.parts.length !== total || a.parts[index]) return null;
     const data = part.slice(HEADER);
-    if (a.bytes + data.length > this.maxBytes) {
+    if (this.keysOf(from).reduce((sum, k) => sum + this.assemblies.get(k)!.bytes, data.length) > this.maxBytes) {
       this.assemblies.delete(key);
       return null;
     }
@@ -95,7 +97,15 @@ export class DocPartAssembler {
   }
 
   drop(from: string) {
-    for (const k of this.assemblies.keys()) if (k.startsWith(`${from}:`)) this.assemblies.delete(k);
+    for (const k of this.keysOf(from)) this.assemblies.delete(k);
+  }
+
+  private keysOf(from: string): string[] {
+    return [...this.assemblies.keys()].filter((k) => k.startsWith(`${from}:`));
+  }
+
+  private dropStalest(keys: string[]) {
+    this.assemblies.delete(keys.reduce((a, b) => (this.assemblies.get(b)!.at < this.assemblies.get(a)!.at ? b : a)));
   }
 }
 
@@ -226,6 +236,9 @@ export function guardBoardDoc(doc: Y.Doc, origins: { local: unknown; prune: unkn
   });
 }
 
+type Struct = ReturnType<typeof Y.decodeUpdate>['structs'][number];
+type DeleteSet = Pick<ReturnType<typeof Y.decodeUpdate>['ds'], 'clients'>;
+
 const ROOT_KEYS: Record<string, string> = { records: 'shape:', assets: 'asset:' };
 
 function admittedPlace(item: Y.Item): boolean {
@@ -246,16 +259,22 @@ export function admitBoardUpdate(update: Uint8Array): { update: Uint8Array; adds
   const { structs, ds } = Y.decodeUpdate(update);
   const adds = structs.length > 0;
   let refused = false;
-  const runs: (typeof structs)[] = [];
+  const kept = structs.map((struct) => {
+    if (!(struct instanceof Y.Item) || admittedPlace(struct)) return struct;
+    refused = true;
+    return new Y.GC(struct.id, struct.length);
+  });
+  return { update: refused ? encodeUpdate(kept, ds) : update, adds };
+}
+
+function encodeUpdate(structs: Struct[], ds: DeleteSet): Uint8Array {
+  const runs: Struct[][] = [];
   let next = -1;
   for (const struct of structs) {
-    const admitted = !(struct instanceof Y.Item) || admittedPlace(struct);
-    if (!admitted) refused = true;
     if (!runs.length || runs.at(-1)![0].id.client !== struct.id.client || struct.id.clock !== next) runs.push([]);
-    runs.at(-1)!.push(admitted ? struct : new Y.GC(struct.id, struct.length));
+    runs.at(-1)!.push(struct);
     next = struct.id.clock + struct.length;
   }
-  if (!refused) return { update, adds };
   const encoder = new Y.UpdateEncoderV1();
   encoder.writeLen(runs.length);
   for (const run of runs) {
@@ -273,7 +292,39 @@ export function admitBoardUpdate(update: Uint8Array): { update: Uint8Array; adds
       encoder.writeDsLen(len);
     }
   }
-  return { update: encoder.toUint8Array(), adds };
+  return encoder.toUint8Array();
+}
+
+/**
+ * The part of a board that fits into `room` bytes. Entries of one client build on each other, so each client is taken whole or not
+ * at all: those with something to show first, then the smaller ones. All deletions stay in. `left` is the size of the rest,
+ * `least` that of the smallest client in it.
+ */
+function fittingPart(update: Uint8Array, room: number): { update: Uint8Array; left: number; least: number } {
+  const { structs, ds } = Y.decodeUpdate(update);
+  const clients = new Map<number, { structs: Struct[]; shows: boolean; bytes: number }>();
+  for (const struct of structs) {
+    const { client } = struct.id;
+    if (!clients.has(client)) clients.set(client, { structs: [], shows: false, bytes: 0 });
+    const entry = clients.get(client)!;
+    entry.structs.push(struct);
+    entry.shows ||= struct instanceof Y.Item && !(struct.content instanceof Y.ContentDeleted) && !Y.isDeleted(ds, struct.id);
+  }
+  const none: DeleteSet = { clients: new Map() };
+  for (const entry of clients.values()) entry.bytes = encodeUpdate(entry.structs, none).length;
+  const taken: Struct[] = [];
+  let left = 0;
+  let least = Infinity;
+  for (const entry of [...clients.values()].sort((a, b) => Number(b.shows) - Number(a.shows) || a.bytes - b.bytes)) {
+    if (entry.bytes > room) {
+      left += entry.bytes;
+      least = Math.min(least, entry.bytes);
+      continue;
+    }
+    room -= entry.bytes;
+    for (const struct of entry.structs) taken.push(struct);
+  }
+  return { update: encodeUpdate(taken, ds), left, least: left ? least : 0 };
 }
 
 // Updates that refer to something not received yet wait inside the document, where neither the guard nor clearing the board reaches them.
@@ -291,6 +342,8 @@ export class BoardDocLimit {
   private loadAt = 0;
   /** The size of what the last `apply` left out. */
   refused = 0;
+  /** The room without which fetching that again would bring nothing, 0 when it is not known. */
+  refusedLeast = 0;
 
   constructor(private doc: Y.Doc, readonly maxBytes = BOARD_DOC_MAX_BYTES, private maxWaiting = WAITING_MAX_BYTES, private now = () => performance.now()) {
     doc.on('update', (update: Uint8Array) => this.grew(update.length));
@@ -329,7 +382,8 @@ export class BoardDocLimit {
     const start = this.now();
     const update = Y.encodeStateAsUpdate(this.doc);
     const end = this.now();
-    this.load = Math.max(0, this.load - (start - this.loadAt) * MEASURE_SHARE) + end - start;
+    // Saves and syncs encode as often as they need to. What they cost must not add up to a longer and longer wait.
+    this.load = Math.min(MEASURE_BURST_MS, Math.max(0, this.load - (start - this.loadAt) * MEASURE_SHARE)) + end - start;
     this.loadAt = end;
     this.bound = update.length;
     this.exact = true;
@@ -350,13 +404,18 @@ export class BoardDocLimit {
     return this.measure() - liveBoard(this.doc).length >= this.maxBytes * 0.9;
   }
 
-  /** False when some of the update was left out. Deletions always pass, or a full board could not be emptied. */
-  apply(update: Uint8Array, origin: unknown, maxBytes = this.maxBytes): boolean {
-    const { update: fresh, adds } = admitBoardUpdate(Y.diffUpdate(update, Y.encodeStateVector(this.doc)));
-    this.refused = 0;
-    if (adds && !this.fits(fresh.length, maxBytes)) {
+  /**
+   * False when some of the update was left out. Deletions always pass, or a full board could not be emptied. Of a `whole` board
+   * that does not fit, the part that does is merged.
+   */
+  apply(update: Uint8Array, origin: unknown, maxBytes = this.maxBytes, whole = false): boolean {
+    const admitted = admitBoardUpdate(Y.diffUpdate(update, Y.encodeStateVector(this.doc)));
+    let fresh = admitted.update;
+    this.refused = this.refusedLeast = 0;
+    if (admitted.adds && !this.fits(fresh.length, maxBytes)) {
       this.refused = fresh.length;
-      return false;
+      if (!whole) return false;
+      ({ update: fresh, left: this.refused, least: this.refusedLeast } = fittingPart(fresh, maxBytes - this.bound));
     }
     const before = this.waiting();
     try {
@@ -365,8 +424,8 @@ export class BoardDocLimit {
       if (this.waiting() !== before) this.grew(Math.max(0, this.waiting() - before));
     }
     const waiting = this.waiting();
-    if (waiting <= this.maxWaiting) return true;
-    this.refused = waiting;
+    if (waiting <= this.maxWaiting) return !this.refused;
+    this.refused += waiting;
     this.doc.store.pendingStructs = null;
     this.doc.store.pendingDs = null;
     return false;
@@ -383,6 +442,7 @@ const REFETCH_MAX_MS = 300_000;
  */
 export class BoardRefetch {
   private missed: number | null = null;
+  private least = 0;
   private last = -Infinity;
   private retry = REFETCH_RETRY_MS;
 
@@ -390,13 +450,14 @@ export class BoardRefetch {
     return this.missed !== null;
   }
 
-  miss(bytes: number) {
+  miss(bytes: number, least = 0) {
+    this.least = this.missed === null ? least : Math.min(this.least, least);
     this.missed = (this.missed ?? 0) + bytes;
   }
 
   /** Milliseconds until the next fetch, or null while nothing is missing or there is no useful room for it. */
   due(limit: BoardDocLimit, now = Date.now()): number | null {
-    if (this.missed === null || !limit.fits(Math.min(this.missed, limit.maxBytes / 10))) return null;
+    if (this.missed === null || !limit.fits(Math.max(this.least, Math.min(this.missed, limit.maxBytes / 10)))) return null;
     return Math.max(REFETCH_FIRST_MS, this.last + this.retry - now);
   }
 
@@ -544,6 +605,55 @@ export function takeBoardPassword(
   return { password, share: created && !from.appMode ? password : '' };
 }
 
+const stateOf = (doc: Y.Doc) => Y.decodeStateVector(Y.encodeStateVector(doc));
+
+/**
+ * What a member who joins with a board of its own brought along and the others lack. Everyone who answers the join with a board
+ * shows by it what they have. What came later reached them as it was drawn. Every sender is heard once.
+ */
+export class BoardOffer {
+  private heard = new Set<string>();
+  /** For each client whose entries were brought along, from which clock on the others still have to show that they have them. */
+  private open: Map<number, number>;
+  private deleted: DeleteSet | null;
+
+  constructor(private doc: Y.Doc) {
+    this.open = stateOf(doc);
+    this.deleted = Y.createDeleteSetFromStructStore(doc.store);
+  }
+
+  /** Call after that board was merged. Null when its sender lacks nothing. */
+  missing(from: string, board: Uint8Array): Uint8Array | null {
+    if (this.heard.has(from)) return null;
+    this.heard.add(from);
+    const theirs = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(board));
+    const known = stateOf(this.doc);
+    let lacking = this.deleted !== null && !holdsDeletions(Y.decodeUpdate(board).ds, this.deleted);
+    for (const [client, clock] of this.open) {
+      const have = theirs.get(client) ?? 0;
+      if (have >= clock) continue;
+      lacking = true;
+      known.set(client, have);
+      this.open.set(client, have);
+    }
+    if (!lacking) return null;
+    this.deleted = null;
+    return Y.encodeStateAsUpdate(this.doc, Y.encodeStateVector(known));
+  }
+}
+
+function holdsDeletions(all: DeleteSet, some: DeleteSet): boolean {
+  for (const [client, ranges] of some.clients) {
+    const theirs = all.clients.get(client) ?? [];
+    let i = 0;
+    for (const { clock, len } of ranges) {
+      while (i < theirs.length && theirs[i].clock + theirs[i].len < clock + len) i++;
+      if (i === theirs.length || theirs[i].clock > clock) return false;
+    }
+  }
+  return true;
+}
+
 /** At most one waiting full-board send per target, encoded only when its turn comes. An empty target means everyone. */
 export class BoardSyncQueue {
   private waiting = new Map<string, { timer?: ReturnType<typeof setTimeout> }>();
@@ -598,7 +708,7 @@ export class BoardSnapshot {
     }
   }
 
-  /** Call after the document changes. True when the board has just been emptied and the stored copy dropped. */
+  /** Call after the document changes. True when the board has just been emptied and the stored copy dropped, so the emptied document has to be saved in its place. */
   follow(hasContent: boolean): boolean {
     if (hasContent) {
       this.held = true;

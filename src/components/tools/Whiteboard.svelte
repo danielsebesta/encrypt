@@ -26,9 +26,9 @@
   import { parseMarkdown, revealSpoilers } from '../../lib/chatMarkdown';
   import { acceptWeakBoard, checkRoomPassword, parseBurnSuffix, roomPasswordOk, weakBoardAccepted } from '../../lib/chatRoomSettings';
   import {
-    DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES, BOARD_DOC_MAX_BYTES, BOARD_SYNC_MAX_BYTES,
+    DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES, BOARD_DOC_MAX_BYTES, BOARD_JOIN_MAX_BYTES,
     admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, boardImportBytes, mergeBoardImport, takeBoardPassword, BoardSyncQueue, BoardSnapshot, BoardDocLimit,
-    BoardRefetch, liveBoard,
+    BoardRefetch, BoardOffer, liveBoard,
   } from '../../lib/whiteboardSync';
   import { encodeEncryptedBoardBackup, decodeEncryptedBoardBackup } from '../../lib/whiteboardBackupCrypto';
   import { isAppLocked } from '../../lib/appLock';
@@ -89,6 +89,9 @@
   const LOCAL_PERSIST_MS = 800;
   // A board at its limit takes over three minutes to arrive, and the member sending it may be serving others first.
   const JOIN_SYNC_MS = 600_000;
+  // The last member in line starts to answer a join after three seconds, and parts of a board can be ten seconds apart.
+  const ANSWER_FIRST_MS = 8000;
+  const ANSWER_NEXT_MS = 25_000;
   const NOTICE_MS = 6000;
 
   const TOOL_ICONS: Record<Exclude<ToolId, 'geo'>, IconName> = {
@@ -541,6 +544,8 @@
   let joiningUntil = 0;
   const refetch = new BoardRefetch();
   let refetchTimer: ReturnType<typeof setTimeout> | undefined;
+  // The timer waits only until the board can be measured, not for a fetch.
+  let refetchLooking = false;
 
   function boardFullText(spent = boardSpent): string {
     return t(dict, spent ? 'whiteboard.boardSpent' : 'whiteboard.boardFull').replace('{size}', megabytes(BOARD_DOC_MAX_BYTES));
@@ -571,31 +576,35 @@
       return;
     }
     // What the others drew on a full board lies past the limit, and a newcomer still has to get it.
-    if (docLimit.apply(update, 'remote', whole && Date.now() < joiningUntil ? BOARD_SYNC_MAX_BYTES : BOARD_DOC_MAX_BYTES)) {
-      if (whole && docLimit.settle() && docLimit.size > BOARD_DOC_MAX_BYTES) noteBoardFull();
+    if (docLimit.apply(update, 'remote', whole && Date.now() < joiningUntil ? BOARD_JOIN_MAX_BYTES : BOARD_DOC_MAX_BYTES, whole)) {
+      if (whole && docLimit.size > BOARD_DOC_MAX_BYTES && docLimit.settle() && docLimit.size > BOARD_DOC_MAX_BYTES) noteBoardFull();
       return;
     }
     if (docLimit.refused) {
       if (!refetch.pending) fullNotice = true;
       markFull();
     }
-    refetch.miss(docLimit.refused);
+    refetch.miss(docLimit.refused, docLimit.refusedLeast);
     scheduleRefetch();
   }
 
   function scheduleRefetch() {
-    if (refetchTimer) return;
+    if (refetchTimer && !refetchLooking) return;
     const due = refetch.due(docLimit);
+    if (refetchTimer && due === null && docLimit.settlesIn) return;
+    clearTimeout(refetchTimer);
+    refetchTimer = undefined;
     // While the board cannot be measured, it is looked at again later instead of being fetched.
     const wait = due ?? (refetch.pending ? docLimit.settlesIn : 0);
     if (!wait) return;
+    refetchLooking = due === null;
     refetchTimer = setTimeout(() => {
       refetchTimer = undefined;
       if (due === null || assembler.pending || refetch.due(docLimit) === null) return scheduleRefetch();
       refetch.start();
       fullNotice = boardUnsent = false;
-      // The deletions that made the room are sent first.
-      docQueue = docQueue.then(() => { if (!destroyed && !needsPassword && !roomFull && !lockedOut) ws?.reconnect(); }).catch(() => {});
+      // The deletions that made the room are sent first, and a board on its way to someone is not cut off.
+      void Promise.all([docQueue, boardQueue]).then(() => { if (!destroyed && !needsPassword && !roomFull && !lockedOut) ws?.reconnect(); }).catch(() => {});
     }, wait);
   }
 
@@ -610,11 +619,7 @@
 
   function scheduleLocalPersist() {
     if (destroyed || !snapshot || !ydoc) return;
-    if (snapshot.follow(docHasContent())) {
-      if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
-      if (docLimit.settle()) noteBoardSize(docLimit.size);
-      return;
-    }
+    if (snapshot.follow(docHasContent()) && docLimit.settle()) noteBoardSize(docLimit.size);
     if (persistingLocal) {
       persistAgain = true;
       return;
@@ -623,18 +628,22 @@
     persistTimer = setTimeout(() => { void persistLocalBoard(); }, LOCAL_PERSIST_MS);
   }
 
-  /** Snapshot bytes for IDB, null for an empty board: flushing the last deletion drops the stored copy. */
+  /** Snapshot bytes for IDB, null for a board that never held anything. An emptied one is kept: it can still tell an older copy what was deleted. */
   function captureLocalUpdate(): Uint8Array | null {
     if (!snapshot || !ydoc) return null;
     flushToDoc(true);
-    if (!docHasContent()) return null;
+    if (!docUsed()) return null;
     return docLimit.encode();
   }
 
   async function persistLocalBoard() {
     if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
     const target = snapshot;
-    if (destroyed || persistingLocal || !target) return;
+    if (destroyed || !target) return;
+    if (persistingLocal) {
+      persistAgain = true;
+      return;
+    }
     const update = captureLocalUpdate();
     if (!update) return;
     persistingLocal = true;
@@ -888,24 +897,58 @@
     });
   }
 
+  // Edits have a queue of their own, so that a stroke never waits until a whole board has been sent.
   let docQueue: Promise<void> = Promise.resolve();
+  let boardQueue: Promise<void> = Promise.resolve();
   let assembler = new DocPartAssembler();
   let syncProgress: { received: number; total: number } | null = null;
   let peers = new PeerSession();
   let inbound: Promise<void> = Promise.resolve();
   const cursorBacklog = new LatestFrames();
   const boardSync = new BoardSyncQueue(
-    (task) => { docQueue = docQueue.then(task).catch(() => {}); },
+    queueBoardTransfer,
     async (to) => {
       if (!ws || !verified || !ydoc) return;
       flushToDoc();
-      await sendDocUpdate(docLimit.encode(), to || undefined);
+      await sendDocUpdate(docLimit.encode(), { to: to || undefined, whole: true });
     },
   );
+
+  function queueBoardTransfer(task: () => Promise<void>) {
+    boardQueue = boardQueue.then(task).catch(() => {});
+  }
+
+  let offer: BoardOffer | null = null;
+  let offerTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function dropOffer() {
+    clearTimeout(offerTimer);
+    offerTimer = undefined;
+    offer = null;
+  }
+
+  // Without an answer nobody here is known to have a board, so they get the whole one.
+  function awaitAnswer(wait: number) {
+    clearTimeout(offerTimer);
+    offerTimer = setTimeout(() => {
+      dropOffer();
+      if (serverPresence > 1) boardSync.request('');
+    }, wait);
+  }
+
+  /** What was restored from this device, the others may never have received. A board that answers the join tells what they lack. */
+  function offerMissing(from: string, board: Uint8Array) {
+    if (!offer || !board.length || peers.joinedLater(from)) return;
+    clearTimeout(offerTimer);
+    offerTimer = undefined;
+    const update = offer.missing(from, board);
+    if (update) queueBoardTransfer(() => sendDocUpdate(update, {}));
+  }
 
   // Everything known about the others belongs to one relay connection.
   function resetMembership() {
     peers = new PeerSession();
+    dropOffer();
     boardSync.clear();
     assembler = new DocPartAssembler();
     syncProgress = null;
@@ -917,14 +960,26 @@
   }
 
   function queueDocUpdate(update: Uint8Array) {
-    docQueue = docQueue.then(() => sendDocUpdate(update)).catch(() => {});
+    docQueue = docQueue.then(() => sendDocUpdate(update, { live: true })).catch(() => {});
   }
 
-  async function waitForBudget(bytes: number) {
+  // Passed by the budget but not sent yet.
+  let reservedBytes = 0;
+  let transferSentAt = [-Infinity, -Infinity];
+
+  // A board transfer leaves room for edits and spreads its parts, so a stroke drawn meanwhile waits a few seconds at most.
+  async function waitForBudget(bytes: number, live: boolean) {
     for (;;) {
-      if (!ws) return;
       const use = rateUsage();
-      if (use.count + 1 <= RATE_MAX_MESSAGES && use.bytes + bytes <= RATE_MAX_BYTES) return;
+      const now = Date.now();
+      const large = !live && bytes > RATE_DOC_HEADROOM;
+      const spread = !large || now - transferSentAt[0] >= RATE_WINDOW_MS || now - transferSentAt[1] >= RATE_WINDOW_MS / 3;
+      const [messages, spare] = live ? [1, 0] : [9, RATE_DOC_HEADROOM];
+      if (!ws || (spread && use.count + messages <= RATE_MAX_MESSAGES && use.bytes + reservedBytes + bytes + spare <= RATE_MAX_BYTES)) {
+        reservedBytes += bytes;
+        if (large) transferSentAt = [transferSentAt[1], now];
+        return;
+      }
       await new Promise(resolve => setTimeout(resolve, 250));
     }
   }
@@ -934,32 +989,42 @@
   }
 
   // Parts are stamped only once the rate budget allows sending them, so a long sync never goes out with a stale stamp.
-  async function sendDocEnvelope(kind: 'doc' | 'doc-part', bytes: Uint8Array, to?: string, id = genId()) {
-    await waitForBudget(Math.ceil(bytes.length * 16 / 9) + 1024);
-    const payload = await seal(kind, { data: bytesToB64(bytes) });
-    if (!payload) return;
-    const message = JSON.stringify(to
-      ? { type: 'envelope-to', to, kind, payload, id }
-      : { type: 'envelope', kind, payload, id });
-    socketSend(message, true);
+  async function sendDocEnvelope(kind: 'doc' | 'doc-part', bytes: Uint8Array, { to, whole = false, live = false }: DocSend) {
+    const size = Math.ceil(bytes.length * 16 / 9) + 1024;
+    await waitForBudget(size, live);
+    try {
+      const payload = await seal(kind, { data: bytesToB64(bytes), ...(whole ? { board: true } : {}) });
+      if (!payload) return;
+      const id = genId();
+      const message = JSON.stringify(to
+        ? { type: 'envelope-to', to, kind, payload, id }
+        : { type: 'envelope', kind, payload, id });
+      socketSend(message, true);
+    } finally {
+      reservedBytes -= size;
+    }
   }
 
   function docParts(update: Uint8Array): Uint8Array[] | null {
     return update.length <= DOC_PART_BYTES ? [update] : splitDocUpdate(update);
   }
 
-  async function sendDocUpdate(update: Uint8Array, to?: string) {
+  type DocSend = { to?: string; whole?: boolean; live?: boolean };
+
+  async function sendDocUpdate(update: Uint8Array, options: DocSend) {
     if (!cryptoKey || !ws || !verified) return;
+    const session = peers;
     const parts = docParts(update);
     if (!parts) {
       noteBoardFull();
-      await sendDocEnvelope('doc', new Uint8Array(), to);
+      await sendDocEnvelope('doc', new Uint8Array(), options);
       return;
     }
     const kind = parts.length === 1 ? 'doc' : 'doc-part';
     for (const part of parts) {
-      if (to && peers.left(to)) return;
-      await sendDocEnvelope(kind, part, to);
+      // Nobody can put together parts that came over two connections, and a reconnect sends the whole board anyway.
+      if (session !== peers || (options.to && peers.left(options.to))) return;
+      await sendDocEnvelope(kind, part, options);
     }
   }
 
@@ -1000,8 +1065,10 @@
   }
 
   function enterBoard() {
-    // What was restored from this device, the others may never have received.
-    if (!verified && serverPresence > 1 && docUsed()) boardSync.request('');
+    if (!verified && serverPresence > 1 && docUsed()) {
+      offer = new BoardOffer(ydoc);
+      awaitAnswer(ANSWER_FIRST_MS);
+    }
     verified = true;
     verifying = false;
   }
@@ -1135,7 +1202,9 @@
       }
 
       if (data.kind === 'doc') {
-        applyRemote(b64ToBytes(body.data as string));
+        const update = b64ToBytes(body.data as string);
+        applyRemote(update, body.board === true);
+        if (body.board && session === peers) offerMissing(from, update);
         return;
       }
 
@@ -1154,7 +1223,10 @@
         const result = assembler.accept(from, b64ToBytes(body.data as string));
         if (!result) return;
         syncProgress = result.update ? null : { received: result.received, total: result.total };
-        if (result.update) applyRemote(result.update, true);
+        if (result.update) applyRemote(result.update, body.board === true);
+        if (!body.board || session !== peers) return;
+        if (result.update) offerMissing(from, result.update);
+        else if (offerTimer && Date.now() < joiningUntil) awaitAnswer(ANSWER_NEXT_MS);
         return;
       }
 
@@ -1482,7 +1554,7 @@
       }, LOCAL_ORIGIN);
       focusBoard();
       void snapshot?.clear();
-      scheduleLocalPersist();
+      void persistLocalBoard();
       if (boardFull) noteBoardSize(docLimit.measure());
       if (boardSpent) fullNotice = true;
     };
@@ -1830,6 +1902,7 @@
     if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
     snapshot?.invalidate();
     snapshot = null;
+    dropOffer();
     boardSync.clear();
     ws?.close();
     ws = null;
@@ -1902,6 +1975,7 @@
     stopWatchingForgotten?.();
     flushLocalBoardOnLeave();
     destroyed = true;
+    dropOffer();
     boardSync.clear();
     ws?.close();
     if (typeof window !== 'undefined') {

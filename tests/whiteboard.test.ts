@@ -150,6 +150,23 @@ test('part assembly is kept per sender, bounded and expires', () => {
   assert.equal(asm.accept('d', bad), null);
 });
 
+test('a second assembly of the same sender leaves the first alone, and both share one size limit', () => {
+  const asm = new DocPartAssembler(1000);
+  const [board, picture, third] = [700, 250, 250].map((bytes) => splitDocUpdate(new Uint8Array(bytes).fill(1), 200)!);
+  for (const part of board.slice(0, 3)) assert.ok(asm.accept('a', part));
+  assert.ok(asm.accept('a', picture[0]));
+  assert.equal(asm.accept('a', picture[1])?.update?.length, 250);
+  assert.equal(asm.accept('a', board[3])?.update?.length, 700);
+
+  for (const part of board.slice(0, 3)) asm.accept('a', part);
+  const large = splitDocUpdate(new Uint8Array(900), 300)!;
+  assert.ok(asm.accept('a', large[0]));
+  assert.equal(asm.accept('a', large[1]), null, 'past the limit of the sender');
+  asm.drop('a');
+  for (const parts of [board, picture, third]) asm.accept('a', parts[0]);
+  assert.equal(asm.pending, 2);
+});
+
 test('board chat items are bounded and well-formed', () => {
   const ok = {
     id: 'abc123', text: 'hi **there**', alias: [1, 2, 3], at: 1_760_000_000_000,

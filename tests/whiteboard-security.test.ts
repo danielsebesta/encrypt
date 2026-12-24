@@ -12,7 +12,7 @@ import {
   BoardItemSigners, BoardTrust, PeerSession, freshEnvelope, signBoardItem, stampEnvelope, LIVE_MAX_AGE_MS,
 } from '../src/lib/whiteboardProtocol';
 import {
-  BOARD_DOC_MAX_BYTES, BOARD_SYNC_MAX_BYTES, BoardDocLimit, BoardRefetch, liveBoard, BoardSnapshot, BoardSyncQueue, admitBoardChat, boardImportBytes, encodeBoardBackup, guardBoardDoc, parseBoardBackup, splitDocUpdate, mergeBoardImport, readBoardImport, refusedAssets, takeBoardPassword,
+  BOARD_DOC_MAX_BYTES, BOARD_JOIN_MAX_BYTES, BOARD_SYNC_MAX_BYTES, BoardDocLimit, BoardRefetch, liveBoard, BoardSnapshot, BoardSyncQueue, admitBoardChat, boardImportBytes, encodeBoardBackup, guardBoardDoc, parseBoardBackup, splitDocUpdate, mergeBoardImport, readBoardImport, refusedAssets, takeBoardPassword,
 } from '../src/lib/whiteboardSync';
 import { BOARD_ASSET_BYTES, BOARD_CHAT_KEEP, assetBytes, type BoardChatItem } from '../src/lib/whiteboardRecords';
 import { boardLocalKey, openLocalBoard, sealLocalBoard } from '../src/lib/whiteboardCrypto';
@@ -20,28 +20,10 @@ import { allowLocalBoards, forgetLocalBoards, loadLocalBoard, saveLocalBoard, su
 import { PANIC_FLAG, beginWipeEpoch, endWipeEpoch } from '../src/lib/appWipe';
 import { hkdfKey } from '../src/lib/kdf';
 import { webpPicture } from './boardPictures';
+import { installMemoryIdb } from './memoryIdb';
 
 const ROOM = 'channel-a';
 const ORIGINS = { local: 'local', prune: 'prune' };
-
-function installMemoryIdb() {
-  const data = new Map<string, unknown>();
-  const request = <T>(value: T) => {
-    const req: { result?: T; onsuccess?: () => void } = {};
-    queueMicrotask(() => { req.result = value; req.onsuccess?.(); });
-    return req;
-  };
-  const store = {
-    get: (key: string) => request(data.get(key)),
-    put: (value: unknown, key: string) => { data.set(key, value); return request(value); },
-    delete: (key: string) => { data.delete(key); return request(undefined); },
-  };
-  const db = { transaction: () => ({ objectStore: () => store }), close() {}, createObjectStore: () => store };
-  Object.defineProperty(globalThis, 'indexedDB', {
-    value: { open: () => request(db), deleteDatabase: () => { data.clear(); return request(undefined); } },
-    configurable: true,
-  });
-}
 
 beforeEach(() => {
   allowLocalBoards();
@@ -341,6 +323,22 @@ test('changes that keep coming in on a full board cannot make measuring take all
   assert.equal(limit.apply(refused, 'remote'), true, 'the freed room is found once the size is known');
 });
 
+test('many saves of a busy board do not put off its next measurement, and what fits after a clear is taken soon', () => {
+  const doc = guarded();
+  const { limit, clock } = counted(doc, 50_000, 250);
+  for (let i = 0; i < 9; i++) doc.getMap('records').set(`shape:big${i}`, bulky(`shape:big${i}`));
+  const refused = updateOf(doc, (source) => source.getMap('records').set('shape:more', bulky('shape:more')));
+  for (let i = 0; i < 600; i++) {
+    clock.at += 750;
+    limit.apply(updateOf(doc, (source) => source.getMap('records').set('shape:tick', shape('shape:tick'))), 'remote');
+    limit.encode();
+  }
+  doc.transact(() => { for (let i = 0; i < 9; i++) doc.getMap('records').delete(`shape:big${i}`); }, 'remote');
+  assert.ok(limit.settlesIn <= 5000, String(limit.settlesIn));
+  clock.at += 5000;
+  assert.equal(limit.apply(refused, 'remote'), true);
+});
+
 test('updates that wait for something missing cannot pile up in the document', () => {
   const doc = guarded();
   const limit = new BoardDocLimit(doc, 1_000_000, 25_000);
@@ -504,7 +502,8 @@ test('a board with a full picture budget still syncs, saves and exports', async 
   assert.ok(update.length > 16 * 1024 * 1024 - 700_000);
   assert.ok(update.length < BOARD_DOC_MAX_BYTES * 0.8, 'with room left for drawings');
   assert.ok(splitDocUpdate(new Uint8Array(BOARD_SYNC_MAX_BYTES)));
-  assert.ok(BOARD_SYNC_MAX_BYTES - BOARD_DOC_MAX_BYTES > 2_000_000, 'a document the others filled still fits a full sync with own drawings on top');
+  assert.ok(BOARD_JOIN_MAX_BYTES - BOARD_DOC_MAX_BYTES > 1_000_000, 'a newcomer takes a full board with drawings on top');
+  assert.ok(BOARD_SYNC_MAX_BYTES - BOARD_JOIN_MAX_BYTES > 1_000_000, 'a document the others filled still fits a full sync with own drawings on top');
   assert.ok('update' in parseBoardBackup(encodeBoardBackup(update)));
 });
 
