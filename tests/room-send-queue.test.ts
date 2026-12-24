@@ -29,7 +29,7 @@ async function relay(t: TestContext, limits?: ConstructorParameters<typeof Realt
   const db = { setAlarmListener() {}, nextAlarm: () => null, takeDueAlarms: () => [], storage: () => ({}) };
   const rooms: any = new RealtimeRooms(db as any, {}, 0, limits);
   const server = createServer();
-  const wss = rooms.listen(server, (req: any) => new Request(`http://local${req.url}`), async () => null);
+  const wss = rooms.listen(server, (req: any) => new Request(`http://local${req.url}`, { headers: req.headers['x-client'] ? { 'CF-Connecting-IP': req.headers['x-client'] } : {} }), async () => null);
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const clients: Client[] = [];
   t.after(async () => {
@@ -42,9 +42,9 @@ async function relay(t: TestContext, limits?: ConstructorParameters<typeof Realt
     wss.close();
     await new Promise(resolve => server.close(resolve));
   });
-  const join = async (key = token): Promise<Client> => {
+  const join = async (key = token, address = ''): Promise<Client> => {
     const known = new Set(rooms.unsent.keys());
-    const ws = new WebSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}/parties/whiteboard/${await accessChannel(key)}`);
+    const ws = new WebSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}/parties/whiteboard/${await accessChannel(key)}`, { headers: { 'x-client': address } });
     const client = { ws, received: [], code: null } as unknown as Client;
     clients.push(client);
     ws.on('error', () => {});
@@ -71,6 +71,16 @@ function throttle({ socket }: Client, bytesPerMs: number, chunkMs = 5) {
   };
   socket.on('data', limit);
   return () => { socket.off('data', limit); };
+}
+
+// Nothing leaves the server for this client until the returned function runs, whatever the system's buffers could take.
+function hold({ server }: Client) {
+  const calls: Parameters<WebSocket['send']>[] = [];
+  server.send = ((...args: Parameters<WebSocket['send']>) => { calls.push(args); }) as WebSocket['send'];
+  return () => {
+    delete (server as Partial<WebSocket>).send;
+    for (const args of calls) server.send(...args);
+  };
 }
 
 function skipTime(t: TestContext) {
@@ -247,3 +257,60 @@ for (const [when, lead] of [['newer', 0], ['older', 15_000]] as const) {
     assert.deepEqual(members.map(parts), [12, 12, 12, 12]);
   });
 }
+
+for (const [who, receivers, addresses] of [
+  ['a slow member stays', 1, ['192.0.2.1']],
+  ['members who share an address stay', 12, ['192.0.2.1']],
+  ['members with an address each stay', 12, Array.from({ length: 12 }, (_, n) => `192.0.2.${n + 1}`)],
+] as const) {
+  test(`${who} next to a client that spreads younger queues over many rooms`, async t => {
+    const { rooms, join, queued, held } = await relay(t, { ...ROOMY, totalBytes: 60 * MB });
+    const members: Client[] = [];
+    for (let n = 0; n < receivers; n++) members.push(await join(token, addresses[n % addresses.length]));
+    const hoarders: Client[] = [];
+    for (let n = 0; n < 16; n++) hoarders.push(await join(n.toString(16).repeat(63) + 'e', '198.51.100.1'));
+    const release = members.map(hold);
+    hoarders.forEach(hold);
+    let now = clock();
+    t.mock.method(performance, 'now', () => now);
+
+    for (let n = 0; n < 8; n++) {
+      const text = JSON.stringify({ n, text: 'A'.repeat(640_000) });
+      for (const { server } of members) rooms.queue(server, text);
+    }
+    now += 5000;
+    let n = 0;
+    const hoard = () => {
+      now += 100;
+      rooms.queue(hoarders[n % 16].server, JSON.stringify({ n: n++, text: 'A'.repeat(700_000) }));
+    };
+    while (rooms.unsentTotal < 59 * MB) hoard();
+    assert.ok(Math.min(...members.map(queued)) > Math.max(...hoarders.map(queued)));
+
+    while (hoarders.filter(held).length > 8) {
+      hoard();
+      assert.ok(rooms.unsentTotal <= 60 * MB);
+      assert.ok(members.every(held));
+    }
+    t.mock.restoreAll();
+    for (const go of release) go();
+    const parts = (client: Client) => client.received.filter(m => m.text).length;
+    await until(() => members.every(client => client.code !== null || parts(client) === 8), 30_000);
+    assert.deepEqual(members.map(parts), members.map(() => 8));
+  });
+}
+
+test('within one client the heaviest room pays, and in it the heaviest connection', async t => {
+  const { rooms, join, held } = await relay(t, { ...ROOMY, totalBytes: 20 * MB });
+  const [light, heavy, single] = [await join('e'.repeat(64)), await join('e'.repeat(64)), await join()];
+  for (const client of [light, heavy, single]) hold(client);
+  let now = clock();
+  t.mock.method(performance, 'now', () => now);
+  const text = (n: number) => JSON.stringify({ n, text: 'A'.repeat(MB) });
+  for (let n = 0; n < 4; n++) rooms.queue(light.server, text(n));
+  for (let n = 4; n < 10; n++) rooms.queue(heavy.server, text(n));
+  for (let n = 10; n < 18; n++) rooms.queue(single.server, text(n));
+  now += 1000;
+  for (let n = 18; held(heavy); n++) rooms.queue(single.server, text(n));
+  assert.deepEqual([light, heavy, single].map(held), [true, false, true]);
+});

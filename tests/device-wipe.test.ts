@@ -492,8 +492,10 @@ test('a tab that moved from a room to another page loses the room password in a 
   for (const event of ['pageshow', 'storage']) window.dispatchEvent(new Event(event));
   storageEvent(PANIC_FLAG, null);
   assert.equal(left().length, 5, 'nothing happens without a wipe');
-  storageEvent(PANIC_FLAG, String(Date.now()));
+  localStorage.setItem(PANIC_FLAG, String(Date.now()));
+  storageEvent(PANIC_FLAG, localStorage.getItem(PANIC_FLAG));
   assert.deepEqual(left(), ['unrelated']);
+  localStorage.removeItem(PANIC_FLAG);
 
   for (const wake of [() => window.dispatchEvent(new Event('pageshow')), () => document.dispatchEvent(new Event('visibilitychange')), () => storageEvent(DEVICE_MARK, 'x'), () => storageEvent(null, null)]) {
     room();
@@ -520,6 +522,50 @@ test('a tab that moved from a room to another page loses the room password in a 
   assert.deepEqual(left(), ['unrelated'], 'a page that loads during the wipe has no event to wait for');
   await settle();
   assert.equal(reloads, 0);
+});
+
+test('a page back from the browser cache leaves alone what the tab stored after the wipe', async () => {
+  const visit = (work: () => void) => { const stop = watchDeviceWipe(() => {}); work(); stop(); };
+  const wipeAndOpenRoom = () => {
+    wipeInAnotherTab();
+    visit(() => {
+      assert.equal(sessionStorage.getItem('chat-pw:old'), null);
+      for (const key of ['chat-pw:new', 'encrypt.click:chat-outbox:v1:new:x']) sessionStorage.setItem(key, 'secret');
+    });
+  };
+  const lateEvents = () => {
+    window.dispatchEvent(new Event('pageshow'));
+    storageEvent(PANIC_FLAG, String(Date.now()));
+    storageEvent(DEVICE_MARK, localStorage.getItem(DEVICE_MARK));
+    storageEvent(PANIC_FLAG, null);
+  };
+  const kept = () => ['chat-pw:new', 'encrypt.click:chat-outbox:v1:new:x'].map((key) => sessionStorage.getItem(key));
+
+  stops.push(sweepSessionOnWipe());
+  visit(() => sessionStorage.setItem('chat-pw:old', 'secret'));
+  wipeAndOpenRoom();
+  lateEvents();
+  assert.deepEqual(kept(), ['secret', 'secret'], 'an ordinary page');
+  assert.equal(reloads, 0);
+  stops.splice(0).forEach((stop) => stop());
+
+  for (const [path, drop] of ROOM_PAGES) {
+    sessionStorage.setItem('chat-pw:old', 'secret');
+    const page = roomPage(path, drop);
+    watch((stage) => page.run(stage));
+    // The room opened after the wipe runs in a document of its own, so only the storage it leaves behind is played here.
+    wipeInAnotherTab();
+    sessionStorage.removeItem('chat-pw:old');
+    sessionStorage.setItem(DEVICE_MARK, localStorage.getItem(DEVICE_MARK)!);
+    lateEvents();
+    await settle();
+    assert.deepEqual(kept(), ['secret', 'secret'], path);
+    assert.equal(page.state.cryptoKey, null);
+    assert.equal(reloads, 1, 'a page with the old room in memory still goes');
+    reloads = 0;
+    stops.splice(0).forEach((stop) => stop());
+    endWipeEpoch();
+  }
 });
 
 test('the sweep on ordinary pages stores nothing', () => {

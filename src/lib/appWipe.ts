@@ -183,12 +183,12 @@ export function watchDeviceWipe(cleanup: WipeCleanup): () => void {
  */
 export function sweepSessionOnWipe(): () => void {
   let known: string | null = null;
-  const check = (wiped = false) => {
+  const check = () => {
     try {
       const mark = localStorage.getItem(DEVICE_MARK);
       const noted = sessionStorage.getItem(DEVICE_MARK);
       const seen = noted ?? known;
-      if (wiped || flagged(() => localStorage) || (seen !== null && seen !== mark)) sweepSession();
+      if (flagged(() => localStorage) || (seen !== null && seen !== mark)) sweepSession();
       if (noted !== null && noted !== mark) {
         if (mark) sessionStorage.setItem(DEVICE_MARK, mark);
         else sessionStorage.removeItem(DEVICE_MARK);
@@ -197,20 +197,19 @@ export function sweepSessionOnWipe(): () => void {
     } catch {}
   };
   const onStorage = (event: StorageEvent) => {
-    if (event.key === PANIC_FLAG && event.newValue) check(true);
-    else if (event.key === DEVICE_MARK || event.key === null) check();
+    // Only a reason to look: a page back from the browser's cache gets the events of a wipe that ended long ago.
+    if (event.key === PANIC_FLAG || event.key === DEVICE_MARK || event.key === null) check();
   };
-  const onShow = () => check();
   const onVisible = () => {
     if (document.visibilityState === 'visible') check();
   };
   check();
   window.addEventListener('storage', onStorage);
-  window.addEventListener('pageshow', onShow);
+  window.addEventListener('pageshow', check);
   document.addEventListener('visibilitychange', onVisible);
   return () => {
     window.removeEventListener('storage', onStorage);
-    window.removeEventListener('pageshow', onShow);
+    window.removeEventListener('pageshow', check);
     document.removeEventListener('visibilitychange', onVisible);
   };
 }
@@ -267,6 +266,16 @@ export function dropRoomRecords(kind: 'chat' | 'whiteboard', roomId: string, cha
   } catch {}
 }
 
+// The tab noted the current mark, so what a wipe had to take from its session is gone and the rest was stored later.
+function sessionSettled(session: Storage): boolean {
+  try {
+    const mark = globalThis.localStorage.getItem(DEVICE_MARK);
+    return Boolean(mark) && session.getItem(DEVICE_MARK) === mark;
+  } catch {
+    return false;
+  }
+}
+
 /** Pass null for `local` when the wipe has `finished`, see `WipeStage`. */
 export function wipeRoomStorage(local: Storage | null, session: Storage) {
   wipeEpoch++;
@@ -274,6 +283,7 @@ export function wipeRoomStorage(local: Storage | null, session: Storage) {
     if (local) sweep(local, (key) => WIPE_LS_PREFIXES.some((p) => key.startsWith(p)));
   } catch {}
   try {
+    if (!local && sessionSettled(session)) return;
     sweep(session, (key) => matches(key, WIPE_SS_KEYS, WIPE_SS_PREFIXES));
   } catch {}
 }

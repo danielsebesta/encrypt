@@ -45,7 +45,7 @@ interface Message {
   readonly room: string;
   readonly data: Buffer;
   readonly at: number;
-  receivers: number;
+  readonly receivers: Map<string, number>;
 }
 
 interface Waiting {
@@ -59,8 +59,15 @@ interface Backlog {
   since: number;
 }
 
+// What one client keeps waiting in one room. A message it receives there on several connections counts once.
+interface ClientBacklog extends Backlog {
+  readonly client: string;
+}
+
 interface Outgoing extends Backlog {
   readonly room: string;
+  readonly client: string;
+  readonly holder: string;
   first?: Waiting;
   last?: Waiting;
   offset: number;
@@ -154,7 +161,7 @@ export class RealtimeRooms {
   private closing = false;
   private readonly unsent = new Map<WebSocket, Outgoing>();
   private unsentTotal = 0;
-  private readonly backlogs = new Map<string, Backlog>();
+  private readonly backlogs = new Map<string, ClientBacklog>();
   private latest: { text: string; message: Message } | null = null;
   private readonly sendLimits: typeof SEND_LIMITS;
 
@@ -202,7 +209,8 @@ export class RealtimeRooms {
   }
 
   attach(party: string, name: string, ws: WebSocket, client?: string) {
-    this.unsent.set(ws, { room: `${party}:${name}`, offset: 0, bytes: 0, since: 0, writing: false });
+    const room = `${party}:${name}`;
+    this.unsent.set(ws, { room, client: client ?? '', holder: `${client ?? ''} ${room}`, offset: 0, bytes: 0, since: 0, writing: false });
     const peer = this.connect(party, name, {
       send: data => this.queue(ws, data),
       close: (code, reason) => this.finish(ws, () => {
@@ -232,7 +240,7 @@ export class RealtimeRooms {
     const out = this.unsent.get(ws);
     if (!out) return;
     const message = this.share(out.room, text);
-    this.charge(message, (message.receivers++ === 0 ? message.data.length : 0) + this.sendLimits.messageBytes);
+    this.charge(out, message, 1);
     const entry: Waiting = { message };
     if (out.last) out.last.next = entry;
     else out.first = entry;
@@ -249,27 +257,42 @@ export class RealtimeRooms {
     if (this.latest?.text === text && this.latest.message.room === room) return this.latest.message;
     const data = Buffer.allocUnsafeSlow(Buffer.byteLength(text));
     data.write(text);
-    const message: Message = { room, data, at: performance.now(), receivers: 0 };
+    const message: Message = { room, data, at: performance.now(), receivers: new Map() };
     this.latest = { text, message };
     queueMicrotask(() => { this.latest = null; });
     return message;
   }
 
-  private charge({ room, at }: Message, bytes: number) {
-    this.unsentTotal += bytes;
-    let backlog = this.backlogs.get(room);
-    if (!backlog) this.backlogs.set(room, backlog = { bytes: 0, since: 0 });
-    count(backlog, bytes, at);
-    if (backlog.bytes === 0) this.backlogs.delete(room);
+  private charge({ client, holder }: Outgoing, { data, at, receivers }: Message, change: 1 | -1) {
+    const before = receivers.get(holder) ?? 0;
+    const others = receivers.size - (before ? 1 : 0);
+    const after = before + change;
+    if (after) receivers.set(holder, after);
+    else receivers.delete(holder);
+    const first = before === 0 || after === 0;
+    const overhead = this.sendLimits.messageBytes;
+    this.unsentTotal += change * ((first && others === 0 ? data.length : 0) + overhead);
+    let backlog = this.backlogs.get(holder);
+    if (!backlog) this.backlogs.set(holder, backlog = { client, bytes: 0, since: 0 });
+    count(backlog, change * ((first ? data.length : 0) + overhead), at);
+    if (backlog.bytes === 0) this.backlogs.delete(holder);
   }
 
-  // The room that has kept the most bytes waiting for the longest pays, and in it the receiver that has done so. Size alone
-  // would pick members who read a burst, age or reading speed alone a slow member with little waiting. Client addresses
-  // play no part: behind a proxy everyone can share one.
+  // The client that has kept the most bytes waiting for the longest pays, with its heaviest room and there its heaviest
+  // connection. Size alone would pick members who read a burst, age or reading speed alone a slow member with little waiting,
+  // the room alone an honest one next to a client that spreads over many. Behind a proxy that hides addresses everyone
+  // is one client, and the room decides.
   private makeRoom() {
     while (this.unsentTotal > this.sendLimits.totalBytes) {
-      const room = heaviest(this.backlogs);
-      const ws = heaviest([...this.unsent].filter(([, out]) => out.room === room));
+      const clients = new Map<string, Backlog>();
+      for (const { client, bytes, since } of this.backlogs.values()) {
+        const sum = clients.get(client);
+        if (sum) { sum.bytes += bytes; sum.since += since; }
+        else clients.set(client, { bytes, since });
+      }
+      const client = heaviest(clients);
+      const holder = heaviest([...this.backlogs].filter(([, backlog]) => backlog.client === client));
+      const ws = heaviest([...this.unsent].filter(([, out]) => out.holder === holder));
       if (!ws) return;
       this.drop(ws);
     }
@@ -328,7 +351,7 @@ export class RealtimeRooms {
     out.first = next;
     if (!next) out.last = undefined;
     count(out, -message.data.length - this.sendLimits.messageBytes, message.at);
-    this.charge(message, -(--message.receivers === 0 ? message.data.length : 0) - this.sendLimits.messageBytes);
+    this.charge(out, message, -1);
   }
 
   private forget(ws: WebSocket) {
