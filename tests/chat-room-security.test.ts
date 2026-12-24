@@ -3,17 +3,21 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import {
-  AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, ConnectionClients, JoinChallenge, LiveSyncInbox, autoPreviewAllowed, isContent,
-  liveExpiry, messageTime, messageTtl, relayedContentOk, previewableImage, screenSyncItems, stampPayload, validPayload,
+  AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, ConnectionClients, JoinChallenge, LiveSyncInbox, autoPreviewAllowed, claimedClient, isContent,
+  liveExpiry, messageTime, messageTtl, relayedContentOk, previewableImage, screenSyncItems, speaksForClient, stampPayload, validPayload,
 } from '../src/lib/chatProtocol';
-import { generateSigningIdentity, signPayload } from '../src/lib/roomSignature';
+import { generateSigningIdentity, idNonce, idTag, ownedId, ownsId, signPayload, signerTag } from '../src/lib/roomSignature';
 import { MAX_OFFERS_PER_WINDOW, OFFER_WINDOW_MS, RateWindow, admitCallClient } from '../src/lib/callCrypto';
 import { newPresenceState, presenceDeparture } from '../src/lib/chatPresence';
-import { CappedMap, CappedSet, ReplayWindow } from '../src/lib/roomAccess';
+import { CappedMap, CappedSet, ReplayWindow, accessChannel } from '../src/lib/roomAccess';
 import { beginWipeEpoch, endWipeEpoch, getWipeEpoch, isWipeInProgress, wipedSince } from '../src/lib/appWipe';
-import { outboxStorageKey, writeSealedOutbox } from '../src/lib/chatOutbox';
+import { outboxStorageKey, readSealedOutbox, writeSealedOutbox } from '../src/lib/chatOutbox';
 import { aliasName, parseAlias } from '../src/lib/alias';
-import { validMessageRef } from '../src/lib/chatReactions';
+import { ReactionBook, validMessageRef } from '../src/lib/chatReactions';
+import { isDuplicateMemberNotice, memberEventId } from '../src/lib/chatMemberEvents';
+import { ForwardSecrecySession, validEphemeralKey } from '../src/lib/chatRatchet';
+import { validKemKey } from '../src/lib/hybridKem';
+import ChatRelay from '../party/chat';
 import { validVoiceDuration } from '../src/lib/voiceMessage';
 import { normalizeChatMode, roomLookup, roomPasswordOk } from '../src/lib/chatRoomSettings';
 
@@ -41,6 +45,8 @@ function load(names: string[], scope: Record<string, unknown>): Record<string, a
 }
 
 const noop = () => {};
+const hex = (name: string) => Buffer.from(name).toString('hex').padEnd(16, '0').slice(0, 16);
+const own = (signer: string, name: string) => ownedId(signer, hex(name));
 function gate() {
   let open = () => {};
   const wait = new Promise<void>((resolve) => { open = resolve; });
@@ -59,8 +65,8 @@ function memoryStorage() {
 function inbox() {
   const stored: string[] = [];
   const scope: any = {
-    validPayload, isContent, relayedContentOk, liveExpiry, messageTime, messageTtl, validMessageRef, validVoiceDuration,
-    channelId: 'room', replay: new ReplayWindow(), connectionClients: new ConnectionClients(), clientSigners: new Map(),
+    validPayload, isContent, claimedClient, speaksForClient, ownsId, relayedContentOk, liveExpiry, messageTime, messageTtl, validMessageRef, validVoiceDuration,
+    channelId: 'room', replay: new ReplayWindow(), connectionClients: new ConnectionClients(),
     seenMessageIds: new Set(), burnedIds: new Set(), pendingBurns: new Map(), previewAborts: new Map(), messages: [],
     MAX_BURNED: 100, MAX_PENDING_BURNS: 3, MAX_PENDING_BURN_SIGNERS: 8, mySignerId: 'me', roomIdentity: { publicKey: 'me' },
     fsSession: null, burnConfirmMsg: null, roomConfig: { mode: 'live' }, roomTtl: 0, trusted: new Set(['alice', 'me']),
@@ -79,11 +85,11 @@ function inbox() {
     genId: () => 'generated',
   };
   const fns = load([
-    'processSigned', 'bindClient', 'seenKey', 'burnKey', 'noteBurned', 'freeMessageId', 'wasBurned', 'applyBurn', 'removeBurnedMessage',
+    'processSigned', 'seenKey', 'burnKey', 'noteBurned', 'wasBurned', 'applyBurn', 'removeBurnedMessage',
     'normalizeWhiteboardInvite', 'addWhiteboardInviteMessage',
   ], scope);
   const deliver = (signer: string, value: Record<string, unknown>, conn?: string) => {
-    const parsed = { ...JSON.parse(stampPayload(JSON.stringify({ nick: signer, ...value }), 'room')), _pk: signer };
+    const parsed = { ...JSON.parse(stampPayload(JSON.stringify({ nick: signer, conn, ...value }), 'room')), _pk: signer };
     return fns.processSigned(parsed, { fromHistory: false, origin: null, signed: 'signed', conn });
   };
   const texts = () => scope.messages.map((msg: any) => msg.text);
@@ -91,88 +97,377 @@ function inbox() {
 }
 
 const message = (id: string, text: string, extra: Record<string, unknown> = {}) => ({ type: 'chat-message', id, text, createdAt: Date.now(), ...extra });
+const says = (signer: string, id: string, text: string, extra: Record<string, unknown> = {}) => message(own(signer, id), text, extra);
 
-test('a member reusing a message id neither hides nor replaces the first one', async () => {
+test('an id counts only from the signer it was made by', async () => {
   const { scope, stored, deliver, texts } = inbox();
-  await deliver('mallory', message('shared', 'first by mallory'));
-  await deliver('alice', message('shared', 'alice'));
-  await deliver('alice', message('shared', 'alice again'));
-  assert.deepEqual(texts(), ['first by mallory', 'alice']);
-  assert.equal(new Set(scope.messages.map((msg: any) => msg.id)).size, 2);
-  assert.equal(scope.messages[1].ref, 'shared');
-  assert.ok(validMessageRef(scope.messages[1].id));
-  assert.deepEqual(stored, ['shared', scope.messages[1].id]);
+  await deliver('mallory', says('alice', 'shared', 'copied before', { createdAt: 1 }));
+  await deliver('alice', says('alice', 'shared', 'alice'));
+  await deliver('alice', says('alice', 'shared', 'alice again'));
+  await deliver('mallory', says('alice', 'shared', 'copied after'));
+  for (const id of [undefined, 'shared', hex('shared'), `${own('mallory', 'a')}0`, own('mallory', 'a').toUpperCase()]) {
+    assert.equal(await deliver('mallory', message(id as string, 'free-form')), false);
+  }
+  for (const type of ['reaction', 'message-burn']) await deliver('mallory', { type, id: own('alice', type), target: own('alice', 'shared'), emoji: '👍' });
+  assert.deepEqual(texts(), ['alice']);
+  assert.equal(scope.messages[0].id, own('alice', 'shared'));
+  assert.deepEqual(stored, [own('alice', 'shared')]);
+  assert.deepEqual(scope.reactions, []);
 
-  await deliver('alice', { type: 'message-burn', id: 'burn', target: 'shared' });
-  assert.deepEqual(texts(), ['first by mallory'], 'a burn removes only what its author sent');
+  await deliver('mallory', { type: 'message-burn', id: own('mallory', 'burn'), target: own('alice', 'shared') });
+  assert.deepEqual(texts(), ['alice'], 'only its author can burn it');
+  await deliver('alice', { type: 'message-burn', id: own('alice', 'burn'), target: own('alice', 'shared') });
+  assert.deepEqual(texts(), []);
 });
 
-test('reactions are stored apart from messages that use the same id', async () => {
+test('a message repeated after the duplicate memory forgot it does not get a second row', async () => {
+  const { scope, deliver, texts } = inbox();
+  await deliver('alice', says('alice', 'a', 'once'));
+  scope.seenMessageIds.clear();
+  await deliver('alice', says('alice', 'a', 'twice'));
+  assert.deepEqual(texts(), ['once']);
+});
+
+test('ids commit to both halves of a real signer id and fit every place they are used', async () => {
+  const [alice, mallory] = await Promise.all([generateSigningIdentity(), generateSigningIdentity()]);
+  const id = own(alice.publicKey, 'a');
+  assert.ok(ownsId(alice.publicKey, id) && validMessageRef(id) && id.length <= 64);
+  assert.equal(ownsId(mallory.publicKey, id), false);
+  const [ed, pq] = alice.publicKey.split('.');
+  const [otherEd, otherPq] = mallory.publicKey.split('.');
+  assert.equal(ownsId(`${ed}.${otherPq}`, id), false);
+  assert.equal(ownsId(`${otherEd}.${pq}`, id), false);
+  assert.equal(idTag(id), signerTag(alice.publicKey));
+  assert.equal(ownedId(alice.publicKey, idNonce(id)), id);
+  for (const value of [undefined, null, 1, '', idNonce(id), idTag(id)]) assert.equal(ownsId(alice.publicKey, value), false);
+});
+
+test('rows, replies, reactions and stored entries stay together across a reload', async () => {
+  const live = inbox();
+  const storage = memoryStorage();
+  const attach = (box: ReturnType<typeof inbox>) => {
+    Object.assign(box.scope, {
+      localStorage: storage, localHistoryKey: 'k', localKey: {}, cryptoKey: {}, localHistoryLoaded: false, LOCAL_HISTORY_LIMIT: 100, getWipeEpoch, wipedSince,
+      shouldKeepParticipantHistory: () => true, scrollToBottom: noop, sealLocal: async (_key: unknown, _id: string, text: string) => text,
+      openLocal: async (_key: unknown, _id: string, text: string) => text, reactionBook: new ReactionBook(), reactionLog: [], REACTION_LOG_LIMIT: 10, reactionTick: 0,
+    });
+    delete box.scope.applyReaction;
+    Object.assign(box.scope, load(['readLocalHistory', 'writeLocalHistory', 'storeLocalSigned', 'forgetLocalMessage', 'applyReaction'], box.scope));
+    const { processSigned, restoreLocalHistory } = load([
+      'processSigned', 'seenKey', 'burnKey', 'noteBurned', 'wasBurned', 'applyBurn', 'removeBurnedMessage', 'restoreLocalHistory',
+    ], box.scope);
+    const send = async (signer: string, value: Record<string, unknown>) => {
+      const parsed = { ...JSON.parse(stampPayload(JSON.stringify({ nick: signer, ...value }), 'room')), _pk: signer };
+      await processSigned(parsed, { fromHistory: false, origin: null, signed: JSON.stringify(parsed) });
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    return { restoreLocalHistory, send };
+  };
+  const first = attach(live);
+  const target = own('alice', 'x');
+  await first.send('alice', message(target, 'original', { createdAt: 2000 }));
+  await first.send('mallory', message(target, 'copy', { createdAt: 1999 }));
+  await first.send('mallory', says('mallory', 'x', 'same nonce', { createdAt: 1999 }));
+  await first.send('bob', says('bob', 'r', 'reply', { createdAt: 3000, replyTo: target }));
+  await first.send('bob', { type: 'reaction', id: own('bob', 'e'), target, emoji: '👍' });
+
+  const second = inbox();
+  const reloaded = attach(second);
+  await reloaded.restoreLocalHistory();
+  assert.deepEqual(second.texts(), ['same nonce', 'original', 'reply']);
+  assert.equal(second.scope.messages.find((msg: any) => msg.id === second.scope.messages[2].replyTo).text, 'original');
+  assert.equal(second.scope.reactionBook.summary(target, 'me')[0].count, 1);
+
+  await reloaded.send('mallory', { type: 'message-burn', id: own('mallory', 'b'), target: own('mallory', 'x') });
+  const kept = () => JSON.parse(storage.getItem('k')!).map((item: any) => item.id);
+  assert.deepEqual(kept(), [target, own('bob', 'r'), `reaction:bob:${own('bob', 'e')}`]);
+  await reloaded.send('alice', { type: 'message-burn', id: own('alice', 'b'), target });
+  assert.deepEqual(kept(), [own('bob', 'r'), `reaction:bob:${own('bob', 'e')}`]);
+  const third = inbox();
+  await attach(third).restoreLocalHistory();
+  assert.deepEqual(third.texts(), ['reply']);
+});
+
+test('one member cannot use up the replay id of another', async () => {
+  for (const origin of ['sync', null] as const) {
+    const { scope, texts } = inbox();
+    const { processSigned } = load(['processSigned', 'seenKey', 'burnKey', 'wasBurned'], scope);
+    const genuine = { ...JSON.parse(stampPayload(JSON.stringify(says('alice', 'a', 'hello')), 'room')), _pk: 'alice' };
+    const hostile = { ...JSON.parse(stampPayload(JSON.stringify({ type: 'x' }), 'room')), _id: genuine._id, _pk: 'mallory' };
+    await processSigned(hostile, { fromHistory: false, origin: null });
+    const context = { fromHistory: origin === 'sync', origin, signed: 'signed' };
+    await processSigned({ ...genuine }, context);
+    scope.seenMessageIds.clear();
+    await processSigned({ ...genuine }, context);
+    assert.deepEqual(texts(), ['hello']);
+  }
+});
+
+test('reactions are stored apart from messages', async () => {
   const { scope, stored, deliver } = inbox();
-  await deliver('mallory', { type: 'reaction', id: 'next', target: 'x', emoji: '👍' });
-  await deliver('alice', message('next', 'hello'));
+  await deliver('mallory', { type: 'reaction', id: own('mallory', 'next'), target: 'x', emoji: '👍' });
+  await deliver('alice', says('alice', 'next', 'hello'));
   assert.equal(scope.messages.length, 1);
-  assert.deepEqual(stored, ['reaction:mallory:next', 'next']);
+  assert.deepEqual(stored, [`reaction:mallory:${own('mallory', 'next')}`, own('alice', 'next')]);
 });
 
 test('a burn that arrives first holds only for its own author', async () => {
   const { scope, deliver, texts } = inbox();
-  await deliver('mallory', { type: 'message-burn', id: 'b1', target: 'a1' });
-  await deliver('alice', message('a1', 'kept'));
+  const burn = (signer: string, id: string, target: string) => deliver(signer, { type: 'message-burn', id: own(signer, id), target });
+  await burn('mallory', 'b1', own('alice', 'a1'));
+  await deliver('alice', says('alice', 'a1', 'kept'));
   assert.deepEqual(texts(), ['kept']);
 
-  await deliver('alice', { type: 'message-burn', id: 'b2', target: 'a2' });
-  await deliver('alice', message('a2', 'burned before it arrived'));
-  await deliver('mallory', { type: 'message-burn', id: 'b3', target: 'a3' });
-  await deliver('alice', message('a3', 'view once, already opened', { once: true }));
+  await burn('alice', 'b2', own('alice', 'a2'));
+  await deliver('alice', says('alice', 'a2', 'burned before it arrived'));
+  await burn('mallory', 'b3', own('alice', 'a3'));
+  await deliver('alice', says('alice', 'a3', 'view once, already opened', { once: true }));
   assert.deepEqual(texts(), ['kept']);
 
-  for (let i = 0; i < 10; i++) await deliver('mallory', { type: 'message-burn', id: `flood${i}`, target: `t${i}` });
+  for (let i = 0; i < 10; i++) await burn('mallory', `flood${i}`, `t${i}`);
   assert.equal(scope.pendingBurns.size, 3);
 });
 
 test('the room lifetime and a sane creation time apply to every received message', async () => {
   const { scope, deliver } = inbox();
   scope.roomTtl = 300;
-  await deliver('alice', message('a', 'no ttl', { ttl: 0 }));
-  await deliver('alice', message('b', 'long ttl', { ttl: 86400 }));
-  await deliver('alice', message('c', 'ahead', { createdAt: Date.now() + 20_000 }));
+  await deliver('alice', says('alice', 'a', 'no ttl', { ttl: 0 }));
+  await deliver('alice', says('alice', 'b', 'long ttl', { ttl: 86400 }));
+  await deliver('alice', says('alice', 'c', 'ahead', { createdAt: Date.now() + 20_000 }));
   assert.deepEqual(scope.messages.map((msg: any) => msg.ttl), [300, 300, 300]);
   assert.ok(scope.messages.every((msg: any) => msg.time <= Date.now()));
 });
 
+const signal = (signer: string, name: string) => ({ type: 'call-signal', from: own(signer, name), action: 'join' });
+
 test('one connection cannot speak for a second client id', async () => {
   const { scope, deliver } = inbox();
-  const signal = (from: string) => ({ type: 'call-signal', from, action: 'join' });
-  await deliver('alice', signal('first'), 'tag');
-  assert.equal(await deliver('alice', signal('second'), 'tag'), false);
-  await deliver('alice', signal('first'), 'tag');
+  await deliver('alice', signal('alice', 'first'), 'tag');
+  assert.equal(await deliver('alice', signal('alice', 'second'), 'tag'), false);
+  await deliver('alice', signal('alice', 'first'), 'tag');
   await scope.callSignals;
-  assert.deepEqual(scope.handled, ['first', 'first']);
-  assert.equal(scope.clientSigners.has('second'), false);
+  assert.deepEqual(scope.handled, [own('alice', 'first'), own('alice', 'first')]);
+  assert.equal(scope.connectionClients.depart('tag'), own('alice', 'first'));
 });
 
 test('a replayed frame does not move a client id to the replaying connection', async () => {
+  const parsed = { ...JSON.parse(stampPayload(JSON.stringify({ ...signal('alice', 'id'), conn: 'real', nick: 'alice' }), 'room')), _pk: 'alice' };
+  for (const seenFirst of [true, false]) {
+    const { scope } = inbox();
+    const { processSigned } = load(['processSigned', 'seenKey'], scope);
+    const receive = (conn?: string) => processSigned({ ...parsed }, { fromHistory: false, origin: null, conn });
+    if (seenFirst) await receive('real');
+    assert.equal(await receive('replayer'), false);
+    assert.equal(await receive(), false, 'a frame the relay names no connection for is refused too');
+    if (!seenFirst) await receive('real');
+    assert.equal(scope.connectionClients.depart('replayer'), undefined);
+    assert.equal(scope.connectionClients.depart('real'), own('alice', 'id'), 'the refused copy does not block the original');
+  }
+});
+
+async function presentRoom() {
+  const box = inbox();
+  const { scope } = box;
+  const [self, peer] = await Promise.all(['me', 'alice'].map((signer) => ForwardSecrecySession.create({
+    channel: 'room', self: { pk: signer, clientId: own(signer, 'id') }, secret: new Uint8Array(32), send: async () => {},
+  })));
+  Object.assign(scope, {
+    fsSession: self, validEphemeralKey, validKemKey, liveClients: new Map(), leaveTimers: new Map(), members: new Map(), sweepTypers: noop,
+    TYPING_HOLD_MS: 1, MEMBER_LEAVE_GRACE_MS: 1000, addOnlineUser: noop, refreshOnline: noop, sendPresence: async () => {}, left: [] as string[],
+    liveSync: { left: (signer: string) => scope.left.push(signer), request: noop }, sendMemberEvent: noop,
+  });
+  Object.assign(scope, load(['fsMember', 'clientArrived', 'clientDeparted', 'onMemberLeft'], scope));
+  const presence = (signer: string, name: string, tag: string, owner = signer) =>
+    box.deliver(signer, { type: 'presence', clientId: own(owner, name), fs: peer.publicKey, kem: peer.kemPublicKey }, tag);
+  const depart = (tag: string) => scope.onMemberLeft(scope.connectionClients.depart(tag));
+  const close = () => {
+    self.destroy();
+    peer.destroy();
+    for (const timer of scope.leaveTimers.values()) clearTimeout(timer);
+  };
+  return { ...box, presence, depart, close };
+}
+
+test('a member who announces the client id of another first does not lock its owner out', async () => {
+  const { scope, deliver, presence, close } = await presentRoom();
+  const from = own('alice', 'id');
+  for (const type of ['verify', 'verify-ack', 'presence', 'fs-key', 'chat-sync']) {
+    assert.equal(await deliver('mallory', { type, clientId: from }, 'mallory-tag'), false, type);
+    assert.equal(await deliver('alice', { type }, 'alice-tag'), false, `${type} without a client id`);
+  }
+  assert.equal(await deliver('mallory', { type: 'call-signal', from, action: 'join' }, 'mallory-tag'), false);
+  assert.equal(scope.liveClients.size, 0);
+  await presence('alice', 'id', 'alice-tag');
+  assert.deepEqual([...scope.liveClients], [['alice', new Set([own('alice', 'id')])]]);
+  close();
+});
+
+test('a departure is attributed however many client ids another member went through', async () => {
+  const { scope, deliver, presence, depart, close } = await presentRoom();
+  await presence('alice', 'id', 'alice-tag');
+  for (let i = 0; i < 4200; i++) {
+    await deliver('mallory', { ...signal('mallory', `m${i}`) }, `m${i}`);
+    if (i < 4170) scope.connectionClients.depart(`m${i}`);
+  }
+  await depart('alice-tag');
+  assert.equal(scope.liveClients.get('alice').size, 0);
+  assert.ok(scope.leaveTimers.has('alice'));
+  assert.deepEqual(scope.left, ['alice']);
+  close();
+});
+
+test('a presence asking for a missing chain key reaches the member it names', async () => {
+  const [me, other] = await Promise.all([generateSigningIdentity(), generateSigningIdentity()]);
+  const { scope, deliver, close } = await presentRoom();
+  const session = scope.fsSession;
+  const wanted: string[] = [];
+  scope.roomIdentity = me;
+  scope.fsSession = { memberWants: async (member: any) => { wanted.push(member.clientId); }, memberSeen: async () => {} };
+  const ask = (want: unknown[]) => deliver('alice', { type: 'presence', clientId: own('alice', 'id'), fs: session.publicKey, kem: session.kemPublicKey, want }, 'tag');
+  await ask([other.publicKey]);
+  assert.deepEqual(wanted, []);
+  await ask([other.publicKey, me.publicKey]);
+  assert.deepEqual(wanted, [own('alice', 'id')]);
+  assert.equal(await ask([me.publicKey.split('.')[0]]), false);
+  scope.fsSession = session;
+  close();
+});
+
+function relay(name: string) {
+  const connections: any[] = [];
+  const room = new ChatRelay({
+    name, env: {}, getConnections: () => connections,
+    storage: { get: async () => undefined, put: async () => {}, setAlarm: async () => {}, deleteAll: async () => {} } as any,
+  });
+  const connect = (id: string) => {
+    const conn: any = { id, state: null, sent: [] as any[], setState(state: unknown) { this.state = state; }, send(text: string) { this.sent.push(JSON.parse(text)); }, close: noop };
+    connections.push(conn);
+    room.onConnect(conn);
+    return conn;
+  };
+  return { room, connect };
+}
+
+test('the relay repeats an id for each connection once and tells a connection its own tag', async () => {
+  const token = 'a'.repeat(64);
+  const { room, connect } = relay(await accessChannel(token));
+  const [mallory, alice, bob] = ['m', 'a', 'b'].map(connect);
+  for (const conn of [mallory, alice, bob]) await room.onMessage(JSON.stringify({ type: 'join', token, config: { mode: 'live', authMode: 'password', v: 3 } }), conn);
+  const id = await memberEventId('room', 'left', 'someone');
+  const send = (conn: any, payload: string) => room.onMessage(JSON.stringify({ type: 'message', id, payload }), conn);
+  await send(mallory, 'x'.repeat(16));
+  await send(alice, 'y'.repeat(16));
+  await send(alice, 'z'.repeat(16));
+  const got = bob.sent.filter((frame: any) => frame.type === 'message');
+  assert.deepEqual(got.map((frame: any) => frame.payload[0]), ['x', 'y']);
+  assert.deepEqual(got.map((frame: any) => frame.from), [mallory, alice].map((conn) => conn.sent[0].tag));
+  assert.equal(alice.sent.filter((frame: any) => frame.type === 'ack').length, 2);
+  for (const conn of [mallory, alice, bob]) room.onClose(conn);
+});
+
+test('control frames carry the tag of the connection they leave on', async () => {
+  const sent: any[] = [];
+  const sealing = gate();
+  const scope: any = {
+    cryptoKey: {}, connTag: '', onConnTag: noop, genId: () => hex('nonce'),
+    ws: { readyState: 1, send: (text: string) => sent.push(JSON.parse(JSON.parse(text).payload)) },
+    encryptMessage: async (_key: unknown, text: string) => { await sealing.wait; return text; },
+  };
+  const { sendEncryptedControl, readConnTag } = load(['sendEncryptedControl', 'readConnTag'], scope);
+  await sendEncryptedControl({ type: 'presence' });
+  assert.equal(sent.length, 0);
+  readConnTag({ data: JSON.stringify({ type: 'init', tag: 'one' }) });
+  assert.equal(scope.connTag, 'one');
+  const stale = sendEncryptedControl({ type: 'presence' });
+  scope.connTag = 'two';
+  sealing.open();
+  await stale;
+  assert.equal(sent.length, 0, 'the connection changed while the frame was sealed');
+  await sendEncryptedControl({ type: 'presence' });
+  assert.deepEqual(sent, [{ type: 'presence', conn: 'two' }]);
+});
+
+test('nothing is announced on a connection before its tag is known', async () => {
+  const listeners: Record<string, (event?: any) => unknown> = {};
+  const announced: string[] = [];
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const scope: any = {
+    PartySocket: class { addEventListener(type: string, run: () => unknown) { listeners[type] = run; } }, window: { location: { host: 'h' } }, partyHost: '',
+    channelId: 'c', cryptoKey: {}, fsSession: null, ws: null, verifying: false, serverConnectStartedAt: 0, connected: false, joinedRoom: true, connTag: '', onConnTag: noop,
+    inbound: Promise.resolve(), heartbeatInterval: undefined, setInterval: () => 0, callActive: false, serverLatencyMs: null, recordServerLatencySample: noop,
+    scheduleMediaKeyRotation: noop, sendServerPing: noop, restartDisconnectedPeers: noop, flushOutbox: noop, requeueInflight: noop, noteSocketGone: noop,
+    resetPresence: noop, updateServerQuality: noop, handleServerMessage: noop, announceJoined: async () => { announced.push(scope.connTag); },
+  };
+  load(['connectWs', 'readConnTag'], scope).connectWs();
+  for (const tag of ['one', 'two']) {
+    const before = announced.length;
+    void listeners.open();
+    await settle();
+    assert.equal(announced.length, before);
+    listeners.message({ data: JSON.stringify({ type: 'init', tag }) });
+    await settle();
+    listeners.close({ code: 1006 });
+    assert.equal(scope.connTag, '');
+  }
+  assert.deepEqual(announced, ['one', 'two']);
+});
+
+test('an unsent message kept under a foreign or older id is sent under an id of its own', async () => {
+  const storage = memoryStorage();
+  const now = Date.now();
+  const mine = own('me', 'mine');
+  const entry = (id: string) => ({ id, text: id, createdAt: now, ttl: 0 });
+  await writeSealedOutbox(storage as any, 'r', 'c', [entry(mine), entry(own('old-key', 'x')), entry('0123456789abcdef')], async (text) => text);
+  const scope: any = {
+    sessionStorage: storage, channelId: 'c', roomId: 'r', cryptoKey: {}, outboxRestoredFor: '', readSealedOutbox, decryptMessage: async (_key: unknown, text: string) => text,
+    ownsId, ownedId, mySignerId: 'me', genId: () => Math.random().toString(16).slice(2).padEnd(16, '0').slice(0, 16), burnedIds: new Set(), seenMessageIds: new Set(),
+    messages: [], outbox: [], aliasWire: noop, alias: {}, nickname: null, identity: {}, myInitials: '', scrollToBottom: noop, flushOutbox: noop, persistOutboxSoon: noop,
+  };
+  await load(['restoreOutbox', 'genMessageId', 'seenKey', 'burnKey', 'cancelled'], scope).restoreOutbox();
+  assert.equal(scope.outbox.length, 3);
+  assert.equal(scope.outbox[0].id, mine);
+  assert.ok(scope.outbox.every((payload: any) => ownsId('me', payload.id)));
+  assert.deepEqual(scope.messages.map((msg: any) => msg.id), scope.outbox.map((payload: any) => payload.id));
+});
+
+test('the relay sees no part of an id that names its signer', () => {
+  const sent: any[] = [];
+  const acked: string[] = [];
+  const scope: any = {
+    netOffline: false, joinedRoom: true, idNonce, ownedId, mySignerId: 'alice', onRelayAck: (id: string) => acked.push(id),
+    ws: { readyState: 1, send: (text: string) => sent.push(JSON.parse(text)) },
+  };
+  const { transmit, handleServerMessage } = load(['transmit', 'handleServerMessage'], scope);
+  transmit('wire', own('alice', 'a'), 1);
+  assert.equal(sent[0].id, hex('a'));
+  handleServerMessage({ data: JSON.stringify({ type: 'ack', id: sent[0].id }) });
+  assert.deepEqual(acked, [own('alice', 'a')]);
+});
+
+test('a member notice is not held back by another under a guessed id', async () => {
   const { scope } = inbox();
-  const parsed = { ...JSON.parse(stampPayload(JSON.stringify({ type: 'call-signal', from: 'alice-id', action: 'join', nick: 'alice' }), 'room')), _pk: 'alice' };
-  const { processSigned } = load(['processSigned', 'bindClient', 'seenKey'], scope);
-  await processSigned({ ...parsed }, { fromHistory: false, origin: null, conn: 'real' });
-  await processSigned({ ...parsed }, { fromHistory: false, origin: null, conn: 'replayer' });
-  assert.equal(scope.connectionClients.depart('replayer'), undefined);
-  assert.equal(scope.connectionClients.depart('real'), 'alice-id');
+  Object.assign(scope, { recentMemberNotices: [], isDuplicateMemberNotice, memberEventText: (parsed: any) => `${parsed.kind} ${parsed.name}` });
+  delete scope.applyMemberEvent;
+  const { applyMemberEvent } = load(['applyMemberEvent', 'memberEventSubject'], scope);
+  const nonce = await memberEventId('room', 'left', 'carol');
+  const notice = (signer: string, name: string) => applyMemberEvent(ownedId(signer, nonce), { kind: 'left', name, createdAt: Date.now() }, signer, signer);
+  notice('mallory', 'nobody');
+  notice('alice', 'carol');
+  notice('bob', 'carol');
+  assert.deepEqual(scope.messages.map((msg: any) => msg.text), ['left nobody', 'left carol']);
 });
 
 test('a board invite names its signer and flags an unknown key', async () => {
   const { scope, deliver } = inbox();
-  await deliver('mallory', { type: 'whiteboard-invite', id: 'w', roomId: 'chat-board', password: 'secret' });
+  await deliver('mallory', { type: 'whiteboard-invite', id: own('mallory', 'w'), roomId: 'chat-board', password: 'secret' });
   assert.equal(scope.messages[0].pk, 'mallory');
   assert.equal(scope.messages[0].keyWarning, true);
 });
 
 test('a rename from an untrusted key flags its messages and leaves the member list alone', async () => {
   const { scope, deliver } = inbox();
-  await deliver('mallory', message('m', 'hi'));
-  await deliver('mallory', { type: 'whiteboard-invite', id: 'w', roomId: 'chat-board', password: 'secret' });
+  await deliver('mallory', says('mallory', 'm', 'hi'));
+  await deliver('mallory', { type: 'whiteboard-invite', id: own('mallory', 'w'), roomId: 'chat-board', password: 'secret' });
   scope.onlineUsers = [{ key: 'alice', name: 'alice' }];
   await deliver('mallory', { type: 'rename', nick: 'alice' });
   assert.deepEqual(scope.onlineUsers, [{ key: 'alice', name: 'alice' }]);
@@ -370,7 +665,7 @@ test('losing the connection forgets who is present', () => {
 test('history from a member no join was exchanged with is not even decrypted', async () => {
   let opened = 0;
   const identity = await generateSigningIdentity();
-  const item = await signPayload(identity, stampPayload(JSON.stringify({ type: 'chat-message', id: 'h', text: 'old' }), 'room'));
+  const item = await signPayload(identity, stampPayload(JSON.stringify({ type: 'chat-message', id: own(identity.publicKey, 'h'), text: 'old' }), 'room'));
   let items = [item];
   const applied: string[] = [];
   const scope: any = {
@@ -396,7 +691,7 @@ function call() {
   const log: string[] = [];
   const scope: any = {
     clientId: 'me', CALL_ID: 'call', isCallPublicKey: () => true, callDebug: noop, shortPeerId: String, admitCallClient,
-    callParticipants: new Set(), callPeerMap: new Map(), pendingIce: new Map(), clientSigners: new Map(), MAX_CALL_PEERS: 16,
+    callParticipants: new Set(), callPeerMap: new Map(), pendingIce: new Map(), signerTag, idTag, MAX_CALL_PEERS: 16,
     MAX_PENDING_ICE_PER_PEER: 64, callActive: false, callNoticeDismissed: false, activeCallNotice: null,
     senderInfo: () => ({ name: 'n' }), noteCallParticipant: (id: string) => scope.callParticipants.add(id),
     ensureCallPeer: (id: string) => { const peer = { id }; scope.callPeerMap.set(id, peer); return peer; },
@@ -412,13 +707,11 @@ test('one member cannot fill a call with made-up client ids', async () => {
   const { scope } = call();
   const { handleCallSignal } = load(['handleCallSignal'], scope);
   for (let i = 0; i < 40; i++) {
-    scope.clientSigners.set(`m${i}`, 'mallory');
-    await handleCallSignal({ callId: 'call', from: `m${i}`, action: 'presence', pub: 'p' }, 'mallory');
+    await handleCallSignal({ callId: 'call', from: own('mallory', `m${i}`), action: 'presence', pub: 'p' }, 'mallory');
   }
-  scope.clientSigners.set('alice-id', 'alice');
-  await handleCallSignal({ callId: 'call', from: 'alice-id', action: 'presence', pub: 'p' }, 'alice');
+  await handleCallSignal({ callId: 'call', from: own('alice', 'id'), action: 'presence', pub: 'p' }, 'alice');
   assert.equal(scope.callParticipants.size, 5);
-  assert.ok(scope.callParticipants.has('alice-id'));
+  assert.ok(scope.callParticipants.has(own('alice', 'id')));
 });
 
 test('a joining member gets the offer before the media key, so the key is not refused', async () => {

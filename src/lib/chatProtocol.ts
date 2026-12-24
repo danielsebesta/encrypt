@@ -1,5 +1,5 @@
 import { NICKNAME_RE } from './alias';
-import { verifyPayload } from './roomSignature';
+import { validSignerId, verifyPayload } from './roomSignature';
 import { MAX_SYNC_ITEMS, type FsMember } from './chatRatchet';
 import { MAX_SINGLE_UPLOAD_BYTES } from './httpLimits';
 import { validPad } from './padding';
@@ -13,8 +13,8 @@ export const CLOCK_SKEW_MS = 30_000;
 export const MAX_OVERRIDE_TTL_SECONDS = 3600;
 export const MAX_FILE_NAME_CHARS = 1024;
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
-const KEY_HASH_RE = /^[A-Za-z0-9_-]{43}$/;
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const MEMBER_TYPES = new Set(['verify', 'verify-ack', 'presence', 'fs-key', 'chat-sync', 'call-signal']);
 const CONTENT_TYPES = new Set(['chat-message', 'whiteboard-invite', 'reaction', 'message-burn', 'member-event']);
 const MEMBER_EVENT_KINDS = new Set(['joined', 'left', 'renamed']);
 
@@ -23,6 +23,15 @@ const b64url = (value: unknown, max: number, exact = false) =>
 
 export function isContent(value: any): boolean {
   return CONTENT_TYPES.has(value?.type);
+}
+
+/** Frames that speak for a client id. Each names the connection it was sent on, so another one cannot replay it. */
+export function speaksForClient(value: any): boolean {
+  return MEMBER_TYPES.has(value?.type);
+}
+
+export function claimedClient(value: any): unknown {
+  return value.type === 'call-signal' ? value.from : value.clientId;
 }
 
 export function relayedContentOk(value: any, forwardSecrecy: boolean, fromChain: boolean): boolean {
@@ -69,11 +78,12 @@ function validKeyFields(value: any): boolean {
   if (value.e !== undefined && !b64url(value.e, 1451, true)) return false;
   if (value.clientId !== undefined && !(typeof value.clientId === 'string' && CLIENT_ID_RE.test(value.clientId))) return false;
   if (value.to !== undefined && !(typeof value.to === 'string' && CLIENT_ID_RE.test(value.to))) return false;
+  if (value.conn !== undefined && !(typeof value.conn === 'string' && CLIENT_ID_RE.test(value.conn))) return false;
   if (value.k !== undefined && !b64url(value.k, 16, true)) return false;
   if (value.n !== undefined && !(Number.isInteger(value.n) && value.n >= 0 && value.n < 2 ** 31)) return false;
   if (value.c !== undefined && !b64url(value.c, 720_000)) return false;
   if (value.keys !== undefined && !(Array.isArray(value.keys) && value.keys.length <= 64)) return false;
-  if (value.want !== undefined && !(Array.isArray(value.want) && value.want.length <= 64 && value.want.every((pk: unknown) => typeof pk === 'string' && KEY_HASH_RE.test(pk)))) return false;
+  if (value.want !== undefined && !(Array.isArray(value.want) && value.want.length <= 64 && value.want.every(validSignerId))) return false;
   return true;
 }
 

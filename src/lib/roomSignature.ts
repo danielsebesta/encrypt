@@ -56,6 +56,35 @@ export function validSignerId(value: unknown): value is string {
   return typeof value === 'string' && SIGNER_ID_RE.test(value);
 }
 
+const ID_NONCE_CHARS = 16;
+const ID_NONCE_RE = /^[0-9a-f]{16}$/;
+
+/** The start of every id a signer hands out: 132 bits of each half of its signer id. */
+export function signerTag(signer: string): string {
+  return signer.split('.').map((half) => half.slice(0, 22)).join('');
+}
+
+/**
+ * Message and client ids are the signer's tag and a nonce, so an id belongs to one signer wherever it is used as a key.
+ * A payload under an id its signer does not own is refused.
+ */
+export function ownedId(signer: string, nonce: string): string {
+  return `${signerTag(signer)}-${nonce}`;
+}
+
+export function ownsId(signer: string, id: unknown): id is string {
+  return typeof id === 'string' && ID_NONCE_RE.test(idNonce(id)) && id === ownedId(signer, idNonce(id));
+}
+
+/** The part of an id that names nobody, which is all a relay may see. */
+export function idNonce(id: string): string {
+  return id.slice(-ID_NONCE_CHARS);
+}
+
+export function idTag(id: string): string {
+  return id.slice(0, -ID_NONCE_CHARS - 1);
+}
+
 /**
  * Both signatures cover the stable JSON of every field but the two signatures, including both public keys and the
  * room and stamp fields. ML-DSA signs under its own context string.

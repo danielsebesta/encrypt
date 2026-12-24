@@ -6,8 +6,8 @@
   import { Button, Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Progressbar, Sheet } from 'konsta/svelte';
   import {
     AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_MESSAGES, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler,
-    autoPreviewAllowed, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, previewableImage, relayedContentOk,
-    screenSyncItems, stampPayload, syncPauseMs, validPayload,
+    autoPreviewAllowed, claimedClient, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, previewableImage, relayedContentOk,
+    screenSyncItems, speaksForClient, stampPayload, syncPauseMs, validPayload,
   } from '../../lib/chatProtocol';
   import {
     MEMBER_LEAVE_GRACE_MS,
@@ -30,7 +30,7 @@
   // Padding hides how long a payload is before it is sealed under the room key.
   const encryptMessage = async (key: CryptoKey, text: string) => sealMessage(key, await signForRoom(JSON.parse(text), true));
   import { randomIndex } from "../../lib/random";
-  import { roomSecret, safeColor, ReplayWindow, CappedSet, CappedMap, type RoomSecret } from "../../lib/roomAccess";
+  import { roomSecret, safeColor, ReplayWindow, CappedSet, type RoomSecret } from "../../lib/roomAccess";
   import { loadAlias, newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, parseNickname, nicknameKey, loadNickname, saveNickname, saveAlias, NICKNAME_RE, type Alias } from "../../lib/alias";
   let accessToken = "";
   let channelId = "";
@@ -46,7 +46,7 @@
     safetyNumber, keyCode,
     roomForwardSecret, forwardLocalKey, sealLocal, openLocal,
   } from '../../lib/chatCrypto';
-  import { signPayload, verifyPayload, type SigningIdentity } from '../../lib/roomSignature';
+  import { idNonce, idTag, ownedId, ownsId, signPayload, signerTag, verifyPayload, type SigningIdentity } from '../../lib/roomSignature';
   import { encryptDataWithKey, decryptData } from '../../lib/fileCrypto';
   import { uploadFirstParty, sendWithUploadPass } from '../../lib/firstPartyUpload';
   import { decryptSendBlob, downloadFirstSource, downloadSources, isSendUrl, prepareSendUpload } from '../../lib/sendClient';
@@ -164,7 +164,6 @@
     pk?: string;
     keyWarning?: boolean;
     signed?: string;
-    ref?: string;
     replyTo?: string;
     pending?: boolean;
     unacked?: boolean;
@@ -226,7 +225,7 @@
     from?: string;
   };
 
-  type LocalHistoryEnvelope = { type: 'message'; id: string; v: 2; sealed: string; createdAt?: number };
+  type LocalHistoryEnvelope = { type: 'message'; id: string; v: 3; sealed: string; createdAt?: number };
 
   type Origin = 'local' | 'sync' | null;
   type ProcessContext = {
@@ -1446,7 +1445,7 @@
   }
 
   function shortPeerId(id: string): string {
-    return id ? id.slice(0, 8) : '';
+    return id.slice(-8);
   }
 
   function callDebug(label: string, data: Record<string, unknown> = {}) {
@@ -1818,8 +1817,10 @@
   }
 
   async function sendEncryptedControl(payload: Record<string, unknown>) {
-    if (!cryptoKey || !ws || ws.readyState !== 1) return;
-    const encrypted = await encryptMessage(cryptoKey, JSON.stringify(payload));
+    if (!cryptoKey || !ws || ws.readyState !== 1 || !connTag) return;
+    const conn = connTag;
+    const encrypted = await encryptMessage(cryptoKey, JSON.stringify({ ...payload, conn }));
+    if (connTag !== conn) return;
     ws.send(JSON.stringify({ type: 'message', payload: encrypted, id: genId() }));
   }
 
@@ -1991,6 +1992,10 @@
     return Array.from(arr, b => b.toString(16).padStart(2, '0')).join('');
   }
 
+  function genMessageId(): string {
+    return ownedId(mySignerId, genId());
+  }
+
   function genAutoPassword(): string {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
     for (;;) {
@@ -2052,7 +2057,7 @@
       if (!Array.isArray(parsed)) return [];
       return parsed
         .filter((item): item is LocalHistoryEnvelope =>
-          item?.type === 'message' && typeof item.id === 'string' && item.v === 2 && typeof item.sealed === 'string'
+          item?.type === 'message' && typeof item.id === 'string' && item.v === 3 && typeof item.sealed === 'string'
         )
         .slice(-LOCAL_HISTORY_LIMIT);
     } catch {
@@ -2076,7 +2081,7 @@
     if (burnedIds.has(id) || historyKey !== localHistoryKey || wipedSince(epoch)) return;
     const items = readLocalHistory();
     if (items.some((item) => item.id === id)) return;
-    items.push({ type: 'message', id, v: 2, sealed, createdAt });
+    items.push({ type: 'message', id, v: 3, sealed, createdAt });
     writeLocalHistory(items);
   }
 
@@ -2114,7 +2119,7 @@
     };
   }
 
-  function addWhiteboardInviteMessage(invite: WhiteboardInvite, id: string, mine: boolean, author: { pk: string; keyWarning: boolean; ref?: string }) {
+  function addWhiteboardInviteMessage(invite: WhiteboardInvite, id: string, mine: boolean, author: { pk: string; keyWarning: boolean }) {
     const ttl = roomConfig.mode === 'live' ? 0 : Math.max(getRoomTtlSeconds() || 300, 300);
     messages = [...messages, {
       id,
@@ -2147,7 +2152,7 @@
       alias,
       createdAt: Date.now(),
     };
-    const msgId = genId();
+    const msgId = genMessageId();
     const payload: ChatPayload = {
       type: 'whiteboard-invite',
       id: msgId,
@@ -2180,7 +2185,7 @@
   function transmit(wire: string, id: string, createdAt: number): boolean {
     if (netOffline || !ws || ws.readyState !== 1 || !joinedRoom) return false;
     try {
-      ws.send(JSON.stringify({ type: 'message', payload: wire, id, createdAt }));
+      ws.send(JSON.stringify({ type: 'message', payload: wire, id: idNonce(id), createdAt }));
       return true;
     } catch {
       return false;
@@ -2316,7 +2321,7 @@
   let fileOutbox: FileOutboxItem[] = [];
 
   function queueFileMessage(file: File, voiceSeconds?: number) {
-    const msgId = genId();
+    const msgId = genMessageId();
     const createdAt = Date.now();
     fileOutbox = [...fileOutbox, { msgId, file, voiceSeconds }];
     seenMessageIds.add(seenKey(mySignerId, msgId));
@@ -2369,16 +2374,18 @@
   }
 
   async function onMemberLeft(gone?: string) {
-    const signer = gone ? clientSigners.get(gone) : undefined;
-    if (gone && signer) liveSync.left(signer, gone);
-    if (gone) clientDeparted(gone);
+    const signer = gone ? [...liveClients].find(([, ids]) => ids.has(gone))?.[0] : undefined;
+    if (gone && signer) {
+      liveSync.left(signer, gone);
+      clientDeparted(gone, signer);
+    }
     if (fsSession) await fsSession.memberLeft(gone);
     if (fsSession) await sendPresence();
   }
 
   // Runs for every departure the relay reports, whether or not this member's own password has been confirmed yet.
   function revokeCallMember(gone: string) {
-    // Any connection can claim this tab's id, and closing it must not take this member out of the call.
+    // Another connection of this member can use this tab's id, and closing it must not take this tab out of the call.
     if (gone === clientId) return;
     pendingIce.delete(gone);
     mediaKeySenders.delete(gone);
@@ -2653,8 +2660,7 @@
     }
 
     const challenge = joinChallenge.issue();
-    const verifyPayload = await encryptMessage(cryptoKey, JSON.stringify({ type: 'verify', challenge, ...presenceFields() }));
-    ws.send(JSON.stringify({ type: 'message', payload: verifyPayload, id: genId() }));
+    await sendEncryptedControl({ type: 'verify', challenge, ...presenceFields() });
   }
 
   let acceptedPassword = '';
@@ -2799,6 +2805,7 @@
       return false;
     }
     mySignerId = roomIdentity.publicKey;
+    clientId = ownedId(mySignerId, genId());
     trustRoom = room;
     trustTable = loadTrustTable(trustRoom);
     verifiedPks = loadVerified(trustRoom);
@@ -2821,6 +2828,18 @@
 
   let serverPresence = 0;
   let joinedRoom = false;
+  // What the relay calls this connection. Known from its first message on, and nothing may be announced before that.
+  let connTag = '';
+  let onConnTag: () => void = () => {};
+
+  function readConnTag(event: MessageEvent) {
+    try {
+      const data = JSON.parse(event.data);
+      if (data?.type !== 'init' || typeof data.tag !== 'string') return;
+      connTag = data.tag;
+      onConnTag();
+    } catch {}
+  }
 
   let heartbeatInterval: ReturnType<typeof setInterval> | undefined;
   let verificationTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -2841,6 +2860,8 @@
     let opened = false;
     ws.addEventListener('open', async () => {
       connected = true;
+      connTag = '';
+      const tagged = new Promise<void>((resolve) => { onConnTag = resolve; });
       recordServerLatencySample(serverConnectStartedAt);
       if (opened) {
         await fsSession?.reconnected();
@@ -2848,7 +2869,10 @@
         scheduleMediaKeyRotation();
       }
       opened = true;
-      if (cryptoKey) await announceJoined();
+      if (cryptoKey) {
+        await tagged;
+        await announceJoined();
+      }
       sendServerPing();
       restartDisconnectedPeers();
       if (callActive) {
@@ -2871,6 +2895,7 @@
       if (event.code === 4001) shutOut();
       connected = false;
       joinedRoom = false;
+      connTag = '';
       requeueInflight();
       noteSocketGone();
       inbound = inbound.then(resetPresence).catch(() => {});
@@ -2883,6 +2908,7 @@
     });
     // Messages are handled one at a time in arrival order: a chain key has to be in place before the messages sealed with it.
     ws.addEventListener('message', (event) => {
+      if (!connTag) readConnTag(event);
       inbound = inbound.then(() => handleServerMessage(event)).catch(() => {});
     });
 
@@ -2929,7 +2955,7 @@
     try { data = JSON.parse(event.data); } catch { return; }
 
     if (data.type === 'ack' || data.type === 'nack') {
-      if (typeof data.id === 'string') onRelayAck(data.id, data.type === 'ack');
+      if (typeof data.id === 'string') onRelayAck(ownedId(mySignerId, data.id), data.type === 'ack');
       return;
     }
     if (data.type === 'locked' || data.type === 'unlocked') {
@@ -3046,20 +3072,23 @@
     if (!auth) return false;
     const signer = auth.id;
     if (ctx.fsSender !== undefined && signer !== ctx.fsSender) return false;
-    const claimed: unknown = parsed.type === 'call-signal' ? parsed.from : parsed.clientId;
-    if (ctx.conn && typeof claimed === 'string' && !connectionClients.allows(ctx.conn, claimed)) return false;
+    const claim = speaksForClient(parsed) ? claimedClient(parsed) : undefined;
+    if (speaksForClient(parsed)) {
+      if (!ownsId(signer, claim) || !ctx.conn || parsed.conn !== ctx.conn || !connectionClients.allows(ctx.conn, claim)) return false;
+    }
     const content = isContent(parsed);
+    if (content && !ownsId(signer, parsed.id)) return false;
     if (ctx.fsSender !== undefined && !content) return false;
     if (origin === null && !relayedContentOk(parsed, Boolean(fsSession), ctx.fsSender !== undefined)) return false;
     // Frames that expire are forgotten once they do, so a flood of them cannot push older messages out of the replay memory.
     const expiry = liveExpiry(parsed);
     const fresh = (value: string) => (expiry === null ? replay.accept(value) : replay.acceptControl(value, expiry));
-    if (!fresh(parsed._id)) return true;
+    if (!fresh(seenKey(signer, parsed._id))) return true;
     if (ctx.wire && !fresh(await sha256B64url(ctx.wire))) return true;
-    if (ctx.conn && typeof claimed === 'string' && bindClient(claimed, signer) && !connectionClients.bind(ctx.conn, claimed)) return false;
-    if (content && typeof parsed.id === 'string') {
+    if (ctx.conn && typeof claim === 'string') connectionClients.bind(ctx.conn, claim);
+    if (content) {
       const key = seenKey(signer, parsed.id);
-      if (seenMessageIds.has(key)) return true;
+      if (seenMessageIds.has(key) || messages.some((msg) => msg.id === parsed.id)) return true;
       seenMessageIds.add(key);
     }
 
@@ -3069,7 +3098,7 @@
     }
 
     if (parsed.type === 'fs-key') {
-      if (fromHistory || !fsSession || !bindClient(parsed.clientId, signer)) return true;
+      if (fromHistory || !fsSession) return true;
       const released = await fsSession.acceptGrant(signer, parsed);
       const member = fsMember(parsed, signer);
       if (member) await fsSession.memberSeen(member);
@@ -3078,7 +3107,7 @@
     }
 
     if (parsed.type === 'presence') {
-      if (fromHistory || !bindClient(parsed.clientId, signer)) return true;
+      if (fromHistory) return true;
       const who = senderInfo(parsed);
       addOnlineUser(who);
       noteMember(signer, who);
@@ -3104,11 +3133,7 @@
 
     if (parsed.type === 'verify') {
       if (fromHistory) return true;
-      if (cryptoKey && ws && typeof parsed.challenge === 'string') {
-        const ack = await encryptMessage(cryptoKey, JSON.stringify({ type: 'verify-ack', challenge: parsed.challenge, ...presenceFields() }));
-        ws.send(JSON.stringify({ type: 'message', payload: ack, id: genId() }));
-      }
-      if (!bindClient(parsed.clientId, signer)) return true;
+      if (typeof parsed.challenge === 'string') await sendEncryptedControl({ type: 'verify-ack', challenge: parsed.challenge, ...presenceFields() });
       passwordConfirmed = true;
       if (callActive) void sendCallSignal({ action: 'presence' });
       const joiner = senderInfo(parsed);
@@ -3140,7 +3165,6 @@
 
     if (parsed.type === 'verify-ack') {
       if (fromHistory) return true;
-      if (!bindClient(parsed.clientId, signer)) return true;
       const acker = senderInfo(parsed);
       const member = fsMember(parsed, signer);
       if (fsSession && member) await fsSession.memberSeen(member);
@@ -3156,32 +3180,31 @@
     }
 
     if (parsed.type === 'chat-sync') {
-      if (fromHistory || !bindClient(parsed.clientId, signer)) return true;
+      if (fromHistory) return true;
       await receiveLiveHistorySync(signer, parsed);
       return true;
     }
 
     if (parsed.type === 'whiteboard-invite') {
       if (fromHistory) return true;
-      const id = parsed.id || `whiteboard-${genId()}`;
+      const id = parsed.id;
       const invite = normalizeWhiteboardInvite(parsed);
       if (!invite || wasBurned(signer, id, false)) return true;
       const trusted = signer === mySignerId || noteMember(signer, senderInfo(parsed));
-      const localId = freeMessageId(id, signer);
-      addWhiteboardInviteMessage(invite, localId, false, { pk: signer, keyWarning: !trusted, ...(localId === id ? {} : { ref: id }) });
+      addWhiteboardInviteMessage(invite, id, false, { pk: signer, keyWarning: !trusted });
       return true;
     }
 
     if (parsed.type === 'call-signal') {
       if (fromHistory) return true;
-      if (!bindClient(parsed.from, signer) || !noteMember(signer, senderInfo(parsed))) return true;
+      if (!noteMember(signer, senderInfo(parsed))) return true;
       callSignals = callSignals.then(() => handleCallSignal(parsed as CallSignal, signer)).catch(() => {});
       return true;
     }
 
     if (!content) return true;
 
-    const id = parsed.id || genId();
+    const id = parsed.id;
     const ttl = messageTtl(parsed.ttl, getRoomTtlSeconds());
     const who = senderInfo(parsed);
     const mine = Boolean(roomIdentity && auth.ed === roomIdentity.publicKey);
@@ -3208,10 +3231,9 @@
       return true;
     }
     const once = parsed.once === true;
-    const localId = freeMessageId(id, signer);
     if (wasBurned(signer, id, once)) {
       burnedIds.add(burnKey(signer, id));
-      forgetLocalMessage(localId);
+      forgetLocalMessage(id);
       return true;
     }
     // Expiry counts from the signed send time, so a message delivered again later does not start its timer over.
@@ -3219,8 +3241,7 @@
     const remaining = ttl ? ttl - (Date.now() - time) / 1000 : 0;
     if (ttl && remaining <= 0) return true;
     const msg: Message = {
-      id: localId,
-      ...(localId === id ? {} : { ref: id }),
+      id,
       text: parsed.text || '',
       sender: who.name,
       initials: who.initials,
@@ -3247,7 +3268,7 @@
     dropTyper(signer);
     if (!fromHistory) followIncoming(mine);
     if (!ttl && ctx.signed && origin !== 'local' && keep) {
-      void storeLocalSigned(localId, ctx.signed, typeof ctx.createdAt === 'number' ? ctx.createdAt : msg.time).catch(() => {});
+      void storeLocalSigned(id, ctx.signed, typeof ctx.createdAt === 'number' ? ctx.createdAt : msg.time).catch(() => {});
     }
 
     if (msg.file && msg.revealed) void autoPreview(msg);
@@ -3391,7 +3412,7 @@
     let finalTtl = burn ? burn.ttl : roomConfig.mode === 'live' ? 0 : getRoomTtlSeconds();
     if (once) finalTtl = finalTtl > 0 ? Math.min(finalTtl, ONCE_TTL_SECONDS) : ONCE_TTL_SECONDS;
     const body = burn ? burn.text : trimmed;
-    const msgId = genId();
+    const msgId = genMessageId();
     const createdAt = Date.now();
     const replyTo = opts.replyTo;
     const keep = !once && !finalTtl;
@@ -3505,13 +3526,6 @@
     try { localStorage.setItem(`${BURNED_ONCE_PREFIX}${trustRoom}`, JSON.stringify(entries)); } catch {}
   }
 
-  // Ids are chosen by senders. Whoever used one first keeps it, and a later message under it gets one derived from its author.
-  function freeMessageId(id: string, signer: string): string {
-    let local = id;
-    for (let n = 0; messages.some((msg) => msg.id === local); n++) local = `${signer.slice(0, 22)}:${n}:${id}`.slice(0, 64);
-    return local;
-  }
-
   function wasBurned(author: string, id: string, once: boolean): boolean {
     if (burnedIds.has(burnKey(author, id))) return true;
     const signers = pendingBurns.get(id);
@@ -3520,7 +3534,7 @@
 
   // Burn-for-everyone is honored only from the author; a view-once message may be consumed by whoever opens it.
   function applyBurn(target: string, signer: string) {
-    const hits = messages.filter((msg) => (msg.id === target || msg.ref === target) && (msg.once || msg.pk === signer));
+    const hits = messages.filter((msg) => msg.id === target && (msg.once || msg.pk === signer));
     for (const msg of hits) removeBurnedMessage(msg.id);
     if (hits.length) return;
     // The message may still be on its way. Who wrote it is unknown until then, so nothing stored is touched yet.
@@ -3545,8 +3559,8 @@
   function removeBurnedMessage(id: string) {
     clearOnceTimer(id);
     const target = messages.find((msg) => msg.id === id);
-    noteBurned(id, ...(target?.pk ? [burnKey(target.pk, target.ref ?? id)] : []));
-    if (target?.once && target.pk && !target.mine) rememberBurnedOnce(burnKey(target.pk, target.ref ?? id));
+    noteBurned(id, ...(target?.pk ? [burnKey(target.pk, id)] : []));
+    if (target?.once && target.pk && !target.mine) rememberBurnedOnce(burnKey(target.pk, id));
     forgetLocalMessage(id);
     previewAborts.get(id)?.abort();
     if (burnConfirmMsg?.id === id) burnConfirmMsg = null;
@@ -3571,7 +3585,7 @@
 
   async function sendMessageBurn(target: string) {
     if (!cryptoKey || !ws || !connected) return;
-    const id = genId();
+    const id = genMessageId();
     const createdAt = Date.now();
     const payload: ChatPayload = {
       type: 'message-burn',
@@ -3597,7 +3611,7 @@
     if (autoPreviews(msg)) msg.previewState = 'loading';
     messages = messages;
     if (autoPreviews(msg)) void autoPreview(msg);
-    await sendMessageBurn(msg.ref ?? msg.id);
+    await sendMessageBurn(msg.id);
     clearOnceTimer(msg.id);
     onceClearTimers.set(msg.id, setTimeout(() => {
       onceClearTimers.delete(msg.id);
@@ -3617,7 +3631,7 @@
     burnConfirmMsg = null;
     if (!msg || !msg.mine || msg.whiteboard || !connected) return;
     cancelOutgoing(msg.id);
-    await sendMessageBurn(msg.ref ?? msg.id);
+    await sendMessageBurn(msg.id);
     removeBurnedMessage(msg.id);
     if (!appMode) inputEl?.focus();
   }
@@ -3693,15 +3707,11 @@
     if (typeof sessionStorage === 'undefined' || !channelId || !cryptoKey) return;
     if (outboxRestoredFor === channelId) return;
     const key = cryptoKey;
-    const entries = await readSealedOutbox(sessionStorage, roomId, channelId, (data) => decryptMessage(key, data).catch(() => null));
+    const entries = (await readSealedOutbox(sessionStorage, roomId, channelId, (data) => decryptMessage(key, data).catch(() => null)))
+      .map((entry) => (ownsId(mySignerId, entry.id) ? entry : { ...entry, id: genMessageId() }));
     outboxRestoredFor = channelId;
     const fresh = entries.filter((entry) => !cancelled(entry.id) && !messages.some((m) => m.mine && m.id === entry.id));
     if (!fresh.length) { persistOutboxSoon(); return; }
-    // Someone else's message can hold an id of ours only by copying it, so it moves aside.
-    for (const entry of fresh) {
-      const squatter = messages.find((m) => m.id === entry.id);
-      if (squatter) { squatter.ref ??= squatter.id; squatter.id = freeMessageId(entry.id, squatter.pk ?? ''); }
-    }
     const queued = new Set(outbox.map((p) => p.id));
     for (const entry of fresh) {
       seenMessageIds.add(seenKey(mySignerId, entry.id));
@@ -3828,7 +3838,7 @@
   async function sendReaction(target: Message, emoji: ReactionEmoji, remove: boolean): Promise<boolean> {
     if (!cryptoKey || !ws || !connected) return false;
     const ttl = roomConfig.mode === 'live' ? 0 : getRoomTtlSeconds();
-    const id = genId();
+    const id = genMessageId();
     const createdAt = Date.now();
     const payload: ChatPayload = {
       type: 'reaction', id, target: target.id, emoji, ...(remove ? { remove: true as const } : {}),
@@ -4041,7 +4051,7 @@
       if (once) fileTtl = fileTtl > 0 ? Math.min(fileTtl, ONCE_TTL_SECONDS) : ONCE_TTL_SECONDS;
       const keep = !once && !fileTtl;
       const voiceMeta = voiceSeconds === undefined ? {} : { voice: true as const, duration: voiceSeconds };
-      const msgId = queueId ?? genId();
+      const msgId = queueId ?? genMessageId();
       const createdAt = Date.now();
       const payload: ChatPayload = {
         type: 'chat-message',
@@ -4656,7 +4666,7 @@
     if (signal.to && signal.to !== clientId) return;
     if (!isCallPublicKey(signal.pub)) return;
     const held = [...callParticipants, ...callPeerMap.keys(), ...pendingIce.keys()].filter((id) => id !== clientId);
-    if (signal.action !== 'leave' && !admitCallClient(signal.from, signer, held, (id) => clientSigners.get(id))) return;
+    if (signal.action !== 'leave' && !admitCallClient(signal.from, signerTag(signer), held, idTag)) return;
     callDebug('call signal in', {
       action: signal.action,
       from: shortPeerId(signal.from),
@@ -5564,10 +5574,9 @@
     }
   }
 
-  function clientDeparted(clientId: string) {
-    const signer = clientSigners.get(clientId);
-    const set = signer ? liveClients.get(signer) : undefined;
-    if (!signer || signer === mySignerId || !set || !set.delete(clientId)) return;
+  function clientDeparted(clientId: string, signer: string) {
+    const set = liveClients.get(signer);
+    if (signer === mySignerId || !set || !set.delete(clientId)) return;
     refreshOnline();
     if (set.size) return;
     const name = members.get(signer)?.name ?? '';
@@ -5594,8 +5603,7 @@
   }
 
   function applyMemberEvent(id: string, parsed: any, signer: string, name: string, signed?: string) {
-    // Members who notice the same change announce it under the same id.
-    if (messages.some((m) => m.id === id && !m.sender)) return;
+    // Members who notice the same change each announce it under an id of their own.
     const subject = memberEventSubject(parsed, signer);
     const at = messageTime(parsed.createdAt || parsed._sentAt);
     if (subject && recentMemberNotices.some((n) => isDuplicateMemberNotice(n, parsed.kind, subject, at))) return;
@@ -5603,9 +5611,8 @@
       recentMemberNotices.push({ kind: parsed.kind, subject, time: at });
       if (recentMemberNotices.length > 64) recentMemberNotices.splice(0, recentMemberNotices.length - 64);
     }
-    const localId = freeMessageId(id, signer);
     const msg: Message = {
-      id: localId, text: memberEventText(parsed, name), sender: '', initials: parsed.kind === 'left' ? '←' : '→', color: 'var(--accent)',
+      id, text: memberEventText(parsed, name), sender: '', initials: parsed.kind === 'left' ? '←' : '→', color: 'var(--accent)',
       mine: false, time: at, ttl: 0, remaining: 0, pk: signer,
       ...(parsed.kind === 'joined' || parsed.kind === 'left' ? { notice: { kind: parsed.kind, who: parsed.kind === 'left' ? String(parsed.name ?? '') : signer } } : {}),
       ...(signed ? { signed } : {}),
@@ -5623,8 +5630,9 @@
     const createdAt = Date.now();
     const dedupeSubject = subject
       || (kind === 'left' ? String(extra.name || '') : kind === 'renamed' ? `${extra.from}\n${extra.to}` : mySignerId);
-    const id = dedupeSubject ? await memberEventId(roomId, kind, dedupeSubject, createdAt) : genId();
-    if (seenMessageIds.has(seenKey(mySignerId, id)) || messages.some((m) => m.id === id && !m.sender)) return true;
+    const id = ownedId(mySignerId, dedupeSubject ? await memberEventId(roomId, kind, dedupeSubject, createdAt) : genId());
+    const announced = memberEventSubject({ kind, ...extra }, mySignerId);
+    if (seenMessageIds.has(seenKey(mySignerId, id)) || recentMemberNotices.some((n) => isDuplicateMemberNotice(n, kind, announced, createdAt))) return true;
     const payload: ChatPayload = { type: 'member-event', id, kind, ...extra, alias: aliasWire(alias), nick: nickname || undefined, ttl, createdAt };
     try {
       const { signed } = await sendContent(payload, createdAt);
@@ -5666,17 +5674,7 @@
   }
 
   // The first key a name shows up with is trusted on sight; later keys under the same name are flagged until accepted.
-  const clientSigners = new CappedMap<string, string>(4096);
-
   const connectionClients = new ConnectionClients();
-
-  function bindClient(id: unknown, signer: string): boolean {
-    if (typeof id !== 'string' || !id) return false;
-    const bound = clientSigners.get(id);
-    if (bound) return bound === signer;
-    clientSigners.set(id, signer);
-    return true;
-  }
 
   // Folds case, accents, spacing and the usual l/I/1, o/0 swaps so a near-identical name cannot borrow someone's trust.
   function lookalike(name: string): string {
@@ -5975,14 +5973,12 @@
   onMount(() => {
     screenShareSupported = Boolean(navigator.mediaDevices?.getDisplayMedia);
     pipSupported = 'documentPictureInPicture' in window || Boolean(document.pictureInPictureEnabled);
-    clientId = genId();
     baseTitle = document.title;
     notifySupported = 'Notification' in window;
     notifyOn = notifySupported && Notification.permission === 'granted' && loadNotifyPref(localStorage, roomId);
     if (notifyOn) setPushMute(null);
     callDebugEnabled = getCallDebugEnabledFromStorage();
     callDebug('debug enabled', {
-      client: shortPeerId(clientId),
       userAgent: navigator.userAgent,
     });
     void initChat();

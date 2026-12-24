@@ -12,8 +12,8 @@ type RoomState = {
   config: RoomConfig | null;
 };
 
-// Every joined connection gets a random tag, stamped on what it sends and named when it
-// closes, so members can tell which of them left. It links nothing across connections and the relay learns nothing new.
+// Every connection gets a random tag, told to it alone at first, stamped on what it sends once joined and named when it
+// closes, so members can tell which of them left. Members sign the tag into their frames. It links nothing across connections and the relay learns nothing new.
 type ChatConnectionState = {
   joined: boolean;
   tag?: string;
@@ -47,8 +47,8 @@ const DEFAULT_CONFIG: RoomConfig = {
 export default class ChatRoom {
   access: RoomAccess;
   private queue = Promise.resolve();
-  // Relayed client message ids, so a retry or reconnect retransmitting the same
-  // envelope reaches members exactly once. Bounded FIFO; rooms are ephemeral.
+  // Relayed envelope ids per connection, so a retry is relayed once and no member can use up an id of another.
+  // Receivers drop what is sent again after a reconnect. Bounded FIFO; rooms are ephemeral.
   private seenIds = new Set<string>();
   private lastPushAt = 0;
   private lastAlarmAt = 0;
@@ -66,7 +66,8 @@ export default class ChatRoom {
   onConnect(conn: RoomConnection, client?: string) {
     if (!this.access.admit(conn, client)) return;
     this.pushBackCleanup();
-    conn.setState({ joined: false });
+    const tag = crypto.randomUUID();
+    conn.setState({ joined: false, tag });
     this.access.open(conn);
     const pushKey = readVapidKeys(this.host.env)?.publicKey;
 
@@ -76,6 +77,7 @@ export default class ChatRoom {
       locked: this.access.locked(),
       config: this.state.config,
       acks: true,
+      tag,
       ...(pushKey ? { push: pushKey } : {}),
     }));
   }
@@ -110,7 +112,7 @@ export default class ChatRoom {
         }
         const configMessage = JSON.stringify({ type: "room-config", config: this.state.config });
         if (!alreadyJoined) {
-          sender.setState({ ...(sender.state as ChatConnectionState), joined: true, tag: crypto.randomUUID() });
+          sender.setState({ ...(sender.state as ChatConnectionState), joined: true });
           this.broadcastPresence();
         }
         sender.send(configMessage);
@@ -128,10 +130,11 @@ export default class ChatRoom {
           return;
         }
         sender.send(JSON.stringify({ type: "ack", id: envelope.id }));
-        if (this.seenIds.has(envelope.id)) return;
-        this.seenIds.add(envelope.id);
-        if (this.seenIds.size > 50_000) this.seenIds.delete(this.seenIds.values().next().value!);
         const tag = this.tagOf(sender);
+        const seenKey = `${tag ?? sender.id}:${envelope.id}`;
+        if (this.seenIds.has(seenKey)) return;
+        this.seenIds.add(seenKey);
+        if (this.seenIds.size > 50_000) this.seenIds.delete(this.seenIds.values().next().value!);
         this.broadcast(JSON.stringify(tag ? { ...envelope, from: tag } : envelope), [sender.id]);
         void this.wakeSleepers().catch(() => {});
         break;
