@@ -468,7 +468,13 @@
 
   // A reload opens and saves the room its address names, so the entries of a forgotten room carry a mark that outlives the page.
   function markForgotten(entry: HistoryEntry): HistoryEntry {
-    return forgottenRooms.has(`${entry.kind}:${entry.roomId}`) ? { ...entry, forgotten: true } : entry;
+    const id = `${entry.kind}:${entry.roomId}`;
+    if (forgottenRooms.has(id)) return { ...entry, forgotten: true };
+    return entry.forgotten && rooms.some((room) => room.id === id) ? withoutForgottenMark(entry) : entry;
+  }
+
+  function withoutForgottenMark({ forgotten: _, ...entry }: HistoryEntry): HistoryEntry {
+    return entry;
   }
 
   function leaveForgottenEntry(): TabId | null {
@@ -584,6 +590,10 @@
     return () => { cancelAnimationFrame(raf); window.removeEventListener('resize', measure); };
   });
   const mountedRoomId = $derived(activeView === 'room' ? activeRoomId : (callRoom?.id ?? ''));
+  let roomAway = $state(false);
+  $effect(() => {
+    if (locked || !mountedRoomId) roomAway = false;
+  });
 
   function enterRoom(id: string, kind: 'chat' | 'whiteboard' = 'chat', label = '', bump = true) {
     if (wiping) return;
@@ -1298,6 +1308,15 @@
     forgottenRooms.add(`${kind}:${roomId}`);
     const here = window.history.state as HistoryEntry | null;
     if (here?.kind === kind && here.roomId === roomId) window.history.replaceState(markForgotten(here), '', window.location.href);
+  }
+
+  function noteSavedAgain(kind: 'chat' | 'whiteboard', roomId: string) {
+    if (wiping) return;
+    forgottenRooms.delete(`${kind}:${roomId}`);
+    const here = window.history.state as HistoryEntry | null;
+    if (here?.forgotten && here.kind === kind && here.roomId === roomId) window.history.replaceState(withoutForgottenMark(here), '', window.location.href);
+    saveLastView();
+    void loadRooms();
   }
 
   async function flushPendingSecrets() {
@@ -2215,7 +2234,7 @@
 
 {#snippet roomBar()}
   <Navbar
-    class="app-room-bar {platform === 'material' ? 'app-bar ' : ''}z-40"
+    class="app-room-bar {platform === 'material' ? 'app-bar ' : ''}{activeView === 'room' && roomAway ? 'chat-away ' : ''}z-40"
     role="banner"
     centerTitle={true}
     titleClass="app-room-title"
@@ -2367,6 +2386,7 @@
             initialPassword={boardSessionPassword(activeRoomId)}
             onPasswordAccepted={(password) => noteRoomPassword('whiteboard', activeRoomId, password)}
             onForgotten={() => noteForgotten('whiteboard', activeRoomId)}
+            onRoomSaved={() => noteSavedAgain('whiteboard', activeRoomId)}
             onExitApp={leaveRoom}
             onConnStatus={(s) => (roomConn = s)}
             onHaptic={triggerHaptic}
@@ -2895,6 +2915,8 @@
             savedPasswordReady={savedSecretIds.has(`chat:${mountedRoomId}`)}
             onPasswordAccepted={(password) => noteRoomPassword('chat', mountedRoomId, password)}
             onForgotten={() => noteForgotten('chat', mountedRoomId)}
+            onRoomSaved={() => noteSavedAgain('chat', mountedRoomId)}
+            bind:appAway={roomAway}
             onNotice={showToast}
             onConnStatus={(s) => (roomConn = s)}
             bind:requestReconnect={roomReconnect}

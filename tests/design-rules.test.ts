@@ -61,7 +61,7 @@ test('an unfocused chat is blurred, not just dimmed', () => {
   const text = rules.match(/[^{}]*\{\s*filter: blur\(10px\)/)?.[0] ?? '';
   for (const target of [
     '.chat-avatar', '.chat-me-pill__name', '.chat-me', '.chat-members', '.chat-typing__row', '.chat-call-banner__meta', '.app-incoming__name', '.app-room-info__title',
-    '.invite-card', '.modal__title-row .badge', '.call__avatar', '.call__name', '.call__peer-name', '.call-mini__avatar', '.call-mini__sub', '.chat-call-fullscreen__meta',
+    '.app-room-heading', '.invite-card', '.save-room__name', '.modal__title-row .badge', '.call__avatar', '.call__name', '.call__peer-name', '.call-mini__avatar', '.call-mini__sub', '.chat-call-fullscreen__meta',
   ]) assert.match(text, new RegExp(`${target.replaceAll('.', '\\.')}(?=[,)])`), target);
   assert.ok(rules.includes('.handoff__qr'));
   assert.ok((rules.match(/filter: blur\((?:[1-9]\d)px\)/g)?.length ?? 0) >= 2);
@@ -72,6 +72,10 @@ test('an unfocused chat is blurred, not just dimmed', () => {
   const room = read('src/components/tools/ChatRoom.svelte');
   assert.match(room, /<div class="chat-container" class:chat-away=/, 'the whole chat, with every sheet inside it');
   assert.match(room, /<Modal\s+open\s+\{dict\}\s+class=\{blurWhenAway && blurred \? 'invite-modal chat-away' : 'invite-modal'\}/, 'the invite leaves the chat for document.body');
+  const app = read('src/components/app/MobileApp.svelte');
+  assert.match(app, /<ChatRoom\s[^]*?bind:appAway=\{roomAway\}/);
+  assert.match(app, /<Navbar\s+class="app-room-bar [^"]*\{activeView === 'room' && roomAway \? 'chat-away ' : ''\}[^]*?<h1 class="app-room-heading">/, 'the room name in the navigation bar is outside the chat');
+  assert.match(app, /if \(locked \|\| !mountedRoomId\) roomAway = false;/, 'a closed chat leaves no blur behind');
 });
 
 test('a chat that opens in an unfocused window starts blurred', () => {

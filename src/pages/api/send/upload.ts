@@ -115,18 +115,20 @@ function passOn(body: PacedBody, blocks: Uint8Array[], rest: Uint8Array, size: n
   let since = Date.now();
   let timer = setTimeout(() => instance.abort(), left);
   let senderMs = 0;
+  let askedAt = 0;
   let passed = 0;
   let failure: Error | undefined;
 
   async function nextChunk(): Promise<Uint8Array | null> {
-    const asked = Date.now();
+    askedAt = Date.now();
     clearTimeout(timer);
-    left -= asked - since;
+    left -= askedAt - since;
     try {
       return await body.next();
     } finally {
       since = Date.now();
-      senderMs += since - asked;
+      senderMs += since - askedAt;
+      askedAt = 0;
       if (!instance.signal.aborted) timer = setTimeout(() => instance.abort(), Math.max(0, left));
     }
   }
@@ -151,7 +153,7 @@ function passOn(body: PacedBody, blocks: Uint8Array[], rest: Uint8Array, size: n
     }, { highWaterMark: 0 }),
     failure: () => failure,
     complete: () => passed === size,
-    prompt: () => senderMs < PROMPT_SENDER_MS,
+    prompt: () => senderMs + (askedAt && Date.now() - askedAt) < PROMPT_SENDER_MS,
     stop() { clearTimeout(timer); instance.abort(); },
   };
 }

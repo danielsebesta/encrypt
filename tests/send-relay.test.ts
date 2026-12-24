@@ -452,6 +452,12 @@ test('a relay upload that fails, stalls or is abandoned gives its memory share b
 
 const PINNED = { 'X-Send-Instance': EU[0] };
 
+/** Whether the pinned instance is offered only after the others. */
+const demoted = async () => withFetch(() => Response.json({}), async () => {
+  for (let i = 0; i < 200; i++) if ((await offer())!.host === EU[0]) return false;
+  return true;
+});
+
 /** A body in chunks of the size a server sees, each filled with its number, so a missing or swapped one shows. */
 function numbered(bytes: number): ReadableStream<Uint8Array> {
   let sent = 0;
@@ -587,10 +593,6 @@ test('a passed on upload is as bound to its pace as a held one, and only the ins
     });
     return { status: answer!.status, url: (await answer!.json() as any).results?.[0].url, seconds };
   });
-  const demoted = async () => withFetch(() => Response.json({}), async () => {
-    for (let i = 0; i < 200; i++) if ((await offer())!.host === EU[0]) return false;
-    return true;
-  });
   const size = 49 * MiB;
 
   assert.equal((await run(size, 1, 125_000, drain)).status, 200);
@@ -609,4 +611,36 @@ test('a passed on upload is as bound to its pace as a held one, and only the ins
   assert.deepEqual([stuck.status, stuck.url], [200, null]);
   assert.ok(stuck.seconds <= 90, `${stuck.seconds} s`);
   assert.equal(await demoted(), true);
+});
+
+test('an instance that hangs up on a sender who has gone quiet is not blamed for it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() + 3 * 60 * 60_000 });
+  const size = 49 * MiB;
+  const quietFor = async (ms: number) => withMemory('96', async () => {
+    let release: (() => void) | undefined;
+    let hangUp: (() => void) | undefined;
+    const { body, send, asking } = sending();
+    await withFetch((_url, init) => new Promise<Response>((resolve, reject) => {
+      if (!release) { release = () => resolve(accepted()); return; }
+      void new Response(init?.body).arrayBuffer().catch(() => {});
+      hangUp = () => reject(new TypeError('fetch failed'));
+    }), async () => {
+      const holding = upload(arriving(48 * MiB).body, { ...from('198.51.100.7'), 'X-Send-Instance': EU[1] }, 48 * MiB);
+      await until(() => release !== undefined);
+      const passing = upload(body, { ...from('203.0.113.9'), ...PINNED }, size);
+      send(64 * 1024);
+      await until(() => hangUp !== undefined && asking());
+      t.mock.timers.tick(ms);
+      hangUp!();
+      const answer = await passing;
+      assert.equal(answer.status, 200);
+      assert.match((await answer.json() as any).results[0].error, /fetch failed/);
+      release!();
+      await holding;
+    });
+  });
+  await quietFor(20_000);
+  assert.equal(await demoted(), false);
+  await quietFor(5_000);
+  assert.equal(await demoted(), true, 'one that hangs up on a sender who kept up is');
 });

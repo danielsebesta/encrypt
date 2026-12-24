@@ -23,10 +23,10 @@ function block(name: string): string {
 }
 
 const FUNCTIONS = [
-  'tabForKind', 'normalizeRoomId', 'labelForRoom', 'withShots', 'markForgotten', 'leaveForgottenEntry', 'pushOverlayGuard', 'pushViewState', 'consumeOverlayGuard', 'endRowInteraction',
+  'tabForKind', 'normalizeRoomId', 'labelForRoom', 'withShots', 'markForgotten', 'withoutForgottenMark', 'leaveForgottenEntry', 'pushOverlayGuard', 'pushViewState', 'consumeOverlayGuard', 'endRowInteraction',
   'closeNewRoomSheet', 'closeJoinRoomSheet', 'openNewRoom', 'boardSessionPassword', 'handOffSavedBoard', 'enterRoom', 'openSavedRoom',
   'savedRoomPassword', 'openBoardInvite', 'confirmDelete', 'handleCreateRoom', 'syncRoomMode',
-  'persistRoom', 'noteRoomPassword', 'noteForgotten', 'flushPendingSecrets', 'handleJoinRoom', 'saveLastView', 'showHub', 'endActiveCall', 'showRoom',
+  'persistRoom', 'noteRoomPassword', 'noteForgotten', 'noteSavedAgain', 'flushPendingSecrets', 'handleJoinRoom', 'saveLastView', 'showHub', 'endActiveCall', 'showRoom',
   'reopenRoom', 'openLinkedRoom', 'dismissOverlays', 'engageLock', 'tryUnlock', 'wipeLocalSecrets', 'handlePanic',
   'handlePopState', 'onSwMessage', 'onWipedElsewhere',
 ];
@@ -489,6 +489,59 @@ test('a room forgotten while it is open is neither saved again nor reopened late
   assert.equal(s.pendingSecrets.size, 0);
   s.saveLastView();
   assert.doesNotMatch(local.getItem('encrypt.click:chat-last-view')!, /alpha/);
+});
+
+test('a forgotten room that is saved again from its own menu is remembered as before', async () => {
+  for (const kind of ['chat', 'whiteboard'] as const) {
+    const lastView = () => JSON.parse(local.getItem('encrypt.click:chat-last-view')!);
+    const { s, history, local, calls } = app({ vaultSessionKey: () => ({}) });
+    s.enterRoom('alpha', kind, 'alpha', false);
+    s.pushOverlayGuard();
+    s.noteForgotten(kind, 'alpha');
+    s.saveLastView();
+    assert.equal(lastView().room, undefined);
+    s.handlePopState({ state: { view: kind === 'chat' ? 'room' : 'board', roomId: 'alpha', kind } });
+    const below = history.state;
+    assert.equal(below.forgotten, true);
+
+    s.pushOverlayGuard();
+    calls.length = 0;
+    s.loadRooms = async () => { calls.push('loadRooms'); s.rooms = [{ id: `${kind}:alpha`, kind, roomId: 'alpha' }]; };
+    s.noteSavedAgain(kind, 'alpha');
+    assert.ok(calls.includes('loadRooms'));
+    assert.equal('forgotten' in history.state, false);
+    assert.deepEqual([history.state.overlay, history.state.roomId], [true, 'alpha']);
+    assert.equal(lastView().room, 'alpha');
+
+    history.state = below;
+    s.handlePopState({ state: below });
+    assert.equal('forgotten' in history.state, false, 'nor does the entry under the menu send a reload to the list');
+    assert.equal(s.leaveForgottenEntry(), null);
+
+    s.noteRoomPassword(kind, 'alpha', STRONG);
+    await settle();
+    assert.ok(calls.includes('saveRoom'));
+  }
+  assert.match(template, /<ChatRoom\s[^]*?onRoomSaved=\{\(\) => noteSavedAgain\('chat', mountedRoomId\)\}/);
+  assert.match(template, /<Whiteboard\s[^]*?onRoomSaved=\{\(\) => noteSavedAgain\('whiteboard', activeRoomId\)\}/);
+});
+
+test('saving one room leaves the mark of another forgotten one alone', () => {
+  const { s, history } = app();
+  s.enterRoom('alpha', 'chat', 'alpha', false);
+  const open = history.state;
+  s.noteSavedAgain('chat', 'alpha');
+  assert.equal(history.state, open, 'a room that was never forgotten keeps its entry');
+  s.noteForgotten('chat', 'alpha');
+  s.noteSavedAgain('chat', 'beta');
+  s.noteSavedAgain('whiteboard', 'alpha');
+  assert.equal(history.state.forgotten, true);
+  assert.equal(s.forgottenRooms.has('chat:alpha'), true);
+
+  const reloaded = app();
+  reloaded.history.state = history.state;
+  reloaded.s.handlePopState({ state: history.state });
+  assert.equal(reloaded.history.state.forgotten, true, 'a later page keeps the mark of a room that is not saved');
 });
 
 test('creating a room in the app needs a password that passes every rule', async () => {
