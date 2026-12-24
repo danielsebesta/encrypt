@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 import { transformSync } from 'esbuild';
-import { DEVICE_MARK, PANIC_FLAG, endWipeEpoch, isWipeInProgress, renewDeviceMark, watchDeviceWipe, wipeRoomStorage, type WipeStage } from '../src/lib/appWipe';
+import { DEVICE_MARK, PANIC_FLAG, endWipeEpoch, isWipeInProgress, renewDeviceMark, sweepSessionOnWipe, watchDeviceWipe, wipeRoomStorage, type WipeStage } from '../src/lib/appWipe';
 import { addContact, deleteContact, exportContacts, importContacts, listContacts, updateContact } from '../src/lib/contacts';
 import { forgetIdentityKeys, type Card } from '../src/lib/identity';
 import {
@@ -473,6 +473,73 @@ test('a tab that showed another page during a wipe does not bring its room passw
   sessionStorage.setItem('chat-pw:after', 'secret');
   stops.splice(0).forEach((stop) => stop());
   visit(() => assert.equal(sessionStorage.getItem('chat-pw:after'), 'secret', 'the page that wiped keeps what comes later'));
+});
+
+test('a tab that moved from a room to another page loses the room password in a wipe, without a reload', async () => {
+  const room = () => {
+    stops.splice(0).forEach((stop) => stop());
+    sessionStorage.clear();
+    const stop = watchDeviceWipe(() => {});
+    for (const key of ['chat-pw:team', 'wb-pw:team', 'whiteboard-share', 'chat-room-config']) sessionStorage.setItem(key, 'secret');
+    sessionStorage.setItem('unrelated', 'x');
+    stop();
+  };
+  const left = () => Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)).filter((key) => key !== DEVICE_MARK);
+  const sweeper = () => { stops.push(sweepSessionOnWipe()); };
+
+  room();
+  sweeper();
+  for (const event of ['pageshow', 'storage']) window.dispatchEvent(new Event(event));
+  storageEvent(PANIC_FLAG, null);
+  assert.equal(left().length, 5, 'nothing happens without a wipe');
+  storageEvent(PANIC_FLAG, String(Date.now()));
+  assert.deepEqual(left(), ['unrelated']);
+
+  for (const wake of [() => window.dispatchEvent(new Event('pageshow')), () => document.dispatchEvent(new Event('visibilitychange')), () => storageEvent(DEVICE_MARK, 'x'), () => storageEvent(null, null)]) {
+    room();
+    sweeper();
+    wipeInAnotherTab();
+    wake();
+    assert.deepEqual(left(), ['unrelated']);
+    sessionStorage.setItem('chat-pw:new', 'secret');
+    wake();
+    assert.equal(sessionStorage.getItem('chat-pw:new'), 'secret', 'what is stored after the wipe stays');
+    stops.push(watchDeviceWipe(() => {}));
+    assert.equal(sessionStorage.getItem('chat-pw:new'), 'secret', 'also on the room page that follows');
+  }
+
+  room();
+  wipeInAnotherTab();
+  sweeper();
+  assert.deepEqual(left(), ['unrelated'], 'a tab restored after the wipe is swept as it loads');
+
+  room();
+  sessionStorage.removeItem(DEVICE_MARK);
+  localStorage.setItem(PANIC_FLAG, String(Date.now()));
+  sweeper();
+  assert.deepEqual(left(), ['unrelated'], 'a page that loads during the wipe has no event to wait for');
+  await settle();
+  assert.equal(reloads, 0);
+});
+
+test('the sweep on ordinary pages stores nothing', () => {
+  stops.push(sweepSessionOnWipe());
+  for (const event of ['pageshow', 'storage']) window.dispatchEvent(new Event(event));
+  assert.deepEqual([localStorage.length, sessionStorage.length], [0, 0]);
+  localStorage.setItem(DEVICE_MARK, 'made-by-another-tab');
+  sessionStorage.setItem('chat-pw:new', 'secret');
+  storageEvent(DEVICE_MARK, 'made-by-another-tab');
+  assert.deepEqual([sessionStorage.length, sessionStorage.getItem('chat-pw:new')], [1, 'secret'], 'the first mark of a device is not a wipe');
+  localStorage.setItem(DEVICE_MARK, 'after a real wipe');
+  storageEvent(DEVICE_MARK, 'after a real wipe');
+  assert.equal(sessionStorage.length, 0);
+  assert.equal(isWipeInProgress(), false);
+  assert.equal(reloads, 0);
+});
+
+test('every page of the site runs the session sweep as a script the build can hash', () => {
+  const layout = readFileSync(new URL('../src/layouts/Layout.astro', import.meta.url), 'utf8');
+  assert.match(layout, /<script>\s+import \{ sweepSessionOnWipe \} from '\.\.\/lib\/appWipe';\s+sweepSessionOnWipe\(\);\s+<\/script>/);
 });
 
 /** Runs the wipe cleanup of an open room page. Whatever it touches and `known` leaves out does nothing. */

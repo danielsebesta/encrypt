@@ -92,8 +92,7 @@ describe('engaging the app lock', () => {
         'chat-pw:alpha': 'secret',
         'wb-pw:board': 'secret',
         'room-link:chat:alpha': '1',
-        'whiteboard-password': 'secret',
-        'whiteboard-share-password': 'secret',
+        'whiteboard-share': 'board',
         'encrypt.click:chat-outbox:v1:alpha:main': 'sealed',
         'encrypt-app-redirect': 'install',
       });

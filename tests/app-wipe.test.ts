@@ -85,6 +85,15 @@ test('wipeRoomStorage removes room traces and keeps app preferences', () => {
   assert.deepEqual([keys(kept).length, tab.length], [1, 0]);
 });
 
+test('the wipe and the lock know every handoff a room leaves in the session', () => {
+  for (const key of ['chat-pw:a', 'wb-pw:a', 'room-link:chat:a', 'whiteboard-share']) {
+    const [wiped, locked] = [memoryStorage({ [key]: 'x' }), memoryStorage({ [key]: 'x' })];
+    wipeRoomStorage(null, wiped);
+    clearRoomPasswordHandoffs(locked);
+    assert.deepEqual([wiped.length, locked.length], [0, 0], key);
+  }
+});
+
 test('the wipe epoch only moves forward and marks earlier captures stale', () => {
   const before = getWipeEpoch();
   assert.equal(wipedSince(before), false);
@@ -116,8 +125,8 @@ test('a current panic flag in any storage counts as a wipe in progress', () => {
 
 test('clearing password handoffs leaves sealed drafts and room config alone', () => {
   const session = memoryStorage({
-    'chat-pw:alpha': 'x', 'wb-pw:board': 'x', 'room-link:chat:alpha': '1', 'whiteboard-password': 'x',
-    'whiteboard-share-password': 'x', 'chat-room-config': '{}', 'encrypt.click:chat-schedule:v1:alpha:main': 'sealed',
+    'chat-pw:alpha': 'x', 'wb-pw:board': 'x', 'room-link:chat:alpha': '1', 'whiteboard-share': 'board',
+    'chat-room-config': '{}', 'encrypt.click:chat-schedule:v1:alpha:main': 'sealed',
   });
   clearRoomPasswordHandoffs(session);
   assert.deepEqual(keys(session), ['chat-room-config', 'encrypt.click:chat-schedule:v1:alpha:main']);

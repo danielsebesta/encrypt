@@ -385,6 +385,11 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 				</p>
 			</div>
 		</footer>
+		<script>
+			import { sweepSessionOnWipe } from '../lib/appWipe';
+
+			sweepSessionOnWipe();
+		</script>
 		<script is:inline src="/ui.js?v=ui-v12" defer></script>
 		<script is:inline src="/pwa.js?v=pwa-v4" defer></script>
 	</body>

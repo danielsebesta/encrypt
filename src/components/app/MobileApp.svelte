@@ -50,6 +50,7 @@
     validRoomId,
     handOffPassword,
     notePasswordFromLink,
+    vouchForPassword,
     passwordFromLink,
     dropPasswordFromLink,
     encodeVaultBackup,
@@ -463,6 +464,21 @@
     haptic(type);
   }
 
+  type HistoryEntry = Record<string, unknown>;
+
+  // A reload opens and saves the room its address names, so the entries of a forgotten room carry a mark that outlives the page.
+  function markForgotten(entry: HistoryEntry): HistoryEntry {
+    return forgottenRooms.has(`${entry.kind}:${entry.roomId}`) ? { ...entry, forgotten: true } : entry;
+  }
+
+  function leaveForgottenEntry(): TabId | null {
+    const here = window.history.state as HistoryEntry | null;
+    if (!here?.forgotten) return null;
+    const tab = tabForKind(here.kind === 'whiteboard' ? 'whiteboard' : 'chat');
+    window.history.replaceState({ view: 'hub', tab }, '', `?tab=${tab}`);
+    return tab;
+  }
+
   function pushOverlayGuard() {
     if (overlayGuard) return;
     overlayGuard = true;
@@ -470,7 +486,7 @@
       activeView === 'hub'
         ? { view: 'hub', tab: activeTab, overlay: true }
         : { view: activeView, roomId: activeRoomId, kind: activeView === 'board' ? 'whiteboard' : 'chat', label: activeRoomLabel, overlay: true };
-    window.history.pushState(entry, '', window.location.href);
+    window.history.pushState(markForgotten(entry), '', window.location.href);
   }
 
   function consumeOverlayGuard() {
@@ -479,7 +495,8 @@
     window.history.back();
   }
 
-  function pushViewState(entry: Record<string, string | boolean>, url: string) {
+  function pushViewState(view: Record<string, string | boolean>, url: string) {
+    const entry = markForgotten(view);
     if (overlayGuard) {
       overlayGuard = false;
       window.history.replaceState(entry, '', url);
@@ -517,7 +534,9 @@
     return raw.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
   }
 
+  // Behind the password of a link may be another group, which must not appear under the name the user gave their own room.
   function labelForRoom(id: string, fallback = '', kind?: 'chat' | 'whiteboard'): string {
+    if (kind && passwordFromLink(kind, id)) return id;
     const match = (kind ? rooms.find((r) => r.roomId === id && r.kind === kind) : rooms.find((r) => r.roomId === id))?.label;
     return match || fallback;
   }
@@ -531,9 +550,6 @@
 
   function boardSessionPassword(id: string): string {
     try {
-      // An unscoped key holds whichever room's password was written last, so no board may pick it up.
-      sessionStorage.removeItem('whiteboard-password');
-      sessionStorage.removeItem('whiteboard-share-password');
       return sessionStorage.getItem(`wb-pw:${id}`) || '';
     } catch {
       return '';
@@ -588,7 +604,7 @@
     if (!keepCall) {
       roomConn = 'loading';
       roomReconnect = null;
-      forgottenRoom = '';
+      forgottenRooms.delete(`${kind}:${id}`);
     }
     activeRoomId = id;
     activeRoomLabel = label;
@@ -643,11 +659,13 @@
     roomConn = 'loading';
     roomReconnect = null;
     activeRoomId = roomId;
+    forgottenRooms.delete(`whiteboard:${roomId}`);
     // The name of a saved board is shown only for a password known to be its own.
-    activeRoomLabel = own ? labelForRoom(roomId, '', 'whiteboard') : roomId;
+    if (own) vouchForPassword('whiteboard', roomId);
+    activeRoomLabel = own ? labelForRoom(roomId, roomId, 'whiteboard') : roomId;
     activeView = 'board';
     roomEnteredViaPush = true;
-    void notePasswordFromLink('whiteboard', roomId, password).then(() => persistRoom('whiteboard', roomId, roomId));
+    void (own ? Promise.resolve() : notePasswordFromLink('whiteboard', roomId, password)).then(() => persistRoom('whiteboard', roomId, roomId));
     try { sessionStorage.setItem(`wb-pw:${roomId}`, password); } catch {}
     pushViewState({ view: 'board', roomId, kind: 'whiteboard', label: activeRoomLabel }, `?room=${encodeURIComponent(roomId)}&kind=whiteboard`);
   }
@@ -1198,6 +1216,7 @@
       }
     } catch {}
     const label = newRoomName.trim() || id;
+    forgottenRooms.delete(`${newRoomKind}:${id}`);
     persistRoom(newRoomKind, id, label, true, mode);
     closeNewRoomSheet(false);
     enterRoom(id, newRoomKind, label, false);
@@ -1243,7 +1262,7 @@
     void (async () => {
       try {
         const known = await getRoom(kind, roomId);
-        if (locked || wiping || wipeEpoch !== epoch) return;
+        if (locked || wiping || wipeEpoch !== epoch || forgottenRooms.has(`${kind}:${roomId}`)) return;
         if (known) {
           if (rename && label) await renameRoom(known, label);
           if (locked) return;
@@ -1267,7 +1286,7 @@
 
   function noteRoomPassword(kind: 'chat' | 'whiteboard', roomId: string, password: string) {
     if (wiping || locked || shotsMode || !password || !validRoomId(roomId) || rememberPasswords === false) return;
-    if (savedSecretIds.has(`${kind}:${roomId}`) || passwordFromLink(kind, roomId)) return;
+    if (forgottenRooms.has(`${kind}:${roomId}`) || savedSecretIds.has(`${kind}:${roomId}`) || passwordFromLink(kind, roomId)) return;
     pendingSecrets.set(`${kind}:${roomId}`, { kind, roomId, password });
     if (rememberPasswords && vaultSessionKey()) void flushPendingSecrets();
     else rememberOfferDue = true;
@@ -1276,7 +1295,9 @@
   // Forgotten while it is still open: nothing here may save the room again or reopen it later.
   function noteForgotten(kind: 'chat' | 'whiteboard', roomId: string) {
     pendingSecrets.delete(`${kind}:${roomId}`);
-    forgottenRoom = `${kind}:${roomId}`;
+    forgottenRooms.add(`${kind}:${roomId}`);
+    const here = window.history.state as HistoryEntry | null;
+    if (here?.kind === kind && here.roomId === roomId) window.history.replaceState(markForgotten(here), '', window.location.href);
   }
 
   async function flushPendingSecrets() {
@@ -1289,14 +1310,15 @@
         const known = await getRoom(item.kind, item.roomId);
         if (wiping || wipeEpoch !== epoch) return;
         if (locked) { pendingSecrets.set(id, item); return; }
-        if (known?.secret) continue;
+        if (known?.secret || forgottenRooms.has(id)) continue;
         const mode = (item.kind === 'chat' && reportedModes.get(item.roomId)) || known?.mode || 'live';
         const label = known?.label ?? labelForRoom(item.roomId, item.roomId, item.kind);
         await saveRoom({ kind: item.kind, roomId: item.roomId, mode, label }, { type: 'password', value: item.password }, { withSecret: true, passkeyName: '' });
-        if (wiping || wipeEpoch !== epoch) {
+        const wiped = wiping || wipeEpoch !== epoch;
+        if (wiped || forgottenRooms.has(id)) {
           const written = await getRoom(item.kind, item.roomId).catch(() => null);
           if (written) await forgetRoom(written).catch(() => {});
-          return;
+          if (wiped) return;
         }
       } catch {}
     }
@@ -1401,6 +1423,7 @@
       } catch {}
     } else dropPasswordFromLink('chat', id);
     closeJoinRoomSheet(false);
+    forgottenRooms.delete(`chat:${id}`);
     persistRoom('chat', id, id);
     enterRoom(id, 'chat', labelForRoom(id, id, 'chat'), false);
     joiningRoom = false;
@@ -1468,7 +1491,7 @@
 
   let wiping = false;
   let wipeEpoch = 0;
-  let forgottenRoom = '';
+  const forgottenRooms = new Set<string>();
 
   const LAST_VIEW_KEY = 'encrypt.click:chat-last-view';
   const LAST_VIEW_TTL_MS = 2 * 60 * 60 * 1000;
@@ -1489,7 +1512,7 @@
   function saveLastView() {
     if (!ready || locked || wiping || isWipeInProgress()) return;
     const kind = activeView === 'board' ? 'whiteboard' : 'chat';
-    const entry = activeView === 'hub' || forgottenRoom === `${kind}:${activeRoomId}` ? { tab: activeTab } : { room: activeRoomId, kind };
+    const entry = activeView === 'hub' || forgottenRooms.has(`${kind}:${activeRoomId}`) ? { tab: activeTab } : { room: activeRoomId, kind };
     try { localStorage.setItem(LAST_VIEW_KEY, JSON.stringify({ ...entry, at: Date.now() })); } catch {}
   }
 
@@ -1919,6 +1942,11 @@
     let kindParam = params.get('kind');
     const linkKey = takeRoomKeyFromHash();
     let tabParam = params.get('tab');
+    const forgottenTab = leaveForgottenEntry();
+    if (forgottenTab) {
+      roomParam = null;
+      tabParam = forgottenTab;
+    }
     shotsMode = appShotsEnabled(window.location.search);
     if (shotsMode) {
       document.documentElement.dataset.appShots = '1';
@@ -1962,8 +1990,9 @@
       overlayGuard = false;
       dismissOverlays();
       const state = e.state as { view?: ViewState; roomId?: string; kind?: string; label?: string; tab?: TabId; overlay?: boolean } | null;
-      if (state?.overlay) {
-        window.history.replaceState({ ...state, overlay: false }, '', window.location.href);
+      if (state) {
+        const entry = markForgotten(state.overlay ? { ...state, overlay: false } : state);
+        if (entry !== state) window.history.replaceState(entry, '', window.location.href);
       }
       let target: RoomTarget | null = null;
       let tab: string | null | undefined;

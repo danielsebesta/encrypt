@@ -1,5 +1,5 @@
 const PASSWORD_SS_PREFIXES: readonly string[] = ['chat-pw:', 'wb-pw:', 'room-link:'];
-const PASSWORD_SS_KEYS: readonly string[] = ['whiteboard-password', 'whiteboard-share-password'];
+const PASSWORD_SS_KEYS: readonly string[] = ['whiteboard-share'];
 
 export const WIPE_LS_PREFIXES: readonly string[] = ['encrypt.click:chat-', 'encrypt.click:alias:', 'encrypt.click:nick:', 'encrypt:joined:'];
 export const WIPE_SS_PREFIXES: readonly string[] = [...PASSWORD_SS_PREFIXES, 'encrypt-click:once:', 'encrypt.click:chat-', 'wb-weak-ok:', 'room-lock:'];
@@ -66,11 +66,15 @@ function takeDeviceMark(create: boolean): void {
   } catch {}
 }
 
+function sweepSession(): void {
+  sweep(sessionStorage, (key) => matches(key, WIPE_SS_KEYS, WIPE_SS_PREFIXES));
+}
+
 // A tab keeps its sessionStorage while it shows a page that watches nothing, so it notes the mark its passwords were stored under.
 function settleSession(mark: string): void {
   const seen = sessionStorage.getItem(DEVICE_MARK);
   if (seen === mark) return;
-  if (seen) sweep(sessionStorage, (key) => matches(key, WIPE_SS_KEYS, WIPE_SS_PREFIXES));
+  if (seen) sweepSession();
   sessionStorage.setItem(DEVICE_MARK, mark);
 }
 
@@ -170,6 +174,44 @@ export function watchDeviceWipe(cleanup: WipeCleanup): () => void {
     clearTimeout(flagTimer);
     deviceMark = null;
     leaving = false;
+  };
+}
+
+/**
+ * For every page of the site. A tab that moved on from a room still holds its password in sessionStorage, so this drops it
+ * when another tab wipes the device, or as soon as the tab wakes up after that. It never reloads and never creates a mark.
+ */
+export function sweepSessionOnWipe(): () => void {
+  let known: string | null = null;
+  const check = (wiped = false) => {
+    try {
+      const mark = localStorage.getItem(DEVICE_MARK);
+      const noted = sessionStorage.getItem(DEVICE_MARK);
+      const seen = noted ?? known;
+      if (wiped || flagged(() => localStorage) || (seen !== null && seen !== mark)) sweepSession();
+      if (noted !== null && noted !== mark) {
+        if (mark) sessionStorage.setItem(DEVICE_MARK, mark);
+        else sessionStorage.removeItem(DEVICE_MARK);
+      }
+      known = mark;
+    } catch {}
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === PANIC_FLAG && event.newValue) check(true);
+    else if (event.key === DEVICE_MARK || event.key === null) check();
+  };
+  const onShow = () => check();
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') check();
+  };
+  check();
+  window.addEventListener('storage', onStorage);
+  window.addEventListener('pageshow', onShow);
+  document.addEventListener('visibilitychange', onVisible);
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener('pageshow', onShow);
+    document.removeEventListener('visibilitychange', onVisible);
   };
 }
 
