@@ -16,12 +16,14 @@ import { outboxStorageKey, readSealedOutbox, writeSealedOutbox } from '../src/li
 import { aliasColor, aliasKey, aliasName, aliasWire, loadLabel, newAlias, nicknameKey, parseAlias, parseNickname, saveAlias, saveNickname, takeChosenLabel } from '../src/lib/alias';
 import { bindLabel, labelSettled, noteLabel } from '../src/lib/chatIdentity';
 import { ReactionBook, validMessageRef } from '../src/lib/chatReactions';
-import { isDuplicateMemberNotice, memberEventId } from '../src/lib/chatMemberEvents';
+import { Absences, MEMBER_LEAVE_GRACE_MS, PRESENCE_ROUND_MS, announcedGone, isDuplicateMemberNotice, memberEventId, shouldSuppressJoin, stillAnnounced } from '../src/lib/chatMemberEvents';
 import { BoardTrust } from '../src/lib/whiteboardProtocol';
 import { ForwardSecrecySession, validEphemeralKey } from '../src/lib/chatRatchet';
 import { validKemKey } from '../src/lib/hybridKem';
 import ChatRelay from '../party/chat';
 import { RoomAccess } from '../party/access';
+import { loadNotifyPref, saveNotifyPref } from '../src/lib/chatAttention';
+import { dropWithdrawal, forgetPushSubscriptionForRoom, loadPushRevocationInfo, pushTagFor, storePushRevocationInfo } from '../src/lib/pushClient';
 import { validVoiceDuration } from '../src/lib/voiceMessage';
 import { normalizeChatMode, parseBurnSuffix, roomLookup, roomPasswordOk } from '../src/lib/chatRoomSettings';
 
@@ -45,6 +47,7 @@ const boardDeclarations = declared(ts.createSourceFile('Whiteboard.ts', /<script
 /** Runs the component's own declarations. Everything they refer to but `names` omits comes from `scope`. */
 const load = (names: string[], scope: Record<string, any>) => {
   const usual: Record<string, unknown> = {
+    heldHistory: null, heldBurns: null, heldPass: undefined, takenBack: new Set(), absences: new Absences(), openedAt: Date.now(), announceReturn: noop, takeBackNotices: noop,
     destroyed: false, keepsRecords: true, mayStore: () => scope.keepsRecords && !isWipeInProgress(),
     storeTrust: (table: unknown) => scope.saveTrustTable?.(scope.trustRoom, table), notePasswordFromLink: async () => {}, vouchForPassword: noop,
   };
@@ -76,6 +79,8 @@ function memoryStorage() {
   const data = new Map<string, string>();
   return {
     data,
+    get length() { return data.size; },
+    key: (i: number) => [...data.keys()][i] ?? null,
     getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => { data.set(key, String(value)); },
     removeItem: (key: string) => { data.delete(key); },
@@ -83,7 +88,7 @@ function memoryStorage() {
 }
 
 const BURNS = [
-  'noteBurned', 'cancelled', 'BURNED_PREFIX', 'MAX_STORED_BURNS', 'readBurned', 'loadBurned', 'rememberBurned', 'burnLasts', 'wasBurned', 'applyBurn', 'keepBurn',
+  'noteBurned', 'cancelled', 'BURNED_PREFIX', 'MAX_STORED_BURNS', 'readBurned', 'writeBurned', 'loadBurned', 'rememberBurned', 'burnLasts', 'wasBurned', 'applyBurn', 'keepBurn',
 ];
 const HISTORY = ['BURN_RECORD_PREFIX', 'isBurnRecord', 'trimLocalHistory', 'readLocalHistory', 'writeLocalHistory', 'storeLocalSigned', 'forgetLocalMessage'];
 const burnScope = () => ({
@@ -305,7 +310,7 @@ async function presentRoom() {
     TYPING_HOLD_MS: 1, MEMBER_LEAVE_GRACE_MS: 1000, addOnlineUser: noop, refreshOnline: noop, sendPresence: async () => {}, left: [] as string[],
     liveSync: { left: (signer: string) => scope.left.push(signer), request: noop }, sendMemberEvent: noop,
   });
-  Object.assign(scope, load(['fsMember', 'clientArrived', 'clientDeparted', 'onMemberLeft'], scope));
+  Object.assign(scope, load(['fsMember', 'clientArrived', 'clientDeparted', 'awaitReturn', 'onMemberLeft'], scope));
   const presence = (signer: string, name: string, tag: string, owner = signer) =>
     box.deliver(signer, { type: 'presence', clientId: own(owner, name), fs: peer.publicKey, kem: peer.kemPublicKey }, tag);
   const depart = (tag: string) => scope.onMemberLeft(scope.connectionClients.depart(tag));
@@ -486,7 +491,7 @@ test('a member notice is not held back by another under a guessed id', async () 
 
 const PEOPLE = [
   'senderInfo', 'myLabelKey', 'labelName', 'noteMember', 'recordMember', 'shownName', 'noticeFlagged', 'reactionsOf', 'sentLabel', 'heldLabel',
-  'describeMemberEvent', 'memberEventSubject', 'applyMemberEvent', 'maybeOfferSafetyCompare', 'offerPendingSafetyCompares', 'dismissSafetyPrompt', 'trustKey',
+  'describeMemberEvent', 'memberEventSubject', 'applyMemberEvent', 'takeBackNotices', 'maybeOfferSafetyCompare', 'offerPendingSafetyCompares', 'dismissSafetyPrompt', 'trustKey',
 ];
 const named = (nick: string) => ({ key: nicknameKey(nick), name: nick, initials: 'X', color: 'red', nick });
 
@@ -500,7 +505,7 @@ function people(extra: Record<string, unknown> = {}) {
     getInitials: () => 'X', safeColor: () => 'red', messageTime, bindLabel, noteLabel, labelSettled, saveTrustTable: noop, isDuplicateMemberNotice,
     trustTable: {}, trustRoom: 'room', members: new Map(), memberList: [], mySignerId: 'me', nickname: 'Dan', alias: { a: 0, n: 0, h: 0 }, identity: { name: 'Dan' },
     messages: [], recentMemberNotices: [], keepRows: (rows: unknown[]) => rows, liveClients: new Map(), verified: true, safetyPrompt: null, safetyPromptSeen: new Set(), reactionBook: new ReactionBook(),
-    safetyNumber: async () => 'safety', keyCode: async () => 'code', ...extra,
+    safetyNumber: async () => 'safety', keyCode: async () => 'code', forgetLocalMessage: noop, ...extra,
   };
   return { scope, ...load(PEOPLE, scope) } as Record<string, any>;
 }
@@ -516,6 +521,110 @@ test('a leave notice names the member its key belongs to, and only while they ar
   scope.liveClients.set('alice-key', new Set());
   assert.equal(left('mallory-key', 'alice-key', 'gone'), true);
   assert.equal(scope.messages[0].text, 'Alice left');
+});
+
+test('nobody can report a member gone who may still return without a word', (context) => {
+  context.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10_000_000 });
+  const forgotten: string[] = [];
+  const { scope, applyMemberEvent, noteMember, takeBackNotices } = people({
+    leaveTimers: new Map(), connectionClients: new ConnectionClients(), onlineUsers: [], typers: [], liveSync: { rejoined: noop }, refreshOnline: noop, MEMBER_LEAVE_GRACE_MS,
+    joinedRoom: true, sent: [], sendMemberEvent: async (...args: unknown[]) => { scope.sent.push(args); }, forgetLocalMessage: (id: string) => forgotten.push(id),
+  });
+  scope.takeBackNotices = takeBackNotices;
+  const { clientArrived, clientDeparted, resetPresence } = load(['clientArrived', 'clientDeparted', 'awaitReturn', 'resetPresence'], scope);
+  noteMember('alice-key', named('Alice'));
+  noteMember('mallory-key', named('Mallory'));
+  let n = 0;
+  const left = (fromHistory = false, at = Date.now()) => {
+    const id = own('mallory-key', `n${n++}`);
+    return applyMemberEvent(id, { kind: 'left', name: 'alice-key', createdAt: at }, 'mallory-key', undefined, fromHistory) ? id : '';
+  };
+  const pass = (ms: number) => context.mock.timers.tick(ms);
+  scope.absences.joined();
+  assert.equal(left(), '', 'before the others had time to answer');
+  pass(PRESENCE_ROUND_MS);
+  clientArrived('alice-key', 'c1');
+
+  clientDeparted('c1', 'alice-key');
+  assert.equal(left(), '', 'during a short disconnect');
+  assert.equal(left(true), '');
+  pass(MEMBER_LEAVE_GRACE_MS - 1000);
+  const early = left();
+  assert.ok(early, 'another member whose clock runs a little ahead');
+  clientArrived('alice-key', 'c2');
+  assert.deepEqual([scope.messages, forgotten, scope.recentMemberNotices], [[], [`member-event:${early}`], []], 'back in time, so she never left');
+  assert.ok(scope.takenBack.has(`member-event:${early}`));
+
+  resetPresence();
+  pass(1000);
+  scope.absences.joined();
+  assert.equal(left(), '', 'after a reconnect of the reader');
+  pass(PRESENCE_ROUND_MS + 1000);
+  assert.equal(left(), '', 'she was here moments ago');
+  const past = left(true, Date.now() - 60_000);
+  assert.ok(past);
+  clientArrived('alice-key', 'c3');
+  assert.equal(scope.messages.length, 0, 'a notice slipped in with the history goes as well');
+
+  clientDeparted('c3', 'alice-key');
+  pass(MEMBER_LEAVE_GRACE_MS);
+  assert.deepEqual(scope.sent, [['left', { name: 'alice-key' }]], 'announced by this client once the grace period is over');
+  assert.ok(left());
+  pass(60_000);
+  clientArrived('alice-key', 'c4');
+  assert.equal(scope.messages.length, 1, 'she was gone long enough and announces her return herself');
+});
+
+test('a client that was itself disconnected does not announce members it could not have heard from', (context) => {
+  context.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10_000_000 });
+  const sent: unknown[] = [];
+  const scope: any = {
+    liveClients: new Map([['alice', new Set(['c1'])]]), leaveTimers: new Map(), members: new Map([['alice', {}]]), mySignerId: 'a-me', MEMBER_LEAVE_GRACE_MS, refreshOnline: noop, joinedRoom: true,
+    sendMemberEvent: (...args: unknown[]) => { sent.push(args); },
+  };
+  const { clientDeparted } = load(['clientDeparted', 'awaitReturn'], scope);
+  clientDeparted('c1', 'alice');
+  context.mock.timers.tick(MEMBER_LEAVE_GRACE_MS - 1000);
+  scope.absences.joined();
+  context.mock.timers.tick(1000);
+  assert.deepEqual(sent, []);
+  context.mock.timers.tick(PRESENCE_ROUND_MS);
+  assert.equal(sent.length, 1);
+
+  scope.liveClients.set('alice', new Set(['c2']));
+  clientDeparted('c2', 'alice');
+  scope.joinedRoom = false;
+  context.mock.timers.tick(MEMBER_LEAVE_GRACE_MS);
+  assert.equal(sent.length, 1);
+});
+
+test('a member learns from the history that others saw them leave, and announces the return once', async () => {
+  const announced: string[] = [];
+  const storage = memoryStorage();
+  const { scope, applyMemberEvent, noteMember } = people({ sendMemberEvent: async (kind: string) => { announced.push(kind); return true; }, localStorage: storage, roomId: 'r', shouldSuppressJoin, stillAnnounced, announcedGone });
+  noteMember('alice-key', named('Alice'));
+  const day = 24 * 3600 * 1000;
+  const event = (signer: string, kind: string, at: number, fromHistory: boolean, id: string) =>
+    applyMemberEvent(own(signer, id), { kind, ...(kind === 'left' ? { name: 'me' } : { nick: 'Dan' }), createdAt: at }, signer, undefined, fromHistory);
+  assert.equal(event('me', 'joined', Date.now() - day, true, 'j'), true);
+  Object.assign(scope, { joinAnnounced: true, joinAfterAbsence: false, returnAnnounced: false });
+  const fns = load(['myNotices', 'announceReturn', 'announceJoin'], scope);
+  await fns.announceJoin();
+  assert.deepEqual(announced, [], 'nobody saw this member go');
+  assert.equal(event('alice-key', 'left', Date.now(), false, 'now'), false, 'not while this page is open');
+  assert.equal(event('alice-key', 'left', Date.now() + 1000, true, 'soon'), false);
+  fns.announceReturn();
+  assert.equal(scope.joinAnnounced, true);
+
+  assert.equal(event('alice-key', 'left', Date.now() - day / 2, true, 'left'), true);
+  assert.equal(scope.messages.at(-1).text, 'Dan left');
+  fns.announceReturn();
+  assert.equal(scope.joinAnnounced, false, 'which lets the join be announced again');
+  await fns.announceJoin();
+  assert.deepEqual(announced, ['joined']);
+  scope.joinAnnounced = true;
+  fns.announceReturn();
+  assert.equal(scope.joinAnnounced, true);
 });
 
 test('a rename notice speaks only for its signer, from a name that key held', () => {
@@ -1636,21 +1745,31 @@ test('ICE restarts stop after a limit and resume when the connection returns', a
   assert.equal(offers, 11);
 });
 
+const DEVICE = 'https://push.example/x';
+
 function push() {
   const frames: any[] = [];
-  const storage = memoryStorage();
+  const storage = memoryStorage() as ReturnType<typeof memoryStorage> & Storage;
   const subscribing = gate();
-  const revocations: unknown[] = [];
+  const cached = new Set<string>();
   const scope: any = {
-    notifyOn: true, notifySupported: true, joinedRoom: true, pushKey: 'key', roomId: 'r', roomLabel: '', dict: {}, appMode: false,
-    ws: { readyState: 1, send: (text: string) => frames.push(JSON.parse(text)) }, localStorage: storage, isWipeInProgress,
-    t: () => '', notifyBurst: { reset: noop }, saveNotifyPref: noop, pushTagFor: () => 'tag', syncPush: noop,
-    loadPushRevocationInfo: () => null, storePushRevocationInfo: (...args: unknown[]) => revocations.push(args),
-    rememberPushRoom: async () => {}, forgetPushRoom: async () => {},
-    subscribeForPush: async () => { await subscribing.wait; return { endpoint: 'https://push.example/x', keys: null }; },
+    notifyOn: true, notifySupported: true, joinedRoom: true, pushKey: 'key', roomId: 'r', roomLabel: '', dict: {}, appMode: false, keepsRecords: true,
+    ws: { readyState: 1, send: (text: string) => frames.push(JSON.parse(text)) }, localStorage: storage, isWipeInProgress, Notification: { permission: 'granted' },
+    t: () => '', notifyBurst: { reset: noop }, saveNotifyPref, loadNotifyPref, pushTagFor: (room: string) => pushTagFor(room, storage), syncPush: noop,
+    loadPushRevocationInfo: (room: string) => loadPushRevocationInfo(room, storage),
+    storePushRevocationInfo: (room: string, info: any) => storePushRevocationInfo(room, info, storage),
+    dropWithdrawal: (room: string, info: any) => dropWithdrawal(room, info, storage),
+    rememberPushRoom: async (tag: string) => { cached.add(tag); }, forgetPushRoom: async (tag: string) => { cached.delete(tag); },
+    subscribeForPush: async () => { await subscribing.wait; return { endpoint: DEVICE, keys: { p256dh: 'p', auth: 'a' } }; },
+    outboxPersistTimer: undefined, outboxWrite: Promise.resolve(), readLocalHistory: () => [], readBurned: () => [], readLockPass: noop, trustRoom: 'chat:c', channelId: 'c', onForgotten: noop,
+    dropRecordsOf: async (...args: unknown[]) => { scope.dropped = args; },
   };
-  const fns = load(['PUSH_MUTE_PREFIX', 'pushEpoch', 'pendingPushMute', 'setPushMute', 'sendPushMute', 'confirmPushMute', 'subscribePush', 'toggleNotifications'], scope);
-  return Object.assign(fns, { scope, frames, storage, subscribing, revocations });
+  saveNotifyPref(storage, 'r', true);
+  const fns = load([
+    'PUSH_MUTE_PREFIX', 'pushEpoch', 'pendingPushMute', 'setPushMute', 'sendPushMute', 'confirmPushMute', 'subscribePush', 'toggleNotifications', 'stopKeepingRecords', 'forgottenElsewhere',
+  ], scope);
+  const confirm = (frame: any) => fns.confirmPushMute({ type: 'push-unsubscribed', endpoint: frame.endpoint, tag: frame.tag, epoch: frame.epoch });
+  return Object.assign(fns, { scope, frames, storage, subscribing, cached, confirm }) as Record<string, any>;
 }
 
 test('a mute made while subscribing wins, and stays until the relay confirms it', async () => {
@@ -1659,36 +1778,142 @@ test('a mute made while subscribing wins, and stays until the relay confirms it'
   await app.toggleNotifications();
   app.subscribing.open();
   await subscribe;
-  assert.deepEqual(app.frames.map((frame) => frame.type), ['push-unsubscribe']);
-  assert.equal(app.frames[0].tag, 'tag');
+  assert.deepEqual(app.frames.map((frame: any) => frame.type), ['push-unsubscribe']);
+  assert.equal(app.frames[0].tag, pushTagFor('r', app.storage));
   assert.ok(app.frames[0].epoch > 0);
-  assert.equal(app.revocations.length, 1, 'the endpoint is remembered for a later revocation');
+  assert.equal(loadPushRevocationInfo('r', app.storage)?.endpoint, DEVICE, 'the endpoint is remembered for a later revocation');
 
   app.sendPushMute();
   assert.equal(app.frames.length, 2, 'an unconfirmed mute is sent again after rejoining');
   assert.ok(app.frames[1].epoch > app.frames[0].epoch);
-  app.confirmPushMute({ tag: 'someone-else' });
+  app.confirm({ ...app.frames[1], tag: 'someone-else' });
+  app.confirm(app.frames[0]);
   assert.ok(app.pendingPushMute());
-  app.confirmPushMute({ tag: 'tag' });
+  assert.ok(loadPushRevocationInfo('r', app.storage));
+  app.confirm(app.frames[1]);
   assert.equal(app.pendingPushMute(), null);
+  assert.equal(loadPushRevocationInfo('r', app.storage), null, 'nothing is left to withdraw');
 });
 
-test('a mute made offline is replayed and blocks subscribing until notifications are turned on', async () => {
+test('a mute made offline is replayed, and a new registration takes its place only once it is on record', async () => {
   const app = push();
-  app.scope.joinedRoom = false;
-  await app.toggleNotifications();
-  assert.equal(app.frames.length, 0);
-  app.scope.joinedRoom = true;
-  app.sendPushMute();
-  assert.deepEqual(app.frames.map((frame) => frame.type), ['push-unsubscribe']);
-  app.scope.notifyOn = true;
   app.subscribing.open();
   await app.subscribePush();
-  assert.equal(app.frames.length, 1);
-  app.setPushMute(null);
-  await app.subscribePush();
   assert.equal(app.frames.at(-1).type, 'push-subscribe');
-  assert.ok(app.frames.at(-1).epoch > app.frames[0].epoch);
+  app.scope.joinedRoom = false;
+  await app.toggleNotifications();
+  assert.equal(app.frames.length, 1);
+  app.scope.joinedRoom = true;
+  app.sendPushMute();
+  assert.deepEqual(app.frames.slice(1).map((frame: any) => [frame.type, frame.endpoint]), [['push-unsubscribe', DEVICE]]);
+
+  await app.toggleNotifications();
+  assert.ok(app.pendingPushMute(), 'turning notifications on is not a registration yet');
+  app.confirm(app.frames[1]);
+  const { subscribeForPush } = app.scope;
+  app.scope.subscribeForPush = async () => null;
+  await app.subscribePush();
+  assert.ok(app.pendingPushMute());
+  app.scope.subscribeForPush = subscribeForPush;
+  await app.subscribePush();
+  assert.equal(app.pendingPushMute(), null);
+  assert.equal(app.frames.at(-1).type, 'push-subscribe');
+  assert.ok(app.frames.at(-1).epoch > app.frames[1].epoch);
+});
+
+test('the answer to an earlier mute does not settle a later one', async () => {
+  const app = push();
+  app.subscribing.open();
+  await app.subscribePush();
+  await app.toggleNotifications();
+  await app.toggleNotifications();
+  await app.subscribePush();
+  await app.toggleNotifications();
+  const mutes = app.frames.filter((frame: any) => frame.type === 'push-unsubscribe');
+  assert.equal(mutes.length, 2);
+  assert.equal(mutes[0].tag, mutes[1].tag);
+  app.confirm(mutes[0]);
+  assert.ok(app.pendingPushMute());
+  assert.ok(loadPushRevocationInfo('r', app.storage));
+  app.confirm(mutes[1]);
+  assert.equal(app.storage.data.size, 1, 'only the tag of this device stays');
+});
+
+test('a chat stays silent after it was muted or forgotten in another tab', async () => {
+  const app = push();
+  app.subscribing.open();
+  saveNotifyPref(app.storage, 'r', false);
+  await app.subscribePush();
+  assert.deepEqual([app.scope.notifyOn, app.frames.length, app.storage.data.size], [false, 0, 0]);
+
+  for (const elsewhere of [false, true]) {
+    const late = push();
+    const subscribe = late.subscribePush();
+    if (elsewhere) saveNotifyPref(late.storage, 'r', false);
+    else await late.stopKeepingRecords();
+    late.storage.data.clear();
+    late.subscribing.open();
+    await subscribe;
+    assert.equal(late.storage.data.size, 0, 'a subscription that was still being made leaves no record');
+    assert.equal(late.frames.some((frame: any) => frame.type === 'push-subscribe'), false);
+  }
+});
+
+test('forgetting an open chat withdraws its registration, and it never registers again by itself', async () => {
+  const app = push();
+  app.subscribing.open();
+  await app.subscribePush();
+  const { tag } = app.frames[0];
+  assert.deepEqual([...app.cached], [tag]);
+
+  await app.stopKeepingRecords();
+  assert.deepEqual(app.pendingPushMute(), { endpoint: DEVICE, tag });
+  const { info } = await forgetPushSubscriptionForRoom('r', app.storage);
+  assert.deepEqual(info, { endpoint: DEVICE, tag });
+  assert.deepEqual([app.scope.notifyOn, app.frames.at(-1).type, app.cached.size], [false, 'push-unsubscribe', 0]);
+
+  await app.subscribePush();
+  await app.toggleNotifications();
+  await app.subscribePush();
+  assert.equal(app.scope.notifyOn, true, 'the user can still have them while the page is open');
+  await app.toggleNotifications();
+  assert.equal(app.frames.length, 2);
+  assert.deepEqual(app.pendingPushMute(), { endpoint: DEVICE, tag }, 'the only copy of what the relay has to drop');
+  assert.equal(app.storage.data.size, 1);
+
+  app.sendPushMute();
+  app.confirm(app.frames.at(-1));
+  assert.equal(app.storage.data.size, 0);
+});
+
+test('a pending withdrawal survives notifications that are turned on and off without registering', async () => {
+  const app = push();
+  const old = { endpoint: DEVICE, tag: 'O'.repeat(22) };
+  app.scope.notifyOn = false;
+  app.setPushMute(old);
+  app.scope.subscribeForPush = async () => null;
+  await app.toggleNotifications();
+  await app.subscribePush();
+  await app.toggleNotifications();
+  assert.deepEqual(app.pendingPushMute(), old);
+  assert.deepEqual(app.frames.map((frame: any) => [frame.type, frame.tag]), [['push-unsubscribe', old.tag]]);
+});
+
+test('a chat that is forgotten in another tab stops storing, drops what it knows and helps to withdraw', async () => {
+  const app = push();
+  app.subscribing.open();
+  await app.subscribePush();
+  const { tag } = app.frames[0];
+  await forgetPushSubscriptionForRoom('r', app.storage);
+  await app.forgottenElsewhere();
+  assert.deepEqual([app.scope.keepsRecords, app.scope.notifyOn], [false, false]);
+  assert.deepEqual(app.scope.dropped, ['chat', 'r', ['c']]);
+  assert.deepEqual([app.frames.at(-1).type, app.frames.at(-1).endpoint, app.frames.at(-1).tag], ['push-unsubscribe', DEVICE, tag]);
+  app.confirm(app.frames.at(-1));
+  assert.equal(app.storage.data.size, 0);
+  app.scope.dropped = null;
+  await app.forgottenElsewhere();
+  assert.equal(app.scope.dropped, null, 'told twice, it does nothing more');
 });
 
 const STRONG = 'Correct-Horse7-Battery-Staple-Orbit';
@@ -1797,7 +2022,7 @@ test('a chat that is closed while it opens does not connect', async () => {
   }
 });
 
-test('a chat forgotten while it is open stores nothing more', async () => {
+test('a chat forgotten while it is open stores nothing more, until it is saved again', async () => {
   const local = memoryStorage();
   const session = memoryStorage();
   const scope: any = {
@@ -1805,10 +2030,12 @@ test('a chat forgotten while it is open stores nothing more', async () => {
     saveTrustTable: (room: string) => local.setItem(`trust:${room}`, '{}'), localHistoryKey: 'k', localKey: {}, burnedIds: new BurnedIds(10), LOCAL_HISTORY_LIMIT: 10, getWipeEpoch, wipedSince,
     sealLocal: async () => 'sealed', outboxPersistTimer: undefined, onForgotten: () => session.setItem('told', '1'), roomId: 'r', channelId: 'c', cryptoKey: {}, scheduledDrafts: [{}],
     writeSealedOutbox: async () => session.setItem('outbox', 'x'), writeSealedDrafts: async () => session.setItem('drafts', 'x'), unsentEntries: () => [{}], sealMessage: noop, outboxRestoredFor: 'c',
+    notifyOn: false, readLockPass: noop, roomIdentity: { publicKey: 'me' }, keepRoomIdentity: async (room: string) => { local.setItem(`identity:${room}`, 'x'); }, alias: {}, nickname: null,
+    saveLabel: (room: string) => local.setItem(`label:${room}`, 'x'), roomLocked: false, acceptedPassword: 'pw', keyConfig: {}, MODE_PREFIX: 'mode:', configStamp: () => 'live', onRoomSaved: () => { scope.told = true; },
   };
   const fns = load([
-    ...HISTORY.filter((name) => name !== 'forgetLocalMessage'), 'mayStore', 'stopKeepingRecords', 'VERIFIED_PREFIX', 'setVerified', 'storeTrust', 'BURNED_PREFIX', 'MAX_STORED_BURNS', 'readBurned', 'rememberBurned', 'burnLasts',
-    'outboxWrite', 'writeOutbox', 'persistOutboxNow', 'persistScheduledDrafts',
+    ...HISTORY.filter((name) => name !== 'forgetLocalMessage'), 'mayStore', 'stopKeepingRecords', 'VERIFIED_PREFIX', 'setVerified', 'storeVerified', 'storeTrust', 'BURNED_PREFIX', 'MAX_STORED_BURNS', 'readBurned', 'writeBurned', 'rememberBurned', 'burnLasts',
+    'outboxWrite', 'writeOutbox', 'persistOutboxNow', 'persistScheduledDrafts', 'keepRecordsAgain',
   ], scope);
   const act = async () => {
     fns.setVerified('alice', true);
@@ -1829,6 +2056,57 @@ test('a chat forgotten while it is open stores nothing more', async () => {
   await late;
   await act();
   assert.deepEqual([local.data.size, session.data.size], [0, 0]);
+
+  await fns.storeLocalSigned('id-3', 'signed', 1);
+  fns.keepRecordsAgain();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(scope.told, true);
+  assert.deepEqual([...local.data.keys()].sort(), [
+    'encrypt.click:chat-burned:chat:c', 'encrypt.click:chat-verified:chat:c', 'identity:chat:c', 'k', 'label:chat:c', 'mode:c', 'trust:chat:c',
+  ]);
+  assert.deepEqual(JSON.parse(local.data.get('k')!).map((item: any) => item.id), ['id', 'id-2', 'id-3'], 'also what came while the room was forgotten');
+  assert.deepEqual([...session.data.keys()].sort(), ['chat-pw:r', 'drafts', 'outbox']);
+  await fns.storeLocalSigned('id-4', 'signed', 1);
+  assert.equal(JSON.parse(local.data.get('k')!).length, 4);
+});
+
+test('a board that is saved again after it was forgotten keeps a copy and its records again', async () => {
+  const local = memoryStorage();
+  const session = memoryStorage();
+  const told: string[] = [];
+  const snapshots: any[] = [];
+  const scope: any = {
+    keepsRecords: true, persistTimer: null, snapshot: { invalidate: noop }, channelId: 'c', roomId: 'b', entryRun: 1, destroyed: false, cryptoKey: {}, boardKey: {}, identityRoom: 'whiteboard:c', trustTable: {},
+    alias: {}, me: {}, roomLocked: true, acceptedPassword: 'weak', canCreate: true, roomPasswordOk, isWipeInProgress, localStorage: local, sessionStorage: session, heldPass: undefined,
+    readLockPass: () => session.data.get('lock'), saveLockPass: (_: string, pass: string) => session.setItem('lock', pass), acceptWeakBoard: () => session.setItem('weak-ok', '1'),
+    keepRoomIdentity: async (room: string) => local.setItem(`identity:${room}`, 'x'), saveLabel: (room: string) => local.setItem(`label:${room}`, 'x'), saveTrustTable: (room: string) => local.setItem(`trust:${room}`, 'x'),
+    boardLocalKey: async () => 'local-key', BoardSnapshot: class { constructor(...args: unknown[]) { snapshots.push(args); } }, scheduleLocalPersist: () => told.push('stored'),
+    onForgotten: () => told.push('forgotten'), onRoomSaved: () => told.push('saved'),
+    dropRecordsOf: async (...args: unknown[]) => { told.push(args.join(' ')); session.data.clear(); },
+  };
+  session.setItem('lock', 'pass');
+  const fns = loadFrom(boardDeclarations, ['stopKeepingRecords', 'forgottenElsewhere', 'keepRecordsAgain'], scope);
+  await fns.forgottenElsewhere();
+  await fns.forgottenElsewhere();
+  assert.deepEqual([scope.keepsRecords, scope.snapshot], [false, null]);
+  assert.deepEqual(told, ['forgotten', 'whiteboard b c']);
+  await fns.keepRecordsAgain();
+  assert.equal(scope.keepsRecords, true);
+  assert.deepEqual(snapshots, [['local-key', 'c']]);
+  assert.deepEqual(told.slice(2), ['saved', 'stored']);
+  assert.deepEqual([...local.data.keys()].sort(), ['identity:whiteboard:c', 'label:whiteboard:c', 'trust:whiteboard:c']);
+  assert.deepEqual(Object.fromEntries(session.data), { lock: 'pass', 'wb-pw:b': 'weak', 'weak-ok': '1' });
+  await fns.keepRecordsAgain();
+  assert.equal(snapshots.length, 1);
+});
+
+test('an open room listens for being forgotten elsewhere and hands both ends to the save dialog', () => {
+  for (const [text, kind] of [[component, 'chat'], [board, 'whiteboard']]) {
+    assert.match(text, new RegExp(`stopWatchingForgotten = watchRoomForgotten\\('${kind}', roomId, forgottenElsewhere\\);`));
+    assert.match(text, /onDestroy\(\(\) => \{\r?\n    stopWatchingWipe\?\.\(\);\r?\n    stopWatchingForgotten\?\.\(\);/);
+    assert.equal(text.match(/<SaveRoomButton [^\n]*onforget=\{stopKeepingRecords\} onsaved=\{keepRecordsAgain\} \/>/g)?.length, 2);
+  }
+  assert.equal(component.match(/<SaveRoomButton [^\n]*away=\{blurWhenAway && blurred\}/g)?.length, 2, 'its dialog leaves the chat for document.body');
 });
 
 test('opening a board from the app leaves its password to the app', () => {

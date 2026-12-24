@@ -1221,7 +1221,7 @@
   "rooms.cancel": "Annuler",
   "rooms.forget": "Oublier",
   "rooms.forgetConfirm": "Oublier {name} sur cet appareil ?",
-  "rooms.forgetNote": "Le mot de passe et l’historique du chat conservés sur cet appareil sont aussi supprimés. Les clés qui identifient ses membres peuvent rester.",
+  "rooms.forgetNote": "Le mot de passe et l’historique du chat conservés sur cet appareil sont aussi supprimés. Si le mot de passe n’est pas connu ici, les clés qui identifient ses membres peuvent rester.",
   "rooms.forgetBoardNote": "Le mot de passe conservé sur cet appareil est aussi supprimé. S’il n’est pas connu ici, une copie chiffrée du tableau peut rester. Personne ne peut l’ouvrir sans le mot de passe.",
   "rooms.forgotten": "Retiré de Mes salons.",
   "rooms.forgottenPushLeft": "Retiré de Mes salons, mais ce salon peut encore envoyer des notifications à cet appareil. Rouvrez-le pour les arrêter, ou bloquez-les pour ce site dans les réglages du navigateur ou du téléphone.",

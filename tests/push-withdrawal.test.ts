@@ -304,3 +304,29 @@ test('the save dialog mutes the open chat first, then withdraws with the passwor
   await until(() => dialog.tone === 'warn');
   assert.equal(dialog.message, 'rooms.forgottenPushLeft');
 });
+
+test('the save dialog tells the open room when it is saved again or could not be forgotten', async () => {
+  let told = 0;
+  let stored: RoomEntry | null = room;
+  const results: Record<string, [string, string]> = { saved: ['a', 'ok'], cancelled: ['b', 'warn'] };
+  const dialog = component('../src/components/tools/SaveRoomButton.svelte', ['save', 'forget'], {
+    entry: room, busy: false, message: '', tone: 'ok', variant: 'icon', password: '', kind: 'chat', roomId: 'alpha', mode: 'live', label: 'Alpha', secret: null, host: '', MESSAGES: results,
+    onforget: undefined, onsaved: () => { told++; }, forgetRoom: async () => { throw new Error('blocked'); },
+    saveRoom: async () => 'saved', getRoom: async () => stored, vaultState: async () => 'names',
+  });
+  await dialog.forget();
+  assert.deepEqual([told, dialog.entry, dialog.tone], [1, room, 'error']);
+  await dialog.save(false);
+  assert.equal(told, 2);
+  stored = null;
+  dialog.saveRoom = async () => 'cancelled';
+  await dialog.save(false);
+  assert.equal(told, 2, 'a room that is not saved stays forgotten');
+});
+
+test('a mute that never had a registration leaves no trace of a forgotten room', async () => {
+  localStorage.removeItem('encrypt.click:chat-push-revoke:alpha');
+  localStorage.setItem(MUTE, JSON.stringify({ tag: mine.tag }));
+  assert.equal(await (await forgetRoom(room, PASSWORD)).pushEnded, true);
+  assert.equal(localStorage.getItem(MUTE), null);
+});

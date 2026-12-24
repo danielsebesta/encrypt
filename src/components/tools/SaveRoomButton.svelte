@@ -17,8 +17,10 @@
     password = '',
     ready = false,
     variant = 'icon',
+    away = false,
     onopen,
     onforget,
+    onsaved,
   }: {
     dict: Record<string, string>;
     kind: RoomKind;
@@ -27,9 +29,13 @@
     password?: string;
     ready?: boolean;
     variant?: 'icon' | 'menu' | 'konsta';
+    /** The dialog leaves the chat for document.body, so it has to be told that nobody is looking. */
+    away?: boolean;
     onopen?: () => void;
     /** Runs before a room is forgotten, so an open one can stop storing anything for it first. */
     onforget?: () => unknown;
+    /** Runs when the room is saved, and when forgetting it failed, so an open one stores its data (again). */
+    onsaved?: () => unknown;
   } = $props();
 
   let entry = $state<RoomEntry | null>(null);
@@ -68,6 +74,7 @@
     onopen?.();
     message = '';
     host = location.hostname;
+    entry = await getRoom(kind, roomId);
     label = entry?.label ?? roomId;
     vault = await vaultState();
     open = true;
@@ -83,6 +90,7 @@
       { withSecret: includeSecret, passkeyName: t(dict, 'rooms.passkeyName').replace('{host}', host), preserveSecret: includeSecret },
     );
     entry = await getRoom(kind, roomId);
+    if (entry) onsaved?.();
     vault = await vaultState();
     [message, tone] = [tApp(dict, MESSAGES[result][0], variant === 'konsta'), MESSAGES[result][1]];
     busy = false;
@@ -101,6 +109,7 @@
         if (!ended && !entry) [message, tone] = [t(dict, 'rooms.forgottenPushLeft'), 'warn'];
       });
     } catch {
+      onsaved?.();
       [message, tone] = [tApp(dict, 'rooms.saveFailed', variant === 'konsta'), 'error'];
     }
     busy = false;
@@ -132,6 +141,7 @@
     bind:open
     {dict}
     {title}
+    class={away ? 'chat-away' : ''}
     description={tApp(dict, withPasskey ? 'rooms.saveIntro' : secret ? 'rooms.saveNamesOnly' : 'rooms.saveNoPassword', variant === 'konsta')}
     {busy}
     footer={entry ? forgetAction : undefined}
@@ -139,7 +149,7 @@
   >
     <div class="field">
       <label class="label" for="save-room-label">{t(dict, 'rooms.renameLabel')}</label>
-      <input id="save-room-label" class="input" type="text" maxlength={LABEL_MAX} bind:value={label} autocomplete="off" spellcheck="false" />
+      <input id="save-room-label" class="input save-room__name" type="text" maxlength={LABEL_MAX} bind:value={label} autocomplete="off" spellcheck="false" />
       <div class:mt-3={Boolean(message)} aria-live="polite">
         {#if message}
           <p class="status status--{tone}">{message}</p>

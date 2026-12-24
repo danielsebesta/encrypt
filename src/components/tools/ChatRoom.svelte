@@ -10,7 +10,9 @@
     screenSyncItems, signedTextOk, speaksForClient, stampPayload, syncPauseMs, validPayload,
   } from '../../lib/chatProtocol';
   import {
+    Absences,
     MEMBER_LEAVE_GRACE_MS,
+    announcedGone,
     isDuplicateMemberNotice,
     memberEventId,
     shouldSuppressJoin,
@@ -18,7 +20,7 @@
     type MemberNotice,
   } from '../../lib/chatMemberEvents';
   import { padPayload, SIGNATURE_BYTES } from '../../lib/padding';
-  import { bindLabel, labelSettled, loadRoomIdentity, noteLabel, loadTrustTable, saveTrustTable, type TrustTable } from '../../lib/chatIdentity';
+  import { bindLabel, keepRoomIdentity, labelSettled, loadRoomIdentity, noteLabel, loadTrustTable, saveTrustTable, type TrustTable } from '../../lib/chatIdentity';
   import { ForwardSecrecySession, PENDING, validEphemeralKey, type FsMember } from '../../lib/chatRatchet';
   const joinChallenge = new JoinChallenge();
   let roomIdentity: SigningIdentity | null = null;
@@ -52,7 +54,7 @@
   import { uploadFirstParty, sendWithUploadPass } from '../../lib/firstPartyUpload';
   import { decryptSendBlob, downloadFirstSource, downloadSources, isSendUrl, prepareSendUpload } from '../../lib/sendClient';
   import { getWipeEpoch, isWipeInProgress, watchDeviceWipe, wipedSince, wipeRoomStorage, type WipeStage } from '../../lib/appWipe';
-  import { notePasswordFromLink, vouchForPassword } from '../../lib/roomVault';
+  import { dropRecordsOf, notePasswordFromLink, vouchForPassword, watchRoomForgotten } from '../../lib/roomVault';
   import { isAppLocked } from '../../lib/appLock';
   import { MAX_SINGLE_UPLOAD_BYTES, FIRST_PARTY_ENVELOPE_LIMIT, SEND_ENVELOPE_LIMIT } from '../../lib/httpLimits';
   import {
@@ -77,7 +79,7 @@
   import { longPress } from '../../lib/longPress';
   import { buildMicChain } from '../../lib/micChain';
   import { swipeReply } from '../../lib/swipeReply';
-  import { forgetPushRoom, loadPushRevocationInfo, pushTagFor, rememberPushRoom, storePushRevocationInfo, subscribeForPush } from '../../lib/pushClient';
+  import { dropWithdrawal, forgetPushRoom, loadPushRevocationInfo, pushTagFor, rememberPushRoom, storePushRevocationInfo, subscribeForPush } from '../../lib/pushClient';
   import { zoomPan } from '../../lib/zoomPan';
   import ChatMembers from './ChatMembers.svelte';
   import { NotificationBurst, loadNotifyPref, saveNotifyPref, titleWithUnread } from '../../lib/chatAttention';
@@ -127,6 +129,8 @@
   export let savedPasswordReady = false;
   export let onPasswordAccepted: ((password: string) => void) | undefined = undefined;
   export let onForgotten: (() => void) | undefined = undefined;
+  export let onRoomSaved: (() => void) | undefined = undefined;
+  export let appAway = false;
   export let onNotice: ((message: string) => void) | undefined = undefined;
   export let onConnStatus: ((status: 'connected' | 'connecting' | 'loading' | 'offline') => void) | undefined = undefined;
   export let requestReconnect = () => {};
@@ -529,6 +533,7 @@
     if (typers.some((x) => x.id === id)) typers = typers.filter((x) => x.id !== id);
   }
   let blurred = false;
+  $: appAway = blurWhenAway && blurred;
   let roomConfig: RoomConfig = { mode: 'live', authMode: 'password', createdAt: 0, v: 3 };
   let pendingRoomConfig: RoomConfig | null = null;
   let weakOk = false;
@@ -538,6 +543,10 @@
   let destroyed = false;
   let dropped = false;
   let keepsRecords = true;
+  // What the room would have in storage, kept in memory while it is forgotten in case it is saved again.
+  let heldHistory: LocalHistoryEnvelope[] | null = null;
+  let heldBurns: StoredBurn[] | null = null;
+  let heldPass: string | undefined;
 
   function mayStore(): boolean {
     return keepsRecords && !isWipeInProgress();
@@ -545,11 +554,57 @@
 
   // The room stays open after it is forgotten, but nothing it does from then on may be stored for it again.
   function stopKeepingRecords(): Promise<void> {
+    if (!keepsRecords) return outboxWrite;
+    // Muted while its tag and endpoint are still on record, so that the relay can be told again later.
+    if (notifyOn) void toggleNotifications();
+    heldHistory = readLocalHistory();
+    heldBurns = readBurned(trustRoom);
+    heldPass = readLockPass(channelId);
     keepsRecords = false;
     clearTimeout(outboxPersistTimer);
     outboxPersistTimer = undefined;
     onForgotten?.();
     return outboxWrite;
+  }
+
+  // The page that forgot the room cannot reach the session of this one, and may not know the channel its records are under.
+  async function forgottenElsewhere() {
+    if (!keepsRecords) return;
+    if (notifyOn) {
+      notifyOn = false;
+      notifyBurst.reset();
+      pushEpoch++;
+    }
+    await stopKeepingRecords();
+    await dropRecordsOf('chat', roomId, channelId ? [channelId] : []);
+    sendPushMute();
+  }
+
+  // The room is saved again, or could not be forgotten: a reload has to find everything this page still knows.
+  function keepRecordsAgain() {
+    onRoomSaved?.();
+    if (keepsRecords || isWipeInProgress()) return;
+    keepsRecords = true;
+    const [history, burns] = [heldHistory, heldBurns];
+    heldHistory = heldBurns = null;
+    if (notifyOn) {
+      saveNotifyPref(localStorage, roomId, true);
+      void syncPush();
+    }
+    if (!roomIdentity || !channelId) return;
+    void keepRoomIdentity(trustRoom, roomIdentity).catch(() => {});
+    saveLabel(trustRoom, { alias, nick: nickname });
+    storeTrust(trustTable);
+    storeVerified();
+    if (burns?.length) writeBurned(trustRoom, burns);
+    if (history?.length) writeLocalHistory(history);
+    if (roomLocked) saveLockPass(channelId, readLockPass(channelId) ?? heldPass);
+    try {
+      if (acceptedPassword) sessionStorage.setItem(`chat-pw:${roomId}`, acceptedPassword);
+      if (keyConfig) localStorage.setItem(`${MODE_PREFIX}${channelId}`, configStamp(keyConfig));
+    } catch {}
+    persistOutboxNow();
+    void persistScheduledDrafts();
   }
   let onlineUsers: { key: string; name: string; initials: string; color: string; alias?: Alias }[] = [];
   let uploading = false;
@@ -878,8 +933,12 @@
     const next = new Set(verifiedPks);
     if (ok) next.add(pk); else next.delete(pk);
     verifiedPks = next;
-    try { if (mayStore()) localStorage.setItem(`${VERIFIED_PREFIX}${trustRoom}`, JSON.stringify([...next])); } catch {}
+    storeVerified();
     if (ok && safetyPrompt?.pk === pk) dismissSafetyPrompt();
+  }
+
+  function storeVerified() {
+    try { if (mayStore()) localStorage.setItem(`${VERIFIED_PREFIX}${trustRoom}`, JSON.stringify([...verifiedPks])); } catch {}
   }
 
   function refreshOnline() {
@@ -2156,6 +2215,7 @@
   }
 
   function readLocalHistory(): LocalHistoryEnvelope[] {
+    if (heldHistory) return [...heldHistory];
     if (!localHistoryKey || typeof localStorage === 'undefined') return [];
     try {
       const raw = localStorage.getItem(localHistoryKey);
@@ -2170,6 +2230,10 @@
   }
 
   function writeLocalHistory(items: LocalHistoryEnvelope[]) {
+    if (heldHistory) {
+      heldHistory = trimLocalHistory(items);
+      return;
+    }
     if (!localHistoryKey || typeof localStorage === 'undefined') return;
     try {
       localStorage.setItem(localHistoryKey, JSON.stringify(trimLocalHistory(items)));
@@ -2182,7 +2246,7 @@
     const historyKey = localHistoryKey;
     const sealed = await sealLocal(localKey, id, signed);
     // Sealing takes a moment, in which the message can be burned or the app wiped.
-    if (burnedIds.has(id) || historyKey !== localHistoryKey || !mayStore() || wipedSince(epoch)) return;
+    if (burnedIds.has(id) || takenBack.has(id) || historyKey !== localHistoryKey || wipedSince(epoch)) return;
     const items = readLocalHistory();
     if (items.some((item) => item.id === id)) return;
     items.push({ type: 'message', id, v: 3, sealed, createdAt });
@@ -2538,6 +2602,7 @@
   // Without a connection nobody can be told apart from someone who left, so presence is learnt again after rejoining.
   function resetPresence() {
     connectionClients.clear();
+    for (const [pk, ids] of liveClients) if (ids.size) absences.gone(pk);
     liveClients.clear();
     onlineUsers = [];
     typers = [];
@@ -2576,7 +2641,8 @@
     const items = await fsSession.openSync(signer, payload);
     if (!items) return;
     if (!syncInbox.take(signer, items.length)) return;
-    if (!(await applyLiveHistorySync(items, signerTag(signer)))) syncInbox.reject(signer);
+    if (await applyLiveHistorySync(items, signerTag(signer))) announceReturn();
+    else syncInbox.reject(signer);
   }
 
   async function applyLiveHistorySync(items: string[], via: string): Promise<boolean> {
@@ -2785,6 +2851,7 @@
     disconnectedAt = 0;
 
     joinedRoom = true;
+    absences.joined();
     ws.send(JSON.stringify({ type: 'join', token: accessToken, pass: readLockPass(channelId), config: pendingRoomConfig || roomConfig }));
     sendPushMute();
     void syncPush();
@@ -2831,7 +2898,7 @@
       pendingSecret = secret;
       acceptedPassword = pwd;
       needsPassword = false;
-      try { sessionStorage.setItem(`chat-pw:${roomId}`, pwd); } catch {}
+      try { if (keepsRecords) sessionStorage.setItem(`chat-pw:${roomId}`, pwd); } catch {}
       checkingRoom = true;
       // The mode this device last saw for the room keys its local history, so it outranks a saved entry that says otherwise.
       const remembered = rememberedMode()?.split(':')[1];
@@ -3394,7 +3461,7 @@
       return true;
     }
     if (parsed.type === 'member-event') {
-      if (!applyMemberEvent(id, parsed, signer, ctx.signed)) return true;
+      if (!applyMemberEvent(id, parsed, signer, ctx.signed, fromHistory)) return true;
       if (!ttl && ctx.signed && origin !== 'local' && keep) {
         void storeLocalSigned(`member-event:${id}`, ctx.signed, sentAt).catch(() => {});
       }
@@ -3536,22 +3603,36 @@
     ws.send(JSON.stringify({ type: 'push-unsubscribe', endpoint: mute.endpoint, tag: mute.tag, epoch: ++pushEpoch }));
   }
 
-  function confirmPushMute(data: { tag?: unknown }) {
-    if (data.tag === pendingPushMute()?.tag) setPushMute(null);
+  // An answer to an earlier mute says nothing about one made since, nor about a registration that followed it.
+  function confirmPushMute(data: { tag?: unknown; epoch?: unknown }) {
+    const mute = pendingPushMute();
+    if (!mute || data.tag !== mute.tag || data.epoch !== pushEpoch || loadNotifyPref(localStorage, roomId)) return;
+    setPushMute(null);
+    dropWithdrawal(roomId, mute);
   }
 
   async function subscribePush() {
-    if (!notifyOn || !pushKey || !ws || ws.readyState !== 1 || pendingPushMute()) return;
+    const saved = () => loadNotifyPref(localStorage, roomId);
+    // Muted or forgotten in another tab.
+    if (notifyOn && keepsRecords && !saved()) {
+      notifyOn = false;
+      sendPushMute();
+    }
+    if (!notifyOn || !keepsRecords || !pushKey || !ws || ws.readyState !== 1) return;
     const epoch = ++pushEpoch;
-    const current = () => notifyOn && epoch === pushEpoch && ws?.readyState === 1;
+    const wanted = () => notifyOn && keepsRecords && saved();
+    const current = () => wanted() && epoch === pushEpoch && ws?.readyState === 1;
     const sub = await subscribeForPush(pushKey, t(dict, 'chat.notifyTitle'), t(dict, 'chat.notifyBody'));
-    if (!sub) return;
+    if (!sub || !keepsRecords || (notifyOn && !saved())) return;
     const tag = pushTagFor(roomId);
     storePushRevocationInfo(roomId, { endpoint: sub.endpoint, tag });
     if (!current()) return;
+    // The new record can withdraw whatever the relay still holds for this endpoint. Until it is stored, only the old mute can.
+    const mute = pendingPushMute();
+    if (mute && (!mute.endpoint || mute.endpoint === sub.endpoint) && loadPushRevocationInfo(roomId)?.endpoint === sub.endpoint) setPushMute(null);
     if (sub.keys) await rememberPushRoom(tag, { roomId, label: roomLabel || roomId, kind: 'chat' }).catch(() => {});
     if (!current()) {
-      if (!notifyOn) await forgetPushRoom(tag).catch(() => {});
+      if (!wanted()) await forgetPushRoom(tag).catch(() => {});
       return;
     }
     ws!.send(JSON.stringify({ type: 'push-subscribe', endpoint: sub.endpoint, epoch, ...(sub.keys ? { tag, keys: sub.keys } : {}) }));
@@ -3561,13 +3642,15 @@
     if (notifyOn) {
       notifyOn = false;
       notifyBurst.reset();
-      saveNotifyPref(localStorage, roomId, false);
-      const tag = pushTagFor(roomId);
-      const mute = { endpoint: loadPushRevocationInfo(roomId)?.endpoint, tag };
-      setPushMute(mute);
       pushEpoch++;
+      if (!keepsRecords) return;
+      saveNotifyPref(localStorage, roomId, false);
+      // Without a record of its own registration, a mute that is still pending holds the only copy of what the relay has to drop.
+      const pending = pendingPushMute();
+      const mute = loadPushRevocationInfo(roomId) ?? (pending?.endpoint ? pending : { tag: pushTagFor(roomId) });
+      setPushMute(mute);
       sendPushMute(mute);
-      void forgetPushRoom(tag).catch(() => {});
+      void forgetPushRoom(mute.tag).catch(() => {});
       return;
     }
     if (!notifySupported) return;
@@ -3578,8 +3661,9 @@
       return;
     }
     notifyOn = true;
+    // In a forgotten room they last as long as this page is open.
+    if (!keepsRecords) return;
     saveNotifyPref(localStorage, roomId, true);
-    setPushMute(null);
     void syncPush();
   }
 
@@ -3686,7 +3770,7 @@
 
   function readBurned(room: string): StoredBurn[] {
     try {
-      const parsed = JSON.parse(localStorage.getItem(`${BURNED_PREFIX}${room}`) || '[]');
+      const parsed = heldBurns ?? JSON.parse(localStorage.getItem(`${BURNED_PREFIX}${room}`) || '[]');
       const now = Date.now();
       return Array.isArray(parsed)
         ? parsed.filter((entry): entry is StoredBurn => Array.isArray(entry) && validMessageRef(entry[0]) && (entry[1] === 0 || entry[1] > now) &&
@@ -3697,21 +3781,25 @@
     }
   }
 
+  function writeBurned(room: string, entries: StoredBurn[]) {
+    if (heldBurns) heldBurns = entries;
+    else try { localStorage.setItem(`${BURNED_PREFIX}${room}`, JSON.stringify(entries)); } catch {}
+  }
+
   function loadBurned(room: string) {
     for (const [id, , , sources, held] of readBurned(room)) for (const source of sources) burnedIds.add(id, source, held === 1);
   }
 
   /** Without `lasting`, a burn that is already remembered keeps its time. */
   function rememberBurned(id: string, lasting?: boolean, owed?: boolean) {
-    if (!trustRoom || !mayStore()) return;
+    if (!trustRoom || isWipeInProgress()) return;
     const entries = readBurned(trustRoom);
     const known = entries.find((entry) => entry[0] === id);
     const until = known && (lasting === undefined || known[1] === 0) ? known[1]
       : lasting ?? burnLasts() ? 0 : Date.now() + MESSAGE_MAX_AGE_MS + CLOCK_SKEW_MS;
     const sources = burnedIds.sourcesOf(id);
     const next: StoredBurn = [id, until, (owed ?? known?.[2] === 1) ? 1 : 0, sources.length ? sources : [signerTag(mySignerId)], burnedIds.wasHeld(id) ? 1 : 0];
-    const kept = burnedIds.trim([...entries.filter((entry) => entry !== known), next], ([target]) => target, MAX_STORED_BURNS, (entry) => entry[3]);
-    try { localStorage.setItem(`${BURNED_PREFIX}${trustRoom}`, JSON.stringify(kept)); } catch {}
+    writeBurned(trustRoom, burnedIds.trim([...entries.filter((entry) => entry !== known), next], ([target]) => target, MAX_STORED_BURNS, (entry) => entry[3]));
   }
 
   // Only a message without a timer can come back through history sync at any age.
@@ -5875,6 +5963,9 @@
   const liveClients = new Map<string, Set<string>>();
   const leaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const recentMemberNotices: { kind: string; subject: string; time: number }[] = [];
+  const absences = new Absences();
+  const takenBack = new Set<string>();
+  const openedAt = Date.now();
 
   function clientArrived(signer: string, clientId: unknown) {
     if (typeof clientId !== 'string' || !clientId) return;
@@ -5887,6 +5978,19 @@
       clearTimeout(pending);
       leaveTimers.delete(signer);
     }
+    takeBackNotices(signer, absences.returned(signer));
+  }
+
+  function takeBackNotices(subject: string, ids: string[]) {
+    if (!ids.length) return;
+    for (const id of ids) {
+      takenBack.add(`member-event:${id}`);
+      forgetLocalMessage(`member-event:${id}`);
+    }
+    messages = messages.filter((msg) => !msg.notice || !ids.includes(msg.id));
+    for (let i = recentMemberNotices.length - 1; i >= 0; i--) {
+      if (recentMemberNotices[i].kind === 'left' && recentMemberNotices[i].subject === subject) recentMemberNotices.splice(i, 1);
+    }
   }
 
   function clientDeparted(clientId: string, signer: string) {
@@ -5894,14 +5998,23 @@
     if (signer === mySignerId || !set || !set.delete(clientId)) return;
     refreshOnline();
     if (set.size) return;
+    absences.gone(signer);
+    awaitReturn(signer, MEMBER_LEAVE_GRACE_MS);
+  }
+
+  function awaitReturn(signer: string, wait: number) {
     clearTimeout(leaveTimers.get(signer));
     leaveTimers.set(signer, setTimeout(() => {
       leaveTimers.delete(signer);
-      if (liveClients.get(signer)?.size) return;
+      // Whoever is still connected knows better, and shares it with the history.
+      if (!joinedRoom || liveClients.get(signer)?.size) return;
+      // Right after this client reconnected, the member may be back without having been heard yet.
+      const settling = absences.settling();
+      if (settling) return awaitReturn(signer, settling);
       liveClients.delete(signer);
       const present = [...liveClients.keys(), mySignerId].filter(Boolean).sort();
       if (members.has(signer) && present[0] === mySignerId) void sendMemberEvent('left', { name: signer });
-    }, MEMBER_LEAVE_GRACE_MS));
+    }, wait));
   }
 
   function sentLabel(): string {
@@ -5916,10 +6029,16 @@
   }
 
   // Everything a notice says comes from the key it is about, never from text its signer wrote.
-  function describeMemberEvent(parsed: any, signer: string): { text: string; notice: MemberNotice } | null {
+  function describeMemberEvent(parsed: any, signer: string, fromHistory = false): { text: string; notice: MemberNotice } | null {
     if (parsed.kind === 'left') {
+      const at = messageTime(parsed.createdAt || parsed._sentAt);
+      if (mySignerId && parsed.name === mySignerId) {
+        // What happened after an earlier visit. `announceReturn` needs it to know that the others saw this member go.
+        if (signer === mySignerId || !fromHistory || at >= openedAt) return null;
+        return { text: t(dict, 'chat.leftRoom').replace('{name}', identity.name), notice: { kind: 'left', who: mySignerId, key: myLabelKey() } };
+      }
       const member = members.get(parsed.name);
-      if (!member || member.pk === signer || member.pk === mySignerId || liveClients.get(member.pk)?.size) return null;
+      if (!member || member.pk === signer || liveClients.get(member.pk)?.size || absences.mayReturn(member.pk, at, fromHistory)) return null;
       return { text: t(dict, 'chat.leftRoom').replace('{name}', member.name), notice: { kind: 'left', who: member.pk, key: member.key } };
     }
     const who = senderInfo(parsed);
@@ -5936,8 +6055,8 @@
     return signer;
   }
 
-  function applyMemberEvent(id: string, parsed: any, signer: string, signed?: string): boolean {
-    const described = describeMemberEvent(parsed, signer);
+  function applyMemberEvent(id: string, parsed: any, signer: string, signed?: string, fromHistory = false): boolean {
+    const described = describeMemberEvent(parsed, signer, fromHistory);
     if (!described) return false;
     // Members who notice the same change each announce it under an id of their own.
     const subject = memberEventSubject(parsed, signer);
@@ -5951,6 +6070,7 @@
       ...(signed ? { signed } : {}),
     };
     messages = keepRows([...messages, msg].sort((x, y) => x.time - y.time));
+    if (parsed.kind === 'left' && subject !== mySignerId) absences.noted(subject, id, at);
     return true;
   }
 
@@ -5976,9 +6096,19 @@
 
   let joinAnnounced = false;
   let joinAfterAbsence = false;
+  let returnAnnounced = false;
   $: if (verified && !joinAnnounced && (roomConfig.mode !== 'live' || fsSession)) {
     joinAnnounced = true;
     void announceJoin();
+  }
+
+  const myNotices = () => messages.flatMap((m) => (m.notice ? [m.notice] : []));
+
+  // The history shared after joining may be the first to say that the others saw this member leave since the last visit.
+  function announceReturn() {
+    if (!joinAnnounced || returnAnnounced || !announcedGone(myNotices(), mySignerId)) return;
+    returnAnnounced = true;
+    joinAnnounced = false;
   }
 
   async function announceJoin() {
@@ -5988,7 +6118,7 @@
     } catch {}
     const afterAbsence = joinAfterAbsence;
     joinAfterAbsence = false;
-    if (!afterAbsence && stillAnnounced(messages.flatMap((m) => (m.notice ? [m.notice] : [])), mySignerId)) return;
+    if (!afterAbsence && stillAnnounced(myNotices(), mySignerId)) return;
     if (await sendMemberEvent('joined')) {
       try { if (mayStore()) localStorage.setItem(key, String(Date.now())); } catch {}
     } else {
@@ -6306,12 +6436,12 @@
     baseTitle = document.title;
     notifySupported = 'Notification' in window;
     notifyOn = notifySupported && Notification.permission === 'granted' && loadNotifyPref(localStorage, roomId);
-    if (notifyOn) setPushMute(null);
     callDebugEnabled = getCallDebugEnabledFromStorage();
     callDebug('debug enabled', {
       userAgent: navigator.userAgent,
     });
     blurred = document.hidden || !document.hasFocus();
+    stopWatchingForgotten = watchRoomForgotten('chat', roomId, forgottenElsewhere);
     stopWatchingWipe = watchDeviceWipe(dropRoom);
     void initChat();
     tickInterval = setInterval(tick, 200);
@@ -6330,6 +6460,7 @@
   });
 
   let stopWatchingWipe: (() => void) | undefined;
+  let stopWatchingForgotten: (() => void) | undefined;
 
   // Another tab wiped the device: this page forgets the room before it reloads.
   function dropRoom(stage: WipeStage) {
@@ -6369,6 +6500,7 @@
     for (const abort of previewAborts.values()) abort.abort();
     for (const id of [...heldPreviews.keys()]) releasePreview(id);
     messages = [];
+    heldHistory = heldBurns = null;
     reactionLog.length = 0;
     burnLog = [];
     trustTable = {};
@@ -6381,6 +6513,7 @@
 
   onDestroy(() => {
     stopWatchingWipe?.();
+    stopWatchingForgotten?.();
     destroyed = true;
     closeCallPip();
     setupCallMediaSession(false);
@@ -6684,7 +6817,7 @@
               {shareCopiedLink ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyInvite')}
             </button>
             <div role="none" on:click={closeHeaderMenu}>
-              <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="menu" onforget={stopKeepingRecords} />
+              <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="menu" away={blurWhenAway && blurred} onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
             </div>
             <button type="button" class="menu__item" role="menuitemcheckbox" aria-checked={roomLocked} title={t(dict, roomLocked ? 'common.roomLock.unlockHint' : 'common.roomLock.lockHint')} disabled={!connected || !verified} on:click={() => { toggleRoomLock(); closeHeaderMenu(); }}>
               <LockIcon locked={roomLocked} />
@@ -6735,7 +6868,7 @@
               <Icon name="link" size={20} />
             {/snippet}
           </MenuListItem>
-          <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="konsta" onopen={closeHeaderMenu} onforget={stopKeepingRecords} />
+          <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="konsta" away={blurWhenAway && blurred} onopen={closeHeaderMenu} onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
           <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'switch', 'aria-checked': roomLocked, disabled: !connected || !verified }} title={t(dict, 'common.roomLock.lock')} onClick={() => { toggleRoomLock(); closeHeaderMenu(); }}>
             {#snippet media()}
               <LockIcon locked={roomLocked} size={20} />

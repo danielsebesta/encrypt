@@ -170,7 +170,7 @@ export default class ChatRoom {
         const tag = isPushTag(parsed.tag) ? parsed.tag : undefined;
         const endpoint = isPushEndpoint(parsed.endpoint) ? parsed.endpoint : tag ? undefined : state.push;
         if (endpoint || tag) await this.removePushTargets(endpoint, tag);
-        sender.send(JSON.stringify({ type: "push-unsubscribed", endpoint, tag }));
+        sender.send(JSON.stringify({ type: "push-unsubscribed", endpoint, tag, epoch }));
         break;
       }
 

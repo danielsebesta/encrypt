@@ -1221,7 +1221,7 @@
   "rooms.cancel": "Zrušit",
   "rooms.forget": "Zapomenout",
   "rooms.forgetConfirm": "Zapomenout {name} na tomto zařízení?",
-  "rooms.forgetNote": "Odebere se i heslo a historie chatu uložené v tomto zařízení. Klíče, podle kterých se poznají členové, tu mohou zůstat.",
+  "rooms.forgetNote": "Odebere se i heslo a historie chatu uložené v tomto zařízení. Pokud tu heslo není známé, mohou zůstat klíče, podle kterých se poznají členové.",
   "rooms.forgetBoardNote": "Odebere se i heslo uložené v tomto zařízení. Pokud tu heslo není známé, může zůstat zašifrovaná kopie tabule. Bez hesla ji nikdo neotevře.",
   "rooms.forgotten": "Odebráno z Mých místností.",
   "rooms.forgottenPushLeft": "Odebráno z Mých místností, ale tato místnost může na toto zařízení dál posílat oznámení. Zastavíš je tím, že ji znovu otevřeš, nebo je pro tento web zablokuj v nastavení prohlížeče nebo telefonu.",

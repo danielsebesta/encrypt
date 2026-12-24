@@ -6,7 +6,7 @@
   import { ListItem, MenuList, MenuListItem, Popover, Sheet } from 'konsta/svelte';
   import { syncAnswerDelay } from '../../lib/whiteboardSyncElection';
   import { ReplayWindow, safeColor } from "../../lib/roomAccess";
-  import { newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, loadLabel, takeChosenLabel, nicknameKey, parseNickname, type Alias, type RoomLabel } from "../../lib/alias";
+  import { newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, loadLabel, saveLabel, takeChosenLabel, nicknameKey, parseNickname, type Alias, type RoomLabel } from "../../lib/alias";
   import { onMount, onDestroy, tick } from 'svelte';
   import PartySocket from 'partysocket';
   import * as Y from 'yjs';
@@ -19,12 +19,12 @@
   import { sealEnvelope, openEnvelope, freshEnvelope, signBoardItem, verifyBoardItem, BoardItemSigners, ConnectionKeys, LatestFrames, PeerSession, BoardTrust, type WhiteboardKind, type BoardMember } from '../../lib/whiteboardProtocol';
   import { safetyNumber, keyCode } from '../../lib/chatCrypto';
   import type { SigningIdentity } from '../../lib/roomSignature';
-  import { loadRoomIdentity, loadTrustTable, saveTrustTable } from '../../lib/chatIdentity';
+  import { keepRoomIdentity, loadRoomIdentity, loadTrustTable, saveTrustTable, type TrustTable } from '../../lib/chatIdentity';
   import { getWipeEpoch, isWipeInProgress, watchDeviceWipe, wipedSince, wipeRoomStorage, type WipeStage } from '../../lib/appWipe';
   import { forgetLocalBoards } from '../../lib/whiteboardLocalStore';
-  import { notePasswordFromLink, vouchForPassword } from '../../lib/roomVault';
+  import { dropRecordsOf, notePasswordFromLink, vouchForPassword, watchRoomForgotten } from '../../lib/roomVault';
   import { parseMarkdown, revealSpoilers } from '../../lib/chatMarkdown';
-  import { checkRoomPassword, parseBurnSuffix, roomPasswordOk, weakBoardAccepted } from '../../lib/chatRoomSettings';
+  import { acceptWeakBoard, checkRoomPassword, parseBurnSuffix, roomPasswordOk, weakBoardAccepted } from '../../lib/chatRoomSettings';
   import {
     DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES, BOARD_DOC_MAX_BYTES,
     admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, boardImportBytes, mergeBoardImport, takeBoardPassword, BoardSyncQueue, BoardSnapshot, BoardDocLimit,
@@ -57,6 +57,7 @@
   export let onExitApp: (() => void) | undefined = undefined;
   export let onPasswordAccepted: ((password: string) => void) | undefined = undefined;
   export let onForgotten: (() => void) | undefined = undefined;
+  export let onRoomSaved: (() => void) | undefined = undefined;
   export let onClearRequest: ((doClear: () => void) => void) | undefined = undefined;
   export let onConnStatus: ((status: 'connected' | 'connecting' | 'loading' | 'offline') => void) | undefined = undefined;
   export let onHaptic: ((type: 'light' | 'medium' | 'success' | 'warning') => void) | undefined = undefined;
@@ -154,6 +155,7 @@
   let myPk = '';
   let myKeyCode = '';
   let trust: BoardTrust | null = null;
+  let trustTable: TrustTable = {};
   const connectionKeys = new ConnectionKeys();
   let memberList: BoardMember[] = [];
   let memberCodes: Record<string, { code: string; safety: string }> = {};
@@ -166,14 +168,44 @@
   let destroyed = false;
   let dropped = false;
   let keepsRecords = true;
+  let heldPass: string | undefined;
 
   // The board stays open after it is forgotten, but nothing it does from then on may be stored for it again.
   function stopKeepingRecords() {
     keepsRecords = false;
+    heldPass = readLockPass(channelId) ?? heldPass;
     if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
     snapshot?.invalidate();
     snapshot = null;
     onForgotten?.();
+  }
+
+  // The page that forgot the board cannot reach the session of this one, and may not know the channel its records are under.
+  async function forgottenElsewhere() {
+    if (!keepsRecords) return;
+    stopKeepingRecords();
+    await dropRecordsOf('whiteboard', roomId, channelId ? [channelId] : []);
+  }
+
+  // The board is saved again, or could not be forgotten: a reload has to find everything this page still knows.
+  async function keepRecordsAgain() {
+    onRoomSaved?.();
+    if (keepsRecords || isWipeInProgress()) return;
+    keepsRecords = true;
+    if (!cryptoKey || !boardKey) return;
+    const run = entryRun;
+    void keepRoomIdentity(identityRoom, boardKey).catch(() => {});
+    saveLabel(identityRoom, { alias, nick: me.nick ?? null });
+    saveTrustTable(identityRoom, trustTable);
+    if (roomLocked) saveLockPass(channelId, readLockPass(channelId) ?? heldPass);
+    try {
+      sessionStorage.setItem(`wb-pw:${roomId}`, acceptedPassword);
+      if (canCreate && !roomPasswordOk(acceptedPassword, roomId)) acceptWeakBoard(sessionStorage, roomId);
+    } catch {}
+    const localKey = await boardLocalKey(cryptoKey);
+    if (destroyed || run !== entryRun || !keepsRecords || snapshot) return;
+    snapshot = new BoardSnapshot(localKey, channelId);
+    scheduleLocalPersist();
   }
 
   let connected = false;
@@ -401,7 +433,8 @@
     myPk = key.publicKey;
     memberList = [];
     memberCodes = {};
-    trust = new BoardTrust(loadTrustTable(room), { pk: myPk, key: identity.key, name: identity.name }, (table) => { if (keepsRecords && !isWipeInProgress()) saveTrustTable(room, table); }, onTrustChange, labelName);
+    trustTable = loadTrustTable(room);
+    trust = new BoardTrust(trustTable, { pk: myPk, key: identity.key, name: identity.name }, (table) => { if (keepsRecords && !isWipeInProgress()) saveTrustTable(room, table); }, onTrustChange, labelName);
     myKeyCode = await keyCode(myPk);
     return true;
   }
@@ -438,8 +471,8 @@
       boardMissing = false;
       needsPassword = false;
       acceptedPassword = pwd;
-      try { sessionStorage.setItem(`wb-pw:${roomId}`, pwd); } catch {}
-      snapshot = new BoardSnapshot(localKey, access.channel);
+      try { if (keepsRecords) sessionStorage.setItem(`wb-pw:${roomId}`, pwd); } catch {}
+      snapshot = keepsRecords ? new BoardSnapshot(localKey, access.channel) : null;
       setupYjs();
       await restoreLocalBoard();
       if (!destroyed && run === entryRun) connectWs();
@@ -1735,6 +1768,7 @@
   let themeObserver: MutationObserver | null = null;
 
   let stopWatchingWipe: (() => void) | undefined;
+  let stopWatchingForgotten: (() => void) | undefined;
 
   // Another tab wiped the device: this page forgets the board before it reloads.
   function dropBoard(stage: WipeStage) {
@@ -1781,6 +1815,7 @@
   }
 
   onMount(() => {
+    stopWatchingForgotten = watchRoomForgotten('whiteboard', roomId, forgottenElsewhere);
     stopWatchingWipe = watchDeviceWipe(dropBoard);
     initRoom();
     fullscreenSupported = !!document.fullscreenEnabled;
@@ -1815,6 +1850,7 @@
 
   onDestroy(() => {
     stopWatchingWipe?.();
+    stopWatchingForgotten?.();
     flushLocalBoardOnLeave();
     destroyed = true;
     boardSync.clear();
@@ -2101,7 +2137,7 @@
                 </MenuListItem>
                 <ListItem text={t(dict, 'whiteboard.backupHint')} />
                 <div on:click={() => { menuOpen = false; }} role="presentation">
-                  <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} variant="konsta" onforget={stopKeepingRecords} />
+                  <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} variant="konsta" onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
                 </div>
                 <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: shapeCount === 0 }} title={t(dict, 'whiteboard.zoomFit')} onClick={zoomFit}>
                   {#snippet media()}<Icon name="maximize" size={20} />{/snippet}
@@ -2146,7 +2182,7 @@
                 <Icon name="upload" />{t(dict, 'whiteboard.importEncrypted')}
               </button>
               <p id="wb-backup-hint" class="hint wb-menu-hint" role="presentation">{t(dict, 'whiteboard.backupHint')}</p>
-              <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} variant="menu" onforget={stopKeepingRecords} />
+              <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} variant="menu" onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
               <button type="button" class="menu__item" role="menuitem" on:click={zoomFit} disabled={shapeCount === 0}>
                 <Icon name="maximize" />{t(dict, 'whiteboard.zoomFit')}
               </button>

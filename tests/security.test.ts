@@ -506,6 +506,7 @@ test('a push subscribe older than the latest mute is ignored, also after hiberna
   const h = await pushRoom();
   const c = await h.member('c');
   await h.send(c, { type: 'push-unsubscribe', epoch: 2 });
+  assert.deepEqual(c.messages.at(-1), { type: 'push-unsubscribed', epoch: 2 }, 'the answer says which mute it belongs to');
   await h.send(c, subscription('device', 'D', 1));
   assert.deepEqual(h.targets(), []);
   await h.send(c, subscription('device', 'D', 3));

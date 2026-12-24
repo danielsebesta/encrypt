@@ -7,6 +7,7 @@ import { trimTrailing } from './trailing';
 import { dropRoomRecords, getWipeEpoch, isWipeInProgress, wipedSince } from './appWipe';
 import { roomSecret } from './roomAccess';
 import { clearLocalBoard } from './whiteboardLocalStore';
+import { forgetRoomIdentity } from './roomForgotten';
 
 export type RoomKind = 'chat' | 'whiteboard';
 export type RoomSecret = { type: 'password'; value: string };
@@ -434,8 +435,45 @@ async function knownPasswords(entry: RoomEntry, given: string): Promise<string[]
   return [given, saved?.value, joined].filter((value): value is string => Boolean(value));
 }
 
-function dropRecords(entry: RoomEntry, channels: string[] = []): void {
-  try { dropRoomRecords(entry.kind, entry.roomId, channels, localStorage, sessionStorage); } catch {}
+const FORGOTTEN_CHANNEL = 'encrypt.click:room-forgotten';
+
+function announceForgotten({ kind, roomId }: RoomEntry): void {
+  try {
+    const channel = new BroadcastChannel(FORGOTTEN_CHANNEL);
+    channel.postMessage({ kind, roomId });
+    channel.close();
+  } catch {}
+}
+
+/**
+ * For a page that has the room open: `onForgotten` runs when the room is forgotten anywhere else in this browser. A page that
+ * was asleep hears it late, so a room that is saved again by then is left alone. Returns the function that stops watching.
+ */
+export function watchRoomForgotten(kind: RoomKind, roomId: string, onForgotten: () => unknown): () => void {
+  if (typeof BroadcastChannel === 'undefined') return () => {};
+  const channel = new BroadcastChannel(FORGOTTEN_CHANNEL);
+  let watching = true;
+  channel.onmessage = async ({ data }: MessageEvent) => {
+    if (data?.kind !== kind || data.roomId !== roomId || await getRoom(kind, roomId) || !watching) return;
+    onForgotten();
+  };
+  return () => {
+    watching = false;
+    channel.close();
+  };
+}
+
+function dropRecords(kind: RoomKind, roomId: string, channels: string[] = []): void {
+  try { dropRoomRecords(kind, roomId, channels, localStorage, sessionStorage); } catch {}
+}
+
+/** Drops what this device keeps for a room under its name and under the channels given. */
+export async function dropRecordsOf(kind: RoomKind, roomId: string, channels: string[]): Promise<void> {
+  dropRecords(kind, roomId, channels);
+  for (const channel of channels) {
+    await forgetRoomIdentity(entryId(kind, channel)).catch(() => {});
+    if (kind === 'whiteboard') await clearLocalBoard(channel);
+  }
 }
 
 /** What a room keeps under its password-derived channel can be found only while a password for it is known. */
@@ -446,8 +484,7 @@ async function dropChannelRecords(entry: RoomEntry, passwords: string[]): Promis
     try { channels.push((await roomSecret(password, entry.roomId, entry.kind)).channel); } catch {}
   }
   if (wipedSince(epoch)) return;
-  if (entry.kind === 'whiteboard') for (const channel of channels) await clearLocalBoard(channel);
-  dropRecords(entry, channels);
+  await dropRecordsOf(entry.kind, entry.roomId, channels);
 }
 
 /**
@@ -458,7 +495,8 @@ async function dropChannelRecords(entry: RoomEntry, passwords: string[]): Promis
 export async function forgetRoom(entry: RoomEntry, password = ''): Promise<{ pushEnded: Promise<boolean>; cleared: Promise<void> }> {
   const passwords = await knownPasswords(entry, password);
   if (await vaultExists()) await withStore(ROOMS, 'readwrite', (s) => s.delete(entry.id));
-  dropRecords(entry);
+  announceForgotten(entry);
+  dropRecords(entry.kind, entry.roomId);
   const cleared = dropChannelRecords(entry, passwords);
   if (entry.kind !== 'chat') return { pushEnded: Promise.resolve(true), cleared };
   return { ...(await endPush(entry, passwords)), cleared };
@@ -609,9 +647,6 @@ export async function openRoom(entry: RoomEntry): Promise<OpenResult> {
   }
   if (wipedSince(epoch)) return 'gone';
   try {
-    // Left by a board that was set up here and never opened.
-    sessionStorage.removeItem('whiteboard-password');
-    sessionStorage.removeItem('whiteboard-share-password');
     if (secret) handOffPassword(entry.kind, entry.roomId, secret.value);
     else dropPasswordFromLink(entry.kind, entry.roomId);
   } catch {}

@@ -2,9 +2,8 @@ import { generateSigningIdentity, validPqSeed, validSignerId, type SigningIdenti
 import { deleteIdbDatabase, type IdbDeleteResult } from './idbDelete';
 import { lookalike } from './alias';
 import { getWipeEpoch, isWipeInProgress, wipedSince } from './appWipe';
+import { IDENTITY_DB, IDENTITY_STORE } from './roomForgotten';
 
-const DB_NAME = 'encrypt.click:chat-identity';
-const STORE = 'rooms';
 const TRUST_PREFIX = 'encrypt.click:chat-trust:';
 
 export type TrustTable = Record<string, string[]>;
@@ -64,8 +63,8 @@ export function labelSettled(member: { renamedAt?: number }, now = Date.now()): 
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
+    const request = indexedDB.open(IDENTITY_DB, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(IDENTITY_STORE);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
     request.onblocked = () => reject(new Error('blocked'));
@@ -80,7 +79,7 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
 }
 
 async function readIdentity(db: IDBDatabase, room: string): Promise<SigningIdentity | null> {
-  const value = await requestResult(db.transaction(STORE, 'readonly').objectStore(STORE).get(room)) as Partial<SigningIdentity> | undefined;
+  const value = await requestResult(db.transaction(IDENTITY_STORE, 'readonly').objectStore(IDENTITY_STORE).get(room)) as Partial<SigningIdentity> | undefined;
   // An identity stored before signatures became hybrid has no ML-DSA seed and is replaced by a fresh one.
   return value && validSignerId(value.publicKey) && value.privateKey instanceof CryptoKey && validPqSeed(value.pqSeed)
     ? { publicKey: value.publicKey, privateKey: value.privateKey, pqSeed: value.pqSeed }
@@ -88,7 +87,7 @@ async function readIdentity(db: IDBDatabase, room: string): Promise<SigningIdent
 }
 
 async function writeIdentity(db: IDBDatabase, room: string, identity: SigningIdentity): Promise<void> {
-  await requestResult(db.transaction(STORE, 'readwrite').objectStore(STORE).put(identity, room));
+  await requestResult(db.transaction(IDENTITY_STORE, 'readwrite').objectStore(IDENTITY_STORE).put(identity, room));
 }
 
 export async function loadRoomIdentity(room: string): Promise<SigningIdentity> {
@@ -114,6 +113,18 @@ export async function loadRoomIdentity(room: string): Promise<SigningIdentity> {
   }
 }
 
+/** Stores the identity of an open room again, so that a reload does not turn this member into a stranger. */
+export async function keepRoomIdentity(room: string, identity: SigningIdentity): Promise<void> {
+  const epoch = getWipeEpoch();
+  if (isWipeInProgress()) return;
+  const db = await openDb();
+  try {
+    if (!wipedSince(epoch)) await writeIdentity(db, room, identity);
+  } finally {
+    db.close();
+  }
+}
+
 /** Read back whole: the limits apply when a label is added, and cutting here would lose keys the user accepted. */
 export function loadTrustTable(room: string): TrustTable {
   try {
@@ -134,5 +145,5 @@ export function saveTrustTable(room: string, table: TrustTable) {
 }
 
 export function forgetChatIdentity(): Promise<IdbDeleteResult> {
-  return deleteIdbDatabase(DB_NAME);
+  return deleteIdbDatabase(IDENTITY_DB);
 }

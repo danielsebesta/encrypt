@@ -181,6 +181,8 @@ export async function forgetPushSubscriptionForRoom(
   try {
     storage.removeItem(`${TAG_PREFIX}${roomId}`);
     if (kept) storage.removeItem(`${REVOKE_PREFIX}${roomId}`);
+    // A mute without an endpoint was made before anything was registered, so nothing depends on it.
+    if (!info) storage.removeItem(muteKey);
   } catch {}
   const cached = await dropCachedRoom(roomId);
   const unsubscribed = !cached && !otherNotifyRooms(storage) && (await revokeAllPushSubscriptions());

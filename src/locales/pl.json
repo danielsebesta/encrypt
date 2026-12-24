@@ -1221,7 +1221,7 @@
   "rooms.cancel": "Anuluj",
   "rooms.forget": "Zapomnij",
   "rooms.forgetConfirm": "Zapomnieć {name} na tym urządzeniu?",
-  "rooms.forgetNote": "Usunięte zostaną też hasło i historia czatu zapisane na tym urządzeniu. Klucze, po których rozpoznaje się uczestników, mogą pozostać.",
+  "rooms.forgetNote": "Usunięte zostaną też hasło i historia czatu zapisane na tym urządzeniu. Jeśli hasło nie jest tu znane, mogą pozostać klucze, po których rozpoznaje się uczestników.",
   "rooms.forgetBoardNote": "Usunięte zostanie też hasło zapisane na tym urządzeniu. Jeśli hasło nie jest tu znane, może pozostać zaszyfrowana kopia tablicy. Bez hasła nikt jej nie otworzy.",
   "rooms.forgotten": "Usunięto z Moich pokojów.",
   "rooms.forgottenPushLeft": "Usunięto z Moich pokojów, ale ten pokój może nadal wysyłać powiadomienia na to urządzenie. Otwórz go ponownie, aby je zatrzymać, albo zablokuj je dla tej strony w ustawieniach przeglądarki lub telefonu.",

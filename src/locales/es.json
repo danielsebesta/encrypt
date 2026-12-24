@@ -1221,7 +1221,7 @@
   "rooms.cancel": "Cancelar",
   "rooms.forget": "Olvidar",
   "rooms.forgetConfirm": "¿Olvidar {name} en este dispositivo?",
-  "rooms.forgetNote": "También se quitan la contraseña y el historial del chat guardados en este dispositivo. Las claves que identifican a sus miembros pueden quedar.",
+  "rooms.forgetNote": "También se quitan la contraseña y el historial del chat guardados en este dispositivo. Si aquí no se conoce la contraseña, pueden quedar las claves que identifican a sus miembros.",
   "rooms.forgetBoardNote": "También se quita la contraseña guardada en este dispositivo. Si aquí no se conoce, puede quedar una copia cifrada de la pizarra. Nadie puede abrirla sin la contraseña.",
   "rooms.forgotten": "Quitada de Mis salas.",
   "rooms.forgottenPushLeft": "Quitada de Mis salas, pero es posible que esta sala siga enviando notificaciones a este dispositivo. Ábrela de nuevo para detenerlas o bloquéalas para este sitio en los ajustes del navegador o del teléfono.",
