@@ -34,7 +34,14 @@ test('saved rooms are exported only under a strong password or after opting out 
     assert.deepEqual(used, sealed, JSON.stringify([typed, weakOk]));
     assert.equal(refused, sealed.length ? 0 : 1);
     assert.equal(scope.vaultExportOpen, !sealed.length, 'a refused export keeps the dialog open');
+    assert.equal(scope.vaultExportAttempted, !sealed.length, 'the emptied field shows no error while the dialog closes');
   }
+});
+
+test('emptying the export password always forgets that it was submitted', () => {
+  const app = readFileSync(new URL('../src/components/app/MobileApp.svelte', import.meta.url), 'utf8');
+  const cleared = app.match(/vaultExportPw = '';/g)!.length;
+  assert.equal(app.match(/vaultExportPw = '';\s+vaultExportAttempted = false;/g)?.length, cleared);
 });
 
 test('an encrypted board is exported only under a strong password or after opting out, and imports take any password', async () => {
@@ -94,15 +101,41 @@ test('sharing a room from the app never adds a password from the address bar', a
   assert.deepEqual(shared, [room]);
 });
 
-test('a board key pasted into an open tab leaves the address bar and fills only a waiting password prompt', () => {
-  for (const needsPassword of [true, false]) {
-    withAddress(withRoomKey('https://x.test/whiteboard/team', 'from link'), (address) => {
-      const scope = { takeRoomKeyFromHash, needsPassword, passwordInput: 'typed', passwordError: 'wrong' };
-      functions('tools/Whiteboard.svelte', ['onHashChange'], scope).onHashChange();
-      assert.equal(address.href, 'https://x.test/whiteboard/team');
-      assert.equal(scope.passwordInput, needsPassword ? 'from link' : 'typed');
-    });
+test('a board key pasted into an open tab leaves the address bar and is asked about unless the open board is known to be the right one', () => {
+  const paste = (state: Record<string, unknown>, content = false) => withAddress(withRoomKey('https://x.test/whiteboard/team', 'from link'), (address) => {
+    const notices: string[] = [];
+    const stored = new Map([['wb-pw:team', 'typed']]);
+    let closed = 0;
+    const scope: Record<string, any> = {
+      takeRoomKeyFromHash, needsPassword: false, passwordInput: 'typed', passwordError: 'wrong', passwordConfirmed: false, entryRun: 3, roomId: 'team',
+      boardHasContent: () => content, showNotice: (text: string) => notices.push(text), t: (_: unknown, key: string) => key, dict: {},
+      ws: { close: () => { closed++; } }, resetMembership() {}, persistTimer: null, snapshot: null, acceptedPassword: 'typed', sharePassword: '', readyOpen: false,
+      inviteOpen: false, connected: true, verified: true, verifying: false, roomFull: false, lockedOut: false, boardMissing: false, sessionStorage: { removeItem: (key: string) => { stored.delete(key); } }, ...state,
+    };
+    functions('tools/Whiteboard.svelte', ['onHashChange', 'leaveUnconfirmedBoard'], scope).onHashChange();
+    assert.equal(address.href, 'https://x.test/whiteboard/team');
+    return { scope, notices, stored, closed };
+  });
+
+  const waiting = paste({ needsPassword: true });
+  assert.equal(waiting.scope.passwordInput, 'from link');
+  assert.equal(waiting.scope.entryRun, 4, 'a password still being checked gives way to the link');
+
+  const wrong = paste({});
+  assert.equal(wrong.scope.needsPassword, true, 'an empty board nobody vouched for asks for the password again');
+  assert.equal(wrong.scope.passwordInput, 'from link');
+  assert.equal(wrong.closed, 1);
+  assert.equal(wrong.stored.size, 0, 'a reload does not open the wrong board again');
+
+  for (const [state, content] of [[{ passwordConfirmed: true }, false], [{}, true]] as const) {
+    const kept = paste(state, content);
+    assert.equal(kept.scope.needsPassword, false);
+    assert.equal(kept.scope.passwordInput, 'typed');
+    assert.deepEqual(kept.notices, ['whiteboard.linkOtherPassword']);
   }
+  const same = paste({ passwordInput: 'from link' });
+  assert.equal(same.scope.needsPassword, false);
+  assert.deepEqual(same.notices, []);
   const board = readFileSync(new URL('../src/components/tools/Whiteboard.svelte', import.meta.url), 'utf8');
   assert.match(board, /window\.addEventListener\('hashchange', onHashChange\)/);
   assert.match(board, /window\.removeEventListener\('hashchange', onHashChange\)/);

@@ -898,7 +898,7 @@
     if (prefSheet) { closePrefSheet(); return; }
     if (panicDialogOpen) { panicDialogOpen = false; consumeOverlayGuard(); return; }
     if (wipeIssueOpen) { wipeIssueOpen = false; consumeOverlayGuard(); return; }
-    if (vaultExportOpen) { vaultExportOpen = false; vaultExportPw = ''; consumeOverlayGuard(); return; }
+    if (vaultExportOpen) { vaultExportOpen = false; vaultExportPw = ''; vaultExportAttempted = false; consumeOverlayGuard(); return; }
     if (vaultImportOpen) { vaultImportOpen = false; vaultImportPw = ''; vaultImportError = ''; consumeOverlayGuard(); return; }
     if (keysSheetOpen) { keysSheetOpen = false; consumeOverlayGuard(); return; }
     if (clearBoardDialogOpen) { clearBoardDialogOpen = false; pendingClearBoard = null; consumeOverlayGuard(); return; }
@@ -1556,6 +1556,7 @@
     clearBoardDialogOpen = false;
     vaultExportOpen = false;
     vaultExportPw = '';
+    vaultExportAttempted = false;
     vaultImportOpen = false;
     vaultImportPw = '';
     vaultImportError = '';
@@ -1754,6 +1755,7 @@
       URL.revokeObjectURL(url);
       vaultExportOpen = false;
       vaultExportPw = '';
+      vaultExportAttempted = false;
       consumeOverlayGuard();
       showToast(t(dict, 'app.backup.exportDone'), 'success');
     } catch {
@@ -3277,7 +3279,7 @@
         <PasswordChecklist id="app-vault-export-rules" label={t(dict, 'common.passwordRules')} rules={vaultExportRules} {dict} invalid={!!vaultExportPwError} filled={!!vaultExportPw.trim()} password={vaultExportPw} bind:weakOk={vaultExportWeakOk} />
       </div>
       {#snippet buttons()}
-        <DialogButton class="app-dialog-cancel" onClick={() => { vaultExportOpen = false; vaultExportPw = ''; consumeOverlayGuard(); }}>{t(dict, 'app.cancel')}</DialogButton>
+        <DialogButton class="app-dialog-cancel" onClick={() => { vaultExportOpen = false; vaultExportPw = ''; vaultExportAttempted = false; consumeOverlayGuard(); }}>{t(dict, 'app.cancel')}</DialogButton>
         <DialogButton strong={platform === 'ios'} class="app-dialog-primary" onClick={handleVaultExport} disabled={vaultExportBusy}>{t(dict, 'app.backup.exportConfirm')}</DialogButton>
       {/snippet}
     </Dialog>

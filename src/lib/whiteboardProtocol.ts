@@ -15,6 +15,29 @@ export const FUTURE_SKEW_MS = 30_000;
 const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 const ALIAS_KINDS = new Set<string>(['cursor', 'verify', 'verify-ack']);
 
+// Clearing a board can start its document over. The later edition wins, and it sorts as text: creation time, then a random tie-breaker.
+const EDITION_RE = /^[0-9a-z]{9}-[0-9a-f]{16}$/;
+
+const editionTime = (edition: string) => (edition ? parseInt(edition.slice(0, 9), 36) : 0);
+
+/** The edition a board starts with is the empty string. */
+export function validEdition(value: unknown): value is string {
+  return value === '' || (typeof value === 'string' && EDITION_RE.test(value));
+}
+
+export function nextEdition(current: string, now = Date.now()): string {
+  const at = Math.max(now, editionTime(current) + 1);
+  const tie = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${at.toString(36).padStart(9, '0')}-${tie}`;
+}
+
+/** An edition from the future is refused, or one member could name an edition that no later clearing can follow. */
+export function compareEdition(theirs: string, mine: string, now = Date.now()): 'same' | 'older' | 'newer' | 'early' {
+  if (theirs === mine) return 'same';
+  if (theirs < mine) return 'older';
+  return editionTime(theirs) > now + FUTURE_SKEW_MS ? 'early' : 'newer';
+}
+
 export function stampEnvelope(kind: WhiteboardKind, body: Record<string, unknown>, room: string, now = Date.now()): Record<string, unknown> {
   return { ...body, _kind: kind, _room: room, _sentAt: now, _id: crypto.randomUUID() };
 }
@@ -29,7 +52,7 @@ export function validEnvelope(value: unknown, kind: unknown, room: string, now =
   const aged = now - v._sentAt > LIVE_MAX_AGE_MS;
   if (v._sentAt > now + FUTURE_SKEW_MS || aged || !validPad(v._pad)) return false;
   if (ALIAS_KINDS.has(kind) && (!parseAlias(v.alias) || (v.nick !== undefined && !parseNickname(v.nick)))) return false;
-  if ((kind === 'doc' || kind === 'doc-part') && typeof v.data !== 'string') return false;
+  if ((kind === 'doc' || kind === 'doc-part') && (typeof v.data !== 'string' || !validEdition(v.edition))) return false;
   if (kind === 'chat' && (!v.item || typeof v.item !== 'object')) return false;
   return true;
 }

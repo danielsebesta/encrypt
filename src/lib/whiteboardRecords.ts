@@ -11,6 +11,8 @@ const MAX_TEXT = 20000;
 const MAX_PTS = 90000;
 const ID_RE = /^[A-Za-z0-9:_-]{1,64}$/;
 
+export const validBoardId = (id: string) => ID_RE.test(id);
+
 const REQUIRED: Record<string, string[]> = {
   draw: ['pts', 'color', 'size'],
   highlight: ['pts', 'color', 'size'],

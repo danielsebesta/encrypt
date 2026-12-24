@@ -2,10 +2,10 @@ import * as Y from 'yjs';
 import type { ShapeRecord } from '@quickdrawjs/core';
 import { b64ToBytes, bytesToB64, openLocalBoard, sealLocalBoard } from './whiteboardCrypto';
 import {
-  validShapeRecord, validAssetRecord, validBoardChatItem, assetBytes, BOARD_ASSET_BYTES, BOARD_CHAT_KEEP,
+  validShapeRecord, validAssetRecord, validBoardChatItem, validBoardId, assetBytes, BOARD_ASSET_BYTES, BOARD_CHAT_KEEP,
   type BoardAsset, type BoardChatItem,
 } from './whiteboardRecords';
-import { verifyBoardItem } from './whiteboardProtocol';
+import { validEdition, verifyBoardItem } from './whiteboardProtocol';
 import { clearLocalBoard, loadLocalBoard, saveLocalBoard } from './whiteboardLocalStore';
 import { getWipeEpoch, wipedSince } from './appWipe';
 
@@ -224,6 +224,56 @@ export function guardBoardDoc(doc: Y.Doc, origins: { local: unknown; prune: unkn
   });
 }
 
+const ROOT_KEYS: Record<string, string> = { records: 'shape:', assets: 'asset:' };
+
+function admittedPlace(item: Y.Item): boolean {
+  const parent: unknown = item.parent;
+  // An item that names its neighbours takes its place from them.
+  if (parent === null) return true;
+  if (typeof parent !== 'string') return false;
+  if (item.parentSub === null) return parent === 'chat';
+  return Object.hasOwn(ROOT_KEYS, parent) && item.parentSub.startsWith(ROOT_KEYS[parent]) && validBoardId(item.parentSub);
+}
+
+/**
+ * Yjs keeps the root name and key of an entry even after it is deleted, so an entry in a place the board does not use must
+ * never be merged. It becomes a gap of the same length: whatever builds on it turns into a gap too, on every client alike,
+ * and the rest of the update stays usable.
+ */
+export function admitBoardUpdate(update: Uint8Array): { update: Uint8Array; adds: boolean } {
+  const { structs, ds } = Y.decodeUpdate(update);
+  const adds = structs.length > 0;
+  let refused = false;
+  const runs: (typeof structs)[] = [];
+  let next = -1;
+  for (const struct of structs) {
+    const admitted = !(struct instanceof Y.Item) || admittedPlace(struct);
+    if (!admitted) refused = true;
+    if (!runs.length || runs.at(-1)![0].id.client !== struct.id.client || struct.id.clock !== next) runs.push([]);
+    runs.at(-1)!.push(admitted ? struct : new Y.GC(struct.id, struct.length));
+    next = struct.id.clock + struct.length;
+  }
+  if (!refused) return { update, adds };
+  const encoder = new Y.UpdateEncoderV1();
+  encoder.writeLen(runs.length);
+  for (const run of runs) {
+    encoder.writeLen(run.length);
+    encoder.writeClient(run[0].id.client);
+    encoder.writeLen(run[0].id.clock);
+    for (const struct of run) (struct as Y.Item).write(encoder, 0);
+  }
+  encoder.writeLen(ds.clients.size);
+  for (const [client, items] of ds.clients) {
+    encoder.writeLen(client);
+    encoder.writeLen(items.length);
+    for (const { clock, len } of items) {
+      encoder.writeDsClock(clock);
+      encoder.writeDsLen(len);
+    }
+  }
+  return { update: encoder.toUint8Array(), adds };
+}
+
 // Updates that refer to something not received yet wait inside the document, where neither the guard nor clearing the board reaches them.
 const WAITING_MAX_BYTES = BOARD_DOC_MAX_BYTES / 4;
 
@@ -231,6 +281,8 @@ const WAITING_MAX_BYTES = BOARD_DOC_MAX_BYTES / 4;
 export class BoardDocLimit {
   private bound = 0;
   private applying = false;
+  /** The size of what the last `apply` left out. */
+  refused = 0;
 
   constructor(private doc: Y.Doc, readonly maxBytes = BOARD_DOC_MAX_BYTES, private maxWaiting = WAITING_MAX_BYTES) {
     doc.on('update', (update: Uint8Array) => { if (!this.applying) this.bound += update.length; });
@@ -238,28 +290,114 @@ export class BoardDocLimit {
 
   /** Whether that many more bytes fit. The size is kept as an upper bound and measured only when the bound would refuse. */
   fits(bytes: number): boolean {
-    if (this.bound + bytes <= this.maxBytes) return true;
+    return this.bound + bytes <= this.maxBytes || this.measure() + bytes <= this.maxBytes;
+  }
+
+  measure(): number {
     this.bound = Y.encodeStateAsUpdate(this.doc).length;
-    return this.bound + bytes <= this.maxBytes;
+    return this.bound;
   }
 
   /** False when some of the update was left out. Deletions always pass, or a full board could not be emptied. */
   apply(update: Uint8Array, origin: unknown): boolean {
-    const fresh = Y.diffUpdate(update, Y.encodeStateVector(this.doc));
-    if (!this.fits(fresh.length) && Y.decodeUpdate(fresh).structs.length) return false;
+    const { update: fresh, adds } = admitBoardUpdate(Y.diffUpdate(update, Y.encodeStateVector(this.doc)));
+    this.refused = 0;
+    if (adds && !this.fits(fresh.length)) {
+      this.refused = fresh.length;
+      return false;
+    }
     this.applying = true;
     try {
-      Y.applyUpdate(this.doc, update, origin);
+      Y.applyUpdate(this.doc, fresh, origin);
     } finally {
       this.applying = false;
       this.bound += fresh.length;
     }
     const { store } = this.doc;
-    if ((store.pendingStructs?.update.length ?? 0) + (store.pendingDs?.length ?? 0) <= this.maxWaiting) return true;
+    const waiting = (store.pendingStructs?.update.length ?? 0) + (store.pendingDs?.length ?? 0);
+    if (waiting <= this.maxWaiting) return true;
+    this.refused = waiting;
     store.pendingStructs = null;
     store.pendingDs = null;
     return false;
   }
+}
+
+const REFETCH_FIRST_MS = 800;
+const REFETCH_RETRY_MS = 10_000;
+const REFETCH_MAX_MS = 300_000;
+
+/**
+ * Later edits build on the ones left out and wait unseen, so the board has to be fetched whole once there is room again.
+ * Each fetch moves the whole board, so repeated ones are spaced out.
+ */
+export class BoardRefetch {
+  private missed: number | null = null;
+  private last = -Infinity;
+  private retry = REFETCH_RETRY_MS;
+
+  get pending(): boolean {
+    return this.missed !== null;
+  }
+
+  miss(bytes: number) {
+    this.missed = (this.missed ?? 0) + bytes;
+  }
+
+  /** Milliseconds until the next fetch, or null while nothing is missing or there is no useful room for it. */
+  due(limit: BoardDocLimit, now = Date.now()): number | null {
+    if (this.missed === null || !limit.fits(Math.min(this.missed, limit.maxBytes / 10))) return null;
+    return Math.max(REFETCH_FIRST_MS, this.last + this.retry - now);
+  }
+
+  start(now = Date.now()) {
+    this.retry = now - this.last > REFETCH_MAX_MS * 2 ? REFETCH_RETRY_MS : Math.min(this.retry * 4, REFETCH_MAX_MS);
+    this.last = now;
+    this.missed = null;
+  }
+
+  forget() {
+    this.missed = null;
+  }
+}
+
+/** What deleted entries may still take up after a board is cleared before its document is started over. */
+export const BOARD_RESIDUE_BYTES = 1024 * 1024;
+
+/** The live content as a document of its own, without what Yjs keeps of deleted entries. Null when that would free little. */
+export function rebuiltBoard(doc: Y.Doc, force = false): Uint8Array | null {
+  const probe = new Y.Doc();
+  try {
+    probe.transact(() => {
+      for (const root of ['records', 'assets']) for (const [key, value] of doc.getMap<unknown>(root)) probe.getMap(root).set(key, value);
+      probe.getArray('chat').push(doc.getArray<unknown>('chat').toArray());
+    });
+    const update = Y.encodeStateAsUpdate(probe);
+    return force || Y.encodeStateAsUpdate(doc).length - update.length > BOARD_RESIDUE_BYTES ? update : null;
+  } finally {
+    probe.destroy();
+  }
+}
+
+/** What this client added to the document itself and nobody has deleted yet, to take along into a document that was started over. */
+export function ownBoardContent(doc: Y.Doc): BoardImport {
+  const own = (item: Y.Item | null | undefined) => !!item && !item.deleted && item.id.client === doc.clientID;
+  const records: ShapeRecord[] = [];
+  const assets = new Map<string, BoardAsset>();
+  const pictures = doc.getMap<unknown>('assets');
+  const shapes = doc.getMap<unknown>('records');
+  for (const [key, value] of shapes) {
+    if (!own(shapes._map.get(key)) || !admittedShape(value, key)) continue;
+    records.push(value);
+    const assetId = (value.props as { assetId?: string }).assetId ?? '';
+    const asset = pictures.get(assetId);
+    if (admittedAsset(asset, assetId)) assets.set(assetId, asset);
+  }
+  const chat: BoardChatItem[] = [];
+  for (let item = doc.getArray<unknown>('chat')._start; item; item = item.right) {
+    if (own(item)) chat.push(...item.content.getContent().filter(validSavedChatItem));
+  }
+  return { records, assets: [...assets], chat };
 }
 
 export type SignedChat = { item: BoardChatItem; signer: string };
@@ -420,11 +558,31 @@ export class BoardSyncQueue {
   }
 }
 
+// No board update starts with a zero byte, because that would be one without content, so it can mark a copy that names its edition.
+function packCopy(edition: string, update: Uint8Array): Uint8Array {
+  if (!edition) return update;
+  const name = new TextEncoder().encode(edition);
+  const copy = new Uint8Array(2 + name.length + update.length);
+  copy[1] = name.length;
+  copy.set(name, 2);
+  copy.set(update, 2 + name.length);
+  return copy;
+}
+
+function unpackCopy(copy: Uint8Array): { edition: string; update: Uint8Array } | null {
+  if (copy[0] !== 0) return { edition: '', update: copy };
+  const end = 2 + copy[1];
+  const edition = new TextDecoder().decode(copy.subarray(2, end));
+  return validEdition(edition) ? { edition, update: copy.slice(end) } : null;
+}
+
 /** The sealed copy of one board on this device. Clearing, emptying or leaving moves it on, so an older write cannot land. */
 export class BoardSnapshot {
   private revision = 0;
   private held = false;
   private loading = false;
+  /** The edition the copy belongs to, known after `load` and kept up to date by the board. */
+  edition = '';
 
   constructor(private key: CryptoKey, readonly channel: string) {}
 
@@ -432,8 +590,11 @@ export class BoardSnapshot {
     this.loading = true;
     try {
       const record = await loadLocalBoard(this.channel);
-      const update = record ? await openLocalBoard(this.key, this.channel, record.sealed) : null;
-      return update && update.length <= BOARD_DOC_MAX_BYTES ? update : null;
+      const opened = record ? await openLocalBoard(this.key, this.channel, record.sealed) : null;
+      const copy = opened && unpackCopy(opened);
+      if (!copy || copy.update.length > BOARD_DOC_MAX_BYTES) return null;
+      this.edition = copy.edition;
+      return copy.update;
     } finally {
       this.loading = false;
     }
@@ -471,7 +632,7 @@ export class BoardSnapshot {
     const wipeEpoch = getWipeEpoch();
     const stale = () => revision !== this.revision || wipedSince(wipeEpoch);
     if (stale()) return true;
-    const sealed = await sealLocalBoard(this.key, this.channel, update);
+    const sealed = await sealLocalBoard(this.key, this.channel, packCopy(this.edition, update));
     if (!stale()) await saveLocalBoard(this.channel, sealed, wipeEpoch);
     return true;
   }

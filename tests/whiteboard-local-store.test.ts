@@ -175,14 +175,25 @@ test('a wipe that starts while the database opens stops the write', async () => 
   assert.equal(await loadLocalBoard('o'.repeat(64)), null);
 });
 
-test('the panic flag blocks board saves', async () => {
-  Object.defineProperty(globalThis, 'localStorage', {
-    value: { getItem: (key: string) => (key === PANIC_FLAG ? '1' : null), removeItem: () => {} },
-    configurable: true,
-  });
-  await saveLocalBoard('f'.repeat(64), 'flagged');
-  Reflect.deleteProperty(globalThis, 'localStorage');
-  assert.equal(await loadLocalBoard('f'.repeat(64)), null);
+test('the panic flag of a running wipe blocks board saves, one left behind does not', async () => {
+  const channel = 'f'.repeat(64);
+  const flag = async (value: string, save: () => Promise<void>) => {
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: { getItem: (key: string) => (key === PANIC_FLAG ? value : null), removeItem: () => {} },
+      configurable: true,
+    });
+    try {
+      await save();
+    } finally {
+      Reflect.deleteProperty(globalThis, 'localStorage');
+    }
+  };
+  await flag(String(Date.now()), () => saveLocalBoard(channel, 'flagged'));
+  assert.equal(await loadLocalBoard(channel), null);
+  await saveLocalBoard(channel, 'after');
+  assert.equal((await loadLocalBoard(channel))?.sealed, 'after', 'the flag does not outlast the wipe');
+  await flag(String(Date.now() - 120_000), () => saveLocalBoard(channel, 'beside an old flag'));
+  assert.equal((await loadLocalBoard(channel))?.sealed, 'beside an old flag');
 });
 
 test('forgetLocalBoards reports a deletion the browser never confirms', async () => {

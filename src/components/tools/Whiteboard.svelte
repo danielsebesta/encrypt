@@ -4,7 +4,7 @@
   import { pulse } from '../../lib/motion';
   import { haptic } from '../../lib/haptics';
   import { ListItem, MenuList, MenuListItem, Popover, Sheet } from 'konsta/svelte';
-  import { syncAnswerDelay } from '../../lib/whiteboardSyncElection';
+  import { syncAnswerDelay, SYNC_BACKUP_SLOTS, SYNC_BACKUP_STEP_MS } from '../../lib/whiteboardSyncElection';
   import { ReplayWindow, safeColor } from "../../lib/roomAccess";
   import { newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, loadLabel, takeChosenLabel, nicknameKey, parseNickname, type Alias, type RoomLabel } from "../../lib/alias";
   import { onMount, onDestroy, tick } from 'svelte';
@@ -16,7 +16,7 @@
   import { deriveBoardAccess, boardLocalKey, bytesToB64, b64ToBytes } from '../../lib/whiteboardCrypto';
   import { assetBytes, burningEntry, sanitizeScribbles, validBoardChatItem, BOARD_CHAT_MAX_TEXT, BOARD_CHAT_KEEP, BOARD_ASSET_BYTES, type BoardAsset, type BoardChatItem, type UnsignedBoardChatItem } from '../../lib/whiteboardRecords';
   import { encodeBoardImage } from '../../lib/whiteboardImages';
-  import { sealEnvelope, openEnvelope, freshEnvelope, signBoardItem, verifyBoardItem, BoardItemSigners, ConnectionKeys, LatestFrames, PeerSession, BoardTrust, type WhiteboardKind, type BoardMember } from '../../lib/whiteboardProtocol';
+  import { sealEnvelope, openEnvelope, freshEnvelope, signBoardItem, verifyBoardItem, BoardItemSigners, ConnectionKeys, LatestFrames, PeerSession, BoardTrust, compareEdition, nextEdition, type WhiteboardKind, type BoardMember } from '../../lib/whiteboardProtocol';
   import { safetyNumber, keyCode } from '../../lib/chatCrypto';
   import type { SigningIdentity } from '../../lib/roomSignature';
   import { loadRoomIdentity, loadTrustTable, saveTrustTable } from '../../lib/chatIdentity';
@@ -26,6 +26,7 @@
   import {
     DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES, BOARD_DOC_MAX_BYTES,
     admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, boardImportBytes, mergeBoardImport, takeBoardPassword, BoardSyncQueue, BoardSnapshot, BoardDocLimit,
+    BoardRefetch, ownBoardContent, rebuiltBoard,
   } from '../../lib/whiteboardSync';
   import { encodeEncryptedBoardBackup, decodeEncryptedBoardBackup } from '../../lib/whiteboardBackupCrypto';
   import { isAppLocked } from '../../lib/appLock';
@@ -83,6 +84,7 @@
   const PRUNE_ORIGIN = 'prune';
   const LOCAL_PERSIST_MS = 800;
   const NOTICE_MS = 6000;
+  const CORRECTION_MS = 30_000;
 
   const TOOL_ICONS: Record<Exclude<ToolId, 'geo'>, IconName> = {
     select: 'mouse-pointer-2',
@@ -233,6 +235,9 @@
   let yassets: Y.Map<BoardAsset>;
   let ychat: Y.Array<BoardChatItem>;
   let docLimit: BoardDocLimit;
+  let boardEdition = '';
+  let sendFloor = '';
+  let stopStoreListener: (() => void) | undefined;
 
   type ChatView = { id: string; html: string; name: string; color: string; mine: boolean; at: number; expiresAt?: number; pk: string; warn: boolean };
   let chatOpen = false;
@@ -317,9 +322,40 @@
   // An invite pasted into a tab that already shows this board changes only the fragment and loads nothing.
   function onHashChange() {
     const linked = takeRoomKeyFromHash();
-    if (!linked || !needsPassword) return;
+    if (!linked) return;
+    if (!needsPassword) {
+      if (linked.trim() === passwordInput.trim()) return;
+      if (passwordConfirmed || boardHasContent()) {
+        showNotice(t(dict, 'whiteboard.linkOtherPassword'));
+        return;
+      }
+      leaveUnconfirmedBoard();
+    }
+    entryRun++;
     passwordInput = linked;
     passwordError = '';
+  }
+
+  // Nothing vouches for the password this board was opened with, so it is asked for again.
+  function leaveUnconfirmedBoard() {
+    ws?.close();
+    ws = null;
+    resetMembership();
+    if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+    snapshot?.invalidate();
+    snapshot = null;
+    acceptedPassword = '';
+    sharePassword = '';
+    readyOpen = false;
+    inviteOpen = false;
+    connected = false;
+    verified = false;
+    verifying = true;
+    roomFull = false;
+    lockedOut = false;
+    boardMissing = false;
+    try { sessionStorage.removeItem(`wb-pw:${roomId}`); } catch {}
+    needsPassword = true;
   }
 
   async function submitPassword() {
@@ -357,6 +393,7 @@
     return senderInfo({ alias: key.split('-').map(Number) }).name;
   }
 
+  let entryRun = 0;
   let acceptedPassword = '';
   let reportedPassword = '';
   let passwordConfirmed = false;
@@ -366,17 +403,19 @@
   }
 
   async function enterWithPassword(pwd: string) {
+    const run = ++entryRun;
     if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
     snapshot?.invalidate();
     snapshot = null;
     try {
       const access = await deriveBoardAccess(pwd, roomId);
+      if (run !== entryRun) return;
       accessToken = access.token; channelId = access.channel;
       cryptoKey = access.key;
       const localKey = await boardLocalKey(access.key);
-      if (!(await setupIdentity(access.channel, pwd))) return;
+      if (run !== entryRun || !(await setupIdentity(access.channel, pwd))) return;
       // Left or wiped while the key was derived: nothing may be stored for this board any more.
-      if (destroyed) return;
+      if (destroyed || run !== entryRun) return;
       canCreate = roomPasswordOk(pwd, roomId) || weakBoardAccepted(sessionStorage, roomId);
       boardMissing = false;
       needsPassword = false;
@@ -385,8 +424,9 @@
       snapshot = new BoardSnapshot(localKey, access.channel);
       setupYjs();
       await restoreLocalBoard();
-      if (!destroyed) connectWs();
+      if (!destroyed && run === entryRun) connectWs();
     } catch {
+      if (run !== entryRun) return;
       passwordError = t(dict, 'whiteboard.errorDeriveKey');
       needsPassword = true;
     }
@@ -407,6 +447,7 @@
     const update = await target.load();
     if (!update || target !== snapshot || destroyed) return;
     try {
+      boardEdition = target.edition;
       docLimit.apply(update, RESTORE_ORIGIN);
       if (boardHasContent()) pendingFit = true;
     } catch {}
@@ -414,12 +455,15 @@
   }
 
   let boardFull = false;
-  let missedUpdate = false;
+  let fullNotice = false;
+  const refetch = new BoardRefetch();
   let refetchTimer: ReturnType<typeof setTimeout> | undefined;
 
   function boardFullText(): string {
     return t(dict, 'whiteboard.boardFull').replace('{size}', megabytes(BOARD_DOC_MAX_BYTES));
   }
+
+  $: shownNotice = notice ?? (fullNotice ? { text: boardFullText(), error: true } : null);
 
   function noteBoardFull() {
     if (boardFull) return;
@@ -431,21 +475,72 @@
     return String(Math.floor(bytes / 1024 / 1024));
   }
 
-  function applyRemote(update: Uint8Array) {
-    if (docLimit.apply(update, 'remote')) return;
-    missedUpdate = true;
-    noteBoardFull();
+  function applyRemote(from: string, update: Uint8Array, edition: string) {
+    const order = compareEdition(edition, boardEdition);
+    if (order === 'older') {
+      correctOlderBoard(from);
+      return;
+    }
+    if (order === 'early') {
+      refetch.miss(0);
+      scheduleRefetch();
+      return;
+    }
+    if (order === 'newer') sendFloor = edition;
+    if (order === 'newer' ? startOver(edition, update, 'remote') : docLimit.apply(update, 'remote')) return;
+    if (docLimit.refused) {
+      if (!refetch.pending) fullNotice = true;
+      boardFull = true;
+    }
+    refetch.miss(docLimit.refused);
+    scheduleRefetch();
+  }
+
+  /** Continues on a document of its own. Content this client drew that has not been deleted by now moves along. */
+  function startOver(edition: string, update: Uint8Array, origin: string): boolean {
+    flushToDoc(true);
+    const own = ownBoardContent(ydoc);
+    boardEdition = edition;
+    if (snapshot) snapshot.edition = edition;
+    refetch.forget();
+    boardFull = false;
+    fullNotice = false;
+    openDoc();
+    let complete = false;
+    try { complete = docLimit.apply(update, origin); } catch {}
+    if (!mergeBoardImport(ydoc, own, IMPORT_ORIGIN)) boardFullNotice();
+    store.remove(store.all().filter((r) => !(r.typeName === 'asset' ? yassets : yrecords).has(r.id)).map((r) => r.id), 'remote');
+    void refreshSavedChat(false);
+    scheduleLocalPersist();
+    return complete;
+  }
+
+  let correctedAt = 0;
+
+  // Everyone who still holds the older document switches at once, so one answer serves them all.
+  function correctOlderBoard(from: string) {
+    if (Date.now() - correctedAt < CORRECTION_MS) return;
+    correctedAt = Date.now();
+    boardSync.request('', syncAnswerDelay(myConnId, from, onlineUsers.map(u => u.id), true) ?? (SYNC_BACKUP_SLOTS + 1) * SYNC_BACKUP_STEP_MS);
+  }
+
+  function scheduleRefetch() {
+    const wait = refetchTimer ? null : refetch.due(docLimit);
+    if (wait === null) return;
+    refetchTimer = setTimeout(() => {
+      refetchTimer = undefined;
+      if (assembler.pending) return scheduleRefetch();
+      if (refetch.due(docLimit) === null) return;
+      refetch.start();
+      fullNotice = false;
+      // The deletions that made the room are sent first.
+      docQueue = docQueue.then(() => { if (!destroyed && !needsPassword && !roomFull && !lockedOut) ws?.reconnect(); }).catch(() => {});
+    }, wait);
   }
 
   function noteBoardSize(bytes: number) {
     if (bytes < BOARD_DOC_MAX_BYTES * 0.9) boardFull = false;
-    // Later edits build on the ones left out, so once there is room again the board has to be fetched whole.
-    if (!missedUpdate || syncProgress || bytes > BOARD_DOC_MAX_BYTES / 2) return;
-    missedUpdate = false;
-    // The deletions that made the room are sent first.
-    refetchTimer = setTimeout(() => {
-      docQueue = docQueue.then(() => { if (!destroyed && !roomFull && !lockedOut) ws?.reconnect(); }).catch(() => {});
-    }, LOCAL_PERSIST_MS);
+    scheduleRefetch();
   }
 
   let persistingLocal = false;
@@ -455,7 +550,7 @@
     if (destroyed || !snapshot || !ydoc) return;
     if (snapshot.follow(docHasContent())) {
       if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
-      noteBoardSize(0);
+      noteBoardSize(docLimit.measure());
       return;
     }
     if (persistingLocal) {
@@ -658,6 +753,23 @@
   }
 
   function setupYjs() {
+    boardEdition = '';
+    sendFloor = '';
+    boardFull = false;
+    fullNotice = false;
+    refetch.forget();
+    openDoc();
+    stopStoreListener?.();
+    stopStoreListener = store.listen((diff: Diff) => {
+      for (const id of Object.keys(diff.added)) dirty.add(id);
+      for (const id of Object.keys(diff.updated)) dirty.add(id);
+      for (const id of Object.keys(diff.removed)) dirty.add(id);
+      scheduleFlush();
+    }, { source: 'user' });
+  }
+
+  function openDoc() {
+    ydoc?.destroy();
     ydoc = new Y.Doc();
     yrecords = ydoc.getMap('records');
     yassets = ydoc.getMap('assets');
@@ -668,16 +780,10 @@
       void refreshSavedChat(tr.origin !== LOCAL_ORIGIN && tr.origin !== RESTORE_ORIGIN && tr.origin !== PRUNE_ORIGIN);
     });
 
-    store.listen((diff: Diff) => {
-      for (const id of Object.keys(diff.added)) dirty.add(id);
-      for (const id of Object.keys(diff.updated)) dirty.add(id);
-      for (const id of Object.keys(diff.removed)) dirty.add(id);
-      scheduleFlush();
-    }, { source: 'user' });
-
     const countEntries = () => { entryCount = yrecords.size + yassets.size; };
     yrecords.observe(countEntries);
     yassets.observe(countEntries);
+    countEntries();
 
     yrecords.observe((event, tr) => {
       if (tr.origin === LOCAL_ORIGIN) return;
@@ -738,6 +844,7 @@
   // Everything known about the others belongs to one relay connection.
   function resetMembership() {
     peers = new PeerSession();
+    correctedAt = 0;
     boardSync.clear();
     assembler = new DocPartAssembler();
     syncProgress = null;
@@ -749,7 +856,8 @@
   }
 
   function queueDocUpdate(update: Uint8Array) {
-    docQueue = docQueue.then(() => sendDocUpdate(update)).catch(() => {});
+    const edition = boardEdition;
+    docQueue = docQueue.then(() => sendDocUpdate(update, undefined, edition)).catch(() => {});
   }
 
   async function waitForBudget(bytes: number) {
@@ -766,9 +874,9 @@
   }
 
   // Parts are stamped only once the rate budget allows sending them, so a long sync never goes out with a stale stamp.
-  async function sendDocEnvelope(kind: 'doc' | 'doc-part', bytes: Uint8Array, to?: string, id = genId()) {
+  async function sendDocEnvelope(kind: 'doc' | 'doc-part', bytes: Uint8Array, edition: string, to?: string, id = genId()) {
     await waitForBudget(Math.ceil(bytes.length * 16 / 9) + 1024);
-    const payload = await seal(kind, { data: bytesToB64(bytes) });
+    const payload = await seal(kind, { data: bytesToB64(bytes), edition });
     if (!payload) return;
     const message = JSON.stringify(to
       ? { type: 'envelope-to', to, kind, payload, id }
@@ -780,7 +888,7 @@
     return update.length <= DOC_PART_BYTES ? [update] : splitDocUpdate(update);
   }
 
-  async function sendDocUpdate(update: Uint8Array, to?: string) {
+  async function sendDocUpdate(update: Uint8Array, to?: string, edition = boardEdition) {
     if (!cryptoKey || !ws || !verified) return;
     const parts = docParts(update);
     if (!parts) {
@@ -789,8 +897,9 @@
     }
     const kind = parts.length === 1 ? 'doc' : 'doc-part';
     for (const part of parts) {
-      if (to && peers.left(to)) return;
-      await sendDocEnvelope(kind, part, to);
+      // What is still of use from before the board was started over has moved along and is sent under its new edition.
+      if (edition < sendFloor || (to && peers.left(to))) return;
+      await sendDocEnvelope(kind, part, edition, to);
     }
   }
 
@@ -821,7 +930,7 @@
   }
 
   function scheduleSyncAnswer(newcomer: string) {
-    const delay = syncAnswerDelay(myConnId, newcomer, onlineUsers.map(u => u.id), !!(store.size || ychat.length));
+    const delay = syncAnswerDelay(myConnId, newcomer, onlineUsers.map(u => u.id), !!(store.size || ychat.length || boardEdition));
     if (delay !== null) boardSync.request(newcomer, delay);
   }
 
@@ -847,7 +956,7 @@
       socketSend(JSON.stringify({ type: 'join', token: accessToken, pass: readLockPass(channelId) }), true);
       const verifyPayload = await seal('verify', me);
       if (verifyPayload) socketSend(JSON.stringify({ type: 'envelope', kind: 'verify', payload: verifyPayload, id: 'verify-' + genId() }), true);
-      if (rejoin && ydoc && (store.size || ychat.length)) boardSync.request('');
+      if (rejoin && ydoc && (store.size || ychat.length || boardEdition)) boardSync.request('');
     });
 
     ws.addEventListener('close', (event) => {
@@ -957,7 +1066,7 @@
       }
 
       if (data.kind === 'doc') {
-        applyRemote(b64ToBytes(body.data as string));
+        applyRemote(from, b64ToBytes(body.data as string), body.edition as string);
         return;
       }
 
@@ -976,7 +1085,7 @@
         const result = assembler.accept(from, b64ToBytes(body.data as string));
         if (!result) return;
         syncProgress = result.update ? null : { received: result.received, total: result.total };
-        if (result.update) applyRemote(result.update);
+        if (result.update) applyRemote(from, result.update, body.edition as string);
         return;
       }
 
@@ -1293,7 +1402,7 @@
 
   function clearAll() {
     menuOpen = false;
-    if (!editor || !(store.size || entryCount)) return;
+    if (!editor || !(store.size || entryCount || boardFull)) return;
     const doClear = () => {
       onHaptic?.('medium');
       editor?.clearBoard();
@@ -1302,6 +1411,12 @@
       ydoc.transact(() => {
         for (const map of [yrecords, yassets]) for (const key of [...map.keys()]) map.delete(key);
       }, LOCAL_ORIGIN);
+      // The deletions above still go out under the old edition, so the others know what was cleared before they switch.
+      const rebuilt = rebuiltBoard(ydoc, boardFull);
+      if (rebuilt) {
+        startOver(nextEdition(boardEdition), rebuilt, RESTORE_ORIGIN);
+        boardSync.request('');
+      }
       focusBoard();
       void snapshot?.clear();
       scheduleLocalPersist();
@@ -1968,7 +2083,7 @@
                     {#snippet media()}<Icon name={isFullscreen ? 'minimize-2' : 'maximize-2'} size={20} />{/snippet}
                   </MenuListItem>
                 {/if}
-                <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: !shapeCount && !entryCount }} title={t(dict, 'whiteboard.clear')} colors={{ menuListItemTextIos: 'text-ios-danger', menuListItemTextMaterial: 'text-md-light-error dark:text-md-dark-error' }} onClick={clearAll}>
+                <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: !shapeCount && !entryCount && !boardFull }} title={t(dict, 'whiteboard.clear')} colors={{ menuListItemTextIos: 'text-ios-danger', menuListItemTextMaterial: 'text-md-light-error dark:text-md-dark-error' }} onClick={clearAll}>
                   {#snippet media()}<Icon name="trash" size={20} />{/snippet}
                 </MenuListItem>
               </MenuList>
@@ -2012,7 +2127,7 @@
                   <Icon name={isFullscreen ? 'minimize-2' : 'maximize-2'} />{t(dict, isFullscreen ? 'whiteboard.exitFullscreen' : 'whiteboard.fullscreen')}
                 </button>
               {/if}
-              <button type="button" class="menu__item menu__item--danger" role="menuitem" on:click={clearAll} disabled={!shapeCount && !entryCount}>
+              <button type="button" class="menu__item menu__item--danger" role="menuitem" on:click={clearAll} disabled={!shapeCount && !entryCount && !boardFull}>
                 <Icon name="trash" />{t(dict, 'whiteboard.clear')}
               </button>
             </div>
@@ -2172,10 +2287,10 @@
           <button type="submit" class="btn-danger">{t(dict, 'whiteboard.clear')}</button>
         {/snippet}
       </Modal>
-      {#if notice}
-        <div class="wb-notice status" class:status--error={notice.error} class:status--ok={!notice.error} role={notice.error ? 'alert' : 'status'}>
-          <span class="min-w-0 flex-1">{notice.text}</span>
-          <button type="button" class="btn-ghost btn-icon btn-sm wb-btn" on:click={() => { notice = null; }} aria-label={t(dict, 'whiteboard.noticeClose')} title={t(dict, 'whiteboard.noticeClose')}>
+      {#if shownNotice}
+        <div class="wb-notice status" class:status--error={shownNotice.error} class:status--ok={!shownNotice.error} role={shownNotice.error ? 'alert' : 'status'}>
+          <span class="min-w-0 flex-1">{shownNotice.text}</span>
+          <button type="button" class="btn-ghost btn-icon btn-sm wb-btn" on:click={() => { if (notice) notice = null; else fullNotice = false; }} aria-label={t(dict, 'whiteboard.noticeClose')} title={t(dict, 'whiteboard.noticeClose')}>
             <Icon name="x" size={16} />
           </button>
         </div>

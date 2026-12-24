@@ -1,5 +1,5 @@
 import { deleteIdbDatabase, type IdbDeleteResult } from './idbDelete';
-import { PANIC_FLAG, getWipeEpoch, wipedSince } from './appWipe';
+import { getWipeEpoch, wipedSince } from './appWipe';
 
 const DB_NAME = 'encrypt.click:board-local';
 const STORE = 'docs';
@@ -16,14 +16,6 @@ export function suppressLocalBoards() {
 
 export function allowLocalBoards() {
   suppressed = false;
-}
-
-function panicActive(): boolean {
-  try {
-    return typeof localStorage !== 'undefined' && Boolean(localStorage.getItem(PANIC_FLAG));
-  } catch {
-    return false;
-  }
 }
 
 function enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -72,10 +64,7 @@ export async function loadLocalBoard(channelId: string): Promise<LocalBoardRecor
 
 /** Pass the `getWipeEpoch()` read before sealing, so a snapshot that predates a wipe is dropped. */
 export async function saveLocalBoard(channelId: string, sealed: string, expectedEpoch = getWipeEpoch()): Promise<void> {
-  const blocked = () => {
-    if (panicActive()) suppressed = true;
-    return suppressed || wipedSince(expectedEpoch);
-  };
+  const blocked = () => suppressed || wipedSince(expectedEpoch);
   if (blocked() || !channelId || !sealed || typeof indexedDB === 'undefined') return;
   await enqueue(async () => {
     if (blocked()) return;

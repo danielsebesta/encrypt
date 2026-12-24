@@ -7,10 +7,10 @@ import { aliasName, parseAlias } from '../src/lib/alias';
 import type { TrustTable } from '../src/lib/chatIdentity';
 import { ReplayWindow } from '../src/lib/roomAccess';
 import {
-  BoardItemSigners, BoardTrust, PeerSession, freshEnvelope, signBoardItem, stampEnvelope, LIVE_MAX_AGE_MS,
+  BoardItemSigners, BoardTrust, PeerSession, compareEdition, freshEnvelope, nextEdition, validEdition, FUTURE_SKEW_MS, signBoardItem, stampEnvelope, LIVE_MAX_AGE_MS,
 } from '../src/lib/whiteboardProtocol';
 import {
-  BOARD_DOC_MAX_BYTES, BoardDocLimit, BoardSnapshot, BoardSyncQueue, admitBoardChat, boardImportBytes, encodeBoardBackup, guardBoardDoc, parseBoardBackup, splitDocUpdate, mergeBoardImport, readBoardImport, refusedAssets, takeBoardPassword,
+  BOARD_DOC_MAX_BYTES, BoardDocLimit, BoardRefetch, ownBoardContent, rebuiltBoard, BoardSnapshot, BoardSyncQueue, admitBoardChat, boardImportBytes, encodeBoardBackup, guardBoardDoc, parseBoardBackup, splitDocUpdate, mergeBoardImport, readBoardImport, refusedAssets, takeBoardPassword,
 } from '../src/lib/whiteboardSync';
 import { BOARD_ASSET_BYTES, BOARD_CHAT_KEEP, assetBytes, type BoardChatItem } from '../src/lib/whiteboardRecords';
 import { boardLocalKey, openLocalBoard } from '../src/lib/whiteboardCrypto';
@@ -214,7 +214,7 @@ test('remote entries that are not board content leave the document, local writes
   assert.equal(doc.getMap('records').has('shape:mine'), true);
 });
 
-test('content where the board never reads leaves the document', () => {
+test('content where the board never reads leaves the document even when it is merged unchecked', () => {
   const doc = guarded();
   const marker = 'hidden-payload'.repeat(20);
   receive(doc, (source) => {
@@ -286,6 +286,171 @@ test('updates that wait for something missing cannot pile up in the document', (
   assert.ok(Y.encodeStateAsUpdate(doc).length < 100);
   assert.equal(limit.apply(Y.encodeStateAsUpdate(source), 'remote'), true);
   assert.equal(doc.getMap('records').size, 4, 'a full sync brings back what was dropped');
+});
+
+const limited = (maxBytes?: number) => {
+  const doc = guarded();
+  return { doc, limit: new BoardDocLimit(doc, maxBytes) };
+};
+const sizeOf = (doc: Y.Doc) => Y.encodeStateAsUpdate(doc).length;
+const emptyMaps = (doc: Y.Doc) => {
+  for (const root of ['records', 'assets']) for (const key of [...doc.getMap(root).keys()]) doc.getMap(root).delete(key);
+};
+
+test('long keys and root names never settle in the document, whichever way they arrive', () => {
+  const long = 'hidden-payload'.repeat(25_000);
+  const mallory = new Y.Doc();
+  const steps: Uint8Array[] = [];
+  mallory.on('update', (update: Uint8Array) => steps.push(update));
+  mallory.getMap('records').set('shape:good', shape('shape:good'));
+  mallory.getMap('records').set(`shape:${long}`, 1);
+  mallory.getMap('records').set(`shape:${long}`, 2);
+  mallory.getMap('assets').set(`asset:${long}`, picture());
+  mallory.getMap('records').set('asset:elsewhere', 1);
+  mallory.getMap(`map${long}`).set('a', 1);
+  mallory.getArray(`list${long}`).push([1]);
+  mallory.getArray(`list${long}`).push([2]);
+  mallory.getText(`text${long}`).insert(0, 'abc');
+  mallory.getMap('records').set('shape:nested', new Y.Map([[long, 1]]));
+  mallory.getMap('records').delete(`shape:${long}`);
+  mallory.getMap('records').set('shape:last', shape('shape:last'));
+  const shadow = new Y.Doc();
+  shadow.getMap('chat').set(long, 1);
+  shadow.getArray('records').push([1]);
+  steps.push(Y.encodeStateAsUpdate(shadow));
+
+  const live = limited(100_000);
+  for (const step of steps) assert.equal(live.limit.apply(step, 'remote'), true);
+  const late = limited(100_000);
+  for (const step of [steps[0], ...steps.slice(3), steps[1], steps[2]]) late.limit.apply(step, 'remote');
+  const merged = new Y.Doc();
+  for (const step of steps) Y.applyUpdate(merged, step);
+  assert.ok(sizeOf(merged) > 1_000_000);
+  const synced = limited(100_000);
+  assert.equal(synced.limit.apply(Y.encodeStateAsUpdate(merged), 'remote'), true, 'a full sync from a member who merged it all still opens');
+
+  for (const { doc, limit } of [live, late, synced]) {
+    assert.deepEqual([...doc.getMap('records').keys()].sort(), ['shape:good', 'shape:last']);
+    assert.deepEqual([...doc.share.keys()].sort(), ['assets', 'chat', 'records']);
+    assert.doesNotMatch(Buffer.from(Y.encodeStateAsUpdate(doc)).toString('latin1'), /hidden-payload|elsewhere/);
+    emptyMaps(doc);
+    assert.ok(sizeOf(doc) < 600, String(sizeOf(doc)));
+    assert.equal(limit.apply(updateOf(doc, (source) => source.getMap('records').set('shape:new', shape('shape:new'))), 'remote'), true);
+    assert.equal(doc.getMap('records').has('shape:new'), true);
+  }
+});
+
+test('members who met refused entries on different ways keep the same board', () => {
+  const mallory = new Y.Doc();
+  const steps: Uint8Array[] = [];
+  mallory.on('update', (update: Uint8Array) => steps.push(update));
+  for (let i = 0; i < 6; i++) {
+    mallory.getMap('records').set(`shape:${i}`, shape(`shape:${i}`));
+    mallory.getMap('records').set('bad key', i);
+    mallory.getArray('chat').push([`entry ${i}`]);
+    mallory.getArray('other').push([i]);
+  }
+  const alice = limited();
+  const bob = limited();
+  for (const step of steps) alice.limit.apply(step, 'remote');
+  bob.limit.apply(Y.encodeStateAsUpdate(mallory), 'remote');
+  alice.doc.transact(() => { alice.doc.getMap('records').set('shape:0', shape('shape:0', 'note', { text: 'a', color: 'red', size: 's' })); alice.doc.getMap('records').delete('shape:1'); }, 'local');
+  bob.doc.transact(() => { bob.doc.getMap('records').set('shape:bob', shape('shape:bob')); bob.doc.getMap('records').set('shape:0', shape('shape:0', 'note', { text: 'b', color: 'red', size: 's' })); }, 'local');
+  assert.equal(alice.limit.apply(Y.encodeStateAsUpdate(bob.doc), 'remote'), true);
+  assert.equal(bob.limit.apply(Y.encodeStateAsUpdate(alice.doc), 'remote'), true);
+  assert.deepEqual(alice.doc.toJSON(), bob.doc.toJSON());
+  assert.equal(alice.doc.getMap('records').size, 6);
+  assert.equal(alice.doc.getArray('chat').length, 6);
+  assert.deepEqual(Y.encodeStateVector(alice.doc), Y.encodeStateVector(bob.doc));
+  assert.equal(sizeOf(alice.doc), sizeOf(bob.doc));
+});
+
+test('a cleared board is rebuilt without what deleted entries leave behind', () => {
+  const { doc, limit } = limited();
+  const spam = new Y.Doc();
+  const id = (i: number) => `shape:${String(i).padStart(58, '0')}`;
+  spam.transact(() => { for (let i = 0; i < 20_000; i++) spam.getMap('records').set(id(i), 1); });
+  emptyMaps(spam);
+  limit.apply(Y.encodeStateAsUpdate(spam), 'remote');
+  const message = fakeItem('kept');
+  doc.transact(() => doc.getArray('chat').push([message]), 'local');
+  assert.ok(sizeOf(doc) > 1_400_000, 'valid keys stay as well');
+  const rebuilt = rebuiltBoard(doc);
+  assert.ok(rebuilt && rebuilt.length < 10_000);
+  const next = limited();
+  next.limit.apply(rebuilt, 'remote');
+  assert.deepEqual(next.doc.toJSON(), { records: {}, assets: {}, chat: [message] });
+  assert.equal(rebuiltBoard(next.doc), null, 'little to gain');
+  assert.ok(rebuiltBoard(next.doc, true));
+});
+
+test('only what this client drew and nobody deleted moves along', () => {
+  const { doc, limit } = limited();
+  limit.apply(updateOf(doc, (source) => {
+    source.getMap('records').set('shape:theirs', shape('shape:theirs'));
+    source.getMap('assets').set('asset:shared', picture());
+    source.getMap('records').set('shape:taken', shape('shape:taken'));
+    source.getArray('chat').push([fakeItem('theirs')]);
+  }), 'remote');
+  doc.transact(() => {
+    for (const key of ['shape:mine', 'shape:gone', 'shape:taken']) doc.getMap('records').set(key, shape(key));
+    doc.getMap('records').set('shape:pic', image('shape:pic', 'asset:shared'));
+    doc.getArray('chat').push([fakeItem('mine')]);
+  }, 'local');
+  limit.apply(updateOf(doc, (source) => source.getMap('records').delete('shape:gone')), 'remote');
+  const own = ownBoardContent(doc);
+  assert.deepEqual(own.records.map((r) => r.id).sort(), ['shape:mine', 'shape:pic', 'shape:taken']);
+  assert.deepEqual(own.assets.map(([key]) => key), ['asset:shared']);
+  assert.deepEqual(own.chat.map((item) => item.id), ['mine']);
+});
+
+test('the later edition of a board wins, and none can be set so far ahead that no other follows', () => {
+  const now = 1_760_000_000_000;
+  const first = nextEdition('', now);
+  const second = nextEdition(first, now - 5000);
+  assert.ok(validEdition('') && validEdition(first) && validEdition(second));
+  assert.equal(compareEdition(first, '', now), 'newer');
+  assert.equal(compareEdition(second, first, now), 'newer', 'a slow clock still moves the board on');
+  assert.equal(compareEdition(first, second, now), 'older');
+  assert.equal(compareEdition(first, first, now), 'same');
+  assert.equal(compareEdition(nextEdition('', now + FUTURE_SKEW_MS + 1), first, now), 'early');
+  for (const bad of [null, 1, 'zzzzzzzzz', `${first}0`, first.toUpperCase()]) assert.equal(validEdition(bad), false);
+});
+
+test('a board with something left out is fetched again as soon as there is room, and repeats are spaced out', () => {
+  const { doc, limit } = limited(100_000);
+  const refetch = new BoardRefetch();
+  const author = new Y.Doc();
+  const steps: Uint8Array[] = [];
+  author.on('update', (update: Uint8Array) => steps.push(update));
+  const send = () => { for (const step of steps.splice(0)) if (!limit.apply(step, 'remote')) refetch.miss(limit.refused); };
+  for (let i = 0; i < 10; i++) author.getMap('records').set(`shape:${i}`, bulky(`shape:${i}`));
+  send();
+  const at = 1_760_000_000_000;
+  assert.equal(refetch.pending, true);
+  assert.equal(refetch.due(limit, at), null, 'no room yet');
+  doc.transact(() => { doc.getMap('records').delete('shape:0'); }, 'local');
+  author.getMap('records').set('shape:later', shape('shape:later'));
+  send();
+  assert.equal(doc.getMap('records').has('shape:later'), false, 'it waits for what was left out');
+  const wait = refetch.due(limit, at);
+  assert.ok(wait !== null && wait < 1000, 'the board is still at nine tenths of its limit');
+  refetch.start(at);
+  assert.equal(refetch.pending, false);
+  Y.applyUpdate(author, Y.encodeStateAsUpdate(doc));
+  assert.equal(limit.apply(Y.encodeStateAsUpdate(author), 'remote'), true);
+  assert.equal(doc.getMap('records').has('shape:later'), true);
+
+  const waits: number[] = [];
+  let now = at;
+  for (let i = 0; i < 5; i++) {
+    refetch.miss(1);
+    const due = refetch.due(limit, now)!;
+    waits.push(due);
+    now += due;
+    refetch.start(now);
+  }
+  assert.deepEqual(waits, [10_000, 40_000, 160_000, 300_000, 300_000]);
 });
 
 test('a board with a full picture budget still syncs, saves and exports', async () => {
@@ -445,6 +610,22 @@ test('emptying the board drops the stored copy, an empty board before its first 
   await settle();
   assert.equal(await loadLocalBoard(channel), null);
   assert.equal(await new BoardSnapshot(key, channel).load(), null, 'an offline reopen brings nothing back');
+});
+
+test('the stored copy remembers the edition of its board', async () => {
+  const key = await localKey();
+  const channel = 'e'.repeat(64);
+  const { doc } = limited();
+  doc.transact(() => doc.getMap('records').set('shape:a', shape('shape:a')), 'local');
+  const update = Y.encodeStateAsUpdate(doc);
+  for (const edition of ['', nextEdition('')]) {
+    const snapshot = new BoardSnapshot(key, channel);
+    snapshot.edition = edition;
+    await snapshot.save(update);
+    const reopened = new BoardSnapshot(key, channel);
+    assert.deepEqual(await reopened.load(), update);
+    assert.equal(reopened.edition, edition);
+  }
 });
 
 test('a board too large to keep takes its older copy with it', async () => {
