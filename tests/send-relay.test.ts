@@ -119,19 +119,26 @@ async function withMemory<T>(value: string | undefined, work: () => Promise<T>):
   try { return await work(); } finally { set(saved); }
 }
 
-/** A body whose bytes arrive when the test says so. */
-function sending(content?: Uint8Array): { body: ReadableStream<Uint8Array>; send: (bytes: number) => void; end: () => void } {
+/** A body whose bytes arrive when the test says so. `asking` is true while its reader has taken everything and waits for more. */
+function sending(content?: Uint8Array): { body: ReadableStream<Uint8Array>; send: (bytes: number) => void; end: () => void; asking: () => boolean } {
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   let open = true;
+  let asked = false;
   let sent = 0;
-  const body = new ReadableStream<Uint8Array>({ start(c) { controller = c; }, cancel() { open = false; } });
-  return { body, send: bytes => { if (open) controller.enqueue(content?.slice(sent, sent += bytes) ?? new Uint8Array(bytes)); }, end: () => { if (open) controller.close(); } };
+  const body = new ReadableStream<Uint8Array>({ start(c) { controller = c; }, pull() { asked = true; }, cancel() { open = false; } }, { highWaterMark: 0 });
+  return {
+    body,
+    send: bytes => { asked = false; if (open) controller.enqueue(content?.slice(sent, sent += bytes) ?? new Uint8Array(bytes)); },
+    end: () => { asked = false; if (open) controller.close(); },
+    asking: () => open && asked,
+  };
 }
 
 const from = (ip: string) => ({ 'CF-Connecting-IP': ip });
 
 async function until(condition: () => boolean): Promise<void> {
-  for (let i = 0; i < 1000 && !condition(); i++) await new Promise(resolve => realSetTimeout(resolve, 5));
+  const deadline = performance.now() + 30_000;
+  while (!condition() && performance.now() < deadline) await new Promise(resolve => setImmediate(resolve));
   assert.ok(condition());
 }
 
@@ -515,7 +522,7 @@ test('where memory is short, large uploads that name their instance pass through
 test('an upload that names its instance and runs out of memory halfway goes on without it and frees what it held', async () => {
   await withMemory('96', async () => {
     const bytes = Uint8Array.from({ length: 45 * MiB }, (_, i) => (i * 31) % 251);
-    const { body, send, end } = sending(bytes);
+    const { body, send, end, asking } = sending(bytes);
     let sent: Uint8Array | undefined;
     await withFetch(async (_url, init) => {
       if (init?.headers && (init.headers as Record<string, string>)['Content-Length'] !== String(bytes.length)) return accepted();
@@ -524,13 +531,13 @@ test('an upload that names its instance and runs out of memory halfway goes on w
     }, async () => {
       const passing = upload(body, { ...from('203.0.113.9'), ...PINNED }, bytes.length);
       send(20 * MiB + 1);
-      await settle();
+      await until(asking);
       const blocker = sending();
       const holding = upload(blocker.body, from('198.51.100.7'), 44 * MiB);
       blocker.send(43 * MiB);
-      await settle();
+      await until(blocker.asking);
       for (let i = 0; i < 24; i++) send(MiB);
-      await settle();
+      await until(asking);
       assert.equal(sent, undefined);
       assert.equal((await upload(arriving(30 * MiB).body, from('192.0.2.4'), 30 * MiB)).status, 200);
       send(MiB - 1);
@@ -546,27 +553,33 @@ test('an upload that names its instance and runs out of memory halfway goes on w
 
 test('a passed on upload is as bound to its pace as a held one, and only the instance answers for its own failures', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() + 60 * 60_000 });
-  const turns = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve)); };
   const drain = async (_url: string, init?: RequestInit) => { await new Response(init?.body).arrayBuffer(); return accepted(); };
+  let unanswered: AbortSignal | undefined;
+  const silent = (_url: string, init?: RequestInit) => new Promise<Response>((_, reject) => {
+    unanswered = init!.signal!;
+    unanswered.addEventListener('abort', () => reject(unanswered!.reason));
+  });
   /** What becomes of a pinned upload while another one takes the memory, and after how many seconds. */
   const run = async (size: number, first: number, bytesPerSecond: number, instance: Parameters<typeof withFetch>[0], cutAt = size) => withMemory('96', async () => {
     let release: (() => void) | undefined;
-    const { body, send, end } = sending();
+    const { body, send, end, asking } = sending();
     let answer: Response | undefined;
     let seconds = 0;
+    const onlyTimeHelps = () => answer !== undefined || asking() || unanswered?.aborted === false;
     await withFetch((url, init) => release ? instance(url, init) : new Promise(resolve => { release = () => resolve(accepted()); }), async () => {
-      const holding = upload(arriving(48 * MiB).body, from('198.51.100.7'), 48 * MiB);
+      // Its success clears the failures of its instance, so it must not land on the one under test.
+      const holding = upload(arriving(48 * MiB).body, { ...from('198.51.100.7'), 'X-Send-Instance': EU[1] }, 48 * MiB);
       await until(() => release !== undefined);
       const passing = upload(body, { ...from('203.0.113.9'), ...PINNED }, size).then(response => { answer = response; });
       let left = cutAt;
       const next = (bytes: number) => { const part = Math.min(left, bytes); left -= part; if (part > 0) send(part); if (left === 0) { left = -1; end(); } };
       next(first);
-      await turns();
+      await until(onlyTimeHelps);
       while (!answer && seconds < 1000) {
         t.mock.timers.tick(1000);
         seconds++;
         if (left > 0) next(bytesPerSecond);
-        await turns();
+        await until(onlyTimeHelps);
       }
       await passing;
       release!();
@@ -592,7 +605,7 @@ test('a passed on upload is as bound to its pace as a held one, and only the ins
   assert.deepEqual([early.status, early.url], [200, null]);
   assert.equal(await demoted(), true);
   t.mock.timers.tick(11 * 60_000);
-  const stuck = await run(size, size, 0, (_url, init) => new Promise<Response>((_, reject) => init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason))));
+  const stuck = await run(size, size, 0, silent);
   assert.deepEqual([stuck.status, stuck.url], [200, null]);
   assert.ok(stuck.seconds <= 90, `${stuck.seconds} s`);
   assert.equal(await demoted(), true);
