@@ -22,7 +22,7 @@ test('longer and more varied passwords climb the levels', () => {
 test('the meter never praises a password the form refuses', () => {
   for (const password of ['1234', 'k9$Lm2!vQx7#pZ', genRoomPassphrase()]) assert.ok(strengthLevel(password, true) <= 3, password);
   const passphrase = genRoomPassphrase();
-  assert.ok(roomPasswordOk(passphrase, 'room'));
+  assert.ok(roomPasswordOk(passphrase, 'chat-7f3a'));
   assert.ok(strengthLevel(passphrase, false) >= 4);
 });
 
