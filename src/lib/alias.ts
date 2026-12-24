@@ -64,10 +64,10 @@ export function cleanNickname(input: string): string {
   return plainLetters(input).replace(/\s+/g, '-').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24);
 }
 
-/** Folds case, accents, spacing and the usual l/I/1, o/0 swaps so a near-identical name cannot borrow someone's trust. */
+/** Folds case, accents, spacing and the usual l/I/1, o/0, rn/m, vv/w swaps so a near-identical name cannot borrow someone's trust. */
 export function lookalike(name: string): string {
   return plainLetters(name).replace(/[^\p{L}\p{N}|]/gu, '').toLowerCase()
-    .replace(/[i1|]/g, 'l').replace(/0/g, 'o').replace(/5/g, 's').replace(/rn/g, 'm');
+    .replace(/[i1|]/g, 'l').replace(/0/g, 'o').replace(/5/g, 's').replace(/rn/g, 'm').replace(/w/g, 'vv');
 }
 
 /** Trust and presence are tracked per label; the prefix keeps a nickname such as 1-2-3 apart from an alias key. */

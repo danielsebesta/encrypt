@@ -71,6 +71,14 @@ test('a random name folds like the plain nickname someone could type for it, in 
   }
 });
 
+test('no two random names of a locale fold together', () => {
+  for (const locale of ['en', 'cs', 'sk', 'de', 'es', 'fr', 'pl']) {
+    const words = dict(locale);
+    const names = Array.from({ length: ALIAS_WORDS ** 2 }, (_, i) => aliasName(words, { a: i % ALIAS_WORDS, n: Math.floor(i / ALIAS_WORDS), h: 0 }));
+    assert.equal(new Set(names.map(lookalike)).size, new Set(names).size, locale);
+  }
+});
+
 function stubStorage(t: { after(fn: () => void): void }) {
   const stores: Record<string, Map<string, string>> = {};
   for (const name of ['localStorage', 'sessionStorage']) {

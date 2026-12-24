@@ -10,28 +10,43 @@ const TRUST_PREFIX = 'encrypt.click:chat-trust:';
 export type TrustTable = Record<string, string[]>;
 
 export const MAX_TRUST_LABELS = 512;
-export const MAX_LABELS_PER_KEY = 8;
+export const MAX_LABELS_PER_KEY = 32;
+export const MAX_EXTRA_LABELS = 256;
+const LABELS_BEFORE_EXTRA = 8;
 const LABEL_SETTLE_MS = 1000;
 
-/** Trusts `pk` for a label. One key keeps only its newest labels, so changing names cannot fill the table. */
+/** Trusts `pk` for a label without any limit: only for the user's own label and for a key the user accepted by hand. */
 export function bindLabel(table: TrustTable, label: string, pk: string): void {
   if (!table[label]?.includes(pk)) table[label] = [...(table[label] || []), pk];
-  const older = Object.keys(table).filter((known) => known !== label && table[known].includes(pk));
-  for (const known of older.slice(0, Math.max(0, older.length + 1 - MAX_LABELS_PER_KEY))) {
-    table[known] = table[known].filter((key) => key !== pk);
-    if (!table[known].length) delete table[known];
+}
+
+/**
+ * Whether a label may still be trusted on sight. Labels past the first few of a key draw on a separate allowance,
+ * so members who change names often do not use up the room that newcomers need.
+ */
+function hasRoomFor(table: TrustTable, pk: string): boolean {
+  const held = new Map<string, number>();
+  for (const key of Object.values(table).flat()) held.set(key, (held.get(key) ?? 0) + 1);
+  const own = held.get(pk) ?? 0;
+  if (own >= MAX_LABELS_PER_KEY) return false;
+  let first = 0;
+  let extra = 0;
+  for (const count of held.values()) {
+    first += Math.min(count, LABELS_BEFORE_EXTRA);
+    extra += Math.max(0, count - LABELS_BEFORE_EXTRA);
   }
+  return own < LABELS_BEFORE_EXTRA ? first < MAX_TRUST_LABELS : extra < MAX_EXTRA_LABELS;
 }
 
 type Labelled = { pk: string; key: string; name: string };
 
 /**
  * The first key a label shows up with is trusted on sight; later keys, and names that look like a known one, are not.
- * A full table trusts nobody new: dropping old entries instead would let a member push out the names others hold.
+ * At a limit nothing new is trusted. Never drop an entry instead: its name would be free for another key to take unnoticed.
  */
 export function noteLabel(table: TrustTable, who: Labelled, known: Labelled[], labelName: (label: string) => string, save: (table: TrustTable) => void): boolean {
   if (!table[who.key]?.length) {
-    if (Object.keys(table).length >= MAX_TRUST_LABELS) return false;
+    if (!hasRoomFor(table, who.pk)) return false;
     const folded = lookalike(who.name);
     const clash = known.some((m) => m.pk !== who.pk && m.key !== who.key && lookalike(m.name) === folded)
       || Object.entries(table).some(([label, keys]) => label !== who.key && keys.length > 0 && !keys.includes(who.pk) && lookalike(labelName(label)) === folded);
@@ -99,13 +114,13 @@ export async function loadRoomIdentity(room: string): Promise<SigningIdentity> {
   }
 }
 
+/** Read back whole: the limits apply when a label is added, and cutting here would lose keys the user accepted. */
 export function loadTrustTable(room: string): TrustTable {
   try {
     const parsed = JSON.parse(localStorage.getItem(`${TRUST_PREFIX}${room}`) || '{}');
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const table: TrustTable = {};
     for (const [name, keys] of Object.entries(parsed)) {
-      if (Object.keys(table).length >= MAX_TRUST_LABELS) break;
       if (Array.isArray(keys)) table[name] = keys.filter(validSignerId);
     }
     return table;

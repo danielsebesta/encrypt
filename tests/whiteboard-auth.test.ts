@@ -11,7 +11,7 @@ import { validBoardChatItem } from '../src/lib/whiteboardRecords';
 import { DOC_PART_BYTES } from '../src/lib/whiteboardSync';
 import { bytesToB64, b64ToBytes, boardMessageBase, sealBoardMessage } from '../src/lib/whiteboardCrypto';
 import { lookalike } from '../src/lib/alias';
-import { MAX_LABELS_PER_KEY, MAX_TRUST_LABELS, loadTrustTable, saveTrustTable } from '../src/lib/chatIdentity';
+import { MAX_EXTRA_LABELS, MAX_LABELS_PER_KEY, MAX_TRUST_LABELS, loadTrustTable, saveTrustTable } from '../src/lib/chatIdentity';
 import { roomPasswordOk } from '../src/lib/chatRoomSettings';
 
 const ROOM = 'channel-a';
@@ -148,10 +148,14 @@ test('lookalike folds case, accents, spacing and common character swaps', () => 
   assert.equal(lookalike('Rychlá Liška'), lookalike('rychla  liska'));
   assert.equal(lookalike('Calm Owl'), lookalike('ca1m 0wl'));
   assert.equal(lookalike('Modern'), lookalike('Modem'));
+  assert.equal(lookalike('Calm Owl'), lookalike('Calm-Ovvl'));
+  assert.equal(lookalike('vwx'), lookalike('wvx'), 'three strokes read the same however they are split');
   assert.notEqual(lookalike('Swift Fox'), lookalike('Bold Bear'));
+  for (const [a, b] of [['Clara', 'Dara'], ['Anna', 'Ama'], ['Eva', 'Ewa'], ['Maria', 'Mana'], ['Team6', 'TeamG']]) assert.notEqual(lookalike(a), lookalike(b), `${a} and ${b} are different names`);
   const trust = new BoardTrust({}, { pk: 'me', key: '0-0-0', name: 'Calm Owl' });
   assert.equal(trust.note('alice', '4-15-90', 'Ciepły Sokół'), true);
   assert.equal(trust.note('mallory', 'nick:cieply-sokol', 'Cieply-Sokol'), false);
+  assert.equal(trust.note('mallory', 'nick:calm-ovvl', 'Calm-Ovvl'), false);
 });
 
 test('one key cannot fill the trust table by changing names', () => {
@@ -159,11 +163,32 @@ test('one key cannot fill the trust table by changing names', () => {
   let largest = 0;
   const trust = new BoardTrust(table, { pk: 'me', key: 'nick:dan', name: 'Dan' }, (saved) => { largest = Math.max(largest, JSON.stringify(saved).length); });
   trust.note('alice', 'nick:alice', 'Alice');
-  for (let i = 0; i < 400; i++) assert.equal(trust.note('mallory', `nick:m-${i}x`, `m-${i}x`), true);
+  for (let i = 0; i < 400; i++) assert.equal(trust.note('mallory', `nick:m-${i}x`, `m-${i}x`), i < MAX_LABELS_PER_KEY);
   assert.equal(Object.values(table).filter((keys) => keys.includes('mallory')).length, MAX_LABELS_PER_KEY);
   assert.ok(largest < 1000, String(largest));
   assert.deepEqual([table['nick:alice'], table['nick:dan']], [['alice'], ['me']]);
-  assert.equal(trust.note('mallory', 'nick:m-399x', 'm-399x'), true);
+  assert.equal(trust.note('mallory', 'nick:m-0x', 'm-0x'), true, 'a name it already holds keeps working');
+});
+
+test('a name a member left stays theirs, however many names came after it', () => {
+  const table: TrustTable = {};
+  const trust = new BoardTrust(table, { pk: 'me', key: 'nick:dan', name: 'Dan' }, () => {}, () => {}, (key) => key.replace('nick:', ''));
+  const names = ['Alice', ...Array.from({ length: 7 }, (_, i) => `try-${i}x`), 'Alice', 'Zoe', ...Array.from({ length: 12 }, (_, i) => `more-${i}x`)];
+  for (const name of names) {
+    assert.equal(trust.note('alice', `nick:${name.toLowerCase()}`, name), true, name);
+    assert.deepEqual(table['nick:alice'], ['alice']);
+  }
+  assert.equal(trust.note('mallory', 'nick:alice', 'Alice'), false);
+  assert.equal(trust.note('mallory', 'nick:a1ice', 'A1ice'), false);
+  assert.equal(trust.note('alice', 'nick:alice', 'Alice'), true);
+});
+
+test('members who change names often share an allowance and leave room for newcomers', () => {
+  const table: TrustTable = {};
+  const trust = new BoardTrust(table, { pk: 'me', key: 'nick:dan', name: 'Dan' });
+  for (let k = 0; k < 20; k++) for (let i = 0; i < MAX_LABELS_PER_KEY; i++) trust.note(`key-${k}`, `nick:n-${k}-${i}x`, `n-${k}-${i}x`);
+  assert.equal(Object.keys(table).length, 1 + 20 * 8 + MAX_EXTRA_LABELS);
+  assert.equal(trust.note('carol', 'nick:carol', 'Carol'), true);
 });
 
 test('many keys fill the trust table only to its limit, and then nobody new is trusted', () => {
@@ -179,12 +204,27 @@ test('many keys fill the trust table only to its limit, and then nobody new is t
   assert.equal(trust.note('carol', 'nick:carol', 'Carol'), true);
 });
 
-test('a stored trust table is read back only up to the limit', (t) => {
+test('a key accepted at the limit is still trusted after a reload', async (t) => {
   const data = new Map<string, string>();
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); } } });
   t.after(() => { Reflect.deleteProperty(globalThis, 'localStorage'); });
-  saveTrustTable('whiteboard:a', Object.fromEntries(Array.from({ length: MAX_TRUST_LABELS * 2 }, (_, i) => [`nick:${i}x`, ['k']])));
-  assert.equal(Object.keys(loadTrustTable('whiteboard:a')).length, MAX_TRUST_LABELS);
+  const [me, carol, erin] = await Promise.all([1, 2, 3].map(async () => (await generateSigningIdentity()).publicKey));
+  const self = { pk: me, key: 'nick:dan', name: 'Dan' };
+  const open = () => new BoardTrust(loadTrustTable('whiteboard:a'), self, (table) => saveTrustTable('whiteboard:a', table));
+  const member = (i: number) => `${String(i).padEnd(43, 'A')}${carol.slice(43)}`;
+  const first = open();
+  for (let i = 0; i < MAX_TRUST_LABELS + 20; i++) first.note(member(i), `nick:n-${i}x`, `n-${i}x`);
+  assert.equal(first.note(carol, 'nick:carol', 'Carol'), false);
+  assert.equal(first.accept(carol), true);
+  const before = loadTrustTable('whiteboard:a');
+  assert.equal(Object.keys(before).length, MAX_TRUST_LABELS + 1);
+
+  const again = open();
+  assert.equal(again.note(carol, 'nick:carol', 'Carol'), true);
+  assert.equal(again.note(member(0), 'nick:n-0x', 'n-0x'), true);
+  assert.equal(again.note(erin, 'nick:n-0x', 'n-0x'), false);
+  assert.equal(again.note(erin, 'nick:erin', 'Erin'), false);
+  assert.deepEqual(loadTrustTable('whiteboard:a'), before);
   assert.deepEqual(loadTrustTable('whiteboard:b'), {});
 });
 
