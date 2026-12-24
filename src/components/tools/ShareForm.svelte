@@ -85,7 +85,7 @@
   let retention: Retention = DEFAULT_RETENTION;
   let burn = false;
   let deadMan = false;
-  let sendMode: 'one' | 'separate' = 'one';
+  let sendSeparately = false;
   let resultExpires: number | undefined;
   let resultBurn = false;
   let unlockAt = '';
@@ -139,7 +139,7 @@
   $: resultPass = resultPassword || password;
   $: plainUrl = shortUrl || resultUrl;
   $: fullUrl = resultUrl && oneLink && resultPass ? withShareKey(resultUrl, resultPass) : resultUrl;
-  $: oneLink = sendMode === 'one' && !resultRecipients.length;
+  $: oneLink = !sendSeparately && !resultRecipients.length;
   $: shareUrlOne = plainUrl && resultPass && !resultRecipients.length ? withShareKey(plainUrl, resultPass) : plainUrl;
 
   // The real name travels inside the encrypted metadata; the file a user hands to a third-party host should not reveal it.
@@ -352,9 +352,9 @@
   $: recipientNames = [...pickerContacts.filter((c) => recipientIds.includes(c.id)).map((c) => c.name), ...(pickerOwn && includeSelf ? [t(dict, 'tools.shareForm.recipients.you')] : [])].join(', ');
   $: chipParts = [
     hasContent && (deliveryMode === 'upload' ? t(dict, `tools.shareForm.options.retention${effectiveRetention ?? retention}`) : deliveryMode === 'link' ? t(dict, 'tools.shareForm.chip.inline') : ''),
-    forContacts ? t(dict, 'tools.shareForm.settled.contacts').replace('{names}', recipientNames || '–') : t(dict, sendMode === 'one' ? 'common.send.one' : 'common.send.separate'),
+    forContacts ? t(dict, 'tools.shareForm.settled.contacts').replace('{names}', recipientNames || '–') : t(dict, sendSeparately ? 'common.send.separate' : 'common.send.one'),
     !forContacts && t(dict, burn ? 'tools.shareForm.chip.burn' : 'tools.shareForm.chip.noBurn'),
-    !forContacts && unlockAt && t(dict, 'tools.shareForm.chip.locked'),
+    !forContacts && unlockAt && deliveryMode !== 'local' && t(dict, 'tools.shareForm.chip.locked'),
   ].filter(Boolean).join(' · ');
 
   let optionsOpen = false;
@@ -385,7 +385,8 @@
   }
 
   function unlockProblem(at: string, ms: number | null, mode: typeof deliveryMode, keep: Retention): string {
-    if (mode === 'local' || !at) return '';
+    if (!at) return '';
+    if (mode === 'local') return t(dict, 'tools.shareForm.options.unlockLocal');
     if (ms === null || ms <= Date.now() + 5000) return t(dict, 'tools.shareForm.options.unlockPast');
     if (mode === 'upload' && !retentionForUnlock(keep, ms)) return t(dict, 'tools.shareForm.options.unlockTooFar');
     return '';
@@ -420,7 +421,8 @@
   let sealFrom = '';
 
   async function goToResult() {
-    if (shortenableUrl && !shortUrl) {
+    // A message inside the link is stored nowhere until the sender asks for a short link.
+    if (resultHasTemporaryUpload && shortenableUrl && !shortUrl) {
       await requestShortUrl(shortenableUrl);
       shortenFailed = !shortUrl;
     }
@@ -471,7 +473,7 @@
       await focusEncryptError();
       return;
     }
-    const locking = !forContacts && deliveryMode !== 'local' && unlockAt !== '';
+    const locking = !forContacts && unlockAt !== '';
 
     step = 'processing';
 
@@ -630,6 +632,7 @@
     setProgress(t(dict, 'tools.shareForm.progressEncryptingTitle'), t(dict, 'tools.shareForm.progressEncryptingDetail'));
     pushDebug(`Local encrypt: ${filename} (${buffer.byteLength} bytes)`);
 
+    if (pendingLock) throw new Error(t(dict, 'tools.shareForm.options.unlockLocal'));
     const encrypted = await sealContent(buffer, filename);
     pushDebug(`Encrypted to ${encrypted.byteLength} bytes`);
 
@@ -891,7 +894,7 @@
     retention = DEFAULT_RETENTION;
     burn = false;
     deadMan = false;
-    sendMode = 'one';
+    sendSeparately = false;
     resultOpen = false;
     resultExpires = undefined;
     resultBurn = false;
@@ -1088,7 +1091,7 @@
             <ShareOptions {dict} mode={deliveryMode} short={!isLarge} {burnUnavailable} {unlockError} recipients={forContacts} bind:retention bind:burn bind:deadMan bind:unlockAt {effectiveRetention} />
   {#if !forContacts}
     <label class="check">
-      <input type="checkbox" checked={sendMode === 'separate'} on:change={(e) => { sendMode = e.currentTarget.checked ? 'separate' : 'one'; }} />
+      <input type="checkbox" bind:checked={sendSeparately} />
       <span>{t(dict, 'common.send.preferSeparate')}</span>
     </label>
   {/if}
@@ -1139,7 +1142,7 @@
       one={shareUrlOne}
       plain={plainUrl}
       password={resultRecipients.length ? '' : resultPass}
-      separate={sendMode === 'separate'}
+      bind:separate={sendSeparately}
       copyLabel={t(dict, 'tools.shareForm.result.copyLink')}
       note={resultRecipients.length ? `${t(dict, 'tools.shareForm.settled.contacts').replace('{names}', resultRecipients.join(', '))} ${t(dict, 'tools.shareForm.result.recipientsNote')}` : ''}
     />
@@ -1155,6 +1158,7 @@
               <CopyButton text={fullUrl} label={t(dict, 'common.copy')} copiedLabel={t(dict, 'common.copied')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
             </div>
             <input id="share-result-full" class="input input--mono" type="text" readonly value={fullUrl} />
+            {#if !resultHasTemporaryUpload}<p class="hint">{t(dict, 'tools.shareForm.shortenStoresHint')}</p>{/if}
           </div>
         {/if}
         {#if resultHasTemporaryUpload}
@@ -1166,10 +1170,10 @@
             <p id="share-drop-hint" class="hint">{t(dict, 'tools.shareForm.offlineDropHint')}</p>
           </div>
         {/if}
-        {#if shortenFailed && shortenableUrl && !shortUrl}
+        {#if shortenableUrl && !shortUrl && (shortenFailed || !resultHasTemporaryUpload)}
           <div class="field">
             <button type="button" class="btn-secondary justify-self-start" aria-busy={shortening} aria-describedby="share-shorten-status" on:click={shortenLink}>{t(dict, 'tools.shareForm.shortenLink')}</button>
-            <p id="share-shorten-status" class="hint" role="status">{shortening ? '' : t(dict, 'tools.shareForm.shortenFailed')}</p>
+            <p id="share-shorten-status" class="hint" role="status">{shortening ? '' : t(dict, shortenFailed ? 'tools.shareForm.shortenFailed' : 'tools.shareForm.shortenStoresHint')}</p>
           </div>
         {/if}
       </Disclosure>

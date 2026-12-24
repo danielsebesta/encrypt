@@ -474,6 +474,26 @@
   $: if (revealSource) startReveal(revealSource);
   else stopReveal();
 
+  const JSON_TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"?|[{}[\],:]|[^\s"{}[\],:]+/gs;
+
+  /** Indents JSON as it is read and stops at the preview limit: indenting a deep document in full can take gigabytes. */
+  function indentJson(text: string): { pretty: string; truncated: boolean } {
+    let pretty = '';
+    let depth = 0;
+    let previous = '';
+    for (const [token] of text.matchAll(JSON_TOKEN)) {
+      const closes = token === '}' || token === ']';
+      const opened = previous === '{' || previous === '[';
+      if (closes) depth = Math.max(0, depth - 1);
+      if (closes ? !opened : opened || previous === ',') pretty += `\n${'  '.repeat(depth)}`;
+      pretty += token === ':' ? ': ' : token;
+      if (pretty.length > TEXT_PREVIEW_LIMIT) return { pretty: pretty.slice(0, TEXT_PREVIEW_LIMIT), truncated: true };
+      if (token === '{' || token === '[') depth++;
+      previous = token;
+    }
+    return { pretty, truncated: false };
+  }
+
   function prepareTextualPreview(bytes: Uint8Array, name: string): boolean {
     const ext = extensionFromName(name);
     const isTextFile = plainTextExtensions.has(ext) || codeExtensions.has(ext) || ext === 'csv' || isProbablyText(bytes);
@@ -493,13 +513,13 @@
 
     if (ext === 'json') {
       try {
-        const parsed = JSON.parse(normalized);
-        const pretty = JSON.stringify(parsed, null, 2);
+        if (!previewTruncated) JSON.parse(previewText);
+        const { pretty, truncated } = indentJson(previewText);
         openedCodeLanguage = 'json';
-        openedCodeHtml = tokenizeAndHighlight(pretty.slice(0, TEXT_PREVIEW_LIMIT), 'json');
-        previewTruncated = pretty.length > TEXT_PREVIEW_LIMIT;
+        openedCodeHtml = tokenizeAndHighlight(pretty, 'json');
+        previewTruncated ||= truncated;
         previewType = 'code';
-        pushDebug(`Prepared JSON code preview (${pretty.length} chars)`);
+        pushDebug(`Prepared JSON code preview (${pretty.length} chars shown)`);
         return true;
       } catch {
       }

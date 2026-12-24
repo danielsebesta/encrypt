@@ -64,14 +64,10 @@ test('rounds follow the drand quicknet clock', () => {
 test('the locked secret is the bare age file for the chosen round', async () => {
   const { lockTimeSecret } = await import('../src/lib/timelock');
   const original = globalThis.fetch;
-  const info = {
-    public_key: DRAND_CHAIN.publicKey, period: DRAND_CHAIN.period, genesis_time: DRAND_CHAIN.genesis, hash: DRAND_CHAIN.chainHash,
-    groupHash: 'f477d5c89f21a17c863a7f937c6a6d15859414d2be09cd448d4279af331c5d3e', schemeID: 'bls-unchained-g1-rfc9380', metadata: { beaconID: 'quicknet' },
-  };
   const requested: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     requested.push(String(input));
-    return new Response(JSON.stringify(info), { headers: { 'Content-Type': 'application/json' } });
+    return new Response(JSON.stringify({ public_key: DRAND_CHAIN.publicKey, hash: DRAND_CHAIN.chainHash, period: 1, genesis_time: 1, schemeID: 'bls-unchained-on-g1' }));
   }) as typeof fetch;
   try {
     const unlock = Date.now() + 3600_000;
@@ -80,7 +76,7 @@ test('the locked secret is the bare age file for the chosen round', async () => 
     assert.equal(lock.round, roundAt(unlock));
     const header = new TextDecoder().decode(lock.ciphertext.subarray(0, 120));
     assert.ok(header.startsWith(`age-encryption.org/v1\n-> tlock ${lock.round} ${DRAND_CHAIN.chainHash}\n`), header);
-    assert.ok(requested.every(url => url.startsWith(`/api/drand/${DRAND_CHAIN.chainHash}/`)), requested.join());
+    assert.deepEqual(requested, [], 'the chain parameters are fixed in the page');
   } finally {
     globalThis.fetch = original;
   }

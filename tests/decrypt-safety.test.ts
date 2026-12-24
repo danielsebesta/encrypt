@@ -9,7 +9,7 @@ import { MAX_LEGACY_CHUNKED_PLAIN_BYTES, readLimited } from '../src/lib/httpLimi
 import { readResponseProgress } from '../src/lib/httpProgress';
 import { decryptSendBlob, downloadFirstSource, downloadSources, MAX_DOWNLOAD_SOURCES, prepareSendUpload } from '../src/lib/sendClient';
 import { encodeShareDrop, parseShareDrop } from '../src/lib/shareDrop';
-import { encodeShareKey, formatShareFragment, isCapsuleFragment, parseShareFragment, splitShareKey, viewOnceMarker } from '../src/lib/shareLink';
+import { decodeShareKey, encodeShareKey, formatShareFragment, isCapsuleFragment, parseShareFragment, splitShareKey, viewOnceMarker, withShareKey } from '../src/lib/shareLink';
 import { trimTrailing } from '../src/lib/trailing';
 
 const source = (name: string) => readFileSync(new URL(`../src/components/tools/${name}.svelte`, import.meta.url), 'utf8');
@@ -270,6 +270,37 @@ test('unclosed delimiters cannot stall a code preview', () => {
   }
 });
 
+const textPreview = () => componentScope('DecryptForm', [
+  'escapeHtml', 'words', 'DECIMAL', 'VARIABLE', 'syntaxes', 'stickyEnd', 'cssNameEnd', 'tokenEnd', 'tokenizeAndHighlight',
+  'TEXT_PREVIEW_LIMIT', 'JSON_TOKEN', 'indentJson', 'prepareTextualPreview', 'extensionFromName', 'plainTextExtensions', 'codeExtensions', 'codeLanguageMap', 'isProbablyText',
+], { pushDebug() {} }, "previewTruncated = false, previewType = 'none', openedCodeHtml = '', openedCodeLanguage = '', openedText = ''");
+
+test('a JSON preview is indented the usual way', () => {
+  const { indentJson } = textPreview();
+  for (const value of [{}, [], 'a "quoted" \\ \n, {x: [1]}', -1.5e3, null, { a: [], b: {}, c: [1, 'x,]', { d: true }], 'e:}': { f: [[null]] } }, [[[]], [{}], '']]) {
+    assert.deepEqual(indentJson(JSON.stringify(value)), { pretty: JSON.stringify(value, null, 2), truncated: false });
+    assert.equal(indentJson(JSON.stringify(value, null, 7)).pretty, JSON.stringify(value, null, 2));
+  }
+});
+
+test('a deep or large JSON file cannot stall the preview', () => {
+  const nested = (depth: number, size: number) => `${'['.repeat(depth)}${'1,'.repeat(size / 2 - depth)}1${']'.repeat(depth)}`;
+  const shown = (text: string) => {
+    const view = textPreview();
+    within(1500, `${text.slice(0, 8)} (${text.length})`, () => assert.equal(view.prepareTextualPreview(new TextEncoder().encode(text), 'x.json'), true));
+    assert.equal(view.previewType, 'code');
+    return { plain: view.openedCodeHtml.replace(/<[^>]*>/g, '').length, truncated: view.previewTruncated, html: view.openedCodeHtml };
+  };
+  for (const text of [nested(2000, 200_000), nested(3000, 199_990), nested(1000, 4_000_000), '['.repeat(5_000_000), `"${'\\'.repeat(1_000_000)}`, '{"a":'.repeat(500_000)]) {
+    const { plain, truncated } = shown(text);
+    assert.ok(plain <= 200_000 * 6, String(plain));
+    assert.equal(truncated, true);
+  }
+  const small = shown('{"a":1}');
+  assert.deepEqual([small.truncated, small.html.includes('\n')], [false, true]);
+  assert.equal(shown('{"a":1').html.includes('\n'), false, 'broken JSON is shown as it is');
+});
+
 const SEND_URL = 'https://upload.nolog.cz/download/0123456789abcdef/#c2VjcmV0c2VjcmV0c2VjcmV0';
 const OTHER_URL = 'https://upload.nolog.cz/download/fedcba9876543210/#c2VjcmV0c2VjcmV0c2VjcmV0';
 
@@ -441,4 +472,103 @@ test('recipient links that carry a Send secret are never offered to the shortene
   const share = source('ShareForm');
   const recipients = share.slice(share.indexOf('if (pendingForRecipients) {', share.indexOf('async function uploadAndBuildLink')), share.indexOf('const linkPayload'));
   assert.match(recipients, /shortenableUrl = uploadUrls\.some\(\(url\) => url\.includes\('#'\)\) \? '' : urls\.shortenable;/);
+});
+
+function capsulePage(hash: string) {
+  const location = { hash, pathname: '/tools/time-capsule', search: '?x=1', reloads: 0, reload() { this.reloads++; } };
+  const opened: string[] = [];
+  const page = componentScope('TimeCapsule', ['CAPSULE_HASH_RE', 'MAX_TOKEN_CHARS', 'takeCapsuleLink', 'openNextCapsule'], {
+    location,
+    history: { state: { kept: true }, replaceState(state: unknown, _title: string, url: string) { assert.deepEqual(state, { kept: true }); location.hash = url.slice(url.indexOf('#')); opened.push(url); } },
+    decodeShareKey,
+    t: (_dict: unknown, key: string) => key,
+    dict: {},
+    handleDecrypt() { opened.push('decrypt'); },
+  }, "mode = 'encrypt', decryptInput = '', decryptError = '', fromLink = false, openPassword = '', linkKey = false");
+  return { page, location, opened };
+}
+
+test('a capsule link gives up its password before it is opened', () => {
+  const { page, location, opened } = capsulePage(`#c=abc&k=${encodeShareKey('hunter2 horse')}`);
+  page.takeCapsuleLink();
+  assert.deepEqual([page.mode, page.decryptInput, page.openPassword, page.linkKey], ['decrypt', 'abc', 'hunter2 horse', true]);
+  assert.equal(location.hash, '#c=abc');
+  assert.deepEqual(opened, ['/tools/time-capsule?x=1#c=abc', 'decrypt']);
+  assert.match(source('TimeCapsule'), /onMount\(\(\) => \{[^}]*takeCapsuleLink\(\);/);
+});
+
+test('a capsule key leaves the address even when the link cannot be opened', () => {
+  for (const hash of ['#c=abc&k=_w', `#c=${'A'.repeat(3 * 1024 * 1024 + 1)}&k=abc`, `#c=abc&k=${'A'.repeat(1025)}`]) {
+    const { page, location } = capsulePage(hash);
+    page.takeCapsuleLink();
+    assert.equal(location.hash, hash.slice(0, hash.indexOf('&')));
+  }
+  const plain = capsulePage('#c=abc');
+  plain.page.takeCapsuleLink();
+  assert.deepEqual(plain.opened, ['decrypt']);
+});
+
+test('a second capsule link in the same tab is taken in like the first', () => {
+  const { page, location } = capsulePage('#c=abc&k=abc');
+  page.openNextCapsule();
+  assert.equal(location.reloads, 1);
+  location.hash = '#share-text';
+  page.openNextCapsule();
+  assert.equal(location.reloads, 1);
+  assert.match(source('TimeCapsule'), /<svelte:window on:hashchange=\{openNextCapsule\} \/>/);
+});
+
+const shareResult = (uploaded: boolean) => {
+  const requested: string[] = [];
+  const page = componentScope('ShareForm', ['goToResult', 'shortenLink', 'requestShortUrl'], {
+    fetch: async (url: string) => { requested.push(url); return Response.json({ shorturl: 'https://s.example/abc' }); },
+    prefersReducedMotion: () => true, haptic() {}, tick: async () => {}, pushDebug() {},
+  }, `step = 'processing', shortenableUrl = 'https://x.example/u/?p=abc', shortUrl = '', shortening = false, shortenFailed = false, orbDone = false, resultOpen = false, sealFrom = '', files = [], textInput = 'hi', resultHasTemporaryUpload = ${uploaded}`);
+  return { page, requested };
+};
+
+test('a message carried in its link reaches the shortener only after a click', async () => {
+  const inline = shareResult(false);
+  await inline.page.goToResult();
+  assert.deepEqual([inline.page.step, inline.requested, inline.page.shortUrl], ['result', [], '']);
+  await inline.page.shortenLink();
+  assert.deepEqual([inline.requested, inline.page.shortUrl], [['/api/shorten'], 'https://s.example/abc']);
+
+  const upload = shareResult(true);
+  await upload.page.goToResult();
+  assert.deepEqual(upload.requested, ['/api/shorten']);
+
+  const share = source('ShareForm');
+  assert.match(share.slice(share.indexOf('async function encryptInline'), share.indexOf('async function prepareUpload')), /resultHasTemporaryUpload = false;/);
+  assert.match(share, /\{#if shortenableUrl && !shortUrl && \(shortenFailed \|\| !resultHasTemporaryUpload\)\}/);
+});
+
+test('a time lock is refused, never dropped, when the file is too large for a link', async () => {
+  const page = componentScope('ShareForm', ['unlockProblem', 'encryptLocal'], {
+    t: (_dict: unknown, key: string) => key, dict: {}, setProgress() {}, pushDebug() {},
+    resolvePayload: async () => ({ buffer: new Uint8Array(1), filename: 'x' }),
+    sealContent: async () => { throw new Error('sealed without the lock'); },
+    retentionForUnlock: () => null,
+  }, "files = [1], password = 'p', pendingForRecipients = false, pendingLock = { secret: 1 }");
+  const later = Date.now() + 3600_000;
+  assert.equal(page.unlockProblem('2030-01-01T00:00', later, 'local', '7'), 'tools.shareForm.options.unlockLocal');
+  assert.equal(page.unlockProblem('', null, 'local', '7'), '');
+  assert.equal(page.unlockProblem('2030-01-01T00:00', later, 'link', '7'), '');
+  await assert.rejects(page.encryptLocal(), /options\.unlockLocal/);
+
+  const share = source('ShareForm');
+  assert.match(share, /unlockAt && deliveryMode !== 'local' && t\(dict, 'tools\.shareForm\.chip\.locked'\)/);
+  const options = readFileSync(new URL('../src/components/share/ShareOptions.svelte', import.meta.url), 'utf8');
+  assert.match(options, /part === 'more' && \(mode !== 'local' \|\| unlockAt\) && !recipients/);
+});
+
+test('sending the password separately takes it out of every link on the result', () => {
+  const share = source('ShareForm');
+  const derive = (name: string) => share.match(new RegExp(`\\$: ${name} = (.*);`))![1];
+  const full = new Function('withShareKey', 'sendSeparately', `const resultRecipients = [], resultUrl = 'https://x.example/u/#abc', resultPass = 'hunter2';
+    const oneLink = ${derive('oneLink')}; return ${derive('fullUrl')};`);
+  assert.match(full(withShareKey, false), /[#&]k=/);
+  assert.equal(full(withShareKey, true), 'https://x.example/u/#abc');
+  assert.match(share.slice(share.indexOf('<HandOff'), share.indexOf('/>', share.indexOf('<HandOff'))), /bind:separate=\{sendSeparately\}/);
+  assert.match(share, /<input type="checkbox" bind:checked=\{sendSeparately\} \/>/);
 });

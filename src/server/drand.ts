@@ -1,33 +1,41 @@
 import { fetchNoRedirect, readLimited } from '../lib/httpLimits';
+import { DRAND_CHAIN, roundTime } from '../lib/timelock';
 
-// The browser verifies every beacon against the chain's public key, so any public relay can answer.
 export const DRAND_RELAYS = ['https://drand.cloudflare.com', 'https://api2.drand.sh', 'https://api3.drand.sh', 'https://api.drand.sh'] as const;
 const RELAY_TIMEOUT_MS = 2500;
 const MAX_ANSWER_BYTES = 8192;
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
-export type DrandAnswer = { status: number; body: string; cacheControl: string };
+export type DrandAnswer = { status: 200; body: string; relay: number } | { status: 404 | 425 };
+
+async function beaconOf(value: any, round: number): Promise<string | null> {
+  if (value?.round !== round || typeof value.signature !== 'string' || !/^[0-9a-f]{96}$/.test(value.signature)) return null;
+  const signature = Uint8Array.from(value.signature.match(/../g)!, (byte: string) => parseInt(byte, 16));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', signature));
+  const randomness = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  return JSON.stringify({ round, randomness, signature: value.signature });
+}
 
 /**
- * The first usable answer. A round that is not out yet is one too. An outage is not, and neither is the empty 200
- * a relay may serve for a fresh round and mark as cacheable for a week.
+ * The first plausible beacon from the relays at `from` and after it. The pairing check would cost every request
+ * tens of milliseconds of CPU, so the browser does it and asks again past `relay` when the signature is wrong.
+ * A refusal is final only for a round that is not due yet.
  */
-export async function fromDrand(path: string, get: Fetch = fetchNoRedirect): Promise<DrandAnswer | null> {
-  for (const relay of DRAND_RELAYS) {
+export async function fromDrand(round: number, from = 0, get: Fetch = fetchNoRedirect): Promise<DrandAnswer | null> {
+  let refused: DrandAnswer | null = null;
+  for (let relay = from; relay < DRAND_RELAYS.length; relay++) {
     try {
-      const res = await get(`${relay}/${path}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(RELAY_TIMEOUT_MS) });
-      if (res.status === 404 || res.status === 425) {
-        await res.body?.cancel();
-        return { status: res.status, body: '', cacheControl: 'no-store' };
-      }
+      const res = await get(`${DRAND_RELAYS[relay]}/${DRAND_CHAIN.chainHash}/public/${round}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(RELAY_TIMEOUT_MS) });
       if (!res.ok) {
-        await res.body?.cancel();
+        void res.body?.cancel().catch(() => {});
+        if (res.status !== 404 && res.status !== 425) continue;
+        refused = { status: res.status };
+        if (roundTime(round) > Date.now()) return refused;
         continue;
       }
-      const body = new TextDecoder().decode(await readLimited(res, MAX_ANSWER_BYTES));
-      const value: unknown = JSON.parse(body);
-      if (value && typeof value === 'object') return { status: 200, body, cacheControl: res.headers.get('Cache-Control') ?? 'public, max-age=2' };
+      const body = await beaconOf(JSON.parse(new TextDecoder().decode(await readLimited(res, MAX_ANSWER_BYTES))), round);
+      if (body) return { status: 200, body, relay };
     } catch {}
   }
-  return null;
+  return refused;
 }

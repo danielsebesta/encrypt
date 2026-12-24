@@ -69,7 +69,7 @@
     </div>
     {/if}
   </div>
-{:else if mode !== 'local' && !recipients}
+{:else if part === 'more' && (mode !== 'local' || unlockAt) && !recipients}
   <div class="grid gap-5">
     <div class="grid gap-1.5">
       <Field

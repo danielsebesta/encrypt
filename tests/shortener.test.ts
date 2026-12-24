@@ -101,6 +101,8 @@ test('short links live as long as the share they point to', () => {
   const round = roundAt(now + 3 * 86400 * 1000);
   const ttl = shortLinkTtl(fragment({ payload: 'abc', lock: { round, ciphertext: new Uint8Array([1]) } }), now)!;
   assert.ok(Math.abs(ttl - 10 * 86400) <= 3, String(ttl));
+  const far = roundAt(now + 366 * 86400 * 1000);
+  assert.equal(shortLinkTtl(fragment({ payload: 'abc', lock: { round: far, ciphertext: new Uint8Array([1]) } }), now), null, 'the short link would end before the message opens');
   assert.equal(shortLinkTtl('c=capsule', now), null);
 });
 

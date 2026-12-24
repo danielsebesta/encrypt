@@ -221,10 +221,12 @@
     debugRound = round > 0 ? round : null;
   }
 
-  onMount(() => {
-    if (!password) password = generatePassphrase();
-    pickMoment(moment);
-    const shared = location.hash.match(CAPSULE_HASH_RE);
+  function takeCapsuleLink() {
+    const hash = location.hash;
+    const shared = hash.match(CAPSULE_HASH_RE);
+    if (hash.startsWith('#c=') && hash.includes('&')) {
+      history.replaceState(history.state, '', `${location.pathname}${location.search}${hash.slice(0, hash.indexOf('&'))}`);
+    }
     if (shared) {
       mode = 'decrypt';
       if (shared[1].length > MAX_TOKEN_CHARS) {
@@ -237,6 +239,16 @@
         void handleDecrypt();
       }
     }
+  }
+
+  function openNextCapsule() {
+    if (CAPSULE_HASH_RE.test(location.hash)) location.reload();
+  }
+
+  onMount(() => {
+    if (!password) password = generatePassphrase();
+    pickMoment(moment);
+    takeCapsuleLink();
     return () => { if (countdownInterval) clearInterval(countdownInterval); };
   });
 
@@ -392,6 +404,8 @@
     }
   }
 </script>
+<svelte:window on:hashchange={openNextCapsule} />
+
 <div class="stack" bind:this={panelEl}>
   <Tabs items={[{ id: 'encrypt', label: t(dict, 'tools.timeCapsule.createCapsule') }, { id: 'decrypt', label: t(dict, 'tools.timeCapsule.openCapsule') }]} value={mode} label={t(dict, 'tools.timeCapsule.h1')} idBase="tc" panelClass="stack" onchange={(next) => (mode = next)}>
     {#if mode === 'encrypt'}
