@@ -21,7 +21,10 @@ function markdownAlternatePath(cleanPath: string): string {
 }
 
 export function pageLinkHeader(cleanPath: string): string {
-  return `</sitemap.xml>; rel="sitemap", </llms.txt>; rel="describedby", <${markdownAlternatePath(cleanPath)}>; rel="alternate"; type="text/markdown"`;
+  const site = '</sitemap.xml>; rel="sitemap", </llms.txt>; rel="describedby"';
+  // Room paths are chosen by whoever wrote the link and would reach the header decoded.
+  if (!KNOWN_PATHS.has(normalizePagePath(cleanPath))) return site;
+  return `${site}, <${markdownAlternatePath(cleanPath)}>; rel="alternate"; type="text/markdown"`;
 }
 
 export function resolveMarkdownPath(pathname: string): string | null {

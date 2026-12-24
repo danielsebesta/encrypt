@@ -76,59 +76,54 @@ function shortenerHost(): string | null {
   }
 }
 
-// `l.encrypt.click` must match as a whole host label, not inside another name like `portal.encrypt.click`.
-const SHORTENER_HOST_RE = /(?<![A-Za-z0-9@._-])l\.encrypt\.click/g;
+// Every token is replaced in one pass and only as a whole host or address, so a value just inserted is never rewritten
+// again, neither here nor when a page repeats the pass over translations that already carry the brand.
+const ORIGIN = String.raw`(?<origin>https:\/\/[Ee]ncrypt\.click)`;
+const TOKENS = String.raw`(?<short>l\.encrypt\.click)|(?<contact>(?:security|mail)@encrypt\.click)|(?<hello>hello@encrypt\.click)|(?<receive>encrypt\.click(?=\/u(?![\w-])))`;
+const NAME = String.raw`(?<name>[Ee]ncrypt\.click)`;
+const START = String.raw`(?<![\w@.-])`;
+const END = String.raw`(?!\w|\.[A-Za-z0-9])`;
+const TEXT_SOURCE = `(?:${ORIGIN}|${START}(?:${TOKENS}|${NAME}))${END}`;
+// Leave the visible product name and crypto / storage labels intact (encrypt.click/chat/…, encrypt.click:alias:…).
+const HTML_SOURCE = String.raw`(?:${ORIGIN}|(?<=>)(?<product>[Ee]ncrypt\.click)(?=<)|${START}(?:${TOKENS}|(?<label>encrypt\.click(?=[\/:]))|${NAME}))${END}`;
+
+function replaceTokens(input: string, source: string): string {
+  const name = siteName();
+  const host = siteHost();
+  const values: Record<string, string> = {
+    origin: siteOrigin(),
+    short: shortenerHost() ?? host,
+    contact: siteContact(),
+    hello: siteHello(),
+    receive: host,
+    product: PRODUCT_NAME,
+    label: PRODUCT_HOST,
+    name,
+  };
+  const kept = /encrypt\.click/i.test(name) ? `${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|` : '';
+  return input.replace(new RegExp(kept + source, 'g'), (match, ...args) => {
+    const groups = args[args.length - 1] as Record<string, string | undefined>;
+    const token = Object.keys(groups).find(key => groups[key] !== undefined);
+    return token ? values[token] : match;
+  });
+}
 
 export function brandText(input: string): string {
-  const name = siteName();
-  if (name === PRODUCT_NAME) return input;
-  const host = siteHost();
-  const contact = siteContact();
-  const hello = siteHello();
-  const shortHost = shortenerHost() ?? host;
-  const origin = siteOrigin();
-  // Function replacers keep `$` in configured values literal.
-  let out = input;
-  out = out.replaceAll('https://encrypt.click', () => origin);
-  out = out.replaceAll(SHORTENER_HOST_RE, () => shortHost);
-  out = out.replaceAll('security@encrypt.click', () => contact);
-  out = out.replaceAll('mail@encrypt.click', () => contact);
-  out = out.replaceAll('hello@encrypt.click', () => hello);
-  out = out.replaceAll('encrypt.click/u', () => `${host}/u`);
-  out = out.replaceAll("Encrypt.click's", () => `${name}'s`);
-  out = out.replaceAll("encrypt.click's", () => `${name}'s`);
-  out = out.replaceAll('Encrypt.click', () => name);
-  out = out.replaceAll('encrypt.click', () => name);
-  return out;
+  return isWhitelabeled() ? replaceTokens(input, TEXT_SOURCE) : input;
 }
-
-const PRODUCT_MARK = '\uE000PRODUCT\uE001';
-const PROTO_MARK = '\uE000PROTO\uE001';
 
 export function brandHtml(input: string): string {
-  if (!isWhitelabeled()) return input;
-  const host = siteHost();
-  const shortHost = shortenerHost() ?? host;
-  const origin = siteOrigin();
-  let out = input;
-  out = out.replaceAll(`>${PRODUCT_NAME}<`, `>${PRODUCT_MARK}<`);
-  out = out.replaceAll(`>${PRODUCT_HOST}<`, `>${PRODUCT_MARK}<`);
-  out = out.replaceAll(PRODUCT_ORIGIN, () => origin);
-  out = out.replaceAll('encrypt.click/u', () => `${host}/u`);
-  out = out.replaceAll(SHORTENER_HOST_RE, () => shortHost);
-  // Leave crypto / storage labels intact (encrypt.click/chat/…, encrypt.click:alias:…).
-  out = out.replaceAll(/encrypt\.click([/:])/g, `${PROTO_MARK}$1`);
-  out = brandText(out);
-  out = out.replaceAll(PRODUCT_MARK, PRODUCT_NAME);
-  out = out.replaceAll(PROTO_MARK, PRODUCT_HOST);
-  return out;
+  return isWhitelabeled() ? replaceTokens(input, HTML_SOURCE) : input;
 }
 
-function brandableType(type: string | null): 'html' | 'text' | null {
+const BRANDED_TEXT_FILES = new Set(['/security.txt', '/.well-known/security.txt', '/llms.txt']);
+
+function brandableType(type: string | null, path?: string): 'html' | 'text' | null {
   if (!type) return null;
   const lower = type.toLowerCase();
   if (lower.includes('text/html')) return 'html';
   if (lower.includes('application/manifest') || lower.includes('webmanifest')) return 'text';
+  if (lower.includes('text/plain') && path && BRANDED_TEXT_FILES.has(path)) return 'text';
   return null;
 }
 
@@ -138,10 +133,10 @@ function weakEtag(body: string): string {
   return `W/"wl-${(hash >>> 0).toString(16)}"`;
 }
 
-export async function applySiteBrand(response: Response): Promise<Response> {
+export async function applySiteBrand(response: Response, path?: string): Promise<Response> {
   if (!isWhitelabeled()) return response;
   if (response.status === 304 || response.status === 204) return response;
-  const kind = brandableType(response.headers.get('content-type'));
+  const kind = brandableType(response.headers.get('content-type'), path);
   if (!kind || response.headers.get('content-range')) return response;
   const text = await response.text();
   const branded = kind === 'html' ? brandHtml(text) : brandText(text);

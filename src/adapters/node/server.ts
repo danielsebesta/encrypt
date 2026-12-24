@@ -1,9 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage } from 'node:http';
 import path from 'node:path';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import type { TLSSocket } from 'node:tls';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
@@ -14,6 +12,7 @@ import { setRuntimeEnv } from '../../platform/env';
 import { isWhitelabeled, siteName } from '../../lib/siteBrand';
 import type { Platform, SqlLike } from '../../platform/types';
 import { FileBlobStore } from './blobs';
+import { requestBody, sendResponse } from './http';
 import { RealtimeRooms, ROOM_ROUTE_RE } from './realtime';
 import { openDatabase, RoomDatabase, sqlLike, transaction } from './sqlite';
 import { StaticSite } from './static';
@@ -22,7 +21,6 @@ type AstroEntry = { render(request: Request, clientAddress: string, errorPage: (
 
 const SWEEP_MS = 60 * 60 * 1000;
 const SHUTDOWN_GRACE_MS = 8000;
-const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']);
 
 const env = process.env;
 setRuntimeEnv(env);
@@ -86,24 +84,8 @@ function toRequest(req: IncomingMessage, signal?: AbortSignal): Request {
   }
   headers.set('CF-Connecting-IP', clientAddress(req));
   const method = req.method ?? 'GET';
-  const body = method === 'GET' || method === 'HEAD' ? undefined : Readable.toWeb(req) as ReadableStream<Uint8Array>;
+  const body = method === 'GET' || method === 'HEAD' ? undefined : requestBody(req);
   return new Request(`${requestOrigin(req)}${target}`, { method, headers, signal, body, ...(body ? { duplex: 'half' } : {}) } as RequestInit);
-}
-
-async function send(res: ServerResponse, response: Response, head: boolean) {
-  const headers: Record<string, string | string[]> = {};
-  response.headers.forEach((value, name) => {
-    if (!HOP_BY_HOP.has(name) && name !== 'set-cookie') headers[name] = value;
-  });
-  const cookies = response.headers.getSetCookie();
-  if (cookies.length) headers['set-cookie'] = cookies;
-  res.writeHead(response.status, response.statusText || undefined, headers);
-  if (!response.body || head) {
-    await response.body?.cancel().catch(() => {});
-    res.end();
-    return;
-  }
-  await pipeline(Readable.fromWeb(response.body as import('node:stream/web').ReadableStream<Uint8Array>), res);
 }
 
 const roomDatabase = new RoomDatabase(path.join(dataDir, 'rooms.sqlite'));
@@ -147,7 +129,6 @@ const render = async (request: Request) =>
   site.serve(request) ?? astro.render(request, request.headers.get('CF-Connecting-IP') ?? '', errorPage);
 
 const server = createServer({ requestTimeout: 30 * 60 * 1000, headersTimeout: 60_000, keepAliveTimeout: 65_000 }, async (req, res) => {
-  const head = req.method === 'HEAD';
   if (!req.url?.startsWith('/')) {
     res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end('Bad request');
@@ -157,7 +138,7 @@ const server = createServer({ requestTimeout: 30 * 60 * 1000, headersTimeout: 60
   res.on('close', () => { if (!res.writableFinished) abort.abort(); });
   try {
     const response = await app.fetch(toRequest(req, abort.signal), render);
-    await send(res, response, head);
+    await sendResponse(req, res, response);
   } catch (error) {
     if (abort.signal.aborted) return;
     console.error('Request failed:', error instanceof Error ? error.stack ?? error.message : error);

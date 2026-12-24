@@ -11,6 +11,12 @@ export function localeInPath(pathname: string): Locale | null {
   return isLocale(first) ? first : null;
 }
 
+export function withoutLanguage(pathname: string): string {
+  let path = pathname;
+  while (localeInPath(path.toLowerCase())) path = path.slice(path.split('/')[1].length + 1);
+  return path || '/';
+}
+
 export function pickLocale(acceptLanguage: string | null | undefined): Locale {
   if (!acceptLanguage) return defaultLocale;
   const ranked = acceptLanguage

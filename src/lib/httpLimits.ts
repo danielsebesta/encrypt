@@ -8,6 +8,8 @@ export const FIRST_PARTY_ENVELOPE_LIMIT = MAX_FIRST_PARTY_BYTES - 4;
 export const SEND_ENVELOPE_LIMIT = MAX_TRANSFER_BYTES - 64 * 1024;
 export const SLOW_TRANSFER_TIMEOUT_MS = 120_000;
 
+const AMBIGUOUS_PATH = /[\x00-\x1f\x7f\\]|\/\.{1,2}(?:\/|$)/;
+
 // One IPv6 host usually owns a whole /64, so per-address budgets would let it rotate addresses freely.
 export function clientPrefix(ip: string): string {
   if (!ip.includes(':')) return ip;
@@ -19,15 +21,17 @@ export function clientPrefix(ip: string): string {
 }
 
 // Astro routes on the repeatedly decoded path, so the guards must see the same path or /%61pi/ would slip past them.
+// Writing a decoded path back into a URL turns backslashes into slashes, drops tabs and newlines and resolves dot
+// segments, so a path holding any of those, or still encoded after ten rounds, is refused instead of guessed.
 export function routingPath(pathname: string): string | null {
   let path = pathname;
   for (let i = 0; i < 10; i++) {
     let decoded: string;
     try { decoded = decodeURI(path); } catch { return null; }
-    if (decoded === path) break;
+    if (decoded === path) return AMBIGUOUS_PATH.test(path) ? null : path.replace(/\/{2,}/g, '/');
     path = decoded;
   }
-  return path.replace(/\/{2,}/g, '/');
+  return null;
 }
 
 export async function readLimited(source: Request | Response, limit: number, timeoutMs = 30_000): Promise<Uint8Array> {

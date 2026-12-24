@@ -194,3 +194,13 @@ test('the image build installs one pinned, checksummed Corepack', () => {
   const file = `corepack-${version}.tgz`.replaceAll('.', '\\.');
   assert.match(dockerfile, new RegExp(`echo "[0-9a-f]{128}  ${file}" \\| sha512sum -c - && npm install -g --force \\./${file}`));
 });
+
+test('a path that decodes too deep or changes shape when written back into a URL is refused', () => {
+  const layered = (layers: number) => `/%${'25'.repeat(layers - 1)}61pi/turn`;
+  for (const layers of [1, 2, 9]) assert.equal(routingPath(layered(layers)), '/api/turn', String(layers));
+  for (const layers of [10, 11, 12, 20]) assert.equal(routingPath(layered(layers)), null, String(layers));
+  for (const path of ['/cs%5Capi/turn', '/%5Capi/turn', '/cs/a%09pi/turn', '/a%250api/turn', '/x/%252e%252e/api/turn', '/x/%252e/turn', '/x/%252e%252e']) {
+    assert.equal(routingPath(path), null, path);
+  }
+  for (const path of ['/chat/a..b', '/.well-known/security.txt', '/chat/%C5%99', '/_astro/x.y.js']) assert.equal(routingPath(path), decodeURI(path), path);
+});

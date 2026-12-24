@@ -1,4 +1,4 @@
-import { localeFromCookie, localeInPath, localeResponse, localizedRequest, pickLocale, varyByLanguage } from '../lib/locale';
+import { localeFromCookie, localeInPath, localeResponse, localizedRequest, pickLocale, varyByLanguage, withoutLanguage } from '../lib/locale';
 import { MAX_TRANSFER_BYTES, clientPrefix, routingPath } from '../lib/httpLimits';
 import { applySiteBrand } from '../lib/siteBrand';
 import { PASS_HEADER, RELAY_DAILY_BYTES_PER_CLIENT, browserFetch, verifyPass, type Charge } from '../lib/uploadPass';
@@ -144,6 +144,9 @@ export function createApp(platform: Platform) {
         const handled = await handleUploadRoute(request, path, platform);
         if (handled) return hardened(handled);
       }
+      // Astro falls back from a language prefix to the unprefixed route, so a guarded route must not answer under one.
+      const unprefixed = withoutLanguage(path);
+      if (unprefixed !== path && routeOf(unprefixed) !== null) return hardened(new Response('Not found', { status: 404 }));
       const redirected = localeResponse(request);
       if (redirected) return redirected;
 
@@ -176,6 +179,7 @@ export function createApp(platform: Platform) {
           if (response.status !== 404) {
             return ensureHtmlCharset(await applySiteBrand(response));
           }
+          await response.body?.cancel().catch(() => {});
         }
         return hardened(new Response(request.method === 'HEAD' ? null : renderMarkdownNotFound(url.origin, locale, path), {
           status: 404,
@@ -194,7 +198,9 @@ export function createApp(platform: Platform) {
         const missing = new URL(localized.url);
         missing.pathname = `/${localeInPath(missing.pathname)}/404/`;
         const page = await render(new Request(missing, localized));
-        if ((page.headers.get('Content-Type') ?? '').includes('text/html')) response = new Response(page.body, { status: 404, headers: page.headers });
+        const usable = (page.headers.get('Content-Type') ?? '').includes('text/html');
+        await (usable ? response : page).body?.cancel().catch(() => {});
+        if (usable) response = new Response(page.body, { status: 404, headers: page.headers });
       }
       if (varyByLanguage(request)) {
         const headers = new Headers(response.headers);
@@ -214,7 +220,7 @@ export function createApp(platform: Platform) {
         }
         return ensureHtmlCharset(await applySiteBrand(new Response(response.body, { status: response.status, statusText: response.statusText, headers })));
       }
-      return ensureHtmlCharset(await applySiteBrand(response));
+      return ensureHtmlCharset(await applySiteBrand(response, path));
     },
 
     async guardRealtime(request: Request): Promise<Response | null> {

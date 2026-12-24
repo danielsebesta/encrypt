@@ -19,7 +19,7 @@ run_worker_first = [
   "/", "/share", "/share/", "/u", "/u/", "/chat", "/chat/", "/whiteboard", "/whiteboard/",
   "/security", "/security/", "/about", "/about/", "/changelog", "/changelog/", "/tools/*",
   "/install", "/install/", "/keys", "/keys/", "/licenses", "/licenses/", "/app", "/app/",
-  "/_lang/*",
+  "/_lang/*", "/security.txt", "/.well-known/security.txt", "/llms.txt",
   "/cs", "/cs/*", "/de", "/de/*", "/es", "/es/*", "/fr", "/fr/*", "/sk", "/sk/*", "/pl", "/pl/*",
 ]
 

@@ -111,3 +111,72 @@ test('a missing page answers 404 in the visitor\'s language', async () => {
   assert.equal(english.status, 404);
   assert.match(await english.text(), /missing/);
 });
+
+test('no spelling of a guarded path reaches the renderer without the guards', async () => {
+  const layered = (layers: number) => `/%${'25'.repeat(layers - 1)}61pi/turn`;
+  const guarded = ['/api/turn', '/api/send/upload', '/api/send/fetch', '/api/shorten', '/api/drand/chains', '/upload', '/dl/x', '/status', '/parties/main/x'];
+  const paths = [
+    ...guarded.flatMap(path => [`/cs${path}`, `/en${path}`, `/CS${path}`, `/cs/de${path}`, `/cs/${path}`, `/%63s${path}`]),
+    '/cs%5Capi/turn', '/%5Capi/turn', '/cs/a%09pi/turn', '/cs/x/%252e%252e/api/turn', '/x/%252e%252e/api/turn',
+    '/cs/api/turn/', '/cs/api/turn.html', '/API/turn', ...[1, 2, 9, 10, 11, 12, 20].flatMap(n => [layered(n), `/cs${layered(n)}`]),
+  ];
+  for (const path of paths) {
+    for (const init of ([
+      { method: 'POST', body: 'x', headers: { 'Sec-Fetch-Site': 'cross-site' } },
+      { headers: { Accept: 'application/json', 'Sec-Fetch-Site': 'cross-site' } },
+      { headers: { Accept: '*/*', 'Sec-Fetch-Site': 'cross-site' } },
+    ] as RequestInit[])) {
+      let rendered = false;
+      const response = await createApp(fakePlatform()).fetch(new Request(`https://encrypt.click${path}`, init), async () => {
+        rendered = true;
+        return new Response('endpoint');
+      });
+      assert.equal(rendered, false, path);
+      assert.ok([400, 403, 404].includes(response.status), `${path} ${response.status}`);
+    }
+  }
+});
+
+test('language-prefixed pages still redirect and render', async () => {
+  const app = createApp(fakePlatform());
+  const moved = await app.fetch(new Request('https://encrypt.click/cs/security', { headers: { Accept: 'text/html' } }), htmlRender);
+  assert.equal(moved.headers.get('Location'), 'https://encrypt.click/security');
+  let seen = '';
+  await app.fetch(new Request('https://encrypt.click/cs/security', { headers: { Accept: 'application/json' } }), async request => {
+    seen = new URL(request.url).pathname;
+    return new Response('ok');
+  });
+  assert.equal(seen, '/cs/security');
+});
+
+test('a room path cannot add values to the Link header', async () => {
+  const render = async () => new Response('<h1>room</h1>', { headers: { 'Content-Type': 'text/html' } });
+  const link = async (path: string) => (await createApp(fakePlatform()).fetch(new Request(`https://encrypt.click${path}`, { headers: { Accept: 'text/html' } }), render)).headers.get('Link');
+  const site = '</sitemap.xml>; rel="sitemap", </llms.txt>; rel="describedby"';
+  assert.equal(await link('/chat/x%3E;%20rel=%22next%22,%20%3Cy'), site);
+  assert.equal(await link('/whiteboard/%253E;rel=preload'), site);
+  assert.equal(await link('/chat'), `${site}, </chat.md>; rel="alternate"; type="text/markdown"`);
+  assert.equal(await link('/security/'), `${site}, </security.md>; rel="alternate"; type="text/markdown"`);
+});
+
+test('a rendered page that is answered with another one is cancelled', async () => {
+  const open = async (path: string, headers: Record<string, string>, type = 'text/html') => {
+    const left = new Set<string>();
+    const render = async (request: Request) => {
+      const { pathname } = new URL(request.url);
+      left.add(pathname);
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) { controller.enqueue(new TextEncoder().encode('<h1>missing</h1>')); controller.close(); left.delete(pathname); },
+        cancel() { left.delete(pathname); },
+      }, { highWaterMark: 0 });
+      return new Response(body, { status: 404, headers: { 'Content-Type': pathname === '/cs/404/' ? type : 'text/html' } });
+    };
+    const response = await createApp(fakePlatform()).fetch(new Request(`https://encrypt.click${path}`, { headers }), render);
+    assert.equal(response.status, 404);
+    await response.text();
+    return [...left];
+  };
+  assert.deepEqual(await open('/404', { Accept: 'text/markdown' }), []);
+  assert.deepEqual(await open('/nope', { Accept: 'text/html', 'Accept-Language': 'cs' }), []);
+  assert.deepEqual(await open('/nope', { Accept: 'text/html', 'Accept-Language': 'cs' }, 'text/plain'), []);
+});
