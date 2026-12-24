@@ -8,6 +8,7 @@ import { RealtimeRooms } from '../src/adapters/node/realtime';
 
 const token = 'd'.repeat(64);
 const MB = 1_000_000;
+const clock = performance.now.bind(performance);
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check: () => boolean, ms = 10_000) {
   for (const end = Date.now() + ms; !check();) {
@@ -36,6 +37,7 @@ async function relay(t: TestContext, limits?: ConstructorParameters<typeof Realt
     for (const ws of wss.clients) ws.terminate();
     await until(() => rooms.unsent.size === 0);
     assert.equal(rooms.unsentTotal, 0);
+    assert.equal(rooms.backlogs.size, 0);
     await rooms.shutdown(100);
     wss.close();
     await new Promise(resolve => server.close(resolve));
@@ -59,14 +61,22 @@ async function relay(t: TestContext, limits?: ConstructorParameters<typeof Realt
 }
 
 function throttle({ socket }: Client, bytesPerMs: number, chunkMs = 5) {
-  const start = performance.now();
+  const start = clock();
   const base = socket.bytesRead;
-  socket.on('data', () => {
-    const ahead = (socket.bytesRead - base) / bytesPerMs - (performance.now() - start);
+  const limit = () => {
+    const ahead = (socket.bytesRead - base) / bytesPerMs - (clock() - start);
     if (ahead <= chunkMs) return;
     socket.pause();
     setTimeout(() => socket.resume(), ahead);
-  });
+  };
+  socket.on('data', limit);
+  return () => { socket.off('data', limit); };
+}
+
+function skipTime(t: TestContext) {
+  let skipped = 0;
+  t.mock.method(performance, 'now', () => clock() + skipped);
+  return (ms: number) => { skipped += ms; };
 }
 
 function longestPause() {
@@ -161,11 +171,12 @@ test('a receiver that takes nothing is dropped after a while whatever the length
   assert.ok(held(slow) && held(idle));
 });
 
-for (const [kind, trickle] of [['do not read', 0], ['read very slowly', 100]] as const) {
+for (const [kind, trickle, apart] of [['do not read', 0], ['read very slowly', 100], ['sit in rooms of their own', 100, true]] as const) {
   test(`members who read a burst stay while receivers that ${kind} fill the total`, async t => {
     const { rooms, join, queued, held } = await relay(t, { totalBytes: 60 * MB });
+    const skip = skipTime(t);
     const hoarders: Client[] = [];
-    for (let n = 0; n < 16; n++) hoarders.push(await join('e'.repeat(64)));
+    for (let n = 0; n < 16; n++) hoarders.push(await join(apart ? n.toString(16).repeat(63) + 'e' : 'e'.repeat(64)));
     for (const client of hoarders) {
       if (trickle) throttle(client, trickle, 200);
       else client.socket.pause();
@@ -173,8 +184,12 @@ for (const [kind, trickle] of [['do not read', 0], ['read very slowly', 100]] as
     const members: Client[] = [];
     for (let n = 0; n < 12; n++) members.push(await join());
     for (const client of members) throttle(client, 6250);
-    for (let n = 0; rooms.unsentTotal < 55 * MB; n++) rooms.queue(hoarders[n % 16].server, JSON.stringify({ n, text: 'A'.repeat(700_000) }));
-    await pause(1500);
+    // The first rounds also fill the system's socket buffers, which hold megabytes on Linux.
+    for (const settle of [500, 1500, 0]) {
+      for (let n = 0; rooms.unsentTotal < 55 * MB; n++) rooms.queue(hoarders[n % 16].server, JSON.stringify({ n, text: 'A'.repeat(700_000) }));
+      await pause(settle);
+    }
+    if (apart) skip(60_000);
     assert.ok(hoarders.every(held));
     let most = 0;
     let longest = 0;
@@ -192,5 +207,43 @@ for (const [kind, trickle] of [['do not read', 0], ['read very slowly', 100]] as
     assert.ok(longest > Math.max(...hoarders.map(queued)));
     assert.ok(hoarders.some(client => !held(client)));
     assert.ok(most <= 60 * MB, `${most}`);
+  });
+}
+
+for (const [when, lead] of [['newer', 0], ['older', 15_000]] as const) {
+  test(`members who read slowly stay next to receivers that read faster but hold far more, their own backlog ${when}`, async t => {
+    const { rooms, join, queued, held } = await relay(t, { totalBytes: 100 * MB });
+    const skip = skipTime(t);
+    const members: Client[] = [];
+    for (let n = 0; n < 4; n++) members.push(await join());
+    const hoarders: Client[] = [];
+    for (let n = 0; n < 4; n++) hoarders.push(await join('e'.repeat(64)));
+    const slow = members.map(client => throttle(client, 150));
+    for (const client of hoarders) throttle(client, 600);
+    let n = 0;
+    const hoard = () => rooms.queue(hoarders.filter(held)[n++ % hoarders.filter(held).length].server, JSON.stringify({ n, text: 'A'.repeat(700_000) }));
+    const send = async () => {
+      members.forEach(({ ws }, i) => {
+        for (let part = 0; part < 4; part++) ws.send(JSON.stringify({ type: 'envelope', kind: 'doc-part', id: `${i}:${part}`, payload: 'A'.repeat(640_000) }));
+      });
+      await until(() => members.every(client => queued(client) > MB));
+    };
+    if (lead) { await send(); skip(lead); }
+    while (rooms.unsentTotal < 85 * MB) hoard();
+    skip(12_000);
+    if (!lead) await send();
+    await pause(1500);
+    assert.ok([...members, ...hoarders].every(held));
+    assert.ok(Math.min(...hoarders.map(queued)) > 2 * Math.max(...members.map(queued)));
+    while (hoarders.filter(held).length > 2) {
+      hoard();
+      assert.ok(rooms.unsentTotal <= 100 * MB);
+      assert.ok(members.every(held));
+      await pause(10);
+    }
+    for (const release of slow) release();
+    const parts = (client: Client) => client.received.filter(m => m.type === 'envelope').length;
+    await until(() => members.every(client => client.code !== null || parts(client) === 12), 30_000);
+    assert.deepEqual(members.map(parts), [12, 12, 12, 12]);
   });
 }

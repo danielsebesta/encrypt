@@ -23,7 +23,6 @@ const SEND_LIMITS = {
 };
 // Node reports queued writes only when all of them have left, so ws gets one batch at a time and the rest waits here.
 const BATCH_BYTES = 128 * 1024;
-const PROGRESS_MS = 1000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export const PARTIES: Record<string, (host: RoomHost) => Room> = {
@@ -43,6 +42,7 @@ export interface Peer {
 }
 
 interface Message {
+  readonly room: string;
   readonly data: Buffer;
   readonly at: number;
   receivers: number;
@@ -53,15 +53,33 @@ interface Waiting {
   next?: Waiting;
 }
 
-interface Outgoing {
+// `since` sums bytes times arrival time, so bytes times waiting time is known without a walk through the queue.
+interface Backlog {
+  bytes: number;
+  since: number;
+}
+
+interface Outgoing extends Backlog {
+  readonly room: string;
   first?: Waiting;
   last?: Waiting;
   offset: number;
-  bytes: number;
   writing: boolean;
-  progress: number;
   timer?: ReturnType<typeof setTimeout>;
   close?: () => void;
+}
+
+const count = (backlog: Backlog, bytes: number, at: number) => { backlog.bytes += bytes; backlog.since += bytes * at; };
+
+function heaviest<T>(backlogs: Iterable<[T, Backlog]>) {
+  const now = performance.now();
+  let most = -Infinity;
+  let found: T | undefined;
+  for (const [key, { bytes, since }] of backlogs) {
+    const weight = bytes * now - since;
+    if (bytes > 0 && weight > most) { most = weight; found = key; }
+  }
+  return found;
 }
 
 const failure = (error: unknown) => console.error('Realtime room error:', error instanceof Error ? error.message : error);
@@ -136,6 +154,7 @@ export class RealtimeRooms {
   private closing = false;
   private readonly unsent = new Map<WebSocket, Outgoing>();
   private unsentTotal = 0;
+  private readonly backlogs = new Map<string, Backlog>();
   private latest: { text: string; message: Message } | null = null;
   private readonly sendLimits: typeof SEND_LIMITS;
 
@@ -183,7 +202,7 @@ export class RealtimeRooms {
   }
 
   attach(party: string, name: string, ws: WebSocket, client?: string) {
-    this.unsent.set(ws, { offset: 0, bytes: 0, writing: false, progress: 0 });
+    this.unsent.set(ws, { room: `${party}:${name}`, offset: 0, bytes: 0, since: 0, writing: false });
     const peer = this.connect(party, name, {
       send: data => this.queue(ws, data),
       close: (code, reason) => this.finish(ws, () => {
@@ -212,14 +231,13 @@ export class RealtimeRooms {
   private queue(ws: WebSocket, text: string) {
     const out = this.unsent.get(ws);
     if (!out) return;
-    const message = this.share(text);
-    if (message.receivers++ === 0) this.unsentTotal += message.data.length;
+    const message = this.share(out.room, text);
+    this.charge(message, (message.receivers++ === 0 ? message.data.length : 0) + this.sendLimits.messageBytes);
     const entry: Waiting = { message };
     if (out.last) out.last.next = entry;
     else out.first = entry;
     out.last = entry;
-    out.bytes += message.data.length + this.sendLimits.messageBytes;
-    this.unsentTotal += this.sendLimits.messageBytes;
+    count(out, message.data.length + this.sendLimits.messageBytes, message.at);
     if (!out.writing) this.write(ws, out);
     if (out.bytes > this.sendLimits.socketBytes) this.drop(ws);
     if (this.unsentTotal > this.sendLimits.totalBytes) this.makeRoom();
@@ -227,25 +245,32 @@ export class RealtimeRooms {
 
   // A broadcast reaches all its receivers within one task, so they share one copy. Outside Node's pool a small message
   // cannot keep a larger block of memory alive.
-  private share(text: string) {
-    if (this.latest?.text === text) return this.latest.message;
+  private share(room: string, text: string) {
+    if (this.latest?.text === text && this.latest.message.room === room) return this.latest.message;
     const data = Buffer.allocUnsafeSlow(Buffer.byteLength(text));
     data.write(text);
-    const message: Message = { data, at: performance.now(), receivers: 0 };
+    const message: Message = { room, data, at: performance.now(), receivers: 0 };
     this.latest = { text, message };
     queueMicrotask(() => { this.latest = null; });
     return message;
   }
 
-  // Receivers that have stopped reading go first, then the one furthest behind. A long queue says little: in a burst the
-  // members who read have the longest ones.
+  private charge({ room, at }: Message, bytes: number) {
+    this.unsentTotal += bytes;
+    let backlog = this.backlogs.get(room);
+    if (!backlog) this.backlogs.set(room, backlog = { bytes: 0, since: 0 });
+    count(backlog, bytes, at);
+    if (backlog.bytes === 0) this.backlogs.delete(room);
+  }
+
+  // The room that has kept the most bytes waiting for the longest pays, and in it the receiver that has done so. Size alone
+  // would pick members who read a burst, age or reading speed alone a slow member with little waiting. Client addresses
+  // play no part: behind a proxy everyone can share one.
   private makeRoom() {
-    const now = performance.now();
-    const held = [...this.unsent].flatMap(([ws, { first, progress }]) =>
-      first ? [{ ws, stopped: Math.floor((now - progress) / PROGRESS_MS), behind: now - first.message.at }] : []);
-    held.sort((a, b) => b.stopped - a.stopped || b.behind - a.behind);
-    for (const { ws } of held) {
-      if (this.unsentTotal <= this.sendLimits.totalBytes) return;
+    while (this.unsentTotal > this.sendLimits.totalBytes) {
+      const room = heaviest(this.backlogs);
+      const ws = heaviest([...this.unsent].filter(([, out]) => out.room === room));
+      if (!ws) return;
       this.drop(ws);
     }
   }
@@ -257,7 +282,6 @@ export class RealtimeRooms {
       if (out.close) { this.forget(ws); out.close(); }
       return;
     }
-    out.progress = performance.now();
     if (!out.close) this.watch(ws, out);
     let finished = 0;
     let room = BATCH_BYTES;
@@ -303,9 +327,8 @@ export class RealtimeRooms {
     const { message, next } = out.first!;
     out.first = next;
     if (!next) out.last = undefined;
-    out.bytes -= message.data.length + this.sendLimits.messageBytes;
-    this.unsentTotal -= this.sendLimits.messageBytes;
-    if (--message.receivers === 0) this.unsentTotal -= message.data.length;
+    count(out, -message.data.length - this.sendLimits.messageBytes, message.at);
+    this.charge(message, -(--message.receivers === 0 ? message.data.length : 0) - this.sendLimits.messageBytes);
   }
 
   private forget(ws: WebSocket) {
