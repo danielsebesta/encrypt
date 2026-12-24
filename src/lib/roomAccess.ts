@@ -69,7 +69,8 @@ export type SenderLimits = { perSender: number; total: number };
 /**
  * What has to go, oldest first, to bring every sender within its own limit and all of them within the total. Past the
  * total whoever holds the most gives way, so a member who floods a room cannot push out what others sent. Each sender that
- * is present has a place of its own; all others share one, because anyone can leave behind any number of them.
+ * is present has a place of its own; all others share one, because anyone can leave behind any number of them. In that one
+ * the senders first heard last give way first, so keys made up during a flood go before a member who was here earlier.
  */
 export function overflow<T>(
   entries: Iterable<T>,
@@ -77,13 +78,14 @@ export function overflow<T>(
   costOf: (entry: T) => number,
   limits: SenderLimits,
   present: (sender: string) => boolean = () => true,
+  firstHeard: (sender: string) => number = () => 0,
 ): Set<T> {
-  type Held = { cost: number; next: number; entries: T[] };
+  type Held = { cost: number; next: number; entries: T[]; since: number };
   const senders = new Map<string, Held>();
   const dropped = new Set<T>();
   let total = 0;
   for (const entry of entries) {
-    const held = senders.get(senderOf(entry)) ?? { cost: 0, next: 0, entries: [] };
+    const held = senders.get(senderOf(entry)) ?? { cost: 0, next: 0, entries: [], since: 0 };
     senders.set(senderOf(entry), held);
     held.entries.push(entry);
     held.cost += costOf(entry);
@@ -100,13 +102,18 @@ export function overflow<T>(
   const absent: Held[] = [];
   const places = [absent];
   for (const [sender, held] of senders) {
-    if (present(sender)) places.push([held]);
-    else absent.push(held);
+    if (present(sender)) {
+      places.push([held]);
+      continue;
+    }
+    held.since = firstHeard(sender);
+    absent.push(held);
   }
   const costOfPlace = (place: Held[]) => place.reduce((sum, held) => sum + held.cost, 0);
+  const before = (a: Held, b: Held) => a.since > b.since || (a.since === b.since && a.cost > b.cost);
   while (total > limits.total) {
     const heaviest = places.reduce((most, place) => (costOfPlace(place) > costOfPlace(most) ? place : most));
-    dropOldest(heaviest.reduce((most, held) => (held.cost > most.cost ? held : most)));
+    dropOldest(heaviest.filter((held) => held.cost > 0).reduce((first, held) => (before(held, first) ? held : first)));
   }
   return dropped;
 }

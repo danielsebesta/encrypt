@@ -14,7 +14,7 @@ import { RoomAccess } from '../party/access';
 const hex = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 const pk = (name: string) => name.padEnd(43, 'x');
 
-async function session(name: string, secret: Uint8Array, now: () => number) {
+async function session(name: string, secret: Uint8Array, now: () => number, grantsReady?: () => void) {
   const grants: FsGrantPayload[] = [];
   const clientId = hex();
   const self = await ForwardSecrecySession.create({
@@ -22,6 +22,7 @@ async function session(name: string, secret: Uint8Array, now: () => number) {
     self: { pk: pk(name), clientId },
     secret: secret.slice(),
     send: async (payload) => { grants.push(payload); },
+    grantsReady,
     now,
   });
   const member: FsMember = { clientId, pk: pk(name), pub: self.publicKey, kem: self.kemPublicKey };
@@ -250,16 +251,63 @@ test('a member who paces its frames is never closed by the relay, whatever they 
   }
 });
 
-test('answers stop first, so history and rotated media keys still find room', () => {
+test('answers stop first, so history, chain grants and rotated media keys still find room', () => {
   let now = 0;
   const budget = new RelayBudget(() => now);
-  const fill = (lane: 'first' | 'own' | 'answer') => { let sent = 0; for (; budget.wait(9_000, lane) === 0; sent++) budget.note(9_000); return sent; };
+  const fill = (lane: 'first' | 'keys' | 'own' | 'answer') => { let sent = 0; for (; budget.wait(9_000, lane) === 0; sent++) budget.note(9_000); return sent; };
   assert.equal(fill('answer'), 60);
-  assert.equal(fill('own'), 20);
+  assert.equal(fill('own'), 10);
+  assert.equal(fill('keys'), 10);
   assert.equal(fill('first'), 30);
   assert.ok(budget.wait(9_000, 'answer') > 0);
   now += 11_000;
   assert.equal(budget.wait(700_000, 'own'), 0);
+  budget.noteKeys();
+  assert.equal(budget.wait(9_000, 'keys'), 250, 'grants gather for a moment');
+  fill('answer');
+  assert.equal(budget.wait(9_000, 'keys'), 1_000, 'and are spread over the window while answers take up the rest');
+});
+
+test('waiting grants are kept for as long as they open something, one frame for each chain', async () => {
+  let now = Date.now();
+  const secret = crypto.getRandomValues(new Uint8Array(32));
+  const alice = await session('alice', secret, () => now, () => {});
+  const [bob, carol, dave] = await Promise.all(['bob', 'carol', 'dave'].map((name) => session(name, secret, () => now)));
+  const everyone = [bob, carol, dave];
+  const seen = async () => { for (const { member } of everyone) await alice.self.memberSeen(member); };
+  await alice.self.seal('one');
+  await seen();
+  const first = alice.self.chainKeyId;
+  now += ORIGIN_WINDOW_MS + 1;
+  await alice.self.memberWants(bob.member);
+  await alice.self.memberLeft();
+  await seen();
+  await alice.self.memberLeft();
+  await seen();
+  const unused = alice.self.chainKeyId;
+  await alice.self.memberLeft(carol.member.clientId);
+  await alice.self.memberSeen(bob.member);
+
+  const grants = alice.self.takeGrants()!;
+  assert.equal(grants.k, first);
+  assert.deepEqual(grants.keys.map(({ to, n }) => [to, n]), [[bob.member.clientId, 0], [dave.member.clientId, 0]], 'asking again costs nobody the first message, and whoever left gets nothing');
+  const last = alice.self.takeGrants()!;
+  assert.notEqual(last.k, unused, 'a chain that was replaced before any message is skipped');
+  assert.equal(last.k, alice.self.chainKeyId);
+  assert.deepEqual([alice.self.takeGrants(), alice.self.grantsWaiting], [null, false]);
+  assert.deepEqual(alice.grants, []);
+
+  await alice.self.memberLeft();
+  await alice.self.memberSeen(bob.member);
+  await alice.self.seal('two');
+  now += ORIGIN_WINDOW_MS + 1;
+  await alice.self.memberJoined(bob.member);
+  assert.deepEqual(alice.self.takeGrants()!.keys.map(({ n }) => n), [1], 'a member who joins again gets nothing from before');
+  await alice.self.memberLeft();
+  await alice.self.memberSeen(bob.member);
+  await alice.self.reconnected();
+  assert.equal(alice.self.grantsWaiting, false);
+  for (const peer of [alice, ...everyone]) peer.self.destroy();
 });
 
 test('answers keep one place for each kind and recipient, and a flood of recipients stays bounded', () => {

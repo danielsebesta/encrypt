@@ -1613,6 +1613,122 @@ test('answers wait for room in the relay window, one for each kind and recipient
   }
 });
 
+// Every member runs the component's own sending and departure code over a real session, and the relay's own limits apply.
+async function crowd(size: number, flooded = false) {
+  const LATENCY_MS = 50;
+  const queue: { at: number; to: any; from: any; payload: any }[] = [];
+  const online = new Set<any>();
+  const closed: string[] = [];
+  const secret = crypto.getRandomValues(new Uint8Array(32));
+  const NAMES = [...SENDING, 'sendGrants', 'presenceFields', 'sendPresence', 'scheduleWant', 'onMemberLeft', 'unlockRoom'].filter((name) => declarations.has(name));
+  const create = async (i: number) => {
+    const { scope } = sending(Date.now);
+    const member: any = { id: own(`m${i}`, 'c'), pk: `m${i}`.padEnd(43, 'x'), read: [], grants: 0, inbound: Promise.resolve(), scope };
+    const conn: any = { id: member.id, state: { joined: true }, setState() {}, send() {}, close: (_code: number, reason: string) => closed.push(reason) };
+    const access = new RoomAccess({ getConnections: () => [conn] } as any);
+    member.send = (payload: any) => { for (const to of online) if (to !== member) queue.push({ at: Date.now() + LATENCY_MS, to, from: member, payload }); };
+    Object.assign(scope, {
+      clientId: member.id, liveClients: new Map(), wantTimer: undefined, PartySocket: class {}, ForwardSecrecySession, signerTag, connectionClients: { present: () => true, firstHeard: () => 0 },
+      destroyed: false, pendingSecret: { base: {} }, fsSession: null, channelId: 'room', roomIdentity: { publicKey: member.pk }, roomId: 'r', needsPassword: false, checkingRoom: true,
+      roomMessageKey: async () => ({}), roomForwardSecret: async () => secret.slice(), forwardLocalKey: async () => ({}), localStorage: memoryStorage(), configStamp: () => 'live', MODE_PREFIX: '', LOCAL_HISTORY_PREFIX: '',
+      onRoomMode: noop, serverPresence: 0, announceJoined: noop, restoreScheduledDrafts: noop, restoreLocalHistory: noop, restoreOutbox: noop, connectWs: noop, localKey: null, keyConfig: null, roomConfig: {},
+      localHistoryKey: '', localHistoryLoaded: false, verifying: false,
+      encryptMessage: async (_key: unknown, text: string) => text.padEnd(Math.max(11_000, Math.ceil((text.length + 5_200) * 1.9))),
+      ws: { readyState: 1, send: (text: string) => {
+        access.allow(conn, text);
+        const payload = JSON.parse(JSON.parse(text).payload);
+        if (payload.type === 'fs-key') member.grants++;
+        if (payload.type === 'presence' || payload.type === 'fs-key') member.send(payload);
+      } },
+    });
+    Object.assign(scope, load(NAMES, scope));
+    await scope.unlockRoom({ mode: 'live' });
+    member.info = { clientId: member.id, pk: member.pk, pub: scope.fsSession.publicKey, kem: scope.fsSession.kemPublicKey };
+    return member;
+  };
+  const members = await Promise.all(Array.from({ length: size }, (_, i) => create(i)));
+  for (const member of members) online.add(member);
+  const read = async (me: any, sender: string, outer: any) => {
+    const text = await me.scope.fsSession.open(sender, outer);
+    if (typeof text === 'string') me.read.push(text);
+    else if (text) me.scope.scheduleWant();
+  };
+  const handle = async (me: any, from: any, payload: any) => {
+    const session = me.scope.fsSession;
+    if (payload.type === 'fs') return read(me, from.pk, payload);
+    const released = payload.type === 'fs-key' ? await session.acceptGrant(from.pk, payload) : [];
+    if (payload.want?.includes(me.pk)) await session.memberWants(from.info);
+    else await session.memberSeen(from.info);
+    for (const item of released) await read(me, item.sender, item.outer);
+  };
+  const step = async () => {
+    if (flooded) for (const { scope } of online) for (let i = 0; i < 4; i++) scope.queueAnswer(`join ${i}`, `p${Date.now() % 31}`, { payload: () => ({ type: 'call-signal' }) });
+    while (queue.length && queue[0].at <= Date.now()) {
+      const { to, from, payload } = queue.shift()!;
+      if (online.has(to)) to.inbound = to.inbound.then(() => handle(to, from, payload));
+    }
+    await Promise.all(members.map((member) => member.inbound));
+    for (let i = 0; i < 3; i++) await turn();
+    mock.timers.tick(50);
+  };
+  const pass = async (ms: number) => { for (let t = 0; t < ms; t += 50) await step(); };
+  const say = async (from: any, text: string) => from.send(await from.scope.fsSession.seal(text));
+  const leave = async (gone: any) => {
+    online.delete(gone);
+    await Promise.all([...online].map((member) => { member.inbound = member.inbound.then(() => member.scope.onMemberLeft(gone.id)); return member.inbound; }));
+  };
+  for (const member of members) for (const other of members) if (other !== member) await member.scope.fsSession.memberSeen(other.info);
+  for (const member of members) await say(member, 'hello');
+  await pass(12_000);
+  return { members, online, closed, pass, say, leave };
+}
+
+for (const [size, flooded] of [[16, false], [24, false], [32, false], [16, true]] as const) {
+  test(`in a room of ${size}${flooded ? ' flooded with requests' : ''}, everyone who stays reads what was sent between departures in quick succession`, async () => {
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    try {
+      const { members, online, closed, pass, say, leave } = await crowd(size, flooded);
+      const [alice] = members;
+      for (const member of online) member.grants = 0;
+      const texts = Array.from({ length: 6 }, (_, i) => `after ${i}`);
+      for (const [i, text] of texts.entries()) {
+        await leave(members[size - 1 - i]);
+        await pass(500);
+        await say(alice, text);
+        await pass(1_500);
+      }
+      await pass(flooded ? 20_000 : 1_000);
+      for (const member of online) if (member !== alice) assert.deepEqual(member.read.filter((text: string) => text !== 'hello'), texts);
+      assert.equal(online.size, size - 6);
+      assert.ok(Math.max(...[...online].map((member) => member.grants)) <= 24, 'a departure does not cost a frame for each other member');
+      assert.deepEqual(closed, []);
+      for (const { scope } of members) {
+        scope.answers.drop();
+        scope.fsSession.destroy();
+      }
+    } finally {
+      mock.timers.reset();
+    }
+  });
+}
+
+test('a media key still in use is not dropped for the one that will follow it', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let now = 0;
+    const { scope, sent } = sending(() => now);
+    const { sendCallSignal } = load(SENDING, scope);
+    for (let i = 0; i < 200; i++) await sendCallSignal({ action: 'join', to: `p${i}` });
+    for (const keyId of [254, 255, 0]) await sendCallSignal({ action: 'media-key', to: 'bob', keyId });
+    for (const sdpMid of ['0', '1']) await sendCallSignal({ action: 'ice', to: 'bob', candidate: { candidate: 'relay', sdpMid } });
+    for (let t = 0; t < 60; t++) { now += 1_000; mock.timers.tick(1_000); for (let i = 0; i < 80; i++) await turn(); }
+    assert.deepEqual(sent.filter(({ action }) => action === 'media-key').map(({ keyId }) => keyId).sort(), [0, 255]);
+    assert.equal(sent.filter(({ action }) => action === 'ice').length, 2);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
 test('nothing of a call is sent after the leave that ends it', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
@@ -2342,6 +2458,66 @@ test('rows passed on in a sync, or left by connections that are gone, do not pus
   await deliver('alice', says('alice', 'last', 'still shown'));
   assert.equal(scope.messages.at(-1).text, 'still shown');
   assert.match(component, /\{#if rowsDropped\}<p class="chat-system">\{t\(dict, 'chat\.rowsDropped'\)\}/);
+});
+
+test('a member who is here keeps the rows a flooder passed on, also after leaving', async () => {
+  const { scope, deliver, fns } = inbox();
+  keepingRows(scope);
+  const from = (pk: string) => scope.messages.filter((msg: any) => msg.pk === pk).length;
+  const pass = (signer: string, id: string, via: string, text: string, origin = 'sync', createdAt = Date.now()) => {
+    const parsed = { ...JSON.parse(stampPayload(JSON.stringify(says(signer, id, text, { createdAt })), 'room')), _pk: signer };
+    return fns.processSigned(parsed, { fromHistory: true, origin, signer, via, signed: 'signed' });
+  };
+  const flood = async (name: string) => { for (let i = 0; i < 160; i++) await deliver('mallory', says('mallory', `${name}${i}`, 'x'.repeat(200_000))); };
+  await deliver('mallory', says('mallory', 'first', 'hi'));
+  for (let i = 0; i < 100; i++) await pass('alice', `old${i}`, 'mallory', 'x'.repeat(5_000), 'sync', Date.now() - 60_000);
+  await deliver('alice', says('alice', 'live', 'hi'));
+  await flood('m');
+  assert.equal(from('alice'), 101);
+  scope.connectionClients.depart('conn-alice');
+  await flood('n');
+  assert.equal(from('alice'), 101);
+
+  await deliver('alice', says('alice', 'back', 'newest'), undefined, 'conn-alice-2');
+  for (let i = 0; i < 90; i++) await pass('alice', `older${i}`, 'mallory', 'x'.repeat(200_000), 'sync', Date.now() - 600_000);
+  assert.ok(scope.messages.some((msg: any) => msg.text === 'newest'), 'her oldest rows go first, however late they arrive');
+  assert.ok(scope.messages.some((msg: any) => msg.id === own('alice', 'old0')));
+
+  for (let i = 0; i < 100; i++) await pass('carol', `c${i}`, 'mallory', 'x'.repeat(200_000));
+  assert.ok(from('carol') + from('mallory') <= ROW_MEMORY.perSender / 204_000, 'a signer nobody heard still counts for the member who brought it');
+  await pass('dave', 'd', 'local', 'kept here', 'local');
+  assert.equal(scope.sourceOf({ pk: 'dave', via: 'local' }), 'local');
+});
+
+test('keys left behind by a flooder who reconnects give way before a member who was here and left', async () => {
+  const { scope, deliver } = inbox();
+  keepingRows(scope);
+  const from = (pk: string) => scope.messages.filter((msg: any) => msg.pk === pk).length;
+  await deliver('bob', says('bob', 'x', 'here'));
+  for (let i = 0; i < 300; i++) await deliver('alice', says('alice', `a${i}`, 'x'.repeat(5_000)));
+  scope.connectionClients.depart('conn-alice');
+  const reconnecting = async (start: number, extra = {}) => {
+    for (let conn = start; conn < start + 60; conn++) {
+      for (let i = 0; i < 5; i++) await deliver(`guest${conn}`, says(`guest${conn}`, `x${i}`, 'x'.repeat(200_000), extra));
+      scope.connectionClients.depart(`conn-guest${conn}`);
+    }
+  };
+  await reconnecting(0, { createdAt: Date.now() - 3_600_000 });
+  assert.equal(from('alice'), 300);
+  assert.ok(scope.messages.reduce((sum: number, msg: any) => sum + rowCost(msg), 0) <= ROW_MEMORY.total);
+
+  scope.connectionClients.clear();
+  await deliver('bob', says('bob', 'y', 'here'), undefined, 'conn-bob-2');
+  await reconnecting(60);
+  assert.equal(from('alice'), 300, 'also once this browser itself has reconnected');
+  assert.equal(from('bob'), 2);
+});
+
+test('a full memory of who was here takes no new keys, so it forgets nobody', () => {
+  const clients = new ConnectionClients(256, 3);
+  for (const name of ['alice', 'bob', 'm1', 'm2']) { clients.heard(name, name); clients.depart(name); }
+  assert.deepEqual(['alice', 'bob', 'm1', 'm2'].map((name) => clients.firstHeard(name)), [0, 1, 2, Infinity]);
+  assert.deepEqual(['alice', 'm2'].map((name) => [clients.knows(name), clients.present(name)]), [[true, false], [false, false]]);
 });
 
 test('a message there is no room for is not counted as unread', async () => {

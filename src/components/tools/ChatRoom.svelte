@@ -5,7 +5,7 @@
   import { haptic } from '../../lib/haptics';
   import { Button, Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Progressbar, Sheet } from 'konsta/svelte';
   import {
-    CLOCK_SKEW_MS, PREVIEW_MEMORY, PreviewBudget, ROW_MEMORY, SEND_PREVIEW_REQUESTS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, PREVIEW_BACKLOG, AnswerQueue, BurnedIds, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler, RelayBudget,
+    CLOCK_SKEW_MS, PREVIEW_MEMORY, PreviewBudget, ROW_MEMORY, SEND_PREVIEW_REQUESTS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, PREVIEW_BACKLOG, AnswerQueue, BurnedIds, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler, RelayBudget, type AnswerLane,
     autoPreviewAllowed, claimedClient, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, previewTransferBytes, previewableImage, relayedContentOk, rowCost,
     screenSyncItems, signedTextOk, speaksForClient, stampPayload, syncPauseMs, validPayload,
   } from '../../lib/chatProtocol';
@@ -1201,13 +1201,24 @@
     return snippet;
   }
 
-  const sourceOf = (msg: Message) => msg.via ?? (msg.pk ? signerTag(msg.pk) : '');
-  const sourcePresent = (source: string) => source === 'local' || connectionClients.present(source);
+  // Who a row counts for. A signer who was here pays for its own rows, whoever passed them on, or the flood of whoever did
+  // would take them along. Signers nobody heard count for whoever brought them. Lines of the page itself have no source.
+  function sourceOf({ pk, via }: Pick<Message, 'pk' | 'via'>): string {
+    const signer = pk ? signerTag(pk) : '';
+    if (!signer || connectionClients.present(signer)) return signer;
+    if (via === 'local') return via;
+    return connectionClients.knows(signer) ? signer : via ?? signer;
+  }
+
+  const sourcePresent = (source: string) => !source || source === 'local' || source === signerTag(mySignerId) || connectionClients.present(source);
   let rowsDropped = false;
 
-  // Applies to what others make this page keep. The member's own messages stay.
+  // Applies to what others make this page keep. The member's own messages stay. Synced rows arrive after newer ones, so the
+  // oldest are told by time.
   function keepRows(rows: Message[]): Message[] {
-    const dropped = overflow(rows.filter((msg) => !msg.mine), sourceOf, rowCost, ROW_MEMORY, sourcePresent);
+    const dropped = overflow(
+      rows.filter((msg) => !msg.mine).sort((a, b) => a.time - b.time), sourceOf, rowCost, ROW_MEMORY, sourcePresent, (source) => connectionClients.firstHeard(source),
+    );
     if (!dropped.size) return rows;
     rowsDropped = true;
     for (const { id } of dropped) {
@@ -1926,21 +1937,21 @@
   }
 
   const relayBudget = new RelayBudget();
-  type Answer = { payload: () => Record<string, unknown>; run?: number };
+  type Answer = { payload: () => Record<string, unknown> | null; run?: number };
   const answers = new AnswerQueue<Answer>();
   const ANSWER_CHARS = 16_000;
-  const answering = new Set<'first' | 'answer'>();
+  const answering = new Set<AnswerLane>();
   let callRun = 0;
 
   // Whatever handles a message or a call signal answers through here and goes on at once. Waiting for the relay budget
   // there would let anyone who asks for enough answers hold up messages, departures and the key change after a leave.
-  function queueAnswer(kind: string, to: string, answer: Answer, lane: 'first' | 'answer' = 'answer') {
+  function queueAnswer(kind: string, to: string, answer: Answer, lane: AnswerLane = 'answer') {
     if (!cryptoKey || !connTag || ws?.readyState !== 1) return;
     answers.put(kind, to, answer, lane);
     void sendAnswers(lane);
   }
 
-  async function sendAnswers(lane: 'first' | 'answer') {
+  async function sendAnswers(lane: AnswerLane) {
     if (answering.has(lane)) return;
     answering.add(lane);
     try {
@@ -1951,7 +1962,10 @@
           continue;
         }
         const { payload, run } = answers.take(lane)!;
-        await sendEncryptedControl(payload(), true, () => run !== undefined && run !== callRun).catch(() => {});
+        const frame = payload();
+        if (!frame) continue;
+        if (lane === 'keys') relayBudget.noteKeys();
+        await sendEncryptedControl(frame, true, () => run !== undefined && run !== callRun).catch(() => {});
       }
     } finally {
       answering.delete(lane);
@@ -2007,7 +2021,10 @@
     const to = signal.to ?? '';
     // A new description already names the candidates found before it.
     if (signal.sdp) answers.drop(to, 'call ice');
-    const kind = `call ${signal.action}${signal.candidate ? ` ${signal.candidate.candidate}` : ''}`;
+    // A rotated media key is not in use yet, and the one before it still is. Their ids count up, so each takes the place of
+    // the one before those two.
+    const which = signal.action === 'media-key' ? ` ${signal.keyId! & 1}` : signal.candidate ? ` ${signal.candidate.sdpMid} ${signal.candidate.candidate}` : '';
+    const kind = `call ${signal.action}${which}`;
     queueAnswer(kind, to, { payload: () => payload, run: callRun }, rotated || (!to && signal.action !== 'presence') ? 'first' : 'answer');
   }
 
@@ -2561,8 +2578,22 @@
 
   function sendPresence(want = false) {
     queueAnswer(want ? 'want' : 'presence', '', {
-      payload: () => ({ type: 'presence', ...presenceFields(), ...(want ? { want: (fsSession?.wanted() ?? []).slice(0, 64) } : {}) }),
-    });
+      payload: () => {
+        const wanted = want ? (fsSession?.wanted() ?? []).slice(0, 64) : [];
+        return want && !wanted.length ? null : { type: 'presence', ...presenceFields(), ...(want ? { want: wanted } : {}) };
+      },
+    }, 'keys');
+  }
+
+  // The session keeps the grants, one frame for each chain, since a grant of a newer chain opens nothing sent under an older one.
+  function sendGrants() {
+    queueAnswer('fs-key', '', {
+      payload: () => {
+        const grants = fsSession?.takeGrants() ?? null;
+        if (fsSession?.grantsWaiting) sendGrants();
+        return grants;
+      },
+    }, 'keys');
   }
 
   function scheduleWant() {
@@ -2966,11 +2997,10 @@
       channel: channelId,
       self: { pk: roomIdentity!.publicKey, clientId },
       secret: fsSecret,
-      send: async (payload, to) => {
-        if (to) queueAnswer('fs-key', to, { payload: () => payload });
-        else await sendEncryptedControl(payload, true);
-      },
+      send: async (payload) => { await sendEncryptedControl(payload, true); },
+      grantsReady: () => sendGrants(),
       present: (signer) => connectionClients.present(signerTag(signer)),
+      firstHeard: (signer) => connectionClients.firstHeard(signerTag(signer)),
     });
     fsSecret.fill(0);
     if (destroyed) { cryptoKey = null; dropForwardSecrecy(); return; }
@@ -3461,7 +3491,7 @@
       return true;
     }
     if (parsed.type === 'member-event') {
-      if (!applyMemberEvent(id, parsed, signer, ctx.signed, fromHistory)) return true;
+      if (!applyMemberEvent(id, parsed, signer, ctx.signed, fromHistory, via)) return true;
       if (!ttl && ctx.signed && origin !== 'local' && keep) {
         void storeLocalSigned(`member-event:${id}`, ctx.signed, sentAt).catch(() => {});
       }
@@ -5830,7 +5860,7 @@
   const previewAborts = new Map<string, AbortController>();
   const previewBudget = new PreviewBudget();
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
-  type HeldPreview = { id: string; source: string; mine: boolean; bytes: number; url?: string };
+  type HeldPreview = { id: string; pk?: string; via?: string; mine: boolean; bytes: number; url?: string };
   const heldPreviews = new Map<string, HeldPreview>();
   let previewActive = 0;
   const previewWaiting: Array<() => void> = [];
@@ -5895,7 +5925,7 @@
 
   function trimPreviews() {
     const others = [...heldPreviews.values()].filter((held) => !held.mine && (!held.url || held.url !== lightbox?.url));
-    for (const { id } of overflow(others, (held) => held.source, (held) => held.bytes, PREVIEW_MEMORY, sourcePresent)) {
+    for (const { id } of overflow(others, (held) => sourceOf(held), (held) => held.bytes, PREVIEW_MEMORY, sourcePresent, (source) => connectionClients.firstHeard(source))) {
       releasePreview(id);
       const msg = messages.find((m) => m.id === id);
       if (msg) Object.assign(msg, { preview: undefined, previewState: 'failed' });
@@ -5949,7 +5979,7 @@
       const row = messages.find((m) => m.id === id) ?? msg;
       row.preview = preview;
       row.previewState = preview ? 'ready' : 'failed';
-      if (preview && data) heldPreviews.set(id, { id, source: sourceOf(row), mine: row.mine, bytes: data.length, url: preview.url });
+      if (preview && data) heldPreviews.set(id, { id, pk: row.pk, via: row.via, mine: row.mine, bytes: data.length, url: preview.url });
       trimPreviews();
       const pinned = stickToBottom;
       messages = messages;
@@ -6055,7 +6085,7 @@
     return signer;
   }
 
-  function applyMemberEvent(id: string, parsed: any, signer: string, signed?: string, fromHistory = false): boolean {
+  function applyMemberEvent(id: string, parsed: any, signer: string, signed?: string, fromHistory = false, via?: string): boolean {
     const described = describeMemberEvent(parsed, signer, fromHistory);
     if (!described) return false;
     // Members who notice the same change each announce it under an id of their own.
@@ -6066,7 +6096,7 @@
     if (recentMemberNotices.length > 64) recentMemberNotices.splice(0, recentMemberNotices.length - 64);
     const msg: Message = {
       id, ...described, sender: '', initials: parsed.kind === 'left' ? '←' : '→', color: 'var(--accent)',
-      mine: false, time: at, ttl: 0, remaining: 0, pk: signer,
+      mine: false, time: at, ttl: 0, remaining: 0, pk: signer, via,
       ...(signed ? { signed } : {}),
     };
     messages = keepRows([...messages, msg].sort((x, y) => x.time - y.time));
