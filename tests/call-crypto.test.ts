@@ -4,7 +4,7 @@ import {
   FRAME_TAG_BYTES, FRAME_TRAILER_BYTES, FrameKeyring, MediaKeySchedule, createCallKeyPair, createMediaKey, decryptFrame,
   deriveWrapKey, encryptFrame, frameIv, framePrefixLength, importFrameKey, isCallPublicKey, mediaKeyContext,
   hideVoiceActivity, readFrameHeader, safeVideoCodecs, unwrapMediaKey, wrapMediaKey,
-  MAX_CALL_CLIENTS, MAX_CALL_CLIENTS_PER_SIGNER, RateWindow, admitCallClient,
+  MAX_CALL_CLIENTS, MAX_CALL_CLIENTS_PER_SIGNER, MEDIA_KEY_ACTIVATE_DELAY_MS, MEDIA_KEY_ROTATE_DEBOUNCE_MS, RateWindow, admitCallClient, type MediaKey,
 } from '../src/lib/callCrypto';
 
 const frame = (length: number, seed = 1) => Uint8Array.from({ length }, (_, i) => (i * 31 + seed) & 0xff);
@@ -123,30 +123,75 @@ test('the sender key schedule activates the first key at once, delays rotations 
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     const activated: number[] = [];
-    const schedule = new MediaKeySchedule((key) => activated.push(key.id), 2000);
+    const rotated: MediaKey[] = [];
+    const schedule = new MediaKeySchedule((key) => activated.push(key.id), (key) => rotated.push(key));
     const first = schedule.start();
     assert.deepEqual(activated, [first.id]);
     const firstRaw = first.raw;
-    const second = schedule.rotate();
+    schedule.requestRotation();
+    schedule.requestRotation();
+    mock.timers.tick(MEDIA_KEY_ROTATE_DEBOUNCE_MS);
+    assert.equal(rotated.length, 1);
+    const second = rotated[0];
     assert.equal(second.id, (first.id + 1) & 0xff);
     assert.ok(firstRaw.every((byte) => byte === 0));
     assert.equal(schedule.latest, second);
+    const secondRaw = second.raw.slice();
     mock.timers.tick(1999);
     assert.deepEqual(activated, [first.id]);
-    const third = schedule.rotate();
-    mock.timers.tick(1999);
-    assert.deepEqual(activated, [first.id]);
+    schedule.requestRotation();
     mock.timers.tick(1);
-    assert.deepEqual(activated, [first.id, third.id]);
-    assert.notDeepEqual(third.raw, second.raw);
-    schedule.rotate();
+    assert.deepEqual(activated, [first.id, second.id], 'a later request does not hold back the key that is on its way');
+    assert.equal(rotated.length, 1);
+    mock.timers.tick(MEDIA_KEY_ROTATE_DEBOUNCE_MS);
+    const third = rotated[1];
+    assert.notDeepEqual(third.raw, secondRaw);
+    mock.timers.tick(2000);
+    assert.deepEqual(activated, [first.id, second.id, third.id]);
+    schedule.requestRotation();
+    mock.timers.tick(MEDIA_KEY_ROTATE_DEBOUNCE_MS);
+    schedule.requestRotation();
     schedule.wipe();
     mock.timers.tick(5000);
-    assert.deepEqual(activated, [first.id, third.id]);
+    assert.deepEqual(activated, [first.id, second.id, third.id]);
+    assert.equal(rotated.length, 3);
     assert.equal(schedule.latest, null);
     assert.equal(createMediaKey({ id: 255, raw: new Uint8Array(32) }).id, 0);
   } finally {
     mock.timers.reset();
+  }
+});
+
+test('members who come and go at any pace neither hold a key back nor leave a receiver without the one in use', async () => {
+  const frameKeys = await Promise.all(Array.from({ length: 256 }, (_, id) => importFrameKey(new Uint8Array(32), id)));
+  for (const every of [100, 249, 250, 251, 700, 1500, 1999, 2000, 2001, 2249, 2250, 2251, 3000]) {
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    try {
+      let active = -1;
+      let activations = 0;
+      let made = 0;
+      const madeAt = new Map<number, number>();
+      const ring = new FrameKeyring();
+      const receive = (key: MediaKey) => { made++; madeAt.set(key.id, Date.now()); ring.set('sender', frameKeys[key.id]); };
+      const schedule = new MediaKeySchedule((key) => { active = key.id; activations++; }, receive);
+      receive(schedule.start());
+      let retireBy = Infinity;
+      let leftAt = 0;
+      for (let ms = 0; ms < 20_000; ms += 1) {
+        if (ms % every === 0) {
+          schedule.requestRotation();
+          if (retireBy === Infinity) [leftAt, retireBy] = [Date.now(), Date.now() + 2 * MEDIA_KEY_ACTIVATE_DELAY_MS + MEDIA_KEY_ROTATE_DEBOUNCE_MS];
+        }
+        mock.timers.tick(1);
+        assert.ok(ring.get('sender', active), `the key in use is known, one change every ${every} ms`);
+        if (madeAt.get(active)! > leftAt) retireBy = Infinity;
+        assert.ok(Date.now() <= retireBy, 'a key from before the change is out of use in time');
+      }
+      assert.ok(activations >= 6);
+      assert.ok(made <= 10, 'the number of keys handed out stays small');
+    } finally {
+      mock.timers.reset();
+    }
   }
 });
 
@@ -215,7 +260,7 @@ test('a member joining after the key went out gets only a rotated key and cannot
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     const active: number[] = [];
-    const schedule = new MediaKeySchedule((key) => active.push(key.id), 2000);
+    const schedule = new MediaKeySchedule((key) => active.push(key.id));
     const first = schedule.start();
     const alone = schedule.admit();
     assert.equal(alone.rotate, false);
@@ -230,7 +275,9 @@ test('a member joining after the key went out gets only a rotated key and cannot
     const again = schedule.admit();
     assert.equal(again.ticket, late.ticket);
 
-    const second = schedule.rotate();
+    schedule.requestRotation();
+    mock.timers.tick(MEDIA_KEY_ROTATE_DEBOUNCE_MS);
+    const second = schedule.latest!;
     assert.equal(schedule.keyFor(late.ticket), second);
     assert.notEqual(second.id, first.id);
     const newcomerKey = await importFrameKey(second.raw.slice(), second.id);

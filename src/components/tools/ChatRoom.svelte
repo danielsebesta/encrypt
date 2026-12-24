@@ -5,9 +5,9 @@
   import { haptic } from '../../lib/haptics';
   import { Button, Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Progressbar, Sheet } from 'konsta/svelte';
   import {
-    CLOCK_SKEW_MS, PREVIEW_MEMORY, PreviewBudget, ROW_MEMORY, SEND_PREVIEW_REQUESTS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler,
+    CLOCK_SKEW_MS, PREVIEW_MEMORY, PreviewBudget, ROW_MEMORY, SEND_PREVIEW_REQUESTS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, BurnedIds, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler, RelayBudget,
     autoPreviewAllowed, claimedClient, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, previewTransferBytes, previewableImage, relayedContentOk, rowCost,
-    screenSyncItems, speaksForClient, stampPayload, syncPauseMs, trimBurns, validPayload,
+    screenSyncItems, speaksForClient, stampPayload, syncPauseMs, validPayload,
   } from '../../lib/chatProtocol';
   import {
     MEMBER_LEAVE_GRACE_MS,
@@ -101,7 +101,7 @@
   import ChatCall from './ChatCall.svelte';
   import { formatClock, validVoiceDuration, voicePeaks, voiceFileName, voiceTypeOf, type VoiceRecording } from '../../lib/voiceMessage';
   import { buildChatHistoryExport, chatHistoryExportJson, chatHistoryFileName } from '../../lib/chatHistoryExport';
-  import { MAX_OFFERS_PER_WINDOW, OFFER_WINDOW_MS, MediaKeySchedule, RateWindow, admitCallClient, createCallKeyPair, deriveWrapKey, isCallPublicKey, isMediaKeyId, mediaKeyContext, unwrapMediaKey, hideVoiceActivity, wrapMediaKey, type CallKeyPair } from '../../lib/callCrypto';
+  import { ANSWER_WINDOW_MS, MAX_GREETINGS_PER_WINDOW, MAX_JOINS_PER_WINDOW, MAX_KEY_REQUESTS_PER_WINDOW, MAX_OFFERS_PER_WINDOW, MediaKeySchedule, RateWindow, admitCallClient, createCallKeyPair, deriveWrapKey, isCallPublicKey, isMediaKeyId, mediaKeyContext, unwrapMediaKey, hideVoiceActivity, wrapMediaKey, type CallKeyPair, type MediaKey } from '../../lib/callCrypto';
   import { createKemKeyPair, kemOpen, kemSeal, validKemCiphertext, validKemKey, type KemKeyPair, type KemSeal } from '../../lib/hybridKem';
   import { CallFrameEncryption, frameTransformMode } from '../../lib/callTransform';
   import {
@@ -239,6 +239,8 @@
     fsSender?: string;
     conn?: string;
     signer?: string;
+    /** The member who passed on a synced item. */
+    via?: string;
   };
   type Signer = { id: string; ed: string };
 
@@ -834,8 +836,7 @@
   let outboxRestoredFor = '';
   let outboxPersistTimer: ReturnType<typeof setTimeout> | undefined;
   let outboxPersistEpoch = 0;
-  const burnedIds = new Set<string>();
-  const MAX_BURNED = 10_000;
+  const burnedIds = new BurnedIds();
   const pendingBurns = new Set<string>();
   const MAX_PENDING_BURNS = 2000;
   let burnLog: { target: string; signed: string }[] = [];
@@ -1076,18 +1077,18 @@
   const CALL_ID = `call:${roomId}`;
   const callPeerMap = new Map<string, CallPeer>();
   const pendingIce = new Map<string, RTCIceCandidateInit[]>();
-  const offerRate = new RateWindow(MAX_OFFERS_PER_WINDOW, OFFER_WINDOW_MS);
-  const deferredOffers = new Map<string, { signal: CallSignal; timer: ReturnType<typeof setTimeout> }>();
-  const MEDIA_KEY_ROTATE_DEBOUNCE_MS = 250;
+  const offerRate = new RateWindow(MAX_OFFERS_PER_WINDOW, ANSWER_WINDOW_MS);
+  const joinRate = new RateWindow(MAX_JOINS_PER_WINDOW, ANSWER_WINDOW_MS);
+  const keyRate = new RateWindow(MAX_KEY_REQUESTS_PER_WINDOW, ANSWER_WINDOW_MS);
+  const greetingRate = new RateWindow(MAX_GREETINGS_PER_WINDOW, ANSWER_WINDOW_MS);
+  const deferredSignals = new Map<string, { signal: CallSignal; timer: ReturnType<typeof setTimeout> }>();
   const MEDIA_KEY_REQUEST_MS = 2000;
   let frameCrypto: CallFrameEncryption | null = null;
   let callKeyPair: CallKeyPair | null = null;
   let callKem: KemKeyPair | null = null;
   let mediaKeys: MediaKeySchedule | null = null;
-  let mediaKeyRotateTimer: ReturnType<typeof setTimeout> | undefined;
   const mediaKeySenders = new Set<string>();
   const mediaKeyRequestedAt = new Map<string, number>();
-  const mediaKeySharedAt = new Map<string, number>();
   let lastRelayDebugKey = '';
   let localAudioMonitor: AudioLevelMonitor | null = null;
   const peerAudioMonitors = new Map<string, AudioLevelMonitor>();
@@ -1841,12 +1842,22 @@
     return iceServers;
   }
 
-  async function sendEncryptedControl(payload: Record<string, unknown>) {
-    if (!cryptoKey || !ws || ws.readyState !== 1 || !connTag) return;
+  const relayBudget = new RelayBudget();
+
+  // Most of these answer other members, who could otherwise make this one send until the relay closes its connection.
+  async function sendEncryptedControl(payload: Record<string, unknown>, urgent = false): Promise<number> {
+    if (!cryptoKey || !ws || ws.readyState !== 1 || !connTag) return 0;
     const conn = connTag;
     const encrypted = await encryptMessage(cryptoKey, JSON.stringify({ ...payload, conn }));
-    if (connTag !== conn) return;
-    ws.send(JSON.stringify({ type: 'message', payload: encrypted, id: genId() }));
+    if (connTag !== conn) return 0;
+    const frame = JSON.stringify({ type: 'message', payload: encrypted, id: genId() });
+    for (let wait = 0; !urgent && (wait = relayBudget.wait(frame.length)) > 0;) {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      if (connTag !== conn) return 0;
+    }
+    relayBudget.note(frame.length);
+    ws.send(frame);
+    return frame.length;
   }
 
   async function sendCallSignal(partial: Partial<CallSignal>) {
@@ -1875,7 +1886,7 @@
       video: signal.video,
       screen: signal.screen,
     });
-    await sendEncryptedControl(signal as unknown as Record<string, unknown>);
+    await sendEncryptedControl(signal as unknown as Record<string, unknown>, signal.action === 'leave');
   }
 
   // Media keys travel inside the room channel and are sealed again for one recipient, so room members outside the call,
@@ -1945,15 +1956,13 @@
   // Whoever stays after someone leaves moves to a fresh key, so the one who left cannot read what follows, and a newcomer
   // gets only a key made after it joined, so it cannot read what came before.
   function scheduleMediaKeyRotation() {
-    if (!callActive || mediaKeyRotateTimer) return;
-    mediaKeyRotateTimer = setTimeout(() => {
-      mediaKeyRotateTimer = undefined;
-      if (!callActive || !mediaKeys) return;
-      const key = mediaKeys.rotate();
-      if (callPeerMap.size) mediaKeys.markShared();
-      callDebug('media key rotated', { keyId: key.id, peers: callPeerMap.size });
-      for (const peer of callPeerMap.values()) void shareMediaKey(peer.id);
-    }, MEDIA_KEY_ROTATE_DEBOUNCE_MS);
+    if (callActive) mediaKeys?.requestRotation();
+  }
+
+  function mediaKeyRotated(key: MediaKey) {
+    if (callPeerMap.size) mediaKeys?.markShared();
+    callDebug('media key rotated', { keyId: key.id, peers: callPeerMap.size });
+    for (const peer of callPeerMap.values()) void shareMediaKey(peer.id);
   }
 
   function failCallEncryption() {
@@ -2078,7 +2087,7 @@
 
   function trimLocalHistory(items: LocalHistoryEnvelope[]): LocalHistoryEnvelope[] {
     return [
-      ...trimBurns(items.filter(isBurnRecord), (item) => item.id, LIVE_SYNC_BURNS),
+      ...burnedIds.trim(items.filter(isBurnRecord), (item) => burnedIds.sourcesOf(item.id.slice(BURN_RECORD_PREFIX.length)), LIVE_SYNC_BURNS),
       ...items.filter((item) => !isBurnRecord(item)).slice(-LOCAL_HISTORY_LIMIT),
     ];
   }
@@ -2218,7 +2227,9 @@
   function transmit(wire: string, id: string, createdAt: number): boolean {
     if (netOffline || !ws || ws.readyState !== 1 || !joinedRoom) return false;
     try {
-      ws.send(JSON.stringify({ type: 'message', payload: wire, id: idNonce(id), createdAt }));
+      const frame = JSON.stringify({ type: 'message', payload: wire, id: idNonce(id), createdAt });
+      relayBudget.note(frame.length);
+      ws.send(frame);
       return true;
     } catch {
       return false;
@@ -2227,6 +2238,7 @@
 
   let outbox: ChatPayload[] = [];
   let outboxFlush = false;
+  let flushAgain = false;
 
   const SLOW_SEND_MS = 1500;
   const ACK_TIMEOUT_MS = 12000;
@@ -2315,7 +2327,8 @@
   }
 
   async function flushOutbox() {
-    if (outboxFlush || (!outbox.length && !fileOutbox.length)) return;
+    if (outboxFlush) { flushAgain = true; return; }
+    if (!outbox.length && !fileOutbox.length) return;
     if (!cryptoKey || !ws || ws.readyState !== 1 || !joinedRoom) return;
     if (roomConfig.mode === 'live' && !fsSession) return;
     outboxFlush = true;
@@ -2360,6 +2373,10 @@
       }
     } finally {
       outboxFlush = false;
+      if (flushAgain) {
+        flushAgain = false;
+        void flushOutbox();
+      }
     }
   }
 
@@ -2442,7 +2459,7 @@
     pendingIce.delete(gone);
     mediaKeySenders.delete(gone);
     frameCrypto?.dropPeer(gone);
-    clearDeferredOffer(gone);
+    clearDeferredSignal(gone);
     if (callActive) {
       if (callPeerMap.has(gone)) removeCallPeer(gone);
       else scheduleMediaKeyRotation();
@@ -2482,8 +2499,8 @@
     const stillThere = () => fsSession === session && ws === socket && socket?.readyState === 1 && Boolean(liveClients.get(member.pk)?.has(member.clientId));
     for (const batch of [...planSyncBatches(burnLog.map((entry) => entry.signed)), ...planSyncBatches(items)]) {
       if (!stillThere()) return;
-      await sendEncryptedControl(await session.sealSync(member, batch));
-      await new Promise((resolve) => setTimeout(resolve, syncPauseMs(batch)));
+      const sent = await sendEncryptedControl(await session.sealSync(member, batch));
+      await new Promise((resolve) => setTimeout(resolve, syncPauseMs(sent)));
     }
   }
 
@@ -2492,17 +2509,17 @@
     const items = await fsSession.openSync(signer, payload);
     if (!items) return;
     if (!syncInbox.take(signer, items.length)) return;
-    if (!(await applyLiveHistorySync(items))) syncInbox.reject(signer);
+    if (!(await applyLiveHistorySync(items, signerTag(signer)))) syncInbox.reject(signer);
   }
 
-  async function applyLiveHistorySync(items: string[]): Promise<boolean> {
+  async function applyLiveHistorySync(items: string[], via: string): Promise<boolean> {
     const screened = await screenSyncItems(items, channelId, (value) => seenMessageIds.has(seenKey(String(value._pk), String(value.id))));
     if (!screened) return false;
     const before = messages.length;
     screened.sort((a, b) => Number(b.value.type === 'message-burn') - Number(a.value.type === 'message-burn'));
     for (const { value, signer, signed } of screened) {
       try {
-        await processSigned(value, { fromHistory: true, origin: 'sync', signed, signer });
+        await processSigned(value, { fromHistory: true, origin: 'sync', signed, signer, via });
       } catch {}
     }
     if (messages.length !== before) {
@@ -2812,7 +2829,7 @@
       channel: channelId,
       self: { pk: roomIdentity!.publicKey, clientId },
       secret: fsSecret,
-      send: (payload) => sendEncryptedControl(payload),
+      send: async (payload) => { await sendEncryptedControl(payload); },
     });
     fsSecret.fill(0);
     try { localStorage.setItem(`${MODE_PREFIX}${channelId}`, configStamp(config)); } catch {}
@@ -2921,6 +2938,7 @@
     ws.addEventListener('open', async () => {
       connected = true;
       connTag = '';
+      relayBudget.clear();
       const tagged = new Promise<void>((resolve) => { onConnTag = resolve; });
       recordServerLatencySample(serverConnectStartedAt);
       if (opened) {
@@ -3194,16 +3212,17 @@
 
     if (parsed.type === 'verify') {
       if (fromHistory) return true;
-      if (typeof parsed.challenge === 'string') await sendEncryptedControl({ type: 'verify-ack', challenge: parsed.challenge, ...presenceFields() });
+      const answer = !greetingRate.take(signer);
+      if (answer && typeof parsed.challenge === 'string') await sendEncryptedControl({ type: 'verify-ack', challenge: parsed.challenge, ...presenceFields() });
       passwordConfirmed = true;
-      if (callActive) void sendCallSignal({ action: 'presence' });
+      if (answer && callActive) void sendCallSignal({ action: 'presence' });
       const joiner = senderInfo(parsed);
       addOnlineUser(joiner);
       noteMember(signer, joiner);
       clientArrived(signer, parsed.clientId);
       syncInbox.expect(signer);
       const member = fsMember(parsed, signer);
-      if (fsSession && member) {
+      if (answer && fsSession && member) {
         await fsSession.memberJoined(member);
         liveSync.request(member);
       }
@@ -3293,12 +3312,12 @@
       return true;
     }
     if (parsed.type === 'message-burn') {
-      applyBurn(parsed.target, signer, ctx.signed, sentAt, origin === 'local');
+      applyBurn(parsed.target, signer, ctx.signed, sentAt, origin === 'local' ? 'local' : ctx.via);
       return true;
     }
     const once = parsed.once === true;
     if (wasBurned(id, once)) {
-      noteBurned(id);
+      noteBurned(id, signerTag(signer));
       forgetLocalMessage(id);
       return true;
     }
@@ -3560,23 +3579,23 @@
   const seenKey = (signer: string, id: string) => `${signer}\n${id}`;
   const cancelled = (id: string) => burnedIds.has(id);
 
-  function noteBurned(id: string) {
-    burnedIds.add(id);
-    while (burnedIds.size > MAX_BURNED) burnedIds.delete(burnedIds.values().next().value!);
+  function noteBurned(id: string, source = signerTag(mySignerId)) {
+    if (!burnedIds.has(id)) burnedIds.add(id, source);
   }
 
   // Outlives a reload, since a relay may repeat a message and history sync offers old ones again. Entries are the id, the
-  // time it may be forgotten (0 for never) and whether the relay has yet to confirm this member's own burn.
+  // time it may be forgotten (0 for never), whether the relay has yet to confirm this member's own burn, and who it was heard from.
   const BURNED_PREFIX = 'encrypt.click:chat-burned:';
   const MAX_STORED_BURNS = 2000;
-  type StoredBurn = [id: string, until: number, owed: 0 | 1];
+  type StoredBurn = [id: string, until: number, owed: 0 | 1, sources: string[]];
 
   function readBurned(room: string): StoredBurn[] {
     try {
       const parsed = JSON.parse(localStorage.getItem(`${BURNED_PREFIX}${room}`) || '[]');
       const now = Date.now();
       return Array.isArray(parsed)
-        ? parsed.filter((entry): entry is StoredBurn => Array.isArray(entry) && validMessageRef(entry[0]) && (entry[1] === 0 || entry[1] > now))
+        ? parsed.filter((entry): entry is StoredBurn => Array.isArray(entry) && validMessageRef(entry[0]) && (entry[1] === 0 || entry[1] > now) &&
+          Array.isArray(entry[3]) && entry[3].length > 0 && entry[3].every((source: unknown) => typeof source === 'string'))
         : [];
     } catch {
       return [];
@@ -3584,16 +3603,19 @@
   }
 
   function loadBurned(room: string) {
-    for (const [id] of readBurned(room)) noteBurned(id);
+    for (const [id, , , sources] of readBurned(room)) for (const source of sources) burnedIds.add(id, source);
   }
 
-  function rememberBurned(id: string, lasting: boolean, owed?: boolean) {
+  /** Without `lasting`, a burn that is already remembered keeps its time. */
+  function rememberBurned(id: string, lasting?: boolean, owed?: boolean) {
     if (!trustRoom || isWipeInProgress()) return;
     const entries = readBurned(trustRoom);
     const known = entries.find((entry) => entry[0] === id);
-    const until = lasting || known?.[1] === 0 ? 0 : Date.now() + MESSAGE_MAX_AGE_MS + CLOCK_SKEW_MS;
-    const next: StoredBurn = [id, until, (owed ?? known?.[2] === 1) ? 1 : 0];
-    const kept = trimBurns([...entries.filter((entry) => entry !== known), next], (entry) => entry[0], MAX_STORED_BURNS);
+    const until = known && (lasting === undefined || known[1] === 0) ? known[1]
+      : lasting ?? burnLasts() ? 0 : Date.now() + MESSAGE_MAX_AGE_MS + CLOCK_SKEW_MS;
+    const sources = burnedIds.sourcesOf(id);
+    const next: StoredBurn = [id, until, (owed ?? known?.[2] === 1) ? 1 : 0, sources.length ? sources : [signerTag(mySignerId)]];
+    const kept = burnedIds.trim([...entries.filter((entry) => entry !== known), next], (entry) => entry[3], MAX_STORED_BURNS);
     try { localStorage.setItem(`${BURNED_PREFIX}${trustRoom}`, JSON.stringify(kept)); } catch {}
   }
 
@@ -3607,7 +3629,7 @@
   }
 
   // An id names its author, so an author's burn counts even before the message arrives. A view-once message may be consumed by whoever opens it.
-  function applyBurn(target: string, signer: string, signed?: string, createdAt = Date.now(), stored = false) {
+  function applyBurn(target: string, signer: string, signed?: string, createdAt = Date.now(), via = signerTag(signer)) {
     const hit = messages.find((msg) => msg.id === target);
     const byAuthor = ownsId(signer, target);
     if (!byAuthor && !hit?.once) {
@@ -3616,15 +3638,18 @@
       if (pendingBurns.size > MAX_PENDING_BURNS) pendingBurns.delete(pendingBurns.values().next().value!);
       return;
     }
-    const repeated = !hit && burnedIds.has(target);
+    const known = burnedIds.has(target);
+    const stored = via === 'local';
+    const learnt = !(stored && known) && burnedIds.add(target, via);
     if (byAuthor && signed && burnLasts(hit)) keepBurn(target, signed, createdAt, stored);
-    if (!repeated) removeBurnedMessage(target);
+    if (hit || !known) removeBurnedMessage(target);
+    else if (learnt) rememberBurned(target);
   }
 
   // Kept signed, so members who were away for the burn, and members who join later, get it with the history.
   function keepBurn(target: string, signed: string, createdAt: number, stored = false) {
     if (burnLog.some((entry) => entry.target === target)) return;
-    burnLog = trimBurns([...burnLog, { target, signed }], (entry) => entry.target, LIVE_SYNC_BURNS);
+    burnLog = burnedIds.trim([...burnLog, { target, signed }], (entry) => burnedIds.sourcesOf(entry.target), LIVE_SYNC_BURNS);
     if (!stored) void storeLocalSigned(`${BURN_RECORD_PREFIX}${target}`, signed, createdAt).catch(() => {});
   }
 
@@ -4222,6 +4247,7 @@
       uploading = false;
       uploadSnap = null;
       uploadMeter.reset();
+      if (!queued && fileOutbox.length) void flushOutbox();
     }
   }
 
@@ -4305,7 +4331,9 @@
   async function sendTypingState(stop: boolean) {
     if (!ws || !connected || !cryptoKey || ws.readyState !== 1) return;
     const payload = await encryptMessage(cryptoKey, JSON.stringify({ type: 'typing', alias: aliasWire(alias), nick: nickname || undefined, ...(stop ? { stop: true } : {}) }));
-    ws?.send(JSON.stringify({ type: 'message', payload, id: genId() }));
+    const frame = JSON.stringify({ type: 'message', payload, id: genId() });
+    relayBudget.note(frame.length);
+    ws?.send(frame);
   }
   async function handleTyping() {
     if (!ws || !connected || !cryptoKey) return;
@@ -4509,11 +4537,10 @@
   }
 
   function removeCallPeer(peerId: string) {
-    clearDeferredOffer(peerId);
+    clearDeferredSignal(peerId);
     frameCrypto?.dropPeer(peerId);
     mediaKeySenders.delete(peerId);
     mediaKeyRequestedAt.delete(peerId);
-    mediaKeySharedAt.delete(peerId);
     const peer = callPeerMap.get(peerId);
     if (!peer) return;
     clearPeerRestart(peer);
@@ -4765,30 +4792,50 @@
     }
   }
 
-  function clearDeferredOffer(peerId: string) {
-    clearTimeout(deferredOffers.get(peerId)?.timer);
-    deferredOffers.delete(peerId);
+  function clearDeferredSignal(peerId: string) {
+    clearTimeout(deferredSignals.get(peerId)?.timer);
+    deferredSignals.delete(peerId);
   }
 
-  // Each offer costs a renegotiation, so a member gets only so many in a while. The newest one over the limit waits.
-  async function takeOffer(signal: CallSignal) {
-    const wait = offerRate.take(signal.from);
+  async function answerJoin(signal: CallSignal) {
+    if (!callPeerMap.has(signal.from) && callPeerMap.size >= MAX_CALL_PEERS) return;
+    const who = senderInfo(signal);
+    const peer = ensureCallPeer(signal.from, who.name, who.color, who.alias);
+    notePeerMediaKeys(peer, signal);
+    peer.muted = signal.audio === false;
+    peer.cameraOff = signal.video === false;
+    peer.screenSharing = signal.screen === true;
+    syncCallPeers();
+
+    if (!signal.reply && clientId > signal.from) {
+      await sendCallSignal({ action: 'join', to: signal.from, reply: true });
+    }
+    // The offer goes first: a media key is accepted only from a peer that already exists on the other side.
+    if (clientId < signal.from) await createAndSendOffer(peer);
+    await shareMediaKey(peer.id);
+  }
+
+  // Each offer costs a renegotiation and each join a new connection with several frames to send, so a signer gets only so
+  // many in a while, whichever ids it uses. The newest one over the limit waits.
+  async function takeSignal(signal: CallSignal) {
+    const join = signal.action === 'join';
+    const wait = (join ? joinRate : offerRate).take(idTag(signal.from));
     if (!wait) {
-      clearDeferredOffer(signal.from);
-      await answerOffer(signal);
+      clearDeferredSignal(signal.from);
+      await (join ? answerJoin(signal) : answerOffer(signal));
       return;
     }
-    const held = deferredOffers.get(signal.from);
+    const held = deferredSignals.get(signal.from);
     if (held) {
       held.signal = signal;
       return;
     }
     const timer = setTimeout(() => {
-      const next = deferredOffers.get(signal.from)?.signal;
-      deferredOffers.delete(signal.from);
-      if (next) callSignals = callSignals.then(() => (callActive ? takeOffer(next) : undefined)).catch(() => {});
+      const next = deferredSignals.get(signal.from)?.signal;
+      deferredSignals.delete(signal.from);
+      if (next) callSignals = callSignals.then(() => (callActive ? takeSignal(next) : undefined)).catch(() => {});
     }, wait);
-    deferredOffers.set(signal.from, { signal, timer });
+    deferredSignals.set(signal.from, { signal, timer });
   }
 
   async function handleCallSignal(signal: CallSignal, signer: string) {
@@ -4830,21 +4877,7 @@
         showActiveCallNotice();
         return;
       }
-      if (!callPeerMap.has(signal.from) && callPeerMap.size >= MAX_CALL_PEERS) return;
-
-      const peer = ensureCallPeer(signal.from, senderInfo(signal).name, senderInfo(signal).color, senderInfo(signal).alias);
-      notePeerMediaKeys(peer, signal);
-      peer.muted = signal.audio === false;
-      peer.cameraOff = signal.video === false;
-      peer.screenSharing = signal.screen === true;
-      syncCallPeers();
-
-      if (!signal.reply && clientId > signal.from) {
-        await sendCallSignal({ action: 'join', to: signal.from, reply: true });
-      }
-      // The offer goes first: a media key is accepted only from a peer that already exists on the other side.
-      if (clientId < signal.from) await createAndSendOffer(peer);
-      await shareMediaKey(peer.id);
+      await takeSignal(signal);
       return;
     }
 
@@ -4863,7 +4896,7 @@
     if (!callPeerMap.has(signal.from) && callPeerMap.size >= MAX_CALL_PEERS) return;
 
     const known = callPeerMap.get(signal.from);
-    if (known && signal.action !== 'offer' && notePeerMediaKeys(known, signal)) void shareMediaKey(known.id);
+    if (known && signal.action !== 'offer' && notePeerMediaKeys(known, signal) && !keyRate.take(idTag(signal.from))) void shareMediaKey(known.id);
 
     if (signal.action === 'media-key') {
       await acceptMediaKey(signal);
@@ -4871,15 +4904,12 @@
     }
 
     if (signal.action === 'media-key-request') {
-      const now = Date.now();
-      if (!known || now - (mediaKeySharedAt.get(signal.from) ?? 0) < MEDIA_KEY_REQUEST_MS / 2) return;
-      mediaKeySharedAt.set(signal.from, now);
-      await shareMediaKey(signal.from);
+      if (known && !keyRate.take(idTag(signal.from))) await shareMediaKey(signal.from);
       return;
     }
 
     if (signal.action === 'offer') {
-      await takeOffer(signal);
+      await takeSignal(signal);
       return;
     }
 
@@ -5157,7 +5187,7 @@
       } catch {
         throw new Error(t(dict, 'chat.callE2eeFailed'));
       }
-      mediaKeys = new MediaKeySchedule((key) => frameCrypto?.setSendKey(key));
+      mediaKeys = new MediaKeySchedule((key) => frameCrypto?.setSendKey(key), mediaKeyRotated);
       mediaKeys.start();
       localStream = new MediaStream();
       micMuted = true;
@@ -5218,10 +5248,8 @@
     }
     callPeerMap.clear();
     pendingIce.clear();
-    for (const peerId of [...deferredOffers.keys()]) clearDeferredOffer(peerId);
-    offerRate.clear();
-    clearTimeout(mediaKeyRotateTimer);
-    mediaKeyRotateTimer = undefined;
+    for (const peerId of [...deferredSignals.keys()]) clearDeferredSignal(peerId);
+    for (const rate of [offerRate, joinRate, keyRate]) rate.clear();
     mediaKeys?.wipe();
     mediaKeys = null;
     frameCrypto?.close();
@@ -5231,7 +5259,6 @@
     callKem = null;
     mediaKeySenders.clear();
     mediaKeyRequestedAt.clear();
-    mediaKeySharedAt.clear();
     callPeers = [];
     stopAllAudioMonitors();
     stopRelayStatsMonitor();

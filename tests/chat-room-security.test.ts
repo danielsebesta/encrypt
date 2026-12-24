@@ -5,10 +5,10 @@ import ts from 'typescript';
 import {
   AUTO_PREVIEW_DOWNLOAD_BYTES, CLOCK_SKEW_MS, PREVIEW_MEMORY, PreviewBudget, ROW_MEMORY, SEND_PREVIEW_REQUESTS, previewTransferBytes, rowCost, ConnectionClients, JoinChallenge, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, LiveSyncInbox, MESSAGE_MAX_AGE_MS, autoPreviewAllowed,
   claimedClient, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, relayedContentOk, previewableImage, screenSyncItems, speaksForClient, stampPayload,
-  trimBurns, validPayload,
+  BurnedIds, RelayBudget, validPayload,
 } from '../src/lib/chatProtocol';
 import { generateSigningIdentity, idNonce, idTag, ownedId, ownsId, signPayload, signerTag } from '../src/lib/roomSignature';
-import { MAX_OFFERS_PER_WINDOW, OFFER_WINDOW_MS, RateWindow, admitCallClient } from '../src/lib/callCrypto';
+import { ANSWER_WINDOW_MS, MAX_GREETINGS_PER_WINDOW, MAX_JOINS_PER_WINDOW, MAX_KEY_REQUESTS_PER_WINDOW, MAX_OFFERS_PER_WINDOW, MediaKeySchedule, RateWindow, admitCallClient } from '../src/lib/callCrypto';
 import { newPresenceState, presenceDeparture } from '../src/lib/chatPresence';
 import { CappedSet, ReplayWindow, accessChannel, overflow } from '../src/lib/roomAccess';
 import { beginWipeEpoch, endWipeEpoch, getWipeEpoch, isWipeInProgress, wipedSince } from '../src/lib/appWipe';
@@ -78,7 +78,7 @@ const BURNS = [
 ];
 const HISTORY = ['BURN_RECORD_PREFIX', 'isBurnRecord', 'trimLocalHistory', 'readLocalHistory', 'writeLocalHistory', 'storeLocalSigned', 'forgetLocalMessage'];
 const burnScope = () => ({
-  burnedIds: new Set<string>(), MAX_BURNED: 100, pendingBurns: new Set<string>(), burnLog: [] as any[], trimBurns, LIVE_SYNC_BURNS, BURN_RECORD_PREFIX: 'burn:',
+  burnedIds: new BurnedIds(100), pendingBurns: new Set<string>(), burnLog: [] as any[], signerTag, mySignerId: 'me', LIVE_SYNC_BURNS, BURN_RECORD_PREFIX: 'burn:',
   localStorage: memoryStorage(), trustRoom: 'trust', isWipeInProgress, MESSAGE_MAX_AGE_MS, CLOCK_SKEW_MS, ownsId, validMessageRef,
   shouldKeepParticipantHistory: () => true,
 });
@@ -91,7 +91,7 @@ function inbox() {
     seenMessageIds: new Set(), previewAborts: new Map(), messages: [], ...burnScope(), MAX_PENDING_BURNS: 3, mySignerId: 'me', roomIdentity: { publicKey: 'me' },
     fsSession: null, burnConfirmMsg: null, roomConfig: { mode: 'live' }, roomTtl: 0, trusted: new Set(['alice', 'me']),
     reactionBook: { forget: noop }, reactions: [] as unknown[], onlineUsers: [], trustTable: {}, typers: [],
-    callSignals: Promise.resolve(), handled: [] as string[],
+    callSignals: Promise.resolve(), handled: [] as string[], greetingRate: new RateWindow(MAX_GREETINGS_PER_WINDOW, ANSWER_WINDOW_MS),
     getRoomTtlSeconds: () => scope.roomTtl,
     authenticate: async (value: any) => ({ id: value._pk, ed: value._pk }),
     sha256B64url: async (text: string) => text,
@@ -389,7 +389,7 @@ test('control frames carry the tag of the connection they leave on', async () =>
   const sent: any[] = [];
   const sealing = gate();
   const scope: any = {
-    cryptoKey: {}, connTag: '', onConnTag: noop, genId: () => hex('nonce'),
+    cryptoKey: {}, connTag: '', onConnTag: noop, genId: () => hex('nonce'), relayBudget: new RelayBudget(),
     ws: { readyState: 1, send: (text: string) => sent.push(JSON.parse(JSON.parse(text).payload)) },
     encryptMessage: async (_key: unknown, text: string) => { await sealing.wait; return text; },
   };
@@ -416,7 +416,7 @@ test('nothing is announced on a connection before its tag is known', async () =>
     channelId: 'c', cryptoKey: {}, fsSession: null, ws: null, verifying: false, serverConnectStartedAt: 0, connected: false, joinedRoom: true, connTag: '', onConnTag: noop,
     inbound: Promise.resolve(), heartbeatInterval: undefined, setInterval: () => 0, callActive: false, serverLatencyMs: null, recordServerLatencySample: noop,
     scheduleMediaKeyRotation: noop, sendServerPing: noop, restartDisconnectedPeers: noop, flushOutbox: noop, requeueInflight: noop, noteSocketGone: noop,
-    resetPresence: noop, updateServerQuality: noop, handleServerMessage: noop, announceJoined: async () => { announced.push(scope.connTag); },
+    relayBudget: new RelayBudget(), resetPresence: noop, updateServerQuality: noop, handleServerMessage: noop, announceJoined: async () => { announced.push(scope.connTag); },
   };
   load(['connectWs', 'readConnTag'], scope).connectWs();
   for (const tag of ['one', 'two']) {
@@ -454,7 +454,7 @@ test('the relay sees no part of an id that names its signer', () => {
   const sent: any[] = [];
   const acked: string[] = [];
   const scope: any = {
-    netOffline: false, joinedRoom: true, idNonce, ownedId, mySignerId: 'alice', onRelayAck: (id: string) => acked.push(id),
+    netOffline: false, joinedRoom: true, idNonce, ownedId, relayBudget: new RelayBudget(), mySignerId: 'alice', onRelayAck: (id: string) => acked.push(id),
     ws: { readyState: 1, send: (text: string) => sent.push(JSON.parse(text)) },
   };
   const { transmit, handleServerMessage } = load(['transmit', 'handleServerMessage'], scope);
@@ -667,7 +667,7 @@ function sender() {
   const building = new Map<string, Promise<void>>();
   const scope: any = {
     ...burnScope(), mySignerId: 'me', outbox: [], fileOutbox: [], failedPayloads: new Map(), inflight: new Map(),
-    sendTries: new Map(), outboxFlush: false, cryptoKey: {}, ws: { readyState: 1 }, joinedRoom: true, netOffline: false, relayAcks: false,
+    sendTries: new Map(), outboxFlush: false, flushAgain: false, cryptoKey: {}, ws: { readyState: 1 }, joinedRoom: true, netOffline: false, relayAcks: false,
     roomConfig: { mode: 'live' }, fsSession: {}, messages: [], sessionStorage: storage, roomId: 'r', channelId: 'c', outboxRestoredFor: 'c',
     outboxPersistTimer: undefined, outboxWrite: Promise.resolve(), writeSealedOutbox, getWipeEpoch,
     sealMessage: async (_key: unknown, text: string) => text, storeLocalSigned: async () => {},
@@ -763,8 +763,8 @@ async function historyMember(identity?: Awaited<ReturnType<typeof generateSignin
     await fns.sendLiveHistorySync({ pk: 'peer', clientId: 'id' });
     await other.take(scope.batches);
   };
-  const take = async (batches: string[][]) => {
-    for (const batch of batches) assert.equal(await fns.applyLiveHistorySync(batch), true);
+  const take = async (batches: string[][], via = 'peer') => {
+    for (const batch of batches) assert.equal(await fns.applyLiveHistorySync(batch, via), true);
     await settled();
   };
   const sign = (value: Record<string, unknown>) => signPayload(me, stampPayload(JSON.stringify(value), 'room'));
@@ -828,10 +828,72 @@ test('a burned message with a timer is remembered for a day and never passed on'
   assert.deepEqual(scope.burnLog.map((entry: any) => entry.target), [own('alice', 'plain')]);
 });
 
-test('one member burning made-up messages does not push out what others deleted', () => {
-  const ids = [own('alice', 'a'), ...Array.from({ length: 6 }, (_, i) => own('mallory', `m${i}`)), own('bob', 'b')];
-  const kept = trimBurns(ids, (id) => id, 4);
-  assert.deepEqual(kept, [own('alice', 'a'), own('mallory', 'm4'), own('mallory', 'm5'), own('bob', 'b')]);
+test('a burn that newcomers would refuse is never kept, so history still reaches them', async () => {
+  const [author, mallory, bob, newcomer] = await Promise.all([historyMember(), historyMember(), historyMember(), historyMember()]);
+  const mine = own(author.me.publicKey, 'x');
+  await bob.receive(await author.sign({ type: 'chat-message', id: mine, text: 'hello' }));
+  const odd = [{ ttl: 60 }, { ttl: 0 }, { text: 'x'.repeat(200_000) }, { file: null }, { note: 1 }, { _pad: '0'.repeat(65_536) }];
+  for (const [i, extra] of [...odd, ...odd].entries()) {
+    await bob.receive(await mallory.sign({ type: 'message-burn', id: own(mallory.me.publicKey, `b${i}`), target: own(mallory.me.publicKey, `t${i}`), ...extra }));
+  }
+  assert.deepEqual(bob.scope.burnLog, []);
+  assert.equal(bob.scope.burnedIds.size, 0);
+  const back = await bob.reload();
+  const gone = own(author.me.publicKey, 'gone');
+  await back.receive(await author.sign({ type: 'message-burn', id: own(author.me.publicKey, 'b'), target: gone }));
+  await back.syncTo(newcomer);
+  assert.deepEqual(newcomer.texts(), ['hello']);
+  assert.ok(newcomer.scope.burnedIds.has(gone));
+});
+
+test('a flood of burns under made-up keys does not bring a deleted message back', async () => {
+  const [author, bob, carol, away] = await Promise.all([historyMember(), historyMember(), historyMember(), historyMember()]);
+  const target = own(author.me.publicKey, 'x');
+  const original = await author.sign({ type: 'chat-message', id: target, text: 'secret' });
+  const burn = await author.sign({ type: 'message-burn', id: own(author.me.publicKey, 'b'), target });
+  for (const member of [bob, carol, away]) await member.receive(original);
+  await bob.receive(burn);
+  await bob.syncTo({ take: (batches) => carol.take(batches, 'bob') });
+  assert.deepEqual(carol.texts(), []);
+
+  const crowd = await Promise.all(Array.from({ length: 130 }, () => generateSigningIdentity()));
+  const flood = await Promise.all(crowd.map((me, i) => signPayload(me, stampPayload(JSON.stringify({ type: 'message-burn', id: own(me.publicKey, `b${i}`), target: own(me.publicKey, `t${i}`) }), 'room'))));
+  const reloaded = await carol.reload();
+  await reloaded.take([[burn, ...flood]], 'mallory');
+  assert.equal(reloaded.scope.burnedIds.size, 100);
+  assert.equal(reloaded.scope.burnLog.length, 100);
+  for (const member of [reloaded, await reloaded.reload()]) {
+    assert.ok(member.scope.burnedIds.has(target));
+    assert.ok(member.scope.burnLog.some((entry: any) => entry.target === target));
+    await away.syncTo(member);
+    assert.deepEqual(member.texts(), []);
+  }
+});
+
+test('the stored list of burns gives up those of whoever filled it', () => {
+  const { scope } = inbox();
+  const key = 'encrypt.click:chat-burned:trust';
+  const kept = own('alice', 'x');
+  scope.burnedIds = new BurnedIds();
+  scope.localStorage.setItem(key, JSON.stringify([[kept, 0, 0, ['bob']], ...Array.from({ length: 1999 }, (_, i) => [own(`s${i}`, 'x'), 0, 0, ['mallory']])]));
+  const { loadBurned, noteBurned, rememberBurned } = load(BURNS, scope);
+  loadBurned('trust');
+  noteBurned(own('late', 'x'), 'mallory');
+  rememberBurned(own('late', 'x'));
+  const stored = JSON.parse(scope.localStorage.getItem(key));
+  assert.equal(stored.length, 2000);
+  assert.deepEqual(stored[0], [kept, 0, 0, ['bob']]);
+  assert.deepEqual(stored.at(-1), [own('late', 'x'), 0, 0, ['mallory']]);
+  assert.ok(!stored.some((entry: any) => entry[0] === own('s0', 'x')));
+});
+
+test('one member burning many messages of its own keeps the ids others deleted in memory', async () => {
+  const { scope, deliver } = inbox();
+  await deliver('alice', { type: 'message-burn', id: own('alice', 'b'), target: own('alice', 'x') });
+  for (let i = 0; i < 300; i++) await deliver('mallory', { type: 'message-burn', id: own('mallory', `b${i}`), target: own('mallory', `t${i}`) });
+  assert.equal(scope.burnedIds.size, 100);
+  assert.ok(scope.burnedIds.has(own('alice', 'x')));
+  assert.ok(scope.burnedIds.has(own('mallory', 't299')));
 });
 
 function burner(storage = memoryStorage()) {
@@ -932,7 +994,7 @@ function uploader() {
   const stored: string[] = [];
   const scope: any = {
     cryptoKey: {}, uploading: false, netOffline: false, ws: { readyState: 1 }, joinedRoom: true, verified: true, serverPresence: 2, liveClients: new Map([['peer', new Set(['id'])]]),
-    roomConfig: { mode: 'live' }, roomTtl: 0, getRoomTtlSeconds: () => scope.roomTtl, ONCE_TTL_SECONDS: 60, onceEnabled: false, fileOutbox: [], outbox: [], outboxFlush: false,
+    roomConfig: { mode: 'live' }, roomTtl: 0, getRoomTtlSeconds: () => scope.roomTtl, ONCE_TTL_SECONDS: 60, onceEnabled: false, fileOutbox: [], outbox: [], outboxFlush: false, flushAgain: false,
     fsSession: {}, messages: [], identity: {}, myInitials: '', alias: {}, aliasWire: noop, nickname: null, mySignerId: 'me', genId: () => Math.random().toString(16).slice(2).padEnd(16, '0').slice(0, 16),
     ownedId, seenMessageIds: new Set(), burnedIds: new Set(), scrollToBottom: noop, t: (_dict: unknown, key: string) => key, dict: {}, uploadMeter: { reset: noop, report: noop },
     arrayToB64url: () => 'key', encryptDataWithKey: async (bytes: Uint8Array) => bytes, FIRST_PARTY_ENVELOPE_LIMIT: 1e9, SEND_ENVELOPE_LIMIT: 0,
@@ -987,6 +1049,38 @@ test('a failed view-once attachment is retried as view once, and an unsent one g
   Object.assign(app.scope, { refuse: true, onceEnabled: true });
   await app.sendFile(file());
   assert.equal(app.scope.onceEnabled, true);
+});
+
+test('a file retried while another one uploads is sent once that upload ends', async () => {
+  for (const queuedUpload of [false, true]) {
+    const app = uploader();
+    app.scope.netOffline = true;
+    await app.sendFile(file());
+    Object.assign(app.scope, { netOffline: false, refuse: true });
+    await app.flushOutbox();
+    const [failed] = app.scope.messages;
+    assert.equal(failed.failed, true);
+    app.scope.refuse = false;
+    const uploading = gate();
+    app.scope.encryptDataWithKey = async (bytes: Uint8Array) => { await uploading.wait; return bytes; };
+    if (queuedUpload) {
+      const [first] = app.scope.fileOutbox;
+      app.scope.fileOutbox = [];
+      app.scope.netOffline = true;
+      await app.sendFile(file());
+      app.scope.netOffline = false;
+      void app.flushOutbox();
+      app.scope.fileOutbox = [first];
+    } else void app.sendFile(file());
+    app.retryQueued(failed);
+    await settled();
+    assert.equal(app.payloads.length, 0);
+    uploading.open();
+    await settled();
+    assert.equal(app.payloads.length, 2);
+    assert.ok(app.payloads.some((payload) => payload.id === failed.id));
+    assert.deepEqual(app.scope.fileOutbox, []);
+  }
 });
 
 test('turning view once on during an upload does not change that upload or get lost', async () => {
@@ -1106,7 +1200,7 @@ test('a departure revokes call keys and rotates even before the password is conf
     cryptoKey: {}, joinedRoom: true, verifying: true, verified: false, joinChallenge: challenge, callSignals: Promise.resolve(),
     callActive: true, pendingIce: new Map([['gone', []]]), mediaKeySenders: new Set(['gone']), callPeerMap: new Map(),
     frameCrypto: { dropPeer: (id: string) => calls.push(`drop ${id}`) }, activeCallNotice: { from: 'gone' },
-    clearDeferredOffer: noop, removeCallPeer: noop, scheduleMediaKeyRotation: () => calls.push('rotate'),
+    clearDeferredSignal: noop, removeCallPeer: noop, scheduleMediaKeyRotation: () => calls.push('rotate'),
     dropCallParticipant: (id: string) => calls.push(`participant ${id}`), onMemberLeft: async (id: string) => calls.push(`left ${id}`),
     markVerified: noop, clientId: 'me',
   };
@@ -1145,7 +1239,7 @@ test('history from a member no join was exchanged with is not even decrypted', a
   let items = [item];
   const applied: string[] = [];
   const scope: any = {
-    roomConfig: { mode: 'live' }, fsSession: { openSync: async () => { opened++; return items; } }, syncInbox: new LiveSyncInbox(),
+    roomConfig: { mode: 'live' }, fsSession: { openSync: async () => { opened++; return items; } }, syncInbox: new LiveSyncInbox(), signerTag,
     screenSyncItems, channelId: 'room', seenMessageIds: new Set(), messages: [], scrollToBottom: noop,
     processSigned: async (_value: unknown, ctx: any) => { applied.push(ctx.signer); },
   };
@@ -1163,6 +1257,8 @@ test('history from a member no join was exchanged with is not even decrypted', a
   assert.equal(applied.length, 1);
 });
 
+const SIGNALS = ['handleCallSignal', 'takeSignal', 'answerJoin', 'clearDeferredSignal'];
+
 function call() {
   const log: string[] = [];
   const scope: any = {
@@ -1175,6 +1271,8 @@ function call() {
     sendCallSignal: async (signal: any) => { log.push(signal.action); },
     shareMediaKey: async () => { log.push('media-key'); },
     createAndSendOffer: async () => { log.push('offer'); },
+    joinRate: new RateWindow(MAX_JOINS_PER_WINDOW, ANSWER_WINDOW_MS), offerRate: new RateWindow(MAX_OFFERS_PER_WINDOW, ANSWER_WINDOW_MS),
+    keyRate: new RateWindow(MAX_KEY_REQUESTS_PER_WINDOW, ANSWER_WINDOW_MS), deferredSignals: new Map(), callSignals: Promise.resolve(),
   };
   return { scope, log };
 }
@@ -1194,7 +1292,7 @@ test('a joining member gets the offer before the media key, so the key is not re
   const { scope, log } = call();
   scope.callActive = true;
   scope.clientId = 'a';
-  const { handleCallSignal } = load(['handleCallSignal'], scope);
+  const { handleCallSignal } = load(SIGNALS, scope);
   await handleCallSignal({ callId: 'call', from: 'b', action: 'join', pub: 'p' }, 'bob');
   assert.deepEqual(log, ['offer', 'media-key']);
 });
@@ -1219,17 +1317,142 @@ test('a flood of offers is answered at a limited rate, ending with the newest', 
   try {
     const answered: number[] = [];
     const scope: any = {
-      offerRate: new RateWindow(MAX_OFFERS_PER_WINDOW, OFFER_WINDOW_MS), deferredOffers: new Map(), callActive: true,
+      offerRate: new RateWindow(MAX_OFFERS_PER_WINDOW, ANSWER_WINDOW_MS), deferredSignals: new Map(), callActive: true, idTag,
       callSignals: Promise.resolve(), answerOffer: async (signal: any) => { answered.push(signal.n); },
     };
-    const { takeOffer } = load(['takeOffer', 'clearDeferredOffer'], scope);
-    for (let n = 0; n < 50; n++) await takeOffer({ from: 'peer', n });
+    const { takeSignal } = load(['takeSignal', 'clearDeferredSignal'], scope);
+    for (let n = 0; n < 50; n++) await takeSignal({ action: 'offer', from: 'peer', n });
     assert.equal(answered.length, MAX_OFFERS_PER_WINDOW);
-    mock.timers.tick(OFFER_WINDOW_MS);
+    mock.timers.tick(ANSWER_WINDOW_MS);
     await scope.callSignals;
     assert.equal(answered.at(-1), 49);
     assert.equal(answered.length, MAX_OFFERS_PER_WINDOW + 1);
-    assert.equal(scope.deferredOffers.size, 0);
+    assert.equal(scope.deferredSignals.size, 0);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('one member joining over and over gets few answers, whichever ids it uses, and the last join still counts', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  try {
+    const { scope, log } = call();
+    Object.assign(scope, {
+      callActive: true, clientId: 'zz', dropCallParticipant: (id: string) => scope.callParticipants.delete(id),
+      removeCallPeer: (id: string) => { clearDeferredSignal(id); scope.callPeerMap.delete(id); },
+    });
+    const { handleCallSignal, clearDeferredSignal } = load(SIGNALS, scope);
+    const last = own('mallory', 'i75');
+    for (let i = 0; i < 76; i++) {
+      const from = own('mallory', `i${i}`);
+      await handleCallSignal({ callId: 'call', from, action: 'join', pub: 'p' }, 'mallory');
+      if (from !== last) await handleCallSignal({ callId: 'call', from, action: 'leave', pub: 'p' }, 'mallory');
+    }
+    assert.equal(log.length, 2 * MAX_JOINS_PER_WINDOW);
+    await handleCallSignal({ callId: 'call', from: own('alice', 'id'), action: 'join', pub: 'p' }, 'alice');
+    assert.equal(log.length, 2 * MAX_JOINS_PER_WINDOW + 2, 'others are answered as before');
+    mock.timers.tick(ANSWER_WINDOW_MS);
+    await scope.callSignals;
+    assert.ok(scope.callPeerMap.has(last));
+
+    log.length = 0;
+    scope.notePeerMediaKeys = () => true;
+    for (let i = 0; i < 100; i++) await handleCallSignal({ callId: 'call', from: last, action: i % 2 ? 'media' : 'media-key-request', pub: `p${i}` }, 'mallory');
+    assert.equal(log.length, MAX_KEY_REQUESTS_PER_WINDOW);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a member announcing itself over and over is greeted a few times only', async () => {
+  const { scope, deliver } = inbox();
+  const sent: string[] = [];
+  Object.assign(scope, {
+    sendEncryptedControl: async (payload: any) => { sent.push(payload.type); }, presenceFields: () => ({}), callActive: true,
+    sendCallSignal: async (signal: any) => { sent.push(signal.action); }, addOnlineUser: noop, clientArrived: noop, syncInbox: new LiveSyncInbox(), fsMember: () => null, passwordConfirmed: false,
+  });
+  const from = own('mallory', 'c');
+  scope.connectionClients.bind('tag', from);
+  for (let i = 0; i < 75; i++) await deliver('mallory', { type: 'verify', clientId: from, challenge: `c${i}` }, 'tag');
+  assert.equal(sent.length, 2 * MAX_GREETINGS_PER_WINDOW);
+  sent.length = 0;
+  scope.connectionClients.bind('tag-2', own('alice', 'c'));
+  await deliver('alice', { type: 'verify', clientId: own('alice', 'c'), challenge: 'x'.repeat(65) }, 'tag-2');
+  assert.deepEqual(sent, [], 'an oversized challenge is not echoed');
+  await deliver('alice', { type: 'verify', clientId: own('alice', 'c'), challenge: crypto.randomUUID() }, 'tag-2');
+  assert.deepEqual(sent, ['verify-ack', 'presence']);
+});
+
+test('a call signal under an oversized sender id is refused before it is answered', async () => {
+  const { scope, deliver } = inbox();
+  for (const from of [`!${'a'.repeat(505_000)}`, `${'a'.repeat(505_000)}-${hex('x')}`, 7]) {
+    assert.equal(await deliver('alice', { type: 'call-signal', action: 'join', from }, 'tag'), false);
+  }
+  await scope.callSignals;
+  assert.deepEqual(scope.handled, []);
+  assert.equal(await deliver('alice', signal('alice', 'c'), 'tag'), true);
+  await scope.callSignals;
+  assert.deepEqual(scope.handled, [own('alice', 'c')]);
+});
+
+test('control frames wait for room in the relay window, except the one that ends a call', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let now = 0;
+    const sent: string[] = [];
+    const scope: any = {
+      cryptoKey: {}, connTag: 'one', genId: () => 'id', relayBudget: new RelayBudget(() => now), ws: { readyState: 1, send: (text: string) => sent.push(text) },
+      encryptMessage: async (_key: unknown, text: string) => text, clientId: 'me', CALL_ID: 'call', aliasWire: noop, alias: {}, nickname: null, callDebug: noop, shortPeerId: String,
+      micMuted: true, screenSharing: false, cameraOff: true, callKeyPair: null, callKem: null,
+    };
+    const { sendCallSignal } = load(['sendEncryptedControl', 'sendCallSignal'], scope);
+    const flood = Array.from({ length: 200 }, () => sendCallSignal({ action: 'join' }));
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    await settle();
+    const first = sent.length;
+    assert.ok(first > 50 && first < 150);
+    await sendCallSignal({ action: 'leave' });
+    assert.equal(sent.length, first + 1);
+    now += 11_000;
+    mock.timers.tick(11_000);
+    await settle();
+    assert.equal(sent.length, 201);
+    await Promise.all(flood);
+
+    const stale = Array.from({ length: 200 }, () => sendCallSignal({ action: 'join' }));
+    await settle();
+    const before = sent.length;
+    scope.connTag = 'two';
+    now += 11_000;
+    mock.timers.tick(11_000);
+    await Promise.all(stale);
+    assert.equal(sent.length, before, 'what waited for a closed connection is dropped');
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a call moves to a new key soon after the last change, however fast one member leaves and joins', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const shared: number[] = [];
+    const active: number[] = [];
+    const scope: any = { callActive: true, callDebug: noop, callPeerMap: new Map([['alice', { id: 'alice' }]]) };
+    scope.shareMediaKey = async () => { shared.push(scope.mediaKeys.latest.id); };
+    const fns = load(['scheduleMediaKeyRotation', 'mediaKeyRotated'], scope);
+    scope.mediaKeys = new MediaKeySchedule((key) => active.push(key.id), fns.mediaKeyRotated);
+    scope.mediaKeys.start();
+    for (let ms = 0; ms < 20_000; ms += 50) {
+      if (ms % 1_500 === 0) fns.scheduleMediaKeyRotation();
+      mock.timers.tick(50);
+      assert.ok(shared.length - active.length + 1 <= 1, 'at most one key is waiting');
+    }
+    assert.ok(active.length > 6);
+    for (let ms = 0; ms < 5_000; ms += 50) mock.timers.tick(50);
+    assert.equal(active.at(-1), shared.at(-1));
+    const settledAt = active.length;
+    mock.timers.tick(60_000);
+    assert.equal(active.length, settledAt);
   } finally {
     mock.timers.reset();
   }

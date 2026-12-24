@@ -1,12 +1,15 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ForwardSecrecySession, MAX_SYNC_ITEMS, ORIGIN_WINDOW_MS, type FsGrantPayload, type FsMember } from '../src/lib/chatRatchet';
 import {
-  ConnectionClients, JoinChallenge, LIVE_SYNC_BATCH_CHARS, LIVE_SYNC_MAX_CHARS, LIVE_SYNC_MAX_ITEMS,
-  LIVE_SYNC_MIN_GAP_MS, LIVE_SYNC_RETURN_GAP_MS, LiveSyncInbox, LiveSyncScheduler, SYNC_EXPECT_MS, planSyncBatches,
-  screenSyncItems, stampPayload,
+  BurnedIds, CLOCK_SKEW_MS, ConnectionClients, JoinChallenge, LIVE_SYNC_BATCH_BYTES, LIVE_SYNC_MAX_BYTES, LIVE_SYNC_MAX_ITEMS,
+  LIVE_SYNC_MIN_GAP_MS, LIVE_SYNC_RETURN_GAP_MS, LiveSyncInbox, LiveSyncScheduler, RELAY_BUDGET, RelayBudget, SYNC_EXPECT_MS, planSyncBatches,
+  screenSyncItems, stampPayload, syncPauseMs,
 } from '../src/lib/chatProtocol';
+import { encryptMessage } from '../src/lib/chatCrypto';
+import { padPayload } from '../src/lib/padding';
 import { generateSigningIdentity, ownedId, signPayload } from '../src/lib/roomSignature';
+import { RoomAccess } from '../party/access';
 
 const hex = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 const pk = (name: string) => name.padEnd(43, 'x');
@@ -111,6 +114,28 @@ test('history is sent once per signing key however often it announces itself', a
   assert.deepEqual(sent, ['one', 'two', 'two', 'two']);
 });
 
+test('a second connection under the same key does not let a client that stayed ask for history again', async () => {
+  let now = 10_000_000;
+  const sent: string[] = [];
+  const scheduler = new LiveSyncScheduler(async (member) => { sent.push(member.clientId); }, () => now);
+  const member = (clientId: string): FsMember => ({ clientId, pk: pk('bob'), pub: 'p', kem: 'k' });
+  scheduler.request(member('stays'));
+  await settle();
+  for (now += LIVE_SYNC_RETURN_GAP_MS; now < 10_000_000 + LIVE_SYNC_MIN_GAP_MS; now += LIVE_SYNC_RETURN_GAP_MS) {
+    assert.equal(scheduler.request(member('cycles')), false);
+    scheduler.left(pk('bob'), 'cycles');
+    assert.equal(scheduler.request(member('stays')), false);
+  }
+  assert.equal(scheduler.request(member('cycles')), true);
+  await settle();
+  scheduler.left(pk('bob'), 'cycles');
+  now += LIVE_SYNC_MIN_GAP_MS;
+  assert.equal(scheduler.request(member('stays')), false, 'the other one leaving does not count for it');
+  assert.deepEqual(sent, ['stays', 'cycles']);
+  scheduler.left(pk('bob'), 'stays');
+  assert.equal(scheduler.request(member('reloaded')), true, 'a reload brings a new id');
+});
+
 test('history goes to one member at a time, and a member who leaves while queued gets none', async () => {
   const sent: string[] = [];
   let release = () => {};
@@ -162,12 +187,104 @@ test('history batches stay within the item and size limits and keep the newest',
   assert.ok(batches.every((batch) => batch.length <= MAX_SYNC_ITEMS));
   assert.deepEqual(batches.flat(), many.slice(50));
 
-  const large = Array.from({ length: 12 }, (_, i) => `${i}`.padEnd(200_000, '.'));
-  const sized = planSyncBatches([...large, 'x'.repeat(LIVE_SYNC_BATCH_CHARS + 1)]);
-  const chars = sized.flat().reduce((sum, item) => sum + item.length, 0);
-  assert.ok(chars <= LIVE_SYNC_MAX_CHARS);
-  assert.ok(sized.every((batch) => batch.reduce((sum, item) => sum + item.length, 0) <= LIVE_SYNC_BATCH_CHARS));
-  assert.equal(sized.flat().at(-1), large.at(-1));
+  const encoded = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+  for (const fill of ['.', '\u6f22', '"']) {
+    const large = Array.from({ length: 60 }, (_, i) => `${i}`.padEnd(90_000, fill));
+    const sized = planSyncBatches([...large, fill.repeat(LIVE_SYNC_BATCH_BYTES + 1)]);
+    assert.ok(encoded(sized.flat()) <= LIVE_SYNC_MAX_BYTES + 1);
+    assert.ok(sized.every((batch) => encoded(batch) <= LIVE_SYNC_BATCH_BYTES + 1));
+    assert.equal(sized.flat().at(-1), large.at(-1));
+  }
+});
+
+test('a history of any script crosses the relay in frames it takes and at a pace it allows', async () => {
+  const bob = await session('bob', new Uint8Array(32), Date.now);
+  const alice = await session('alice', new Uint8Array(32), Date.now);
+  const identity = await generateSigningIdentity();
+  const roomKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  try {
+    for (const [text, length, count] of [['\u6f22', 90_000, 20], ['\u6f22', 40_000, 40], ['a', 290_000, 16], ['a', 10, 700]] as const) {
+      const closed: string[] = [];
+      const conn: any = { id: 'c', state: { joined: true }, setState(state: unknown) { this.state = state; }, send() {}, close: (_code: number, reason: string) => closed.push(reason) };
+      const access = new RoomAccess({ getConnections: () => [conn] } as any);
+      const items = Array.from({ length: count }, (_, i) => JSON.stringify({ type: 'chat-message', id: i, text: text.repeat(length), _sig: 's'.repeat(5000) }));
+      const batches = planSyncBatches(items);
+      assert.ok(batches.length >= 9 && batches.length <= 32);
+      for (const batch of batches) {
+        const sync = await alice.self.sealSync(bob.member, batch);
+        const payload = await encryptMessage(roomKey, await signPayload(identity, padPayload(stampPayload(JSON.stringify(sync), 'room'))));
+        assert.ok(payload.length <= 720_000);
+        const frame = JSON.stringify({ type: 'message', payload, id: 'x'.repeat(16) });
+        assert.equal(access.allow(conn, frame), true);
+        mock.timers.tick(syncPauseMs(frame.length));
+      }
+      assert.deepEqual(closed, []);
+    }
+  } finally {
+    mock.timers.reset();
+  }
+  for (const peer of [alice, bob]) peer.self.destroy();
+});
+
+test('a member who paces its frames is never closed by the relay, whatever they weigh', () => {
+  mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  try {
+    for (const chars of [9_000, 700_000]) {
+      const closed: string[] = [];
+      const conn: any = { id: 'c', state: { joined: true }, setState() {}, send() {}, close: (_code: number, reason: string) => closed.push(reason) };
+      const access = new RoomAccess({ getConnections: () => [conn] } as any);
+      const budget = new RelayBudget(Date.now);
+      const start = Date.now();
+      for (let i = 0; i < 400; i++) {
+        mock.timers.tick(budget.wait(chars));
+        assert.equal(budget.wait(chars), 0);
+        budget.note(chars);
+        access.allow(conn, 'x'.repeat(chars));
+        if (i === RELAY_BUDGET.frames - 1 && chars === 9_000) assert.equal(Date.now(), start, 'nothing waits below the limit');
+      }
+      assert.deepEqual(closed, []);
+    }
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a member that changes its keys with every announcement is not answered every time', async () => {
+  let now = Date.now();
+  const secret = new Uint8Array(32);
+  const alice = await session('alice', secret, () => now);
+  const bob = await session('bob', secret, () => now);
+  const others = await Promise.all([1, 2, 3].map(() => session('bob', secret, () => now)));
+  await alice.self.memberSeen(bob.member);
+  await alice.self.seal('hello');
+  const before = alice.grants.length;
+  for (const { member } of others) await alice.self.memberSeen({ ...member, clientId: bob.member.clientId });
+  assert.equal(alice.grants.length, before + 1);
+  now += 2_000;
+  await alice.self.memberSeen({ ...others[1].member, clientId: bob.member.clientId });
+  assert.equal(alice.grants.length, before + 2);
+  for (const peer of [alice, bob, ...others]) peer.self.destroy();
+});
+
+test('burns give way by who passed them on, not by whose name they carry', () => {
+  const burned = new BurnedIds(10);
+  burned.add('alice-1', 'alice');
+  burned.add('early', 'mallory');
+  burned.add('early', 'bob');
+  for (let i = 0; i < 100; i++) burned.add(`signer${i}-x`, 'mallory');
+  assert.equal(burned.size, 10);
+  assert.ok(burned.has('alice-1'));
+  assert.ok(burned.has('early'), 'one member vouching is enough');
+  assert.ok(!burned.has('signer0-x') && burned.has('signer99-x'));
+  assert.equal(burned.add('early', 'bob'), false);
+
+  const kept = burned.trim(['alice-1', 'early', 'signer98-x', 'signer99-x'], (id) => burned.sourcesOf(id), 3);
+  assert.deepEqual(kept, ['alice-1', 'early', 'signer99-x']);
+
+  const crowd = new BurnedIds(10);
+  for (const name of ['m1', 'm2', 'm3', 'm4', 'm5']) crowd.add('id', name);
+  assert.equal(crowd.sourcesOf('id').length, 4);
 });
 
 test('a history batch is checked as a whole, in chunks, and refused when it is mostly junk', async () => {
@@ -178,6 +295,9 @@ test('a history batch is checked as a whole, in chunks, and refused when it is m
   const timed = await item({ type: 'chat-message', id: 'timed', text: 'x', ttl: 30 });
   const foreignBurn = await item({ type: 'message-burn', id: 'burn', target: 'm1' });
   const burn = await item({ type: 'message-burn', id: 'own-burn', target: ownedId(identity.publicKey, '0123456789abcdef') });
+
+  const ahead = await Promise.all(Array.from({ length: 10 }, (_, i) => signPayload(identity, JSON.stringify({ type: 'chat-message', id: `a${i}`, text: 'x', _room: 'room', _id: `a${i}`, _sentAt: Date.now() + CLOCK_SKEW_MS + 20_000 }))));
+  assert.equal((await screenSyncItems([...ahead, good[0]], 'room', () => false, async () => {}))!.length, 1, 'a clock that runs ahead is not held against the one passing it on');
 
   let pauses = 0;
   const accepted = await screenSyncItems([burn, ...good, forged, timed, foreignBurn], 'room', (value) => value.id === 'm0', async () => { pauses++; });

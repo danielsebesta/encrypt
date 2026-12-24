@@ -1,8 +1,8 @@
 import { NICKNAME_RE } from './alias';
-import { idTag, ownsId, validSignerId, verifyPayload } from './roomSignature';
+import { ownsId, validSignerId, verifyPayload } from './roomSignature';
 import { MAX_SYNC_ITEMS, type FsMember } from './chatRatchet';
 import { MAX_SINGLE_UPLOAD_BYTES } from './httpLimits';
-import { validPad } from './padding';
+import { PAD_MIN_BYTES, validPad } from './padding';
 import { validMessageRef, validReactionEmoji } from './chatReactions';
 import { validVoiceDuration, validVoicePeaks } from './voiceMessage';
 import type { SenderLimits } from './roomAccess';
@@ -18,6 +18,7 @@ const CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MEMBER_TYPES = new Set(['verify', 'verify-ack', 'presence', 'fs-key', 'chat-sync', 'call-signal']);
 const CONTENT_TYPES = new Set(['chat-message', 'whiteboard-invite', 'reaction', 'message-burn', 'member-event']);
 const MEMBER_EVENT_KINDS = new Set(['joined', 'left', 'renamed']);
+const BURN_FIELDS = new Set(['type', 'id', 'target', 'alias', 'nick', 'createdAt', '_room', '_sentAt', '_id', '_pad', '_pk', '_pq', '_sig', '_pqsig']);
 
 const b64url = (value: unknown, max: number, exact = false) =>
   typeof value === 'string' && B64URL_RE.test(value) && (exact ? value.length === max : value.length <= max);
@@ -74,6 +75,11 @@ function validMemberEvent(value: any): boolean {
   return value.kind === 'joined' ? true : validSignerId(value.name);
 }
 
+// Burns are kept by everyone and passed on to newcomers, so one carries what it needs and nothing else.
+function validBurn(value: any): boolean {
+  return validMessageRef(value.target) && Object.keys(value).every((key) => BURN_FIELDS.has(key)) && (value._pad?.length ?? 0) <= PAD_MIN_BYTES;
+}
+
 function validKeyFields(value: any): boolean {
   if (value.fs !== undefined && !b64url(value.fs, 87, true)) return false;
   if (value.kem !== undefined && !b64url(value.kem, 1579, true)) return false;
@@ -81,6 +87,7 @@ function validKeyFields(value: any): boolean {
   if (value.clientId !== undefined && !(typeof value.clientId === 'string' && CLIENT_ID_RE.test(value.clientId))) return false;
   if (value.to !== undefined && !(typeof value.to === 'string' && CLIENT_ID_RE.test(value.to))) return false;
   if (value.conn !== undefined && !(typeof value.conn === 'string' && CLIENT_ID_RE.test(value.conn))) return false;
+  if (value.challenge !== undefined && !(typeof value.challenge === 'string' && CLIENT_ID_RE.test(value.challenge))) return false;
   if (value.k !== undefined && !b64url(value.k, 16, true)) return false;
   if (value.n !== undefined && !(Number.isInteger(value.n) && value.n >= 0 && value.n < 2 ** 31)) return false;
   if (value.c !== undefined && !b64url(value.c, 720_000)) return false;
@@ -120,7 +127,7 @@ export function validPayload(value: any, room: string, history = false): boolean
   if (value.replyTo !== undefined && !validMessageRef(value.replyTo)) return false;
   if (value.once !== undefined && !(value.type === 'chat-message' && value.once === true)) return false;
   if (value.type === 'reaction' && !(validMessageRef(value.target) && validReactionEmoji(value.emoji) && (value.remove === undefined || value.remove === true))) return false;
-  if (value.type === 'message-burn' && !validMessageRef(value.target)) return false;
+  if (value.type === 'message-burn' && !validBurn(value)) return false;
   if (value.type === 'member-event' && !validMemberEvent(value)) return false;
   return validKeyFields(value);
 }
@@ -182,68 +189,172 @@ export class JoinChallenge {
 
 export const LIVE_SYNC_MESSAGES = 200;
 export const LIVE_SYNC_BURNS = 100;
-export const LIVE_SYNC_BATCH_CHARS = 300_000;
+// Counted as encoded: two layers of base64 and the padding turn a full batch into 1.9 characters a byte at most.
+export const LIVE_SYNC_BATCH_BYTES = 300_000;
 export const LIVE_SYNC_MAX_ITEMS = 700;
 // Every signed item carries about 5 KB of hybrid signatures, so 700 short items take about 4.5 MB.
-export const LIVE_SYNC_MAX_CHARS = 4_500_000;
+export const LIVE_SYNC_MAX_BYTES = 4_500_000;
 export const LIVE_SYNC_MIN_GAP_MS = 60_000;
 export const LIVE_SYNC_RETURN_GAP_MS = 5_000;
 export const MAX_SYNC_INVALID = 3;
 const SYNC_CHUNK = 25;
-// Sealing roughly doubles a batch on the wire, so this keeps a sync well inside the relay's per-connection budget.
-const SYNC_CHARS_PER_MS = 100;
+// Half of what the relay lets one connection send, so a sync leaves room for messages and calls.
+const SYNC_WIRE_CHARS_PER_MS = 150;
 const MAX_SYNC_PEERS = 256;
 const MAX_SYNC_QUEUE = 64;
 const SYNC_TYPES = new Set(['chat-message', 'reaction', 'member-event', 'message-burn']);
 
-/** Drops the oldest entries of whichever author has the most, so one member cannot push out what others deleted. */
-export function trimBurns<T>(entries: T[], idOf: (entry: T) => string, max: number): T[] {
-  const kept = [...entries];
-  while (kept.length > max) {
-    const counts = new Map<string, number>();
-    for (const entry of kept) counts.set(idTag(idOf(entry)), (counts.get(idTag(idOf(entry))) ?? 0) + 1);
-    const most = Math.max(...counts.values());
-    kept.splice(kept.findIndex((entry) => counts.get(idTag(idOf(entry))) === most), 1);
+const MAX_BURN_SOURCES = 4;
+const BURN_SOURCE_CHARS = 12;
+
+/**
+ * Ids of deleted messages with the members each was heard from. A burn may be signed by a key made up for it, so what is
+ * counted is who passed it on: past a limit the oldest burns of whoever sent the most go first. A burn heard from
+ * several members counts for the one who sent the fewest, so nobody can take it down with a flood of their own.
+ */
+export class BurnedIds {
+  private sources = new Map<string, string[]>();
+  private counts = new Map<string, number>();
+
+  constructor(private readonly capacity = 10_000) {}
+
+  get size(): number {
+    return this.sources.size;
   }
-  return kept;
+
+  has(id: string): boolean {
+    return this.sources.has(id);
+  }
+
+  sourcesOf(id: string): string[] {
+    return this.sources.get(id) ?? [];
+  }
+
+  /** Returns whether this source was new for the id. */
+  add(id: string, source: string): boolean {
+    const name = source.slice(0, BURN_SOURCE_CHARS);
+    const known = this.sourcesOf(id);
+    if (known.includes(name)) return false;
+    let next = [...known, name];
+    if (next.length > MAX_BURN_SOURCES) {
+      const heaviest = next.reduce((most, item) => (this.count(item) > this.count(most) ? item : most));
+      if (heaviest === name) return false;
+      next = next.filter((item) => item !== heaviest);
+      this.uncount(heaviest);
+    }
+    this.counts.set(name, this.count(name) + 1);
+    this.sources.set(id, next);
+    if (this.sources.size > this.capacity) this.forgetHeaviest();
+    return true;
+  }
+
+  trim<T>(entries: T[], sourcesOf: (entry: T) => string[], max: number): T[] {
+    if (entries.length <= max) return entries;
+    const order = entries.map((entry, i) => ({ i, weight: this.weight(sourcesOf(entry)) })).sort((a, b) => b.weight - a.weight || a.i - b.i);
+    const dropped = new Set(order.slice(0, entries.length - max).map(({ i }) => i));
+    return entries.filter((_, i) => !dropped.has(i));
+  }
+
+  private count(name: string): number {
+    return this.counts.get(name) ?? 0;
+  }
+
+  private uncount(name: string) {
+    const left = this.count(name) - 1;
+    if (left > 0) this.counts.set(name, left);
+    else this.counts.delete(name);
+  }
+
+  private weight(sources: string[]): number {
+    return Math.min(...sources.map((name) => this.count(name)));
+  }
+
+  private forgetHeaviest() {
+    let heaviest = '';
+    let most = -1;
+    for (const [id, sources] of this.sources) {
+      const weight = this.weight(sources);
+      if (weight > most) [heaviest, most] = [id, weight];
+    }
+    for (const name of this.sourcesOf(heaviest)) this.uncount(name);
+    this.sources.delete(heaviest);
+  }
 }
 
-export function syncPauseMs(batch: string[]): number {
-  return Math.ceil(batch.reduce((sum, item) => sum + item.length, 0) / SYNC_CHARS_PER_MS);
+/** How long to wait after a sync frame of this many characters. */
+export function syncPauseMs(wireChars: number): number {
+  return Math.ceil(wireChars / SYNC_WIRE_CHARS_PER_MS);
 }
+
+// The relay closes a connection above 150 messages or 3 MiB in 10 seconds. What is left over is for frames that do not wait.
+const RELAY_WINDOW_MS = 11_000;
+export const RELAY_BUDGET = { frames: 110, chars: 2_400_000 };
+
+/** What this connection has lately sent to the relay, so that answers other members ask for never get it closed. */
+export class RelayBudget {
+  private sent: { at: number; chars: number }[] = [];
+
+  constructor(private readonly now: () => number = () => performance.now()) {}
+
+  note(chars: number) {
+    this.sent.push({ at: this.now(), chars });
+  }
+
+  /** Milliseconds until a frame of this size fits, 0 when it does now. */
+  wait(chars: number): number {
+    const now = this.now();
+    this.sent = this.sent.filter(({ at }) => now - at < RELAY_WINDOW_MS);
+    let frames = this.sent.length;
+    let total = this.sent.reduce((sum, frame) => sum + frame.chars, 0);
+    if (frames < RELAY_BUDGET.frames && total + chars <= RELAY_BUDGET.chars) return 0;
+    for (const frame of this.sent) {
+      frames--;
+      total -= frame.chars;
+      if (frames < RELAY_BUDGET.frames && total + chars <= RELAY_BUDGET.chars) return Math.ceil(frame.at + RELAY_WINDOW_MS - now);
+    }
+    return 0;
+  }
+
+  clear() {
+    this.sent = [];
+  }
+}
+
+const encodedBytes = (item: string) => new TextEncoder().encode(JSON.stringify(item)).length + 1;
 
 /** Splits what a member is sent into batches, keeping the newest items when everything would exceed the limits. */
 export function planSyncBatches(items: string[]): string[][] {
-  const kept: string[] = [];
+  const kept: { item: string; bytes: number }[] = [];
   let total = 0;
   for (let i = items.length - 1; i >= 0 && kept.length < LIVE_SYNC_MAX_ITEMS; i--) {
     const item = items[i];
-    if (item.length > LIVE_SYNC_BATCH_CHARS) continue;
-    if (total + item.length > LIVE_SYNC_MAX_CHARS) break;
-    total += item.length;
-    kept.push(item);
+    const bytes = encodedBytes(item);
+    if (bytes > LIVE_SYNC_BATCH_BYTES) continue;
+    if (total + bytes > LIVE_SYNC_MAX_BYTES) break;
+    total += bytes;
+    kept.push({ item, bytes });
   }
   const batches: string[][] = [];
   let batch: string[] = [];
-  let chars = 0;
-  for (const item of kept.reverse()) {
-    if (batch.length && (chars + item.length > LIVE_SYNC_BATCH_CHARS || batch.length >= MAX_SYNC_ITEMS)) {
+  let size = 0;
+  for (const { item, bytes } of kept.reverse()) {
+    if (batch.length && (size + bytes > LIVE_SYNC_BATCH_BYTES || batch.length >= MAX_SYNC_ITEMS)) {
       batches.push(batch);
       batch = [];
-      chars = 0;
+      size = 0;
     }
     batch.push(item);
-    chars += item.length;
+    size += bytes;
   }
   if (batch.length) batches.push(batch);
   return batches;
 }
 
-type Served = { at: number; clientId: string; returned: boolean };
+type Served = { at: number; clients: Set<string>; returned: boolean };
 
 /**
- * Sends history to one member at a time. A signing key gets it again only after leaving and returning, or under a new
- * client id once the cadence allows, so repeated announcements cost nothing.
+ * Sends history to one member at a time. A client that got it is sent it again only after leaving and returning, and a
+ * further one under the same signing key once the cadence allows, so repeated announcements cost nothing.
  */
 export class LiveSyncScheduler {
   private served = new Map<string, Served>();
@@ -260,7 +371,7 @@ export class LiveSyncScheduler {
     const last = this.served.get(member.pk);
     if (last) {
       const wait = last.returned ? LIVE_SYNC_RETURN_GAP_MS : LIVE_SYNC_MIN_GAP_MS;
-      if ((!last.returned && last.clientId === member.clientId) || this.now() - last.at < wait) return false;
+      if (last.clients.has(member.clientId) || this.now() - last.at < wait) return false;
     }
     if (this.queue.size >= MAX_SYNC_QUEUE) return false;
     this.queue.set(member.pk, member);
@@ -271,12 +382,15 @@ export class LiveSyncScheduler {
   left(pk: string, clientId: string) {
     if (this.queue.get(pk)?.clientId === clientId) this.queue.delete(pk);
     const last = this.served.get(pk);
-    if (last) last.returned = true;
+    if (last?.clients.delete(clientId)) last.returned = true;
   }
 
   /** After this session rejoins, anyone may have missed something. */
   rejoined() {
-    for (const last of this.served.values()) last.returned = true;
+    for (const last of this.served.values()) {
+      last.clients.clear();
+      last.returned = true;
+    }
   }
 
   clear() {
@@ -289,9 +403,10 @@ export class LiveSyncScheduler {
     this.running = true;
     try {
       for (const [pk, member] of this.queue) {
+        const clients = new Set(this.served.get(pk)?.clients).add(member.clientId);
         this.queue.delete(pk);
         this.served.delete(pk);
-        this.served.set(pk, { at: this.now(), clientId: member.clientId, returned: false });
+        this.served.set(pk, { at: this.now(), clients, returned: false });
         if (this.served.size > MAX_SYNC_PEERS) this.served.delete(this.served.keys().next().value as string);
         await this.send(member).catch(() => {});
       }
@@ -371,7 +486,8 @@ export type SyncItem = { value: any; signer: string; signed: string };
 
 /**
  * Checks a whole history batch before any of it is applied, in chunks so the page stays responsive. A batch with more
- * than a few malformed or unsigned items is refused as a whole.
+ * than a few malformed or unsigned items is refused as a whole. An item from a clock that runs ahead is only left out,
+ * since whoever passes it on may have taken it moments ago.
  */
 export async function screenSyncItems(
   items: string[],
@@ -387,8 +503,9 @@ export async function screenSyncItems(
     const signed = items[i];
     let value: any = null;
     try {
-      if (signed.length <= LIVE_SYNC_BATCH_CHARS) value = JSON.parse(signed);
+      if (signed.length <= LIVE_SYNC_BATCH_BYTES) value = JSON.parse(signed);
     } catch {}
+    if (value && [value._sentAt, value.createdAt].some((time) => Number.isFinite(time) && time > Date.now() + CLOCK_SKEW_MS)) continue;
     if (!value || !SYNC_TYPES.has(value.type) || value.ttl || !validPayload(value, room, true)) {
       invalid++;
       continue;

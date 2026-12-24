@@ -14,6 +14,7 @@ export const FRAME_TAG_BYTES = 16;
 export const FRAME_TRAILER_BYTES = 10;
 export const MAX_FRAME_PREFIX = 10;
 export const MEDIA_KEY_ACTIVATE_DELAY_MS = 2000;
+export const MEDIA_KEY_ROTATE_DEBOUNCE_MS = 250;
 export const RECEIVE_KEY_GRACE_MS = 10_000;
 
 const MAX_COUNTER = 0xffff_ffff_ffff_ffffn;
@@ -172,17 +173,25 @@ export function createMediaKey(previous?: MediaKey | null): MediaKey {
 
 /**
  * The local sender key. `latest` is what peers are given; a rotated key reaches the frame encryptor only after a delay,
- * so peers have it before the first frame sealed with it arrives. A rotation that is overtaken by another never activates.
+ * so peers have it before the first frame sealed with it arrives. A rotation asked for meanwhile waits until then: members
+ * decide when they come and go, and replacing a key before its use would keep the old one in use for as long as they like.
+ * Whatever they do, a key that someone who left was given is out of use after two delays and the pause before a rotation.
  * A member joining the call gets a ticket: once the current key has gone to anyone, the newcomer may only have a later one,
  * so frames sent before it joined stay closed to it.
  */
 export class MediaKeySchedule {
   latest: MediaKey | null = null;
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private activation: ReturnType<typeof setTimeout> | undefined;
+  private rotation: ReturnType<typeof setTimeout> | undefined;
+  private wanted = false;
   private generation = 0;
   private shared = false;
 
-  constructor(private readonly activate: (key: MediaKey) => void, private readonly delayMs = MEDIA_KEY_ACTIVATE_DELAY_MS) {}
+  constructor(
+    private readonly activate: (key: MediaKey) => void,
+    private readonly rotated: (key: MediaKey) => void = () => {},
+    private readonly delayMs = MEDIA_KEY_ACTIVATE_DELAY_MS,
+  ) {}
 
   start(): MediaKey {
     this.wipe();
@@ -193,16 +202,31 @@ export class MediaKeySchedule {
     return key;
   }
 
-  rotate(): MediaKey {
+  /** Rotates after a short pause that gathers further requests, or once the last rotated key is in use. */
+  requestRotation() {
+    if (!this.latest || this.rotation) return;
+    if (this.activation) {
+      this.wanted = true;
+      return;
+    }
+    this.rotation = setTimeout(() => {
+      this.rotation = undefined;
+      this.rotated(this.rotate());
+    }, MEDIA_KEY_ROTATE_DEBOUNCE_MS);
+  }
+
+  private rotate(): MediaKey {
     const next = createMediaKey(this.latest);
     this.latest?.raw.fill(0);
     this.latest = next;
     this.generation++;
     this.shared = false;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      this.timer = undefined;
-      if (this.latest === next) this.activate(next);
+    this.activation = setTimeout(() => {
+      this.activation = undefined;
+      this.activate(next);
+      if (!this.wanted) return;
+      this.wanted = false;
+      this.requestRotation();
     }, this.delayMs);
     return next;
   }
@@ -222,8 +246,11 @@ export class MediaKeySchedule {
   }
 
   wipe() {
-    clearTimeout(this.timer);
-    this.timer = undefined;
+    clearTimeout(this.activation);
+    clearTimeout(this.rotation);
+    this.activation = undefined;
+    this.rotation = undefined;
+    this.wanted = false;
     this.latest?.raw.fill(0);
     this.latest = null;
     this.shared = false;
@@ -322,8 +349,13 @@ export function hideVoiceActivity<T extends { sdp?: string }>(description: T): T
 
 export const MAX_CALL_CLIENTS_PER_SIGNER = 4;
 export const MAX_CALL_CLIENTS = 64;
+// What one signer may ask for in a while. Answering a join takes several frames, and the relay counts them against whoever answers.
 export const MAX_OFFERS_PER_WINDOW = 8;
-export const OFFER_WINDOW_MS = 10_000;
+export const MAX_JOINS_PER_WINDOW = 4;
+export const MAX_KEY_REQUESTS_PER_WINDOW = 8;
+export const MAX_GREETINGS_PER_WINDOW = 6;
+export const ANSWER_WINDOW_MS = 10_000;
+const MAX_RATE_KEYS = 256;
 
 /**
  * Whether one more client id may take a place in a call. A signing key can announce any number of ids, so it gets only a
@@ -347,6 +379,7 @@ export class RateWindow {
   /** Counts a request and returns 0, or returns how long until the next one fits. */
   take(key: string): number {
     const now = this.now();
+    if (this.hits.size > MAX_RATE_KEYS) for (const [other, hits] of this.hits) if (now - hits[hits.length - 1] >= this.windowMs) this.hits.delete(other);
     const recent = (this.hits.get(key) ?? []).filter((at) => now - at < this.windowMs);
     this.hits.set(key, recent);
     if (recent.length >= this.limit) return recent[0] + this.windowMs - now;

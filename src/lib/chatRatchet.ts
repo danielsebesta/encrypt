@@ -429,7 +429,7 @@ ${keyId}`);
   }
 }
 
-type RosterEntry = FsMember & { confirmed: boolean; regrantAt: number };
+type RosterEntry = FsMember & { confirmed: boolean; regrantAt: number; rekeyAt: number };
 type Pending = { sender: string; outer: FsSealed; expires: number };
 
 export type FsSessionOptions = {
@@ -492,8 +492,12 @@ export class ForwardSecrecySession {
     const existing = this.roster.get(member.clientId);
     if (existing && existing.pk !== member.pk) return null;
     if (!existing && this.roster.size >= MAX_FS_MEMBERS) return null;
-    const entry = existing ?? { ...member, confirmed: true, regrantAt: 0 };
+    const entry = existing ?? { ...member, confirmed: true, regrantAt: 0, rekeyAt: 0 };
     if (entry.pub !== member.pub || entry.kem !== member.kem) {
+      // Each new key is answered with a chain grant, so a member may not change keys with every message.
+      const now = this.now();
+      if (now < entry.rekeyAt) return null;
+      entry.rekeyAt = now + REGRANT_INTERVAL_MS;
       entry.pub = member.pub;
       entry.kem = member.kem;
       this.chain?.given.delete(member.clientId);
