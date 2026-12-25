@@ -36,6 +36,10 @@ export function dropFiles(node: HTMLElement, options: DropOptions = {}) {
     if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files')) return;
     if (e.currentTarget === window && !reachable()) return;
     e.preventDefault();
+    if (input()?.disabled) {
+      e.dataTransfer.dropEffect = 'none';
+      return;
+    }
     e.dataTransfer.dropEffect = 'copy';
     tell(kindOf(e.dataTransfer));
   };
@@ -47,11 +51,13 @@ export function dropFiles(node: HTMLElement, options: DropOptions = {}) {
   const drop = (e: DragEvent) => {
     const mine = kind !== null;
     tell(null);
-    if (e.defaultPrevented || (e.currentTarget === window && !mine)) return;
     const files = e.dataTransfer?.files;
     const el = input();
-    if (!files?.length || !el || el.disabled) return;
+    if (e.defaultPrevented || !files?.length || !el) return;
+    if (e.currentTarget === window && !mine && !(el.disabled && reachable())) return;
+    // Also when the zone is switched off: left alone, the browser would open the file in place of the page.
     e.preventDefault();
+    if (el.disabled) return;
     const accepted = new DataTransfer();
     for (const file of el.multiple ? Array.from(files) : [files[0]]) accepted.items.add(file);
     el.files = accepted.files;
