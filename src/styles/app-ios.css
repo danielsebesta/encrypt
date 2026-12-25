@@ -555,7 +555,7 @@
     }
     .chat-messages {
         scrollbar-width: none;
-        padding: 1.375rem 0.75rem 0.75rem;
+        padding: 1.375rem var(--chat-pad) 0.75rem;
     }
     .chat-messages::-webkit-scrollbar {
         display: none;
@@ -1359,17 +1359,6 @@
     line-height: 44px;
     font-weight: 600;
     text-align: center;
-}
-:root[data-app-platform="ios"] .wb-bar--start {
-    left: 16px;
-}
-:root[data-app-platform="ios"] .wb-bar--end {
-    right: 16px;
-}
-@media (min-width: 360px) {
-    :root[data-app-platform="ios"] .wb-dock-wrap {
-        inset-inline: 16px;
-    }
 }
 :root[data-app-platform="ios"] .app-sheet-bar__btn--confirm:disabled {
     color: var(--app-label-3);

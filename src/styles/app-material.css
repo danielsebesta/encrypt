@@ -1541,7 +1541,7 @@
 
     .chat-messages {
         scrollbar-width: none;
-        padding: 0.875rem 0.75rem 0.75rem;
+        padding: 0.875rem var(--chat-pad) 0.75rem;
         gap: 0;
     }
     .chat-messages::-webkit-scrollbar {

@@ -962,7 +962,7 @@ html[data-app-platform] ::selection {
     flex-direction: column;
     justify-content: flex-end;
     gap: 0.75rem;
-    padding: 1rem 0.75rem 1.25rem;
+    padding: 1rem var(--chat-pad) 1.25rem;
 }
 .app-skel-chat__row {
     display: flex;
@@ -2562,6 +2562,18 @@ html[data-app-platform] ::selection {
 /* A row that opens has its arrow at the end, like every other row of the app. */
 .app-upload-wrapper .more--value > summary > .icon {
     order: 1;
+}
+
+:root[data-app-platform] .wb-bar--start {
+    left: 16px;
+}
+:root[data-app-platform] :is(.wb-bar--end, .wb-chat) {
+    right: 16px;
+}
+@media (min-width: 360px) {
+    :root[data-app-platform] .wb-dock-wrap {
+        inset-inline: 16px;
+    }
 }
 
 .app-room-wrapper .empty-room + .chat-system {
