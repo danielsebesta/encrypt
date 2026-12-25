@@ -1989,12 +1989,168 @@ html.dark {
         @apply border-t border-line-soft px-3 py-1;
     }
 
-    .share-chip {
-        @apply max-w-full justify-self-center text-muted;
+    /* What will happen to the share, and the way to change it. As wide as the button above it, on as many lines as it needs. */
+    .chip.share-settings-row {
+        @apply h-auto min-h-11 w-full justify-start gap-3 px-3 py-2.5 text-left font-normal text-text;
     }
 
-    .share-chip span {
-        @apply min-w-0 truncate;
+    .share-settings-row > .icon {
+        @apply shrink-0 text-muted;
+        transition: rotate var(--duration-spring) var(--ease-spring);
+    }
+
+    .share-settings-row__change {
+        @apply shrink-0 font-medium text-accent-strong;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .share-settings-row:hover > .icon {
+            rotate: 60deg;
+        }
+
+        .share-settings-row:hover > .share-settings-row__change {
+            @apply underline underline-offset-4;
+        }
+    }
+
+    .share-promise {
+        @apply min-w-0 flex-1;
+        overflow-wrap: anywhere;
+    }
+
+    .share-promise__fact:not(:last-child)::after {
+        content: " ·";
+        @apply text-muted;
+    }
+
+    /* On a phone each part of the promise is a line of its own. */
+    @media (max-width: 479px) {
+        .share-settings-row .share-promise__fact {
+            @apply block;
+        }
+
+        .share-settings-row .share-promise__fact::after {
+            content: none;
+        }
+    }
+
+    @media (max-width: 359px) {
+        .share-settings-row > .icon {
+            @apply hidden;
+        }
+    }
+
+    .share-promise__fact--open {
+        @apply text-warn;
+    }
+
+    .share-promise__word {
+        @apply inline-block;
+    }
+
+    .share-settings {
+        @apply grid gap-4;
+    }
+
+    /* The dialog grows downwards only, so what was pressed stays under the pointer. */
+    @media (min-width: 640px) {
+        .modal.share-dialog {
+            --share-top: max(1rem, 50dvh - 24rem);
+            margin-block: var(--share-top) auto;
+            max-height: calc(100dvh - var(--share-top) - 1rem);
+        }
+    }
+
+    /* Room for two lines from the start, for the same reason. */
+    .share-settings__promise {
+        @apply flex items-center rounded-md border border-line bg-field px-3 py-2 text-base font-medium text-text;
+        min-height: 4.125rem;
+    }
+
+    .share-nothing {
+        @apply flex min-h-10 items-center rounded-md border border-line bg-surface-2 px-3 text-sm text-muted;
+    }
+
+    @media (pointer: coarse) {
+        .share-nothing {
+            @apply min-h-11;
+        }
+    }
+
+    .share-settings__rows {
+        @apply border-t border-line-soft;
+    }
+
+    .share-row {
+        @apply border-b border-line-soft;
+    }
+
+    .share-settings__rows > .share-row:last-child {
+        @apply border-b-0;
+    }
+
+    .more.share-row > summary {
+        @apply min-h-12 font-medium text-text;
+    }
+
+    /* The value is the point of the row, so it wraps instead of being cut. */
+    .more.share-row > summary > .more__value {
+        @apply overflow-visible text-right whitespace-normal;
+    }
+
+    .more.share-row > summary > span:not(.more__value) {
+        @apply shrink-0;
+    }
+
+    .more.share-row > .more__body {
+        @apply pt-1 pb-4;
+    }
+
+    .choice.share-when {
+        @apply min-h-11 flex-wrap items-center gap-x-3 gap-y-0 py-2;
+    }
+
+    .choice.share-when input {
+        @apply mt-0;
+    }
+
+    .choice.share-when .choice__title {
+        @apply font-medium;
+    }
+
+    .share-when__at {
+        @apply ml-auto font-mono text-xs tabular-nums text-muted;
+    }
+
+    .rp-people {
+        @apply overflow-hidden rounded-lg border border-line;
+    }
+
+    .rp-people > .person {
+        @apply cursor-pointer;
+    }
+
+    .rp-people > .person:has(input:checked) {
+        @apply bg-accent-weak;
+    }
+
+    .rp-people > .person:has(input:focus-visible) {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+    }
+
+    .rp-people > .person:has(input:disabled) {
+        @apply cursor-not-allowed text-muted;
+    }
+
+    .rp-people .rp-unverified {
+        @apply text-warn;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .rp-people > .person:not(:has(:is(input:checked, input:disabled))):hover {
+            @apply bg-hover;
+        }
     }
 
     .wizard {

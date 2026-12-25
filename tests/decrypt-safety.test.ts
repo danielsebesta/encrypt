@@ -629,8 +629,9 @@ test('a time lock is refused, never dropped, when the file is too large for a li
 
   const share = source('ShareForm');
   assert.match(share, /unlockAt && deliveryMode !== 'local' && t\(dict, 'tools\.shareForm\.chip\.locked'\)/);
-  const options = readFileSync(new URL('../src/components/share/ShareOptions.svelte', import.meta.url), 'utf8');
-  assert.match(options, /part === 'more' && \(mode !== 'local' \|\| unlockAt\) && !recipients/);
+  const settings = source('../share/ShareSettings');
+  assert.match(settings, /\{#if mode !== 'local' \|\| unlockAt\}\s*<Disclosure[^\n]*\n\s*<ShareLater /, 'a lock that was set stays in sight, so it can be taken off');
+  assert.match(settings, /if \(mode === 'local'\) return t\(dict, 'tools\.shareForm\.options\.unlockLocal'\);/);
 });
 
 test('sending the password separately takes it out of every link on the result', () => {
@@ -644,5 +645,5 @@ test('sending the password separately takes it out of every link on the result',
   assert.match(tag(share, 'ShareResult'), /bind:separate=\{sendSeparately\}/);
   assert.match(tag(source('../share/ShareResult'), 'HandOff'), /bind:separate\s/);
   assert.match(tag(share, 'ShareSettings'), /bind:separate=\{sendSeparately\}/);
-  assert.match(source('../share/ShareSettings'), /<input type="checkbox" bind:checked=\{separate\} \/>/);
+  assert.match(source('../share/ShareSettings'), /<Check [^\n]*bind:checked=\{separate\} \/>/);
 });
