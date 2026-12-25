@@ -7,10 +7,10 @@
   let { dict, link }: { dict: Record<string, string>; link: LinkState } = $props();
 </script>
 
-{#if link !== 'on'}
-  <p class="link-line" class:link-line--back={link === 'back'} role="status" {@attach (node) => arrive(node, { y: 4 })}>
-    <Icon name={link === 'back' ? 'check' : 'clock'} />
-    <span>{t(dict, link === 'back' ? 'chat.linkBack' : link === 'offline' ? 'chat.linkOfflineHint' : 'chat.linkLostHint')}</span>
+{#if link === 'lost' || link === 'offline'}
+  <p class="link-line" role="status" {@attach (node) => arrive(node, { y: 4 })}>
+    <Icon name="clock" />
+    <span>{t(dict, 'chat.linkLostHint')}</span>
   </p>
 {/if}
 
@@ -20,8 +20,7 @@
     margin: 0;
     display: flex;
     gap: 0.5rem;
-    padding: 0.5rem var(--chat-pad);
-    border-top: 1px solid var(--line-soft);
+    padding: 0.5rem calc(var(--chat-pad) + 0.75rem) 0;
     font-size: 0.875rem;
     line-height: 1.25rem;
     color: var(--muted);
@@ -30,5 +29,4 @@
     flex: none;
     margin-block-start: 2px;
   }
-  .link-line--back { color: var(--accent-strong); }
 </style>

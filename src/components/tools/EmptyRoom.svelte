@@ -20,8 +20,6 @@
     /** How many the server counts, with me. */
     count: number;
     locked?: boolean;
-    /** Nothing has happened here but my own arrival. */
-    fresh?: boolean;
     invite: string;
     /** The invite was copied from somewhere else on the screen. */
     copied?: boolean;
@@ -31,7 +29,7 @@
     oninvite: () => void;
   }
 
-  let { dict, locale, appMode = false, name, face, guests, count, locked = false, fresh = false, invite, copied = false, ttl, onreroll, oninvite }: Props = $props();
+  let { dict, locale, appMode = false, name, face, guests, count, locked = false, invite, copied = false, ttl, onreroll, oninvite }: Props = $props();
 
   const RING_LIMIT = 5;
   let root = $state<HTMLElement>();
@@ -70,7 +68,7 @@
   }
 </script>
 
-<div class="empty-room" class:empty-room--app={appMode} class:empty-room--fresh={fresh} bind:this={root}>
+<div class="empty-room" class:empty-room--app={appMode} bind:this={root}>
   <div class="seats">
     <div class="seat">
       <span class="avatar seat__face" use:hop={face} style="background: {face}" aria-hidden="true"></span>
@@ -127,9 +125,11 @@
     display: grid;
     gap: 1rem;
     width: min(100%, 32rem);
-    margin-top: auto;
+    margin: auto;
   }
-  .empty-room--fresh ~ :global(.chat-system) { display: none; }
+  .empty-room--app { margin: auto 0 0; }
+  /* The seats already show who came and under which name. */
+  .empty-room ~ :global(.notice:not(.notice--warn):is([data-kind="joined"], [data-kind="renamed"])) { display: none; }
   .seats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
   .seat { position: relative; display: grid; align-content: start; gap: 0.75rem; min-width: 0; --avatar-size: 3.5rem; }
   .seat__text { display: grid; min-width: 0; }
@@ -165,6 +165,9 @@
     .seat { gap: 0.375rem; --avatar-size: 2.5rem; }
     .seat__name { font-size: 0.875rem; line-height: 1.25rem; }
     .empty-room__line { font-size: 0.875rem; line-height: 1.25rem; }
+    .empty-room--app .empty-room__facts { display: none; }
+  }
+  @container (max-height: 22rem) {
     .empty-room__facts { display: none; }
   }
 </style>

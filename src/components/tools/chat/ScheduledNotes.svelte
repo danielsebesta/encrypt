@@ -50,7 +50,7 @@
     align-items: center;
     gap: 0.5rem;
     min-width: 0;
-    padding: 0.25rem 0.25rem 0.25rem 0.75rem;
+    padding: 0.25rem var(--note-end, 0.25rem) 0.25rem 0.75rem;
     border-radius: var(--radius-md);
     background: var(--surface-2);
   }

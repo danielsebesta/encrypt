@@ -28,7 +28,7 @@
   onMount(() => { if (live && kind === 'joined') hops = 1; });
 </script>
 
-<div class="chat-system notice" class:notice--warn={warn}>
+<div class="chat-system notice" class:notice--warn={warn} data-kind={kind || undefined}>
   {#if people.length}
     <span class="notice__faces" aria-hidden="true">
       {#each people as { name, alias }}<span class="avatar" use:hop={hops} style="background: {gradientFor(alias, name)}"></span>{/each}

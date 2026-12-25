@@ -444,7 +444,8 @@
     .chat-input { padding-block: 0.5rem; }
   }
   /* Beside a call the talk can be very narrow. The words keep their room, and emoji move into the menu. */
-  .chat-input--site { container: composer / inline-size; }
+  .chat-input--site { container: composer / inline-size; border-top: 0; }
+  .chat-input--site .chat-once-bar { padding-inline-end: var(--note-end); }
   .chat-attach-dropdown .chat-attach-emoji { display: none; }
   @container composer (max-width: 17.5rem) {
     .chat-field .chat-emoji-btn { display: none; }

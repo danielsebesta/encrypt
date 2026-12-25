@@ -1089,8 +1089,9 @@
       const width = Math.min(352, vw - 16);
       const height = Math.min(400, vh - 24);
       const rect = anchor?.getBoundingClientRect() ?? new DOMRect(vw / 2, vh / 2, 0, 0);
-      // The picker hangs on the edge of the bubble it answers, and stays inside the room.
-      const box = (target.kind === 'react' ? document.querySelector(`#chat-msg-${target.msg.id} .chat-bubble`)?.getBoundingClientRect() : undefined) ?? rect;
+      // The picker hangs on the edge of the bubble it answers or of the field it writes into, and stays inside the room.
+      const held = target.kind === 'react' ? document.querySelector(`#chat-msg-${target.msg.id} .chat-bubble`) : anchor?.closest('.chat-field');
+      const box = held?.getBoundingClientRect() ?? rect;
       const room = document.querySelector('.chat-container--site')?.getBoundingClientRect();
       const wanted = target.kind === 'react' && !target.msg.mine ? box.left : box.right - width;
       const least = Math.max(8, (room?.left ?? 0) + 8);
@@ -4095,7 +4096,11 @@
     row.dataset.burning = '1';
     const bubble = row.querySelector<HTMLElement>('.chat-bubble');
     if (bubble) bubble.style.minWidth = `${bubble.offsetWidth}px`;
-    void burnAway(row).then(drop);
+    void burnAway(row).then(() => {
+      const held = row.contains(document.activeElement);
+      drop();
+      if (held && !appMode) (matchMedia('(pointer: fine)').matches ? inputEl : messagesEl)?.focus({ preventScroll: true });
+    });
   }
 
   function burnPayload(target: string): ChatPayload {
@@ -6764,8 +6769,9 @@
     : (!cameraOff ? localStream?.getVideoTracks()[0] ?? null : null);
   $: localDisplayStream = localPreviewTrack ? new MediaStream([localPreviewTrack]) : null;
   $: localHasVisibleVideo = Boolean(localPreviewTrack);
-  $: if (callChatVisible) callChatSeen = messages.length;
-  $: callChatUnread = callActive && !callChatVisible && messages.length > callChatSeen;
+  $: heardCount = messages.reduce((n, m) => n + Number(Boolean(m.sender) && !m.mine), 0);
+  $: if (callChatVisible) callChatSeen = heardCount;
+  $: callChatUnread = callActive && !callChatVisible && heardCount > callChatSeen;
   $: callFullscreenMedia = getCallFullscreenMedia(callFullscreenTarget);
   $: if (callFullscreenTarget && !callFullscreenMedia) closeCallFullscreen(false);
   $: if (callActive && !callMediaSessionHandlersActive) {
@@ -7340,7 +7346,6 @@
           guests={serverPresence > 1 ? onlineUsers.map((user) => ({ key: user.key, name: user.name, face: gradientFor(user.alias, user.name) })) : []}
           count={serverPresence}
           locked={roomLocked}
-          fresh={messages.length > 0 && messages.every((m) => m.notice?.kind === 'joined' && m.notice.who === mySignerId)}
           invite={inviteMessage}
           copied={inviteSent}
           ttl={chatModeTtlSeconds(roomConfig.mode)}
@@ -7478,8 +7483,8 @@
               {/if}
               {/if}
             </div>
-            <ChatReactions {dict} {appMode} items={reactionsOf(msg.id, reactionTick, memberList)} ontoggle={(emoji) => toggleReaction(msg, emoji)} />
           </div>
+          <ChatReactions {dict} {appMode} items={reactionsOf(msg.id, reactionTick, memberList)} ontoggle={(emoji) => toggleReaction(msg, emoji)} />
           <div class="chat-row__side">
             {#if msg.ttl > 0 && !(msg.once && !msg.mine && msg.revealed)}<TimeLeft {dict} {locale} remaining={msg.remaining} ttl={msg.ttl} />{/if}
             {#if verified}
@@ -7741,7 +7746,8 @@
     flex-direction: column;
   }
   .chat-container--site .chat-messages-shell {
-    container-type: inline-size;
+    container-type: size;
+    border-bottom: 1px solid var(--line-soft);
     background: var(--field);
   }
   .chat-messages {
@@ -7757,7 +7763,7 @@
     overflow-anchor: none;
   }
   /* A short talk stands at the bottom, next to where the next message is written. */
-  .chat-container--site .chat-messages::before {
+  .chat-container--site .chat-messages:not(:has(> :global(.empty-room)))::before {
     content: "";
     flex: 1 0 0;
   }
@@ -7780,9 +7786,6 @@
     background-color: var(--surface-2);
     outline: 1px solid var(--line);
     outline-offset: -1px;
-  }
-  .chat-avatar--sm {
-    width: 24px; height: 24px; border-radius: 50%;
   }
   .chat-messages :global(.chat-system) {
     align-self: center;
@@ -7853,8 +7856,9 @@
     height: 2.5rem;
   }
   .chat-row--mine .chat-row__side { grid-area: 1 / 1; flex-direction: row-reverse; }
-  .chat-row__foot { grid-area: 2 / 2; }
-  .chat-row--mine .chat-row__foot { justify-self: end; }
+  .chat-row > :global(.msg-reactions) { grid-area: 2 / 2; max-width: var(--row-max); }
+  .chat-row__foot { grid-area: 3 / 2; }
+  .chat-row--mine > :is(.chat-row__foot, :global(.msg-reactions)) { justify-self: end; }
   .chat-bubble {
     position: relative;
     min-width: 0;
@@ -7907,7 +7911,17 @@
   .chat-row:global([data-erasing]) .chat-text { color: transparent; }
   .chat-bubble--menu { content-visibility: visible; position: relative; z-index: 5; }
   .chat-bubble--highlight { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
-  .chat-reply-bar { padding: 0.5rem var(--chat-pad) 0; }
+  .chat-container--site { --note-end: 0.25rem; }
+  @media (pointer: coarse) {
+    .chat-container--site { --note-end: 0px; }
+  }
+  .chat-reply-bar { padding: 0.5rem calc(var(--chat-pad) + var(--note-end, 0px)) 0 var(--chat-pad); }
+  .chat-people {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+  }
   .chat-emoji-pop {
     position: fixed;
     z-index: 60;
@@ -7966,8 +7980,10 @@
   }
   .chat-file-error--site {
     align-items: center;
+    gap: 0.5rem;
     margin: 0.5rem var(--chat-pad) 0;
     padding-block: 0.25rem;
-    padding-inline-end: 0.25rem;
+    padding-inline-end: var(--note-end);
+    border-radius: var(--radius-md);
   }
 </style>
