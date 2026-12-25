@@ -496,7 +496,7 @@
   "chat.modeLabelLive": "Historia lokalna",
   "chat.modeTtlTitle": "Znikające wiadomości",
   "chat.modeTtlHint": "Dostarczane na żywo i znikające ze wszystkich ekranów po wybranym czasie. Nic nie jest nigdzie zapisywane.",
-  "chat.chip.modeDisappearing": "Znika po {time}",
+  "chat.chip.modeDisappearing": "Zniknie za {time}",
   "chat.chip.online": "{n} online",
   "chat.members": "Członkowie i klucze",
   "chat.noMembersYet": "Nikt inny jeszcze tu nie pisał.",

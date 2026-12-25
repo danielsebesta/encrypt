@@ -110,8 +110,8 @@ test('texts use the ellipsis character, the curly apostrophe and no dash between
 });
 
 const YOU = {
-  cs: /(?<!\p{L})(?:vy|vás|vám|vámi|váš|vaš\p{L}+|(?:js|by|nej)ste|buďte|\p{L}+(?:ejte|ějte|ujte|ajte|něte|ďte|ťte|žte|šte|řte|ste|lte|erte|epte|ápte)|\p{L}+(?:šlete|řete|cete|žete|dete|áte|íte))(?!\p{L})/giu,
-  sk: /(?<!\p{L})(?:vy|vás|vám|vami|váš(?:ho|mu)?|vaš\p{L}+|(?:by|nie )?ste|buďte|\p{L}+(?:ajte|ujte|ejte|nite|lite|čte|íšte|ďte|ťte|žte|úste|erte|orte)|(?:ne)?máte|\p{L}+(?:cete|žete|dete|iate|elate|íte|ržíte))(?!\p{L})/giu,
+  cs: /(?<!\p{L})(?!\p{L}*roste(?!\p{L}))(?:vy|vás|vám|vámi|váš|vaš\p{L}+|(?:js|by|nej)ste|buďte|\p{L}+(?:jte|[ndtj]ěte|[jz]měte|zvěte|[ďťňžšřl]te|[aeiouyíá]vte|značte|chte|ste|erte|epte|ápte|šlete|berete|[řcžšdnj]ete|čtete|áte|íte))(?!\p{L})/giu,
+  sk: /(?<!\p{L})(?!(?:inter|mag|kabi)nete(?!\p{L})|private(?!\p{L}))(?:vy|vás|vám|vami|váš(?:ho|mu)?|vaš\p{L}+|(?:by|nie )?ste|buďte|(?:ne)?(?:máte|viete|smiete)|\p{L}*(?:[ou]verte|dáte|voláte|čakáte|poznáte)(?<!mandáte)|\p{L}+(?:jte|[hkdpčsštz]nite|[sš]lite|jdite|[jz]mite|[zv]rite|zvite|užite|stite|[aeiou]čte|íšte|[ďťňžľ]te|[aiou]vte|úste|berte|merte|vorte|šlete|[cždjnš]ete|iate|elate|ľate|vate|ájate|[íý]tate|íte))(?!\p{L})/giu,
 };
 /** Here "you" is two people doing something together, or everybody in the room. */
 const SEVERAL = new Set([
@@ -121,8 +121,11 @@ const SEVERAL = new Set([
 
 test('Czech and Slovak speak to one person as a friend', () => {
   for (const [locale, formal, casual] of [
-    ['cs', ['Přetáhněte', 'klepněte', 'vyberte', 'stiskněte', 'Zadejte', 'zkuste', 'pošlete', 'můžete', 'otevřete', 'zkontrolujte', 'napište', 'vložte', 'váš', 'vašeho', 'jste', 'Uložte', 'zvolte', 'máte', 'chcete'], ['přečte', 'načte', 'ještě', 'místě', 'účte', 'delete', 'translate', 'tě', 'na světě', 'šestnácte', 'hesle', 'ale']],
-    ['sk', ['Potiahnite', 'ťuknite', 'stlačte', 'vyberte', 'Zadajte', 'skúste', 'pošlite', 'môžete', 'otvorte', 'napíšte', 'váš', 'vášho', 'ste', 'máte', 'chcete'], ['siete', 'ešte', 'karte', 'fronte', 'pamäte', 'univerzite', 'identite', 'formáte', 'chate', 'lište', 'návrate', 'minúte', 'projekte', 'texte', 'fragmente']],
+    ['cs', ['Přetáhněte', 'klepněte', 'vyberte', 'stiskněte', 'Zadejte', 'zkuste', 'pošlete', 'můžete', 'otevřete', 'zkontrolujte', 'napište', 'vložte', 'váš', 'vašeho', 'jste', 'Uložte', 'zvolte', 'máte', 'chcete',
+      'Přejděte', 'Najděte', 'Potřebujete', 'Kopírujete', 'Šifrujete', 'Připojujete', 'Stisknete', 'Zapomenete', 'Dostanete', 'Píšete', 'Přijměte', 'Vezměte', 'Použijte', 'Nastavte', 'Změňte', 'Označte', 'Nechte', 'Čtěte', 'Pozvěte', 'Vyberete'], ['roste', 'poroste', 'vyroste', 'doroste', 'přečte', 'načte', 'ještě', 'místě', 'účte', 'delete', 'translate', 'tě', 'na světě', 'šestnácte', 'hesle', 'ale']],
+    ['sk', ['Potiahnite', 'ťuknite', 'stlačte', 'vyberte', 'Zadajte', 'skúste', 'pošlite', 'môžete', 'otvorte', 'napíšte', 'váš', 'vášho', 'ste', 'máte', 'chcete',
+      'Prejdite', 'Nájdite', 'Potrebujete', 'Používate', 'Zabudnete', 'Píšete', 'Kopírujete', 'Pozrite', 'Dostanete', 'Prijmite', 'Vezmite', 'Zdieľate', 'Pripájate', 'Zadáte', 'Povoľte', 'Použite', 'Nastavte', 'Zmeňte', 'Označte', 'Overte', 'Hľadáte', 'viete', 'balíte'],
+    ['kvalite', 'exporte', 'importe', 'transporte', 'reporte', 'porte', 'alerte', 'koncerte', 'účte', 'internete', 'limite', 'komunite', 'priorite', 'integrite', 'kompatibilite', 'realite', 'anonymite', 'kredite', 'certifikáte', 'private', 'siete', 'ešte', 'karte', 'fronte', 'pamäte', 'univerzite', 'identite', 'formáte', 'chate', 'lište', 'návrate', 'minúte', 'projekte', 'texte', 'fragmente']],
   ] as const) {
     const found = (text: string) => text.match(YOU[locale]) ?? [];
     for (const word of formal) assert.equal(found(word).length, 1, `${locale}: ${word} is formal`);

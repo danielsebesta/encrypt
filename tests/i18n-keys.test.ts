@@ -162,14 +162,14 @@ function templates(text: string): string[][] {
 /** What may stand before a key whose first part is a variable: `${texts}.roomFull`, `${code}.h1`, `${prefix}.about.1`. */
 const NAMESPACE = /^(?:403|404|500|chat|whiteboard|keys|tools\.[a-zA-Z]+)$/;
 /** Texts ready for forms that still say common.fieldRequired, and for the placeholder of a name. */
-const READY = /^common\.(?:error\.[a-zA-Z]+|ifEmpty|optional)$/;
+const READY = ['error.message', 'error.picture', 'error.sound', 'error.file', 'error.chatText', 'error.password', 'error.newPassword', 'ifEmpty', 'optional'].map((key) => `common.${key}`);
 
 test('every key in en.json is read somewhere', () => {
   const built = new Map(files.flatMap((f) => templates(f.text)).filter((pieces) => pieces.length > 1 && keyShaped(pieces) && /[a-z]/i.test(pieces.join('')) && pieces.join('').includes('.')).map((pieces) => [pieces.join('${}'), pieces]));
   const patterns = [...built.values()].map((pieces) => ({ head: pieces[0], tail: pieces.slice(1).map(escapeRe).join('[\\w.-]+'), pattern: new RegExp(`^${pieces.map(escapeRe).join('[\\w-]+')}$`) }));
   const plurals = [...sourceText.matchAll(/plural\([^'"`\n]*['"`]([\w.]+)['"`]/g)].map((m) => m[1]);
   const read = (key: string): boolean => {
-    if (quotedSomewhere(key) || READY.test(key)) return true;
+    if (quotedSomewhere(key) || READY.includes(key)) return true;
     const form = key.match(/^(.*)\.(?:one|few|many|other)$/)?.[1];
     if (form && (plurals.includes(form) || read(form))) return true;
     if (key.endsWith('.app') && read(key.slice(0, -4))) return true;
