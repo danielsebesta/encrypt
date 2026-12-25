@@ -2373,6 +2373,11 @@ html.dark {
         @apply grid grid-cols-[minmax(0,1fr)] gap-5;
     }
 
+    /* The line that settles needs the width of the box, not of the words under it. */
+    :is(.capsule-open, .cover-chat-opened) .settle {
+        display: block;
+    }
+
     .capsule-open__busy {
         @apply flex items-center gap-2;
     }
