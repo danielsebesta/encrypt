@@ -5,6 +5,7 @@
   import Field from '../ui/Field.svelte';
   import PassphraseField from '../PassphraseField.svelte';
   import { genRoomPassphrase } from '../../lib/roomPassphrase';
+  import { markMade } from '../../lib/madePassword';
   import { suggestRoomName } from '../../lib/roomSuggestion';
   import PasswordChecklist from '../PasswordChecklist.svelte';
   import MyRooms from './MyRooms.svelte';
@@ -72,7 +73,7 @@
     let phrase = genRoomPassphrase();
     for (let tries = 0; tries < 20 && !roomPasswordOk(phrase, roomName); tries++) phrase = genRoomPassphrase();
     suggested = phrase;
-    return phrase;
+    return markMade(phrase);
   }
 
   // Only in the browser: the page itself is built once and served to everyone.

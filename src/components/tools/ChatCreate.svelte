@@ -6,6 +6,7 @@
   import PasswordChecklist from '../PasswordChecklist.svelte';
   import { RETENTION_CHOICES, checkRoomPassword, roomPasswordOk, formatDuration, type ChatMode } from '../../lib/chatRoomSettings';
   import { genRoomPassphrase } from '../../lib/roomPassphrase';
+  import { markMade } from '../../lib/madePassword';
   import { suggestRoomName } from '../../lib/roomSuggestion';
   import MyRooms from './MyRooms.svelte';
   import RoomSentence from './RoomSentence.svelte';
@@ -76,7 +77,7 @@
     let phrase = genRoomPassphrase();
     for (let tries = 0; tries < 20 && !roomPasswordOk(phrase, roomId); tries++) phrase = genRoomPassphrase();
     generated = phrase;
-    return phrase;
+    return markMade(phrase);
   }
 
   // Only in the browser: the page itself is built once and served to everyone.
