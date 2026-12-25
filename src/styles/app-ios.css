@@ -67,7 +67,6 @@
     .msg-actions__menu,
     .chat-profile__pop,
     .save-room,
-    .call__settings,
     .app-update-banner,
     .app-call-return,
     .chat-jump-latest,
@@ -81,7 +80,7 @@
     -webkit-backdrop-filter: var(--app-glass-blur);
     backdrop-filter: var(--app-glass-blur);
 }
-:root[data-app-platform="ios"] :is(.k-popover > .k-glass, .k-dialog, .k-actions .k-actions-group, .k-sheet.app-sheet:not(.app-sheet--tall), .app-toast > div, .menu, .msg-actions__menu, .chat-profile__pop, .save-room, .call__settings, .app-update-banner) {
+:root[data-app-platform="ios"] :is(.k-popover > .k-glass, .k-dialog, .k-actions .k-actions-group, .k-sheet.app-sheet:not(.app-sheet--tall), .app-toast > div, .menu, .msg-actions__menu, .chat-profile__pop, .save-room, .app-update-banner) {
     background-color: var(--app-glass-fill-strong);
 }
 @media (forced-colors: active) {
@@ -106,7 +105,7 @@
     backdrop-filter: none;
 }
 @media (forced-colors: active) {
-    :root[data-app-platform="ios"] :is(.k-navbar .k-glass, .app-main-tabbar .k-toolbar-pane, .k-popover > .k-glass, .k-dialog, .k-actions .k-actions-group, .k-sheet.app-sheet:not(.app-sheet--tall), .k-sheet.app-sheet--tall, .app-toast > div, .menu, .msg-actions__menu, .chat-profile__pop, .save-room, .call__settings, .app-update-banner, .app-call-return, .chat-jump-latest, .call-mini, .call__bar) {
+    :root[data-app-platform="ios"] :is(.k-navbar .k-glass, .app-main-tabbar .k-toolbar-pane, .k-popover > .k-glass, .k-dialog, .k-actions .k-actions-group, .k-sheet.app-sheet:not(.app-sheet--tall), .k-sheet.app-sheet--tall, .app-toast > div, .menu, .msg-actions__menu, .chat-profile__pop, .save-room, .app-update-banner, .app-call-return, .chat-jump-latest, .call-mini, .call__bar) {
         background: Canvas;
         border: 1px solid CanvasText;
         -webkit-backdrop-filter: none;
@@ -1244,64 +1243,46 @@
     border-radius: var(--app-shape-full);
 }
 :root[data-app-platform="ios"] .call__btn {
-    width: 48px;
-    height: 48px;
     flex: 0 0 auto;
+    width: 48px;
+    min-width: 0;
+    max-width: none;
+    height: 48px;
     background: transparent;
     color: var(--app-label);
 }
 @media (hover: hover) {
     :root[data-app-platform="ios"] .call__btn:hover:not(:disabled) {
         background: color-mix(in srgb, var(--app-label) 14%, transparent);
+        color: var(--app-label);
     }
 }
 :root[data-app-platform="ios"] .call__btn:active:not(:disabled) {
     background: color-mix(in srgb, var(--app-label) 14%, transparent);
     transform: scale(0.94);
 }
-:root[data-app-platform="ios"] .call__btn--off,
-:root[data-app-platform="ios"] .call__btn--on {
-    background: var(--app-label);
-    color: var(--app-bg);
+:root[data-app-platform="ios"] .call__btn[aria-pressed="true"] {
+    background: var(--app-tint-container);
+    color: var(--app-on-tint-container);
 }
-@media (hover: hover) {
-    :root[data-app-platform="ios"] .call__btn--off:hover:not(:disabled),
-    :root[data-app-platform="ios"] .call__btn--on:hover:not(:disabled) {
-        background: var(--app-label);
-        color: var(--app-bg);
-    }
+:root[data-app-platform="ios"] .call__btn.call-toggle--off.call-toggle--off {
+    background: var(--app-error-weak);
+    color: var(--app-on-error-weak);
 }
-:root[data-app-platform="ios"] .call__btn--leave {
+:root[data-app-platform="ios"] .call__btn.call__btn--leave.call__btn--leave {
     width: 68px;
+    border-radius: var(--app-shape-full);
     background: var(--app-error);
     color: var(--app-on-error);
 }
-@media (hover: hover) {
-    :root[data-app-platform="ios"] .call__btn--leave:hover:not(:disabled) {
-        width: 68px;
-        background: var(--app-error);
-        color: var(--app-on-error);
-    }
-}
-:root[data-app-platform="ios"] .call__btn--leave:active:not(:disabled) {
-    background: var(--app-error);
-}
 @media (max-width: 360px) {
     :root[data-app-platform="ios"] .call__btn {
-        width: 42px;
-        height: 42px;
+        width: 44px;
+        height: 44px;
     }
-    :root[data-app-platform="ios"] .call__btn--leave {
-        width: 58px;
+    :root[data-app-platform="ios"] .call__btn.call__btn--leave.call__btn--leave {
+        width: 60px;
     }
-}
-:root[data-app-platform="ios"] .call__settings {
-    bottom: calc(4.25rem + env(safe-area-inset-bottom, 0px));
-    left: 50%;
-    right: auto;
-    transform: translateX(-50%);
-    border-radius: var(--ios-shape-xl);
-    color: var(--app-label);
 }
 :root[data-app-platform="ios"] .app-update-banner {
     border-radius: var(--ios-shape-xl);
@@ -1499,14 +1480,16 @@
     font-size: var(--app-type-subhead);
     color: var(--app-label-2);
 }
-:root[data-app-platform="ios"] .app-upload-wrapper .share-card input[role="switch"] {
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card input[role="switch"],
+:root[data-app-platform="ios"] .call__settings input[role="switch"] {
     width: 51px;
     height: 31px;
     border: 0;
     border-radius: var(--app-shape-full);
     background: radial-gradient(circle at 15.5px 50%, white 0 13.5px, transparent 14px) 0 0 / auto var(--app-fill);
 }
-:root[data-app-platform="ios"] .app-upload-wrapper .share-card input[role="switch"]:checked {
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card input[role="switch"]:checked,
+:root[data-app-platform="ios"] .call__settings input[role="switch"]:checked {
     background-color: var(--app-tint);
     background-position: 20px 0;
 }

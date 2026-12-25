@@ -1883,11 +1883,14 @@
 :root[data-app-platform="material"] .chat-kmsg--mine .msg-quote__name { color: var(--app-on-bubble-mine) !important; }
 
 :root[data-app-platform="material"] .call__bar {
-    gap: 0.625rem;
+    gap: 0.5rem;
     padding: 0.75rem 0.75rem calc(0.75rem + env(safe-area-inset-bottom, 0px));
 }
 :root[data-app-platform="material"] .call__btn {
+    flex: 0 1 56px;
     width: 56px;
+    min-width: 48px;
+    max-width: none;
     height: 56px;
     border-radius: var(--md-shape-lg);
     background: color-mix(in srgb, var(--app-label) 14%, transparent);
@@ -1895,34 +1898,23 @@
 }
 @media (hover: hover) {
     :root[data-app-platform="material"] .call__btn:hover:not(:disabled) {
-        background: color-mix(in srgb, var(--app-label) 14%, transparent);
+        background: color-mix(in srgb, var(--app-label) 20%, transparent);
+        color: var(--app-label);
     }
 }
-:root[data-app-platform="material"] .call__btn--on,
-:root[data-app-platform="material"] .call__btn--on:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--app-tint) 34%, var(--app-bg));
-    color: color-mix(in srgb, var(--app-tint) 35%, var(--app-label));
-    border-radius: var(--md-shape-full);
+:root[data-app-platform="material"] .call__btn[aria-pressed="true"] {
+    background: var(--app-tint-weak);
+    color: var(--app-on-tint-weak);
 }
-:root[data-app-platform="material"] .call__btn--off,
-:root[data-app-platform="material"] .call__btn--off:hover:not(:disabled) {
+:root[data-app-platform="material"] .call__btn.call-toggle--off.call-toggle--off {
     background: var(--app-error-weak);
     color: var(--app-on-error-weak);
 }
-:root[data-app-platform="material"] .call__btn--leave,
-:root[data-app-platform="material"] .call__btn--leave:hover:not(:disabled),
-:root[data-app-platform="material"] .call__btn--leave:active:not(:disabled) {
-    width: 80px;
+:root[data-app-platform="material"] .call__btn.call__btn--leave.call__btn--leave {
+    flex-basis: 72px;
     border-radius: var(--md-shape-full);
     background: var(--app-error);
     color: var(--app-on-error);
-}
-:root[data-app-platform="material"] .call__settings {
-    border: 0;
-    border-radius: var(--md-shape-lg);
-    background: var(--md-sys-color-surface-container-high);
-    color: var(--app-label);
-    box-shadow: var(--md-elevation-2);
 }
 :root[data-app-platform="material"] .call-mini {
     background: var(--md-sys-color-surface-container-high);
@@ -1931,12 +1923,6 @@
     box-shadow: var(--md-elevation-2);
     padding: 6px 8px 6px 6px;
 }
-:root[data-app-platform="material"] .call-mini__btn--leave {
-    background: var(--app-error);
-    color: var(--app-on-error);
-}
-:root[data-app-platform="material"] .app-incoming__btn--accept { background: var(--app-tint); }
-:root[data-app-platform="material"] .app-incoming__btn--decline { background: var(--app-error); }
 :root[data-app-platform="material"] .app-incoming__btn { width: 64px; height: 64px; }
 
 :root[data-app-platform="material"] .app-upload-wrapper .composer__text {
@@ -1970,14 +1956,16 @@
 :root[data-app-platform="material"] .app-upload-wrapper .share-card .check__hint {
     font: var(--md-type-body-medium);
 }
-:root[data-app-platform="material"] .app-upload-wrapper .share-card input[role="switch"] {
+:root[data-app-platform="material"] .app-upload-wrapper .share-card input[role="switch"],
+:root[data-app-platform="material"] .call__settings input[role="switch"] {
     width: 52px;
     height: 32px;
     border: 2px solid var(--app-label-2);
     border-radius: var(--md-shape-full);
     background: radial-gradient(circle at 14px 50%, var(--app-label-2) 0 8px, transparent 8.5px) 0 0 / auto var(--md-sys-color-surface-container-highest);
 }
-:root[data-app-platform="material"] .app-upload-wrapper .share-card input[role="switch"]:checked {
+:root[data-app-platform="material"] .app-upload-wrapper .share-card input[role="switch"]:checked,
+:root[data-app-platform="material"] .call__settings input[role="switch"]:checked {
     border-color: var(--app-tint);
     background: radial-gradient(circle at 14px 50%, var(--app-on-tint) 0 11.5px, transparent 12px) 20px 0 / auto var(--app-tint);
 }

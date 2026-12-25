@@ -1,10 +1,13 @@
 <script lang="ts">
   import { t } from '../../lib/t';
   import Icon from '../Icon.svelte';
+  import SlashIcon from './chat/SlashIcon.svelte';
   import type { PipView } from './callPipWindow.svelte';
 
   let { view }: { view: PipView } = $props();
   let videoEl: HTMLVideoElement | undefined = $state();
+  const mic = $derived(t(view.dict, view.micMuted ? 'chat.callUnmute' : 'chat.callMute'));
+  const camera = $derived(t(view.dict, view.cameraOff ? 'chat.callCameraOn' : 'chat.callCameraOff'));
 
   $effect(() => {
     const el = videoEl;
@@ -29,12 +32,8 @@
   </div>
   <p class="call-pip__label" aria-live="polite">{view.label}</p>
   <div class="call-pip__bar">
-    <button type="button" class="btn-secondary btn-icon" class:call-pip__btn--off={view.micMuted} title={t(view.dict, 'chat.callMute')} aria-label={t(view.dict, 'chat.callMute')} aria-pressed={view.micMuted} onclick={view.onmic}>
-      <Icon name={view.micMuted ? 'mic-off' : 'mic'} size={20} />
-    </button>
-    <button type="button" class="btn-secondary btn-icon" class:call-pip__btn--off={view.cameraOff} title={t(view.dict, 'chat.callCameraOff')} aria-label={t(view.dict, 'chat.callCameraOff')} aria-pressed={view.cameraOff} onclick={view.oncamera}>
-      <Icon name={view.cameraOff ? 'video-off' : 'video'} size={20} />
-    </button>
+    <button type="button" class="btn-secondary btn-icon" class:call-toggle--off={view.micMuted} title={mic} aria-label={mic} onclick={view.onmic}><SlashIcon off={view.micMuted} name="mic" offName="mic-off" /></button>
+    <button type="button" class="btn-secondary btn-icon" class:call-toggle--off={view.cameraOff} title={camera} aria-label={camera} onclick={view.oncamera}><SlashIcon off={view.cameraOff} name="video" offName="video-off" /></button>
     <button type="button" class="btn-secondary btn-icon" title={t(view.dict, 'chat.callReturn')} aria-label={t(view.dict, 'chat.callReturn')} onclick={view.onreturn}>
       <Icon name="maximize-2" size={20} />
     </button>
@@ -64,7 +63,7 @@
     justify-content: center;
     overflow: hidden;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
   }
   .call-pip__video {
@@ -94,7 +93,8 @@
   .call-pip__label {
     margin: 0;
     overflow: hidden;
-    font-size: 0.8125rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
     color: var(--muted);
     text-align: center;
     text-overflow: ellipsis;
@@ -104,12 +104,6 @@
     display: flex;
     justify-content: center;
     gap: 0.5rem;
-  }
-  .call-pip__bar .call-pip__btn--off,
-  .call-pip__bar .call-pip__btn--off:hover {
-    border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
-    background: color-mix(in srgb, var(--danger) 10%, var(--surface));
-    color: var(--danger);
   }
   @media (prefers-reduced-motion: reduce) {
     .call-pip__avatar {

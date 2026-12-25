@@ -1552,52 +1552,48 @@ html[data-app-platform] ::selection {
     padding-top: max(6px, var(--k-safe-area-top, 0px));
 }
 
-:root[data-app-platform] .call {
-    background: var(--app-bg);
-    color: var(--app-label);
-}
-:root[data-app-platform] .call--error {
-    background: transparent;
-    color: inherit;
-}
-:root[data-app-platform] .call__status {
-    color: var(--app-label-2);
-}
-:root[data-app-platform] .call__tile {
-    background: var(--app-surface);
-}
-:root[data-app-platform] .call__tile--speaking {
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--app-tint) calc(45% + min(1, var(--voice, 0.5) * 2) * 55%), transparent);
+:root[data-app-platform] :is(.call, .chat-call-fullscreen) {
+    --call-bg: var(--app-bg);
+    --call-surface: var(--app-surface);
+    --call-line: var(--app-separator);
+    --call-text: var(--app-label);
+    --call-muted: var(--app-label-2);
 }
 :root[data-app-platform] .call__btn:focus-visible {
     outline: 2px solid var(--app-tint);
 }
-:root[data-app-platform] .call__badge {
-    box-shadow: 0 0 0 2px var(--app-bg);
-}
-
-:root[data-app-platform] .call__settings .label,
-:root[data-app-platform] .call__settings .check {
-    color: var(--app-label-2);
-}
-:root[data-app-platform] .call__settings .input {
-    background-color: var(--app-fill);
-    border: 1px solid var(--app-outline);
-    border-radius: var(--radius-lg);
+:root[data-app-platform] .call__top-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
     color: var(--app-label);
-    min-height: 2.25rem;
 }
-:root[data-app-platform] .call__settings .btn-ghost {
-    color: var(--app-label-2);
+:root[data-app-platform] .call__tile > :is(.call__corner, .call__stop, .call__swap) {
+    position: absolute;
 }
-@media (hover: hover) {
-    :root[data-app-platform] .call__settings .btn-ghost:hover {
-        background: var(--app-surface);
-        color: var(--app-label);
-    }
+:root[data-app-platform] .call__tile > .call__swap {
+    min-height: 0;
+    border-radius: calc(var(--radius-lg) - 1px);
 }
-:root[data-app-platform] .call__settings .btn-ghost.text-danger {
-    color: var(--app-error);
+:root[data-app-platform] .call__tile > :is(.call__corner, .call__stop) {
+    background: var(--app-surface);
+    color: var(--app-label);
+}
+:root[data-app-platform] .call-mini > .call-mini__open {
+    margin: 0;
+    padding: 0;
+    border-radius: var(--radius-md);
+    color: var(--app-label);
+}
+.call__settings {
+    padding: 0.25rem 1rem 1rem;
+}
+.call__settings-title {
+    margin: 0 0 1rem;
+    font-size: var(--app-type-headline);
+    font-weight: 600;
+    color: var(--app-label);
+    text-align: center;
 }
 
 :root[data-app-platform] .k-popover .k-list {
@@ -1716,7 +1712,7 @@ html[data-app-platform] ::selection {
 .app-incoming__avatar {
     width: 88px;
     height: 88px;
-    border-radius: var(--radius-md);
+    border-radius: 50%;
     margin-bottom: 0.5rem;
 }
 .app-incoming__label {
@@ -1744,21 +1740,19 @@ html[data-app-platform] ::selection {
     gap: 0.5rem;
     font-size: var(--app-type-subhead);
 }
-.app-incoming__btn {
+:root[data-app-platform] .app-incoming__btn {
     width: 72px;
     height: 72px;
-    border: 0;
+    padding: 0;
     border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--app-on-tint);
-    cursor: pointer;
-    transition: transform var(--duration-fast) var(--ease-move);
 }
-.app-incoming__btn:active { transform: scale(0.92); }
-.app-incoming__btn--accept { background: var(--app-tint); }
-.app-incoming__btn--decline { background: var(--app-error); }
+:root[data-app-platform] .app-incoming__btn .icon {
+    width: 28px;
+    height: 28px;
+}
+:root[data-app-platform] .app-incoming__btn:active { transform: scale(0.92); }
+:root[data-app-platform] .app-incoming__btn--accept { background: var(--app-tint); color: var(--app-on-tint); }
+:root[data-app-platform] .app-incoming__btn--decline { background: var(--app-error); color: var(--app-on-error); }
 
 :root .app-room-wrapper .chat-preview-img-btn {
     width: 100%;
@@ -2538,42 +2532,24 @@ html[data-app-platform] ::selection {
     color: inherit;
     padding: 26px 10px 4px;
 }
-:root[data-app-platform] .call-mini__avatar {
-    box-shadow: 0 0 0 2px var(--app-surface);
-}
-:root[data-app-platform] .call-mini__avatar--speaking {
-    box-shadow: 0 0 0 2px var(--app-surface), 0 0 0 4px var(--app-tint);
-}
-:root[data-app-platform] .call-mini__title {
-    color: var(--app-label);
-}
-:root[data-app-platform] .call-mini__sub {
-    color: var(--app-label-2);
-}
 :root[data-app-platform] .call-mini__btn {
     width: 44px;
+    min-width: 44px;
     height: 44px;
-    background: var(--app-fill);
+    min-height: 44px;
+    padding: 0;
     color: var(--app-label);
 }
-:root[data-app-platform] .call-mini__btn--off {
-    color: var(--app-error);
+:root[data-app-platform] .call-toggle--off {
+    background: var(--app-error-weak);
+    color: var(--app-on-error-weak);
 }
 :root[data-app-platform] .call-mini__btn--leave {
     background: var(--app-error);
     color: var(--app-on-error);
 }
-:root[data-app-platform] .call-mini__main:focus-visible,
-:root[data-app-platform] .call-mini__btn:focus-visible {
+:root[data-app-platform] .call-mini :is(.call-mini__open, .call-mini__btn):focus-visible {
     outline: 2px solid var(--app-tint);
-}
-:root[data-app-platform] .call__top-btn {
-    width: 40px;
-    height: 40px;
-    background: color-mix(in srgb, var(--app-label) 14%, transparent);
-}
-:root[data-app-platform] .call__toast {
-    bottom: calc(6.5rem + env(safe-area-inset-bottom));
 }
 .app-emoji-sheet .ep {
     --emoji-picker-h: min(56dvh, 420px);

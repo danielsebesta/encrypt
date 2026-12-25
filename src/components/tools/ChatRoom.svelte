@@ -124,6 +124,9 @@
   import EmojiPicker from './EmojiPicker.svelte';
   import { mountCallPip } from './callPipWindow.svelte';
   import ChatCall from './ChatCall.svelte';
+  import CallTrouble from './chat/CallTrouble.svelte';
+  import IncomingCall from './chat/IncomingCall.svelte';
+  import { mediaProblem } from '../../lib/callProblem';
   import { formatClock, validVoiceDuration, voicePeaks, voiceFileName, voiceTypeOf, type VoiceRecording } from '../../lib/voiceMessage';
   import { buildChatHistoryExport, chatHistoryExportJson, chatHistoryFileName } from '../../lib/chatHistoryExport';
   import { ANSWER_WINDOW_MS, MAX_GREETINGS_PER_WINDOW, MAX_JOINS_PER_WINDOW, MAX_KEY_REQUESTS_PER_WINDOW, MAX_OFFERS_PER_WINDOW, MediaKeySchedule, RateWindow, admitCallClient, createCallKeyPair, deriveWrapKey, isCallPublicKey, isMediaKeyId, mediaKeyContext, unwrapMediaKey, hideVoiceActivity, wrapMediaKey, type CallKeyPair, type MediaKey } from '../../lib/callCrypto';
@@ -785,7 +788,7 @@
     }
   })();
   $: splitShown = callActive && !callMinimized && callWide && callChatVisible;
-  $: splitDefaultW = Math.min(Math.max(chatBodyWidth * 0.34, 280), 380);
+  $: splitDefaultW = Math.min(Math.max(chatBodyWidth * 0.36, 300), 420);
   $: splitChatW = splitWidth === null ? null : Math.round(Math.min(Math.max(splitWidth, SPLIT_CHAT_MIN), Math.max(SPLIT_CHAT_MIN, chatBodyWidth - SPLIT_CALL_MIN)));
   $: splitCallShare = Math.min(80, Math.max(20, Math.round(100 - ((splitChatW ?? splitDefaultW) / Math.max(1, chatBodyWidth)) * 100)));
 
@@ -836,11 +839,8 @@
   let pipWindow: Window | null = null;
   let pipVideo: HTMLVideoElement | null = null;
   let pipHandle: ReturnType<typeof mountCallPip> | null = null;
-  let callErrorTimer: ReturnType<typeof setTimeout> | undefined;
-  $: if (callActive && callError) {
-    clearTimeout(callErrorTimer);
-    callErrorTimer = setTimeout(() => { callError = ''; }, 5000);
-  }
+  $: if (activeCallNotice) callError = '';
+  $: if (callError === t(dict, 'chat.callConnectionFailed') && callPeers.length && callPeers.every((peer) => peer.state === 'connected')) callError = '';
 
   function pipStream(): MediaStream | null {
     return callPeers.find((peer) => peer.stream && peer.screenSharing)?.stream
@@ -1462,7 +1462,7 @@
   function closeCallSettingsOnOutside(event: PointerEvent) {
     if (!callSettingsOpen) return;
     const target = event.target as Element | null;
-    if (target?.closest('#chat-call-settings, [data-call-settings-trigger]')) return;
+    if (target?.closest('.call-settings, [data-call-settings-trigger]')) return;
     callSettingsOpen = false;
   }
 
@@ -5065,7 +5065,7 @@
       });
     } catch (e: any) {
       peer.needsRenegotiation = true;
-      if (!iceRestart) callError = e?.message || t(dict, 'chat.callConnectionFailed');
+      if (!iceRestart) callError = t(dict, 'chat.callConnectionFailed');
     } finally {
       const retry = peer.needsRenegotiation;
       peer.makingOffer = false;
@@ -5105,7 +5105,7 @@
         sdp,
       });
     } catch (e: any) {
-      callError = e?.message || t(dict, 'chat.callConnectionFailed');
+      callError = t(dict, 'chat.callConnectionFailed');
     }
   }
 
@@ -5120,7 +5120,7 @@
       frameCrypto?.secure(peer.pc, peer.id);
       await flushPendingIce(signal.from);
     } catch (e: any) {
-      callError = e?.message || t(dict, 'chat.callConnectionFailed');
+      callError = t(dict, 'chat.callConnectionFailed');
     }
   }
 
@@ -5706,9 +5706,8 @@
       await sendCallSignal({ action: 'media' });
     } catch (e: any) {
       micMuted = true;
-      callError = e?.name === 'NotAllowedError'
-        ? t(dict, 'chat.callMicrophonePermissionDenied')
-        : (e?.message || t(dict, 'chat.callMicrophoneStartFailed'));
+      const problem = mediaProblem(e, 'microphone');
+      callError = problem && t(dict, problem);
     }
   }
 
@@ -5764,9 +5763,8 @@
       await sendCallSignal({ action: 'media' });
     } catch (e: any) {
       cameraOff = true;
-      callError = e?.name === 'NotAllowedError'
-        ? t(dict, 'chat.callCameraPermissionDenied')
-        : (e?.message || t(dict, 'chat.callCameraStartFailed'));
+      const problem = mediaProblem(e, 'camera');
+      callError = problem && t(dict, problem);
     }
   }
 
@@ -5841,9 +5839,8 @@
     } catch (e: any) {
       screenSharing = false;
       screenTrack = null;
-      callError = e?.name === 'NotAllowedError'
-        ? t(dict, 'chat.callScreenPermissionDenied')
-        : (e?.message || t(dict, 'chat.callScreenStartFailed'));
+      const problem = mediaProblem(e, 'screen');
+      callError = problem && t(dict, problem);
     }
   }
 
@@ -6662,8 +6659,6 @@
     : (!cameraOff ? localStream?.getVideoTracks()[0] ?? null : null);
   $: localDisplayStream = localPreviewTrack ? new MediaStream([localPreviewTrack]) : null;
   $: localHasVisibleVideo = Boolean(localPreviewTrack);
-  $: callHasVideo = localHasVisibleVideo || callPeers.some((peer) => Boolean(peer.stream?.getVideoTracks().length) && (peer.screenSharing || !peer.cameraOff));
-  $: callHasScreenSharing = screenSharing || callPeers.some((peer) => peer.screenSharing);
   $: if (callChatVisible) callChatSeen = messages.length;
   $: callChatUnread = callActive && !callChatVisible && messages.length > callChatSeen;
   $: callFullscreenMedia = getCallFullscreenMedia(callFullscreenTarget);
@@ -6767,7 +6762,6 @@
     destroyed = true;
     closeCallPip();
     setupCallMediaSession(false);
-    clearTimeout(callErrorTimer);
     clearTimeout(typingSweep);
     clearTimeout(freshTimer);
     for (const timer of slowTimers) clearTimeout(timer);
@@ -7147,41 +7141,13 @@
     {#if appMode}
       <Sheet class="app-incoming-call" opened={Boolean(activeCallNotice && !callActive)} inert={!activeCallNotice || callActive} onBackdropClick={dismissCallNotice}>
         {#if activeCallNotice}
-          <div class="app-incoming" role="alertdialog" aria-label={t(dict, 'chat.callIncoming')}>
-            <div class="chat-avatar app-incoming__avatar" style="background: {gradientFor(activeCallNotice.alias, activeCallNotice.name)}" aria-hidden="true"></div>
-            <p class="app-incoming__label">{t(dict, 'chat.callIncoming')}</p>
-            <p class="app-incoming__name">{activeCallNotice.name}</p>
-            <div class="app-incoming__actions">
-              <div class="app-incoming__choice">
-                <button type="button" class="app-incoming__btn app-incoming__btn--decline" on:click={dismissCallNotice} aria-label={t(dict, 'chat.callDecline')}>
-                  <Icon name="phone-off" size={20} />
-                </button>
-                <span>{t(dict, 'chat.callDecline')}</span>
-              </div>
-              <div class="app-incoming__choice">
-                <button type="button" class="app-incoming__btn app-incoming__btn--accept" on:click={joinActiveCall} aria-label={t(dict, 'chat.callAccept')}>
-                  <Icon name="phone" size={20} />
-                </button>
-                <span>{t(dict, 'chat.callAccept')}</span>
-              </div>
-            </div>
-          </div>
+          <IncomingCall {dict} appMode name={activeCallNotice.name} face={gradientFor(activeCallNotice.alias, activeCallNotice.name)} onjoin={joinActiveCall} ondismiss={dismissCallNotice} />
         {/if}
       </Sheet>
     {:else if activeCallNotice && !callActive}
-      <div class="chat-call-banner">
-        <div class="chat-call-banner__meta">
-          <div class="chat-avatar chat-avatar--sm" style="background: {gradientFor(activeCallNotice.alias, activeCallNotice.name)}" aria-hidden="true"></div>
-          <div class="min-w-0">
-            <p class="chat-call-banner__title">{t(dict, 'chat.callInProgress')}</p>
-            <p class="chat-call-banner__name">{t(dict, 'chat.callInProgressBy').replace('{name}', activeCallNotice.name)}</p>
-          </div>
-        </div>
-        <div class="chat-call-banner__actions">
-          <button type="button" class="btn btn-sm" on:click={joinActiveCall}>{t(dict, 'chat.callJoin')}</button>
-          <button type="button" class="btn-secondary btn-sm" on:click={() => { activeCallNotice = null; callNoticeDismissed = true; }}>{t(dict, 'chat.callDismiss')}</button>
-        </div>
-      </div>
+      <IncomingCall {dict} name={activeCallNotice.name} face={gradientFor(activeCallNotice.alias, activeCallNotice.name)} onjoin={joinActiveCall} ondismiss={dismissCallNotice} />
+    {:else if callError && !callActive}
+      <CallTrouble {dict} text={callError} onclose={() => { callError = ''; }} />
     {/if}
 
     <div class="chat-body" bind:this={chatBodyEl} bind:clientWidth={chatBodyWidth} style:--call-chat-w={splitChatW !== null ? `${splitChatW}px` : null} class:chat-body--call={callActive} class:chat-body--call-mini={callActive && callMinimized} class:chat-body--chat-hidden={callActive && !callChatVisible}>
@@ -7191,10 +7157,9 @@
         {callActive}
         {callError}
         {callPeers}
+        others={serverPresence > 1}
         {serverQuality}
         {serverLatencyMs}
-        {callHasScreenSharing}
-        {callHasVideo}
         {localDisplayStream}
         {localHasVisibleVideo}
         {localSpeaking}
@@ -7226,13 +7191,16 @@
         ontogglecamera={toggleCamera}
         ontogglescreen={() => screenSharing ? stopScreenShare() : startScreenShare()}
         onendcall={() => endCall(true)}
+        onclearerror={() => { callError = ''; }}
+        invited={shareCopiedLink}
+        oninvite={appMode ? openInvite : copyShareLink}
+        ontrapfocus={trapOverlayTab}
         onrefreshdevices={refreshCallDevices}
         onaudioinputchange={handleAudioInputChange}
         onvideoinputchange={handleVideoInputChange}
         onaudiooutputchange={handleAudioOutputChange}
         onsetvolume={setCallVolume}
         onsetaudiomuted={setCallAudioMuted}
-        onsetblurwhenaway={setBlurWhenAway}
         onsetpeeraudiomuted={setPeerAudioMuted}
         onsetpeervolume={setPeerVolume}
         onopenfullscreen={openCallFullscreen}
@@ -7795,17 +7763,19 @@
   }
   @container chat-body (min-width: 760px) {
     :global(.chat-body--call:not(.chat-body--call-mini)) > .chat-thread {
-      flex: 0 0 var(--call-chat-w, clamp(280px, 34%, 380px));
+      flex: 0 0 var(--call-chat-w, clamp(300px, 36%, 420px));
       min-width: 260px;
       max-width: calc(100% - 320px);
     }
   }
-  .chat-split:hover,
   .chat-split:active,
   .chat-split:focus-visible {
     background: var(--accent);
     outline: none;
     box-shadow: 0 0 0 1px var(--accent);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .chat-split:hover { background: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   }
   @media (pointer: coarse) {
     .chat-split::before { inset: 0 -11px; }
@@ -7840,26 +7810,6 @@
     border-top: 1px solid var(--line);
     background: var(--surface-2);
   }
-  .chat-call-banner {
-    display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
-    padding: 0.65rem 0.85rem;
-    border-bottom: 1px solid var(--accent-line);
-    background: var(--accent-weak);
-  }
-  .chat-call-banner__meta {
-    min-width: 0;
-    display: flex; align-items: center; gap: 0.55rem;
-  }
-  .chat-call-banner__title {
-    font-size: 0.8125rem; font-weight: 600;
-    color: var(--text);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .chat-call-banner__name {
-    font-size: 0.75rem; color: var(--muted);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .chat-call-banner__actions { display: flex; align-items: center; gap: 0.45rem; flex-shrink: 0; }
   .chat-messages {
     scrollbar-width: auto;
     scrollbar-color: auto;

@@ -66,10 +66,14 @@ test('an unfocused chat is blurred, not just dimmed', () => {
   ]) assert.match(text, new RegExp(`${target.replaceAll('.', '\\.')}(?=[,)])`), target);
   assert.ok(rules.includes('.handoff__qr'));
   assert.ok((rules.match(/filter: blur\((?:[1-9]\d)px\)/g)?.length ?? 0) >= 2);
-  for (const file of ['ChatRoom', 'ChatCall']) {
-    const text = readFileSync(join(root, `src/components/tools/${file}.svelte`), 'utf8');
-    assert.equal(text.match(/class:chat-away=\{blurWhenAway && blurred\}/g)?.length, file === 'ChatRoom' ? 2 : 4, file);
-  }
+  const count = (file: string, pattern: RegExp) => read(`src/components/tools/${file}.svelte`).match(pattern)?.length ?? 0;
+  assert.equal(count('ChatRoom', /class:chat-away=\{blurWhenAway && blurred\}/g), 2);
+  assert.match(read('src/components/tools/ChatCall.svelte'), /const away = \$derived\(blurWhenAway && blurred\);/);
+  assert.equal(count('ChatCall', /class:chat-away=\{blurWhenAway && blurred\}/g), 1, 'the full screen');
+  assert.equal(count('ChatCall', /<CallTile\b/g), 2);
+  assert.equal(count('ChatCall', /<Call(?:Tile|Mini)\b[^]*?\{away\}/g), 3, 'my tile, the others and the strip');
+  assert.match(read('src/components/tools/ChatCall.svelte'), /<Modal[^>]*class=\{blurWhenAway && blurred \? 'call-settings chat-away' : 'call-settings'\}/, 'the settings leave the chat for document.body');
+  for (const file of ['chat/CallTile', 'chat/CallMini']) assert.equal(count(file, /class:chat-away=\{away\}/g), 1, file);
   const room = read('src/components/tools/ChatRoom.svelte');
   assert.match(room, /<div class="chat-container" class:chat-away=/, 'the whole chat, with every sheet inside it');
   assert.match(room, /<Modal\s+open\s+\{dict\}\s+class=\{blurWhenAway && blurred \? 'invite-modal chat-away' : 'invite-modal'\}/, 'the invite leaves the chat for document.body');

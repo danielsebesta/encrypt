@@ -421,6 +421,21 @@ html.dark {
         background: var(--accent-weak);
     }
 
+    /* A microphone, a camera or a voice that is switched off: in the bar of a call, in its strip and in its own window. */
+    :is(.btn-secondary, .btn-ghost).call-toggle--off:not(:disabled) {
+        --btn-fg: var(--danger);
+        border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+        background: var(--danger-weak);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        :is(.btn-secondary, .btn-ghost).call-toggle--off.call-toggle--off:not(:disabled):hover {
+            --btn-fg: var(--danger);
+            border-color: var(--danger);
+            background: var(--danger-weak);
+        }
+    }
+
     /* The button of an open menu stays lit for as long as the menu is there. */
     :is(.btn-secondary, .btn-ghost)[aria-haspopup][aria-expanded="true"] {
         --btn-fg: var(--text);
