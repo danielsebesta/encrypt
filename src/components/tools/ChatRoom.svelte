@@ -85,6 +85,13 @@
   import { dropWithdrawal, forgetPushRoom, loadPushRevocationInfo, pushTagFor, rememberPushRoom, storePushRevocationInfo, subscribeForPush } from '../../lib/pushClient';
   import { zoomPan } from '../../lib/zoomPan';
   import ChatMembers from './ChatMembers.svelte';
+  import RoomHeader from './chat/RoomHeader.svelte';
+  import RoomMenu from './chat/RoomMenu.svelte';
+  import RoomMe from './chat/RoomMe.svelte';
+  import KeyStrip from './chat/KeyStrip.svelte';
+  import ConnectionLine from './chat/ConnectionLine.svelte';
+  import { keyboardFit } from './chat/keyboardFit';
+  import { watchLink, type LinkState } from '../../lib/roomLink';
   import { NotificationBurst, loadNotifyPref, saveNotifyPref, titleWithUnread } from '../../lib/chatAttention';
   import {
     SCHEDULE_PRESETS,
@@ -446,7 +453,7 @@
   };
   requestCall = () => { closeHeaderMenu(); void startCall(); };
   requestHangup = () => { if (callActive) void endCall(true); };
-  requestRoomMenu = () => { headerMenuOpen = !headerMenuOpen; membersOpen = false; burnConfirmMsg = null; profileOpen = false; };
+  requestRoomMenu = () => { headerMenuOpen = !headerMenuOpen; membersOpen = false; burnConfirmMsg = null; };
   requestRoomInfo = () => { membersOpen = !membersOpen; burnConfirmMsg = null; headerMenuOpen = false; };
   closeOverlay = () => {
     if (lightbox) { closeLightbox(); return true; }
@@ -454,7 +461,6 @@
     if (actionMenuFor) { actionMenuFor = null; return true; }
     if (composerMenuOpen) { composerMenuOpen = false; return true; }
     if (headerMenuOpen) { headerMenuOpen = false; return true; }
-    if (profileOpen) { profileOpen = false; return true; }
     if (callSettingsOpen) { callSettingsOpen = false; return true; }
     if (membersOpen) { membersOpen = false; nameEditing = false; return true; }
     if (inviteOpen) { inviteOpen = false; return true; }
@@ -486,6 +492,9 @@
     socketPaused = typeof document !== 'undefined' && document.hidden;
     if (!socketPaused) try { ws?.reconnect(); } catch {}
   };
+  let link: LinkState = 'on';
+  const linkWatch = watchLink((state) => { link = state; void settled().then(() => { if (stickToBottom) scrollToBottom(true); }); });
+  $: linkWatch.update(netOffline ? 'offline' : connected || !everVerified ? 'on' : 'lost');
   const onViewportResize = () => { if (stickToBottom) scrollToBottom(true); };
   let cryptoKey: CryptoKey | null = null;
   let alias: Alias = newAlias();
@@ -659,9 +668,6 @@
   let nameEditing = false;
   let nameInputEl: HTMLInputElement | null = null;
   let unsupportedBrowser = false;
-  let profileOpen = false;
-  let profileEl: HTMLElement | null = null;
-  let membersBtnEl: HTMLButtonElement | undefined;
   let nickInput = '';
   let previewAlias: Alias = alias;
 
@@ -993,6 +999,28 @@
     if (ok && safetyPrompt?.pk === pk) dismissSafetyPrompt();
   }
 
+  // Kept for as long as this tab lives: a key that did not match stays marked until somebody compares it again.
+  let differingPks = new Set<string>();
+  let comparePk = '';
+  let keyAlarm: '' | 'warn' | 'danger' = '';
+  $: keyAlarm = differingPks.size ? 'danger' : memberList.some((m) => !m.trusted && m.pk !== mySignerId && onlinePks.has(m.pk)) ? 'warn' : '';
+  // Somebody who takes another name after they came in is told apart the same way as somebody new.
+  $: if (verified && memberList.length) offerPendingSafetyCompares();
+
+  function setDiffering(pk: string, differs: boolean) {
+    const next = new Set(differingPks);
+    if (differs) next.add(pk); else next.delete(pk);
+    differingPks = next;
+    if (differs && safetyPrompt?.pk === pk) dismissSafetyPrompt();
+  }
+
+  function openPeople(pk = '') {
+    const others = memberList.filter((m) => m.pk !== mySignerId && onlinePks.has(m.pk));
+    comparePk = pk || (others.find((m) => !m.trusted) ?? (others.length === 1 && !verifiedPks.has(others[0].pk) ? others[0] : undefined))?.pk || '';
+    burnConfirmMsg = null;
+    membersOpen = true;
+  }
+
   function storeVerified() {
     try { if (mayStore()) localStorage.setItem(`${VERIFIED_PREFIX}${trustRoom}`, JSON.stringify([...verifiedPks])); } catch {}
   }
@@ -1092,7 +1120,7 @@
   let sheetMsg: Message | undefined;
   $: if (appMode && actionMenuFor) sheetMsg = messageIndex.get(actionMenuFor) ?? sheetMsg;
   let openOverlays: Record<string, boolean> = {};
-  $: syncOverlays({ emoji: emojiTarget !== null, header: headerMenuOpen, profile: profileOpen, composer: composerMenuOpen, action: actionMenuFor !== null, call: callSettingsOpen, members: membersOpen, invite: inviteOpen });
+  $: syncOverlays({ emoji: emojiTarget !== null, header: headerMenuOpen, composer: composerMenuOpen, action: actionMenuFor !== null, call: callSettingsOpen, members: membersOpen, invite: inviteOpen });
   $: if (!composerMenuOpen) scheduleMenuOpen = false;
   $: if (appMode) onOverlayChange?.(Object.values(openOverlays).some(Boolean) || Boolean(lightbox) || Boolean(activeCallNotice && !callActive));
   function syncOverlays(now: Record<string, boolean>) {
@@ -1100,7 +1128,6 @@
     if (opened.length) {
       const keep = opened[opened.length - 1];
       if (keep !== 'header') headerMenuOpen = false;
-      if (keep !== 'profile') profileOpen = false;
       if (keep !== 'composer') composerMenuOpen = false;
       if (keep !== 'action') actionMenuFor = null;
       if (keep !== 'call') callSettingsOpen = false;
@@ -1114,8 +1141,6 @@
     if (composerMenuOpen && !target?.closest?.('.chat-attach-menu')) composerMenuOpen = false;
     if (actionMenuFor && !target?.closest?.('.msg-actions, .chat-msg-sheet')) actionMenuFor = null;
   }
-  let roomMenuEl: HTMLDivElement | undefined;
-  let roomMenuTriggerEl: HTMLButtonElement | undefined;
   const OVERLAY_FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
   function overlayFocusables(root: HTMLElement | undefined | null): HTMLElement[] {
     return root ? [...root.querySelectorAll<HTMLElement>(OVERLAY_FOCUSABLE)].filter((el) => el.offsetParent !== null) : [];
@@ -1163,7 +1188,7 @@
       step();
     };
   }
-  const focusHeaderOverlay = overlayFocus(() => (appMode ? document.getElementById('chat-room-menu') : roomMenuEl));
+  const focusHeaderOverlay = overlayFocus(() => document.getElementById('chat-room-menu'));
   const focusActionOverlay = overlayFocus(() => document.querySelector<HTMLElement>('.chat-msg-sheet'));
   const focusMembersOverlay = overlayFocus(() => document.querySelector<HTMLElement>('.app-members-sheet'));
   const focusEmojiOverlay = overlayFocus(() => document.querySelector<HTMLElement>('.app-emoji-sheet'));
@@ -2859,7 +2884,9 @@
       await navigator.clipboard.writeText(inviteMessage);
       shareCopiedLink = true;
       setTimeout(() => { shareCopiedLink = false; }, 1500);
-    } catch {}
+    } catch {
+      if (!appMode) openInvite();
+    }
   }
 
   async function usePasskeyPassword(showFailure: boolean): Promise<boolean> {
@@ -6426,8 +6453,11 @@
     nickError = '';
   }
 
+  function rollAvatar() {
+    previewAlias = { ...previewAlias, h: newAlias().h };
+  }
+
   async function saveName() {
-    previewAlias = alias;
     await applyProfile();
     if (!nickError) nameEditing = false;
   }
@@ -6439,28 +6469,8 @@
     await applyProfile();
   }
 
-  function toggleProfile() {
-    if (profileOpen) {
-      profileOpen = false;
-      return;
-    }
-    nickInput = nickname || '';
-    previewAlias = alias;
-    nickError = '';
-    profileOpen = true;
-    membersOpen = false;
-    burnConfirmMsg = null;
-    headerMenuOpen = false;
-    nameEditing = false;
-  }
-
   function closeHeaderMenu() {
     headerMenuOpen = false;
-  }
-
-  function closeProfileOnOutside(event: PointerEvent) {
-    if (!profileOpen || !profileEl || profileEl.contains(event.target as Node)) return;
-    profileOpen = false;
   }
 
   function closeHeaderMenuOnOutside(event: PointerEvent) {
@@ -6469,22 +6479,9 @@
     headerMenuOpen = false;
   }
 
-  function closeProfileOnEscape(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || !profileOpen) return;
-    profileOpen = false;
-    profileEl?.querySelector<HTMLElement>('button')?.focus();
-  }
-
-  function closeMembersOnEscape(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || !membersOpen || appMode) return;
-    membersOpen = false;
-    nameEditing = false;
-    membersBtnEl?.focus();
-  }
-
   function openInvite() {
     closeHeaderMenu();
-    if (!appMode) document.getElementById('chat-room-menu-trigger')?.focus({ preventScroll: true });
+    if (!appMode && document.activeElement?.closest('#chat-room-menu')) document.getElementById('chat-room-menu-trigger')?.focus({ preventScroll: true });
     inviteOpen = true;
   }
 
@@ -6720,6 +6717,7 @@
     burnLog = [];
     trustTable = {};
     verifiedPks = new Set();
+    differingPks = new Set();
     members.clear();
     memberList = [];
     onlineUsers = [];
@@ -6729,6 +6727,7 @@
   onDestroy(() => {
     stopWatchingWipe?.();
     stopWatchingForgotten?.();
+    linkWatch.stop();
     destroyed = true;
     closeCallPip();
     setupCallMediaSession(false);
@@ -6787,6 +6786,8 @@
     e.returnValue = '';
   }
 
+  $: hasHistory = messages.some((m) => m.sender && !m.once && !(m.ttl > 0) && !m.pending && !m.failed);
+
   $: if (typeof window !== 'undefined') {
     if (!dropped && (verified || uploading)) window.addEventListener('beforeunload', chatBeforeUnload);
     else window.removeEventListener('beforeunload', chatBeforeUnload);
@@ -6794,48 +6795,46 @@
 </script>
 
 {#snippet identityCard()}
-  <section class="chat-me" aria-label={t(dict, 'chat.yourProfile')}>
-    <div class="chat-me__row">
-      <span class="chat-avatar chat-me__avatar" use:hop={aliasKey(alias)} style="background: {aliasGradient(alias, identity.name)}" aria-hidden="true"></span>
-      <div class="chat-me__text">
-        <p class="chat-me__label">{t(dict, 'chat.youAppearAs')}</p>
-        <p class="chat-me__name"><Reel text={identity.name} /></p>
-        {#if myKeyCode}<p class="chat-me__code" title={t(dict, 'chat.safetyNumberHint')}>{t(dict, 'chat.keyCode')} <span>{myKeyCode}</span></p>{/if}
-      </div>
-    </div>
-    {#if nameEditing}
-      <form class="chat-me__form" on:submit|preventDefault={saveName}>
-        {#if !appMode}<label class="label" for="chat-me-input">{t(dict, 'chat.yourName')}</label>{/if}
-        <input id="chat-me-input" class={appMode ? 'app-dialog-input chat-me__input' : 'input chat-me__input'} bind:this={nameInputEl} bind:value={nickInput} maxlength="24" placeholder={aliasName(dict, alias)} aria-label={appMode ? t(dict, 'chat.yourName') : undefined} autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-invalid={nickError ? 'true' : undefined} aria-describedby="chat-me-hint" on:keydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); cancelNameEdit(); } }} />
-        {#if !appMode}
-          <p id="chat-me-hint" class={nickError ? 'field-error' : 'hint'} role={nickError ? 'alert' : undefined}>{nickError || t(dict, 'chat.nicknameHint')}</p>
-        {/if}
-        <div class="chat-me__actions">
-          <button type="submit" class={appMode ? 'app-sheet-btn' : 'btn btn-sm'}>{t(dict, 'chat.nicknameSave')}</button>
-          <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary btn-sm'} on:click={cancelNameEdit}>{t(dict, 'chat.cancel')}</button>
+  {#if appMode}
+    <section class="chat-me" aria-label={t(dict, 'chat.yourProfile')}>
+      <div class="chat-me__row">
+        <span class="chat-avatar chat-me__avatar" use:hop={aliasKey(alias)} style="background: {aliasGradient(alias, identity.name)}" aria-hidden="true"></span>
+        <div class="chat-me__text">
+          <p class="chat-me__label">{t(dict, 'chat.youAppearAs')}</p>
+          <p class="chat-me__name"><Reel text={identity.name} /></p>
+          {#if myKeyCode}<p class="chat-me__code" title={t(dict, 'chat.safetyNumberHint')}>{t(dict, 'chat.keyCode')} <span>{myKeyCode}</span></p>{/if}
         </div>
-        {#if appMode}
-          <p id="chat-me-hint" class="chat-me__hint" class:chat-me__hint--error={Boolean(nickError)} role={nickError ? 'alert' : undefined}>{nickError || t(dict, 'chat.nicknameHint')}</p>
-        {/if}
-      </form>
-    {:else}
-      <div class="chat-me__actions">
-        <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary btn-sm'} on:click={startNameEdit}>
-          <Icon name="pencil" />
-          {t(dict, 'chat.changeName')}
-        </button>
-        <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary btn-sm'} on:click={quickReroll}>
-          <Icon name="dices" />
-          {t(dict, 'chat.rerollAvatar')}
-        </button>
       </div>
-    {/if}
-  </section>
+      {#if nameEditing}
+        <form class="chat-me__form" on:submit|preventDefault={saveName}>
+          <input id="chat-me-input" class="app-dialog-input" bind:this={nameInputEl} bind:value={nickInput} maxlength="24" placeholder={t(dict, 'common.ifEmpty').replace('{name}', aliasName(dict, alias))} aria-label={t(dict, 'chat.yourName')} autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-invalid={nickError ? 'true' : undefined} aria-describedby="chat-me-hint" on:keydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); cancelNameEdit(); } }} />
+          <div class="chat-me__actions">
+            <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary'} on:click={cancelNameEdit}>{t(dict, 'chat.cancel')}</button>
+            <button type="submit" class={appMode ? 'app-sheet-btn' : 'btn'}>{t(dict, 'chat.nicknameSave')}</button>
+          </div>
+          <p id="chat-me-hint" class="chat-me__hint" class:chat-me__hint--error={Boolean(nickError)} role={nickError ? 'alert' : undefined}>{nickError || t(dict, 'chat.nicknameHint')}</p>
+        </form>
+      {:else}
+        <div class="chat-me__actions">
+          <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary'} on:click={startNameEdit}>
+            <Icon name="pencil" />
+            {t(dict, 'chat.changeName')}
+          </button>
+          <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary'} on:click={quickReroll}>
+            <Icon name="dices" />
+            {t(dict, 'chat.rerollAvatar')}
+          </button>
+        </div>
+      {/if}
+    </section>
+  {:else}
+    <RoomMe {dict} name={identity.name} {alias} draft={previewAlias} code={myKeyCode} editing={nameEditing} bind:value={nickInput} error={nickError} bind:input={nameInputEl} onedit={startNameEdit} oncancel={cancelNameEdit} onsave={saveName} onroll={rollAvatar} />
+  {/if}
 {/snippet}
 
-<svelte:window on:paste={handlePaste} on:pointerdown|capture={(e) => { closeCallSettingsOnOutside(e); closeProfileOnOutside(e); closeHeaderMenuOnOutside(e); closeMenusOnOutside(e); onEmojiOutside(e); }} on:keydown={(e) => { closeCallSettingsOnEscape(e); closeProfileOnEscape(e); closeHeaderMenuOnEscape(e); closeMembersOnEscape(e); }} />
+<svelte:window on:paste={handlePaste} on:pointerdown|capture={(e) => { closeCallSettingsOnOutside(e); closeHeaderMenuOnOutside(e); closeMenusOnOutside(e); onEmojiOutside(e); }} on:keydown={(e) => { closeCallSettingsOnEscape(e); closeHeaderMenuOnEscape(e); }} />
 
-<div class="chat-container" class:chat-away={blurWhenAway && blurred} inert={Boolean(lightbox)}>
+<div class="chat-container" class:chat-away={blurWhenAway && blurred} class:chat-container--site={!appMode} inert={Boolean(lightbox)} use:keyboardFit={appMode ? null : () => { if (stickToBottom) scrollToBottom(true); }}>
   {#if gate || atDoor}
     <RoomGate
       {dict}
@@ -6857,97 +6856,52 @@
 
   {:else}
     {#if !appMode}
-    <div class="chat-header">
-      <div class="flex items-center gap-2">
-        <span class="chat-status" class:chat-status--connected={connected}></span>
-        <div class="flex items-center -space-x-1.5">
-          <div class="chat-profile" bind:this={profileEl}>
-            <button type="button" class="btn-ghost btn-sm chat-me-pill" title={t(dict, 'chat.editProfile')} aria-expanded={profileOpen} aria-controls="chat-profile-pop" on:click={toggleProfile}>
-              <span class="chat-avatar chat-avatar--sm" style="background: {aliasGradient(alias, identity.name)}" aria-hidden="true"></span>
-              <span class="chat-me-pill__name">{identity.name}</span>
-              <Icon name="pencil" />
-            </button>
-            {#if profileOpen}
-              <div id="chat-profile-pop" class="chat-profile__pop popover">
-                {@render identityCard()}
-              </div>
-            {/if}
-          </div>
-          {#each onlineUsers as user}
-            <div class="chat-avatar chat-avatar--sm" style="background: {gradientFor(user.alias, user.name)}" title={user.name} role="img" aria-label={user.name}></div>
-          {/each}
-        </div>
-      </div>
-      <div class="chat-header__actions flex flex-wrap items-center justify-end gap-1.5">
-        <span class="sr-only" aria-live="polite">{connected ? t(dict, 'chat.connected') : cryptoKey ? t(dict, 'chat.connecting') : t(dict, 'common.working')}</span>
-        <div class="chat-room-chips" role="group" aria-label={getRoomModeLabel()}>
-          <span class="badge" title={t(dict, 'chat.chip.online').replace('{n}', String(serverPresence))}>{t(dict, 'chat.chip.online').replace('{n}', String(Math.max(0, serverPresence)))}</span>
-          {#if roomLocked}<span class="badge badge--accent" title={t(dict, 'common.roomLock.on')}><LockIcon locked /><span class="chat-lock-label">{t(dict, 'common.roomLock.badge')}</span></span>{/if}
-        </div>
-        <button type="button" class="btn-ghost btn-sm btn-icon" title={t(dict, 'chat.callStart')} aria-label={t(dict, 'chat.callStart')} on:click={() => { closeHeaderMenu(); startCall(); }} disabled={!connected || !verified || callJoining || callActive}>
-          {#if callJoining}
-            <Icon name="loader-circle" class="animate-spin" />
-          {:else}
-            <Icon name="phone" />
-          {/if}
-        </button>
-        <button type="button" class="btn-ghost btn-sm btn-icon" title={t(dict, 'chat.members')} aria-label={t(dict, 'chat.members')} aria-expanded={membersOpen} aria-controls="chat-members" bind:this={membersBtnEl} on:click={() => { membersOpen = !membersOpen; burnConfirmMsg = null; headerMenuOpen = false; }}>
-          <Icon name="key" />
-        </button>
-        <div class="chat-header-menu relative" data-chat-menu>
-          <button
-            id="chat-room-menu-trigger"
-            bind:this={roomMenuTriggerEl}
-            type="button"
-            class="btn-ghost btn-sm btn-icon"
-            title={t(dict, 'chat.roomMenu')}
-            aria-label={t(dict, 'chat.roomMenu')}
-            aria-haspopup="menu"
-            aria-expanded={headerMenuOpen}
-            aria-controls="chat-room-menu"
-            on:click={() => { headerMenuOpen = !headerMenuOpen; membersOpen = false; burnConfirmMsg = null; profileOpen = false; }}
+      <RoomHeader
+        {dict}
+        {roomId}
+        mode={getRoomTtlSeconds() ? getRoomModeLabel() : ''}
+        {link}
+        {connected}
+        me={{ name: identity.name, alias }}
+        others={onlineUsers}
+        count={serverPresence}
+        alarm={keyAlarm}
+        locked={roomLocked}
+        ready={connected && verified}
+        calling={callJoining}
+        inCall={callActive}
+        away={blurWhenAway && blurred}
+        peopleOpen={membersOpen}
+        onpeople={() => openPeople()}
+        oninvite={openInvite}
+        oncall={() => { closeHeaderMenu(); void startCall(); }}
+        onunlock={() => { if (roomLocked) toggleRoomLock(); }}
+      >
+        {#snippet menu()}
+          <RoomMenu
+            {dict}
+            bind:open={headerMenuOpen}
+            ready={connected && verified}
+            locked={roomLocked}
+            blur={blurWhenAway}
+            notify={notifySupported ? notifyOn : undefined}
+            copied={shareCopiedLink}
+            exported={exportFlash}
+            exportable={shouldKeepParticipantHistory() ? verified && hasHistory : undefined}
+            ontoggle={() => { headerMenuOpen = !headerMenuOpen; burnConfirmMsg = null; }}
+            oninvite={openInvite}
+            oncopy={copyShareLink}
+            onlock={() => { toggleRoomLock(); closeHeaderMenu(); }}
+            onblur={() => setBlurWhenAway(!blurWhenAway)}
+            onnotify={async () => { const was = notifyOn; await toggleNotifications(); if (notifyOn === was) closeHeaderMenu(); }}
+            onexport={exportHistory}
           >
-            <Icon name="ellipsis-vertical" />
-          </button>
-          <div id="chat-room-menu" class="menu menu--end chat-header-menu__panel" class:menu--open={headerMenuOpen} role="menu" tabindex="-1" aria-label={t(dict, 'chat.roomMenu')} bind:this={roomMenuEl} use:menu={{ open: headerMenuOpen, onclose: closeHeaderMenu, trigger: roomMenuTriggerEl, autofocus: false }}>
-            <button type="button" class="menu__item" role="menuitem" on:click={openInvite}>
-              <Icon name="share-2" />
-              {t(dict, 'chat.invite')}
-            </button>
-            <button type="button" class="menu__item" role="menuitem" on:click={() => { closeHeaderMenu(); copyShareLink(); }}>
-              <Icon name="link" />
-              {shareCopiedLink ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyInvite')}
-            </button>
-            <div role="none" on:click={closeHeaderMenu}>
-              <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="menu" away={blurWhenAway && blurred} onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
-            </div>
-            <button type="button" class="menu__item" role="menuitemcheckbox" aria-checked={roomLocked} title={t(dict, roomLocked ? 'common.roomLock.unlockHint' : 'common.roomLock.lockHint')} disabled={!connected || !verified} on:click={() => { toggleRoomLock(); closeHeaderMenu(); }}>
-              <LockIcon locked={roomLocked} />
-              {t(dict, 'common.roomLock.lock')}
-              {#if roomLocked}<Icon name="check" class="ml-auto text-accent" />{/if}
-            </button>
-          <button type="button" class="menu__item" role="menuitemcheckbox" aria-checked={blurWhenAway} on:click={() => { setBlurWhenAway(!blurWhenAway); closeHeaderMenu(); }}>
-              <Icon name="eye" />
-              {t(dict, 'chat.blurWhenAway')}
-              {#if blurWhenAway}<Icon name="check" class="ml-auto text-accent" />{/if}
-            </button>
-            {#if notifySupported}
-              <button type="button" class="menu__item" role="menuitemcheckbox" aria-checked={notifyOn} on:click={() => { void toggleNotifications(); closeHeaderMenu(); }}>
-                <Icon name="bell" />
-                {t(dict, 'chat.notifications')}
-                {#if notifyOn}<Icon name="check" class="ml-auto text-accent" />{/if}
-              </button>
-            {/if}
-            {#if shouldKeepParticipantHistory()}
-              <button type="button" class="menu__item" role="menuitem" on:click={() => { closeHeaderMenu(); exportHistory(); }} disabled={!verified}>
-                <Icon name="download" />
-                {exportFlash ? t(dict, 'chat.exportDownloaded') : t(dict, 'chat.exportHistory')}
-              </button>
-            {/if}
-          </div>
-        </div>
-      </div>
-    </div>
+            {#snippet save()}
+              <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="menu" away={blurWhenAway && blurred} onopen={closeHeaderMenu} onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
+            {/snippet}
+          </RoomMenu>
+        {/snippet}
+      </RoomHeader>
     {/if}
 
     {#if appMode}
@@ -7058,21 +7012,11 @@
     {/if}
 
     {#if safetyPrompt}
-      <section class="chat-call-banner chat-safety-banner" aria-labelledby="chat-safety-title">
-        <div class="chat-call-banner__meta">
-          <p id="chat-safety-title" class="chat-call-banner__title">{t(dict, 'chat.safetyCompareTitle')}</p>
-          <p class="chat-call-banner__name">{safetyPrompt.name}</p>
-          <p class="chat-member__emoji chat-member__safety">{#each safetyPrompt.safety.split(' ') as group}<span>{group}</span>{/each}</p>
-          <p class="hint">{t(dict, 'chat.safetyCompareHint')}</p>
-        </div>
-        <div class="chat-call-banner__actions">
-          {#if !safetyPrompt.trusted}
-            <button type="button" class={appMode ? 'btn-outline btn-sm' : 'btn-secondary btn-sm'} on:click={() => trustKey(safetyPrompt!.pk)}>{t(dict, 'chat.keyTrust')}</button>
-          {/if}
-          <button type="button" class="btn-ghost btn-sm" on:click={dismissSafetyPrompt}>{t(dict, 'chat.safetyCompareDismiss')}</button>
-        </div>
-      </section>
+      {@const { pk, name } = safetyPrompt}
+      <KeyStrip {dict} {appMode} {name} shared={name === identity.name || memberList.some((m) => m.pk !== pk && m.name === name && onlinePks.has(m.pk))} oncompare={() => { openPeople(pk); dismissSafetyPrompt(); }} onclose={dismissSafetyPrompt} />
     {/if}
+
+    {#if blurWhenAway && blurred}<p class="badge chat-away-label"><Icon name="eye-off" />{t(dict, 'chat.away')}</p>{/if}
 
     {#if burnConfirmMsg}
       {#if appMode}
@@ -7110,11 +7054,13 @@
       {/if}
     {/if}
 
-    {#if membersOpen && !appMode}
-      <div class="chat-members chat-members--site" id="chat-members">
-        {@render identityCard()}
-        <ChatMembers {dict} members={memberList} online={onlinePks} verified={verifiedPks} self={mySignerId} ontrust={trustKey} onverify={setVerified} />
-      </div>
+    {#if !appMode}
+      <Modal bind:open={membersOpen} {dict} size="sm" class={blurWhenAway && blurred ? 'people-modal chat-away' : 'people-modal'} title={t(dict, 'chat.members')} onclose={() => { nameEditing = false; comparePk = ''; }}>
+        <div class="chat-people chat-members">
+          {@render identityCard()}
+          <ChatMembers {dict} members={memberList} online={onlinePks} verified={verifiedPks} differing={differingPks} self={mySignerId} focus={comparePk} ontrust={trustKey} onverify={setVerified} ondiffer={setDiffering} oninvite={() => { membersOpen = false; openInvite(); }} />
+        </div>
+      </Modal>
     {/if}
 
     {#if appMode}
@@ -7704,6 +7650,7 @@
             {/each}
           </div>
         {/if}
+        {#if !appMode}<ConnectionLine {dict} {link} />{/if}
         <ChatComposer
           {dict}
           {connected}
@@ -7793,51 +7740,40 @@
 
 <style>
   .chat-container {
+    position: relative;
     display: flex;
     flex-direction: column;
     container: chat-body / inline-size;
-    height: clamp(22rem, calc(100dvh - 8.5rem), 1200px);
-    border-radius: 8px;
+    height: max(22rem, calc(100dvh - 5.75rem));
+    border-radius: var(--radius-lg);
     overflow: hidden;
-    border: 1px solid var(--line-soft);
+    border: 1px solid var(--line);
     background: var(--surface);
   }
-  .chat-container:has(.chat-body--call) {
-    height: clamp(24rem, calc(100dvh - 8.5rem), 1300px);
+  @media (max-width: 639px) {
+    .chat-container--site {
+      height: max(22rem, calc(100dvh - 5rem));
+      border-inline: 0;
+      border-block-end: 0;
+      border-radius: 0;
+    }
+    .chat-container--site:global([data-typing]) {
+      position: fixed;
+      inset: var(--view-top, 0) 0 auto;
+      z-index: var(--z-menu);
+      height: var(--view-height);
+      border: 0;
+    }
   }
-  .chat-header__actions { margin-inline-start: auto; }
-  .chat-header {
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.75rem 1.25rem;
-    border-bottom: 1px solid var(--line-soft);
-  }
-  .chat-header-menu__panel {
-    min-width: min(17rem, calc(100cqi - 2rem));
-    max-width: min(22rem, calc(100cqi - 2rem));
-    max-height: min(70dvh, 28rem);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-  .chat-profile { position: relative; z-index: 3; }
-  .chat-profile__pop {
+  .chat-away-label {
     position: absolute;
-    top: calc(100% + 0.5rem);
-    left: 0;
-    z-index: 30;
-    width: min(20rem, calc(100vw - 2rem));
-    max-height: calc(100dvh - 4rem);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 1rem;
-  }
-  @media (max-width: 30rem) {
-    .chat-header { position: relative; }
-    .chat-profile { position: static; }
-    .chat-profile__pop { top: 100%; left: 0.75rem; right: 0.75rem; width: auto; }
+    inset: 0;
+    z-index: 6;
+    width: max-content;
+    height: max-content;
+    max-width: calc(100% - 2rem);
+    margin: auto;
+    pointer-events: none;
   }
   .chat-body {
     flex: 1;
@@ -7947,28 +7883,6 @@
     font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
   }
-  @media (max-width: 479px) {
-    .chat-lock-label {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
-  }
-  .chat-room-chips {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.35rem;
-  }
-  .chat-safety-banner .chat-member__safety {
-    margin-top: 0.15rem;
-    font-size: 1.15rem;
-    letter-spacing: 0.08em;
-  }
   .chat-emoji-pop {
     position: fixed;
     z-index: 60;
@@ -7978,22 +7892,17 @@
   @keyframes chat-emoji-pop-in { from { opacity: 0; transform: translateY(4px) scale(0.98); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) { .chat-emoji-pop { animation: none; } }
   .chat-react-btn--more { color: var(--muted); }
-  .chat-me-pill { max-width: 14rem; padding-block: 0; padding-inline: 0.25rem 0.625rem; }
-  .chat-me-pill[aria-expanded="true"] { --btn-fg: var(--text); background: var(--surface-2); }
-  .chat-me-pill__name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chat-me { display: grid; gap: 0.875rem; padding: 0.875rem; border-radius: 8px; background: var(--surface-2); }
-  .chat-profile__pop .chat-me { padding: 0; background: none; }
-  .chat-me__row { display: flex; align-items: center; gap: 0.875rem; min-width: 0; }
+  .chat-me { display: grid; gap: 1rem; padding: 1rem; border-radius: var(--radius-lg); background: var(--surface-2); }
+  .chat-me__row { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
   .chat-me .chat-me__avatar { width: 52px; height: 52px; flex: none; }
-  .chat-me__text { min-width: 0; display: grid; gap: 0.0625rem; }
+  .chat-me__text { min-width: 0; display: grid; }
   .chat-me__label { margin: 0; font-size: 0.75rem; color: var(--muted); }
-  .chat-me__name { margin: 0; font-size: 1.125rem; font-weight: 700; line-height: 1.25; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-me__name { margin: 0; font-size: 1.125rem; font-weight: 600; line-height: 1.25; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-me__code { margin: 0; font-size: 0.75rem; color: var(--muted); }
-  .chat-me__code span { font-size: 0.9375rem; letter-spacing: 0.06em; margin-left: 0.25rem; }
+  .chat-me__code span { font-size: 0.875rem; letter-spacing: 0.06em; margin-left: 0.25rem; }
   .chat-me__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .chat-me__actions > button { display: inline-flex; align-items: center; gap: 0.375rem; }
   .chat-me__form { display: grid; gap: 0.5rem; }
-  .chat-me__input { width: 100%; }
   .chat-me__hint { margin: 0; font-size: 0.75rem; line-height: 1.35; color: var(--muted); }
   .chat-me__hint--error { color: var(--danger); }
   .chat-members {
@@ -8002,25 +7911,10 @@
     padding: 0.75rem 1.25rem;
     border-bottom: 1px solid var(--line-soft);
   }
-  .chat-members--site {
-    flex: none;
-    max-height: 55%;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-  .chat-member__emoji {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 0.2rem;
-    font-size: 1.15rem;
-    line-height: 1.3;
-    letter-spacing: 0.05em;
-    color: var(--text);
-  }
-  .chat-member__safety {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
+  .chat-people {
+    gap: 1rem;
+    padding: 0 0 max(1.25rem, env(safe-area-inset-bottom));
+    border: 0;
   }
   .chat-key-warn {
     display: inline-flex;
@@ -8068,34 +7962,6 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .chat-call-banner__actions { display: flex; align-items: center; gap: 0.45rem; flex-shrink: 0; }
-  .chat-safety-banner { flex-wrap: wrap; }
-  .chat-safety-banner .chat-call-banner__meta { flex: 1 1 16rem; flex-wrap: wrap; row-gap: 0.25rem; }
-  @media (max-width: 639px) {
-    .chat-safety-banner .hint { flex-basis: 100%; }
-  }
-  .chat-status {
-    width: 8px; height: 8px; border-radius: 50%;
-    box-sizing: border-box;
-    border: 1.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
-    border-top-color: var(--accent);
-    background: transparent;
-    animation: chat-spin var(--duration-slow) linear infinite;
-    will-change: transform;
-    backface-visibility: hidden;
-  }
-  .chat-status--connected {
-    border: 0;
-    background: var(--accent);
-    animation: none;
-    will-change: auto;
-  }
-  @keyframes chat-spin {
-    from { transform: rotate(0deg); }
-    to { transform: rotate(360deg); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .chat-status { animation: none; will-change: auto; opacity: 0.85; }
-  }
   .chat-messages {
     scrollbar-width: auto;
     scrollbar-color: auto;

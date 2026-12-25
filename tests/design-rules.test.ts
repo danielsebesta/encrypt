@@ -61,7 +61,7 @@ test('an unfocused chat is blurred, not just dimmed', () => {
   for (const target of ['.chat-messages', '.chat-reply-bar', '.chat-schedule-item__text', 'textarea', 'img', 'video']) assert.ok(rules.includes(target), target);
   const text = rules.match(/[^{}]*\{\s*filter: blur\(10px\)/)?.[0] ?? '';
   for (const target of [
-    '.chat-avatar', '.chat-me-pill__name', '.chat-me', '.chat-members', '.chat-typing__row', '.chat-call-banner__meta', '.app-incoming__name', '.app-room-info__title',
+    '.chat-avatar', '.room-head__name', '.chat-me', '.chat-members', '.key-strip__text', '.chat-typing__row', '.chat-call-banner__meta', '.app-incoming__name', '.app-room-info__title',
     '.app-room-heading', '.invite-card', '.save-room__name', '.modal__title-row .badge', '.call__avatar', '.call__name', '.call__peer-name', '.call-mini__avatar', '.call-mini__sub', '.chat-call-fullscreen__meta',
   ]) assert.match(text, new RegExp(`${target.replaceAll('.', '\\.')}(?=[,)])`), target);
   assert.ok(rules.includes('.handoff__qr'));
