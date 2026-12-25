@@ -1,16 +1,17 @@
 const STEPS = [['day', 86_400], ['hour', 3600], ['minute', 60], ['second', 1]] as const;
 
-/** "Saturday 26 December, 8:00" in the language of the page. The year is written only when it is another one. */
+/** "Saturday 26 December, 8:00" in the language of the page. The year is written only when it is another one. The short one never breaks across lines. */
 export function formatMoment(at: number, locale: string, now = Date.now(), style: 'long' | 'short' = 'long'): string {
   const date = new Date(at);
   const year = date.getFullYear() === new Date(now).getFullYear() ? undefined : ('numeric' as const);
-  return new Intl.DateTimeFormat(locale, {
+  const text = new Intl.DateTimeFormat(locale, {
     ...(style === 'long' ? { weekday: 'long', month: 'long' } : { month: 'short' }),
     day: 'numeric',
     year,
     hour: 'numeric',
     minute: '2-digit',
   }).format(date);
+  return style === 'short' ? text.replaceAll(' ', '\u00a0') : text;
 }
 
 /** "in 1 day 4 hours". Anything past keeps one unit, because "ago" stands after the number in some languages. */

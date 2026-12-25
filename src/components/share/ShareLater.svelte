@@ -28,7 +28,6 @@
   const uid = $props.id();
   const OPTIONS: LaterPick[] = ['now', 'tomorrow', 'days', 'own'];
   let now = $state(0);
-  let typed = false;
 
   const localInput = (ms: number) => {
     const d = new Date(ms);
@@ -56,7 +55,6 @@
   };
 
   function choose(option: LaterPick) {
-    typed = false;
     pick = option;
     if (option === 'now') unlockAt = '';
     else if (option === 'own') unlockAt ||= localInput(moments.tomorrow);
@@ -75,8 +73,7 @@
     const at = unlockAt;
     const refused = !!error;
     untrack(() => {
-      if (!at) { if (!typed) pick = 'now'; }
-      else if (refused || pick === 'now' || (pick !== 'own' && at !== localInput(moments[pick]))) pick = 'own';
+      if (at && (refused || pick === 'now' || (pick !== 'own' && at !== localInput(moments[pick])))) pick = 'own';
     });
   });
 </script>
@@ -93,7 +90,7 @@
 {#if pick === 'own'}
   <Field id="share-unlock" label={t(dict, 'tools.shareForm.options.unlockAfter')} {error} required>
     {#snippet children(control)}
-      <input type="datetime-local" class="input" bind:value={() => unlockAt, (next) => { typed = true; unlockAt = next; }} min={now ? localInput(now + 60_000) : undefined} max={upload && now ? localInput(latestUploadUnlock(now)) : undefined} {...control} />
+      <input type="datetime-local" class="input" bind:value={unlockAt} min={now ? localInput(now + 60_000) : undefined} max={upload && now ? localInput(latestUploadUnlock(now)) : undefined} {...control} />
     {/snippet}
   </Field>
 {/if}

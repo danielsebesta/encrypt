@@ -1583,7 +1583,7 @@
       sealed={openedSeal}
       text={openedText}
       file={openedFileName ? { name: openedFileName, url: openedFileUrl, size: openedFileSize } : null}
-      facts={shareLink ? { expires: shareLink.expires, burn: !!shareLink.burn, unlock: unlockTime } : null}
+      facts={shareLink ? { expires: overdue ? undefined : shareLink.expires, burn: !!shareLink.burn, unlock: unlockTime } : null}
       preview={{
         type: previewType,
         truncated: previewTruncated,

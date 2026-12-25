@@ -55,7 +55,6 @@ function receivePage(options: { hash?: string; vault?: (fragment: string) => Pro
     sessionStorage: { getItem: (k: string) => session.get(k) ?? null, setItem: (k: string, v: string) => void session.set(k, v) },
     resetOpenResult() {},
     setProgress() {},
-    pushDebug() {},
     t: (_dict: unknown, key: string) => key,
     dict: {},
     isCapsuleFragment,
@@ -273,7 +272,7 @@ test('unclosed delimiters cannot stall a code preview', () => {
 const textPreview = () => componentScope('DecryptForm', [
   'escapeHtml', 'words', 'DECIMAL', 'VARIABLE', 'syntaxes', 'stickyEnd', 'cssNameEnd', 'tokenEnd', 'tokenizeAndHighlight',
   'TEXT_PREVIEW_LIMIT', 'JSON_TOKEN', 'JSON_VALUE', 'indentJson', 'prepareTextualPreview', 'extensionFromName', 'plainTextExtensions', 'codeExtensions', 'codeLanguageMap', 'isProbablyText',
-], { pushDebug() {} }, "previewTruncated = false, previewType = 'none', openedCodeHtml = '', openedCodeLanguage = '', openedText = ''");
+], {}, "previewTruncated = false, previewType = 'none', openedCodeHtml = '', openedCodeLanguage = '', openedText = ''");
 
 test('a JSON preview is indented the usual way', () => {
   const { indentJson } = textPreview();
@@ -548,7 +547,7 @@ const shareResult = (uploaded: boolean) => {
   const requested: string[] = [];
   const page = componentScope('ShareForm', ['goToResult', 'shortenLink', 'requestShortUrl'], {
     fetch: async (url: string) => { requested.push(url); return Response.json({ shorturl: 'https://s.example/abc' }); },
-    prefersReducedMotion: () => true, haptic() {}, tick: async () => {}, pushDebug() {},
+    prefersReducedMotion: () => true, haptic() {}, tick: async () => {},
   }, `step = 'processing', shortenableUrl = 'https://x.example/u/?p=abc', shortUrl = '', shortening = false, shortenFailed = false, orbDone = false, resultOpen = false, sealFrom = '', files = [], textInput = 'hi', resultHasTemporaryUpload = ${uploaded}`);
   return { page, requested };
 };
@@ -576,7 +575,7 @@ test('a short link that arrives late never lands on a newer share', async () => 
   const answers: ((response: Response) => void)[] = [];
   const env = {
     fetch: () => new Promise<Response>((resolve) => answers.push(resolve)),
-    prefersReducedMotion: () => true, haptic() {}, tick: async () => {}, pushDebug() {}, setProgress() {},
+    prefersReducedMotion: () => true, haptic() {}, tick: async () => {}, setProgress() {},
     useGeneratedPassphrase() {}, forgetIdentityKeys() {}, DEFAULT_RETENTION: '7', document: { getElementById: () => null },
   };
   const cleared = [...source('ShareForm').match(/async function reset\(\) \{([\s\S]*?)\n  \}/)![1].matchAll(/^    (\w+) = /gm)].map((m) => m[1]);
@@ -616,7 +615,7 @@ test('the security page says whose code is in the repository right after naming 
 
 test('a time lock is refused, never dropped, when the file is too large for a link', async () => {
   const page = componentScope('ShareForm', ['unlockProblem', 'encryptLocal'], {
-    t: (_dict: unknown, key: string) => key, dict: {}, setProgress() {}, pushDebug() {},
+    t: (_dict: unknown, key: string) => key, dict: {}, setProgress() {},
     resolvePayload: async () => ({ buffer: new Uint8Array(1), filename: 'x' }),
     sealContent: async () => { throw new Error('sealed without the lock'); },
     retentionForUnlock: () => null,
@@ -626,12 +625,12 @@ test('a time lock is refused, never dropped, when the file is too large for a li
   assert.equal(page.unlockProblem('', null, 'local', '7', 'now'), '');
   assert.equal(page.unlockProblem('', null, 'link', '7', 'own'), 'tools.shareForm.options.unlockMissing', 'a date that was asked for and left empty is not a share without a lock');
   assert.match(source('ShareForm'), /function sendWithoutLock\(\) \{\s*unlockAt = '';\s*laterPick = 'now';/, 'sending without the lock takes the wish for a date back too');
-  assert.match(source('../share/ShareLater'), /bind:value=\{\(\) => unlockAt, \(next\) => \{ typed = true; unlockAt = next; \}\}/, 'the field stays while its date is being changed');
+  for (const file of ['../share/ShareLater', '../share/ShareSettings']) assert.doesNotMatch(source(file), /pick = 'now'/, 'neither an emptied date nor a closed dialog takes the choice back');
   assert.equal(page.unlockProblem('2030-01-01T00:00', later, 'link', '7', 'own'), '');
   await assert.rejects(page.encryptLocal(), /options\.unlockLocal/);
 
   const settings = source('../share/ShareSettings');
-  assert.match(settings, /\{#if mode !== 'local' \|\| unlockAt\}\s*<Disclosure[^\n]*\n\s*<ShareLater /, 'a lock that was set stays in sight, so it can be taken off');
+  assert.match(settings, /\{#if mode !== 'local' \|\| pick !== 'now'\}\s*<Disclosure[^\n]*\n\s*<ShareLater /, 'a lock that was set stays in sight, so it can be taken off');
   assert.match(settings, /if \(mode === 'local'\) return t\(dict, 'tools\.shareForm\.options\.unlockLocal'\);/);
 });
 

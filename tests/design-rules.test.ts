@@ -214,7 +214,7 @@ test('required fields carry no mark', () => {
 });
 
 test('user-facing text in the source uses the ellipsis character', () => {
-  assertPending('ellipsis', scan(/^(?!\s*(?:\/\/|\*)).*(?:[\p{L}\p{N}} ]\.\.\.(?=['"`<])|[\p{L}\p{N}]\.\.\.(?=\s+\p{L}|\s*$)).*$/gmu, (m) => !/pushDebug\(/.test(m[0])), 'write … instead of three dots');
+  assertPending('ellipsis', scan(/^(?!\s*(?:\/\/|\*)).*(?:[\p{L}\p{N}} ]\.\.\.(?=['"`<])|[\p{L}\p{N}]\.\.\.(?=\s+\p{L}|\s*$)).*$/gmu), 'write … instead of three dots');
 });
 
 test('the waiting list is sorted, names guards that exist and holds no shared file', () => {

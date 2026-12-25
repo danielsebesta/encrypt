@@ -87,7 +87,7 @@
     {/if}
     <ShareLinkFacts {dict} {locale} expires={ends > now ? undefined : facts.expires} burn={facts.burn} unlock={facts.unlock} always={!facts.stored && !urls.short} />
     {#if ends > now}
-      <p class="facts"><span class="tabular-nums"><Icon name="trash" /><span><Odometer text={t(dict, 'tools.shareForm.result.timeLeft').replace('{time}', formatDistance(ends, locale, now))} />{' '}<span class="whitespace-nowrap">({formatMoment(ends, locale, now, 'short')})</span></span></span></p>
+      <p class="facts"><span class="tabular-nums"><Icon name="trash" /><span><Odometer text={t(dict, 'tools.shareForm.result.timeLeft').replace('{time}', formatDistance(ends, locale, now))} />{' '}({formatMoment(ends, locale, now, 'short')})</span></span></p>
     {/if}
     {#if ends - at > DAY_MS * 1.5}
       <p class="hint">{t(dict, 'tools.shareForm.result.storageNote')}</p>

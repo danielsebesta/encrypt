@@ -181,7 +181,6 @@
     if (open || appMode) return;
     untrack(() => {
       checked = false;
-      if (!unlockAt) pick = 'now';
       show('');
     });
   });
@@ -243,7 +242,7 @@
       </div>
       {#if mode !== 'local'}<Check label={t(dict, 'common.send.preferSeparate')} hint={t(dict, 'tools.shareForm.options.separateHint')} bind:checked={separate} />{/if}
     </Disclosure>
-    {#if mode !== 'local' || unlockAt}
+    {#if mode !== 'local' || pick !== 'now'}
       <Disclosure class="share-row" title={t(dict, 'tools.shareForm.options.later')} value={unlockProblem ? t(dict, 'tools.shareForm.chip.noDate') : moment || t(dict, 'tools.shareForm.options.later.now')} bind:open={() => section === 'later', (on) => fold('later', on)}>
         <ShareLater {dict} shown={section === 'later'} upload={mode === 'upload'} bind:unlockAt bind:pick raisedTo={mode === 'upload' && effectiveRetention !== retention ? effectiveRetention : null} error={unlockReason} onpick={() => show('later')} />
       </Disclosure>
