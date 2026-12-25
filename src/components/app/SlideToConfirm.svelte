@@ -113,7 +113,8 @@
   bind:this={track}
 >
   <span class="app-slide__fill" aria-hidden="true"></span>
-  <span class="app-slide__label" aria-hidden="true">{label}</span>
+  <span class="app-slide__label" aria-hidden="true"><span>{label}</span></span>
+  <span class="app-slide__label app-slide__label--gone" aria-hidden="true"><span>{#each label.split(' ') as word, i (i)}{#if i}{' '}{/if}<span class="app-slide__word">{word}</span>{/each}</span></span>
   <span
     class="app-slide__thumb"
     role="slider"

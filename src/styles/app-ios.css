@@ -101,7 +101,7 @@
         --app-glass-rim: 0 0 0 1px var(--app-outline);
     }
 }
-:root[data-app-platform="ios"] :is(.k-searchbar .k-glass, .k-segmented, .k-segmented .k-glass) {
+:root[data-app-platform="ios"] .k-searchbar .k-glass {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
 }
@@ -117,7 +117,7 @@
         outline-offset: -4px;
         border-radius: var(--app-shape-full);
     }
-    :root[data-app-platform="ios"] .k-segmented [aria-pressed="true"] {
+    :root[data-app-platform="ios"] .app-filter [aria-pressed="true"] {
         outline: 2px solid Highlight;
         outline-offset: -2px;
     }
@@ -225,15 +225,18 @@
 :root[data-app-platform="ios"] .app-skel-row + .app-skel-row {
     border-top: 0.5px solid var(--app-separator);
 }
-:root[data-app-platform="ios"] .app-skel--search {
-    height: 2.25rem;
-    border-radius: var(--ios-shape-sm);
+:root[data-app-platform="ios"] .k-navbar.app-hub-bar > div:nth-child(2) {
+    background-image: linear-gradient(to bottom, var(--app-edge) calc(100% - 14px), transparent 100%);
 }
-:root[data-app-platform="ios"] .app-skel-hub__filter {
-    display: none;
+:root[data-app-platform="ios"] .k-navbar.app-hub-bar > div:last-child > :first-child {
+    margin-inline: 0;
 }
-:root[data-app-platform="ios"] .k-navbar.app-hub-bar > div:last-child .app-hub-label {
-    letter-spacing: 0.01em;
+:root[data-app-platform="ios"] .k-navbar.app-hub-bar .app-hub-label {
+    font-family: inherit;
+    font-size: var(--app-type-large);
+    font-weight: 600;
+    line-height: 44px;
+    letter-spacing: -0.01em;
 }
 
 :root[data-app-platform="ios"] .k-navbar .k-glass:has(> .app-nav-btn ~ .app-nav-btn) {
@@ -1151,11 +1154,15 @@
 :root[data-app-platform="ios"] .app-sheet-btn,
 :root[data-app-platform="ios"] .app-slide,
 :root[data-app-platform="ios"] .app-slide__fill,
+:root[data-app-platform="ios"] .app-dialog-input,
 :root[data-app-platform="ios"] .app-slide__thumb {
     border-radius: var(--app-shape-full);
 }
 :root[data-app-platform="ios"] .app-slide {
     border-color: transparent;
+}
+:root[data-app-platform="ios"] .app-dialog-file {
+    border-radius: var(--ios-shape-md);
 }
 :root[data-app-platform="ios"] .k-dialog .app-dialog-destructive {
     --color-primary: var(--app-error);
@@ -1294,20 +1301,47 @@
     outline: 2px solid var(--app-tint);
     outline-offset: 2px;
 }
-:root[data-app-platform="ios"] .k-segmented,
-:root[data-app-platform="ios"] .k-segmented > span,
-:root[data-app-platform="ios"] .k-segmented .k-button {
+:root[data-app-platform="ios"] .app-filter {
+    padding: 2px;
     border-radius: var(--app-shape-full);
-}
-:root[data-app-platform="ios"] .k-segmented {
     background: var(--app-fill);
-    box-shadow: none;
 }
-:root[data-app-platform="ios"][data-app-scheme="dark"] .k-segmented > span {
+:root[data-app-platform="ios"] .app-filter > button {
+    height: 32px;
+    border-radius: var(--app-shape-full);
+    font-size: var(--app-type-subhead);
+    font-weight: 500;
+}
+:root[data-app-platform="ios"] .app-filter > .glide-thumb {
+    border: 0;
+    border-radius: var(--app-shape-full);
+    background: var(--app-surface);
+}
+:root[data-app-platform="ios"][data-app-scheme="dark"] .app-filter > .glide-thumb {
     background: var(--app-surface-3);
 }
-:root[data-app-platform="ios"][data-app-scheme="dark"] .k-segmented .k-segmented-strong-button-active {
-    color: var(--app-label);
+:root[data-app-platform="ios"] .app-filter > button:focus-visible {
+    outline: 2px solid var(--app-tint);
+    outline-offset: 2px;
+}
+:root[data-app-platform="ios"] .app-room-row > button {
+    min-height: 64px;
+}
+:root[data-app-platform="ios"] .app-seed-sample {
+    border-radius: var(--ios-shape-lg);
+}
+/* Konsta draws a switch that is off almost in the colour of the card it lies on. */
+:root[data-app-platform="ios"] .k-toggle:not(:has(input:checked)) {
+    background: var(--app-fill-2);
+    box-shadow: inset 0 0 0 1px var(--app-outline);
+}
+:root[data-app-platform="ios"] .k-toggle:not(:has(input:checked)) > span:not(:last-of-type) {
+    background: transparent;
+}
+@media (prefers-contrast: more) {
+    :root[data-app-platform="ios"] .k-toggle:not(:has(input:checked)) {
+        box-shadow: inset 0 0 0 1px var(--app-label-2);
+    }
 }
 :root[data-app-platform="ios"] .k-list-item [class="text-sm"] {
     font-size: var(--app-type-subhead);
@@ -1433,16 +1467,6 @@
 :root[data-app-platform="ios"] .app-tonal-btn {
     color: var(--app-on-tint-container);
 }
-:root[data-app-platform="ios"] .app-filter .app-seg {
-    display: block;
-}
-@media (max-width: 360px) {
-    :root[data-app-platform="ios"] .app-filter button {
-        padding-inline: 2px;
-        font-size: var(--app-type-footnote);
-        letter-spacing: -0.01em;
-    }
-}
 :root[data-app-platform="ios"] .k-searchbar > button[style*="margin-right: -"] {
     visibility: hidden;
     transition: all var(--duration-slow) var(--ease-out), visibility 0s var(--duration-slow);
@@ -1456,23 +1480,17 @@
     column-gap: 0.5rem;
 }
 :root[data-app-platform="ios"] .app-value-row div:has(+ div.ms-auto) {
-    flex: 0 1 auto;
+    flex: 1 1 auto;
     min-width: 0;
 }
+/* With no auto margin a value that finds no room beside its name starts the next line on the left. */
 :root[data-app-platform="ios"] .app-value-row div.ms-auto {
     display: block;
     max-width: 100%;
+    margin-inline-start: 0;
+    padding-inline-start: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-:root[data-app-platform="ios"] .app-value-row div:has(> div.ms-auto):has(> svg) {
-    padding-inline-end: 1.25rem;
-}
-:root[data-app-platform="ios"] .app-value-row div:has(> div.ms-auto) > svg {
-    position: absolute;
-    inset-inline-end: calc(1rem + env(safe-area-inset-right, 0px));
-    top: 50%;
-    translate: 0 -50%;
-    margin: 0;
-}
+

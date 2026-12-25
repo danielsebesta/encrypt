@@ -20,7 +20,6 @@
   "font-weight src/components/tools/ChatRoom.svelte": 5,
   "font-weight src/components/tools/EmojiPicker.svelte": 1,
   "font-weight src/components/tools/RoomGate.svelte": 3,
-  "generic-error src/components/app/MobileApp.svelte": 1,
   "generic-error src/components/keys/NewPassword.svelte": 1,
   "generic-error src/components/tools/ChatCipher.svelte": 2,
   "generic-error src/components/tools/ImageInSound.svelte": 1,

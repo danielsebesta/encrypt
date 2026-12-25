@@ -14,14 +14,12 @@ test('app skeletons shimmer instead of blinking opacity', () => {
   assert.doesNotMatch(appCss, /\.app-skel\s*\{[^}]*animation:\s*app-skel-pulse/);
 });
 
-test('the hub skeleton mirrors navbar, search, filter and list rows', () => {
+test('the hub skeleton mirrors navbar and list rows; search and filter come only with a long list', () => {
   assert.match(mobileApp, /app-skel-hub__bar/);
-  assert.match(mobileApp, /app-skel--search/);
-  assert.match(mobileApp, /app-skel-hub__filter/);
+  assert.doesNotMatch(mobileApp, /app-skel--search|app-skel-hub__filter/);
   assert.match(mobileApp, /app-skel-hub__list/);
   assert.match(mobileApp, /app-skel--meta/);
   assert.match(materialCss, /\.app-skel-row[\s\S]*min-height:\s*72px/);
-  assert.match(materialCss, /\.app-skel--search[\s\S]*height:\s*3\.5rem/);
 });
 
 test('the chat opening skeleton mirrors the room bar and bubbles', () => {

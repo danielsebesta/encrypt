@@ -38,7 +38,8 @@ test('every form that creates a password shows the live PasswordChecklist', () =
   assert.match(board, /<PasswordChecklist id="wb-backup-pw-rules"[^>]*rules=\{backupPasswordRules\}[^>]*invalid=\{!!backupPasswordError\}/, 'encrypted board export shows the password rules');
   assert.match(read('src/components/tools/Whiteboard.svelte'), /\{backupPasswordRules\}\s*\{backupPasswordError\}\s*\{backupRules\}\s*\{backupConfirmError\}/);
   assert.match(app, /<PasswordChecklist id="app-vault-export-rules"[^>]*invalid=\{!!vaultExportPwError\}/, 'saved rooms export shows the password rules');
-  assert.match(app, /aria-describedby=\{vaultExportPwError \? 'app-vault-export-error app-vault-export-rules' : 'app-vault-export-rules'\}/);
+  assert.match(app, /<PassphraseField [^>]*id="app-vault-export-pw"[^>]*describedby="app-vault-export-rules" invalid=\{!!vaultExportPwError\}/);
+  assert.match(app, /<PasswordChecklist id="app-vault-export-rules"[^>]*reason=\{vaultExportPwError\}/, 'the reason stands in the strength line');
 });
 
 test('a password checklist names each rule state in its text, without a live region', () => {

@@ -18,6 +18,7 @@
 
 :root[data-app-platform="material"] {
     --font-sans: "Roboto Flex", Roboto, "Noto Sans", system-ui, sans-serif;
+    --font-material: var(--font-sans);
     --font-mono: "Roboto Mono", "Commit Mono", ui-monospace, monospace;
 
     --md-shape-2xs: 2px;
@@ -438,14 +439,23 @@
         background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-state-hover), var(--md-sys-color-surface-container-high));
     }
 }
-:root[data-app-platform="material"] .k-searchbar input:focus-visible {
-    outline: 3px solid var(--md-focus-ring);
-    outline-offset: 2px;
+:root[data-app-platform="material"] .k-searchbar input:focus {
+    background: var(--md-sys-color-surface-container-highest);
+}
+@media (hover: hover) and (pointer: fine) {
+    :root[data-app-platform="material"] .app-content .k-searchbar .k-glass:has(input:focus-visible) {
+        outline: 3px solid var(--md-focus-ring);
+        outline-offset: 2px;
+    }
+    :root[data-app-platform="material"] .k-searchbar > :first-child:has(input:focus-visible) {
+        outline: none;
+    }
 }
 :root[data-app-platform="material"] .k-searchbar .k-glass > span:first-of-type {
     inset-inline-start: 16px;
     color: var(--md-sys-color-on-surface);
 }
+:root[data-app-platform="material"] .k-searchbar .k-glass > span :is(svg, g, path),
 :root[data-app-platform="material"] .k-searchbar .k-glass > span > svg {
     width: 24px;
     height: 24px;
@@ -463,27 +473,6 @@
     height: 1.75rem;
     border-radius: var(--md-shape-xs);
     background: var(--md-sys-color-surface-container-highest);
-}
-:root[data-app-platform="material"] .app-skel--search {
-    height: 3.5rem;
-    border-radius: var(--md-shape-full);
-    background: var(--md-sys-color-surface-container-high);
-}
-:root[data-app-platform="material"] .app-skel-hub__filter {
-    gap: 2px;
-}
-:root[data-app-platform="material"] .app-skel--chip {
-    height: 40px;
-    background: var(--md-sys-color-surface-container-highest);
-}
-:root[data-app-platform="material"] .app-skel--chip:first-child {
-    border-radius: var(--md-shape-full) var(--md-shape-sm) var(--md-shape-sm) var(--md-shape-full);
-}
-:root[data-app-platform="material"] .app-skel--chip:last-child {
-    border-radius: var(--md-shape-sm) var(--md-shape-full) var(--md-shape-full) var(--md-shape-sm);
-}
-:root[data-app-platform="material"] .app-skel--chip:not(:first-child):not(:last-child) {
-    border-radius: var(--md-shape-sm);
 }
 :root[data-app-platform="material"] .app-skel-hub__list {
     margin-inline: 1rem;
@@ -525,7 +514,7 @@
     background: var(--md-sys-color-primary-container);
 }
 
-:root[data-app-platform="material"] .k-segmented.app-filter {
+:root[data-app-platform="material"] .app-filter {
     gap: 2px;
     padding: 0;
     border-radius: 0;
@@ -533,10 +522,10 @@
     box-shadow: none;
     overflow: visible;
 }
-:root[data-app-platform="material"] .k-segmented.app-filter > span {
+:root[data-app-platform="material"] .app-filter > .glide-thumb {
     display: none;
 }
-:root[data-app-platform="material"] .k-segmented.app-filter > button {
+:root[data-app-platform="material"] .app-filter > button {
     flex: 1 1 auto;
     width: auto;
     height: 40px;
@@ -554,46 +543,46 @@
         color var(--md-motion-fast-effects-duration) linear;
 }
 @media (max-width: 359px) {
-    :root[data-app-platform="material"] .k-segmented.app-filter > button {
+    :root[data-app-platform="material"] .app-filter > button {
         padding-inline: 8px;
     }
 }
-:root[data-app-platform="material"] .k-segmented.app-filter > button:first-of-type {
+:root[data-app-platform="material"] .app-filter > button:first-of-type {
     border-start-start-radius: var(--md-shape-full);
     border-end-start-radius: var(--md-shape-full);
 }
-:root[data-app-platform="material"] .k-segmented.app-filter > button:last-of-type {
+:root[data-app-platform="material"] .app-filter > button:last-of-type {
     border-start-end-radius: var(--md-shape-full);
     border-end-end-radius: var(--md-shape-full);
 }
-:root[data-app-platform="material"] .k-segmented.app-filter > button[aria-pressed="true"] {
+:root[data-app-platform="material"] .app-filter > button[aria-pressed="true"] {
     border-radius: var(--md-shape-full);
     background-color: var(--md-sys-color-secondary-container);
     color: var(--md-sys-color-on-secondary-container);
 }
-:root[data-app-platform="material"] .k-segmented.app-filter > button:active {
+:root[data-app-platform="material"] .app-filter > button:active {
     border-radius: var(--md-shape-sm);
     background-image: linear-gradient(color-mix(in srgb, currentColor var(--md-state-pressed), transparent), color-mix(in srgb, currentColor var(--md-state-pressed), transparent));
 }
 @media (hover: hover) {
-    :root[data-app-platform="material"] .k-segmented.app-filter > button:hover {
+    :root[data-app-platform="material"] .app-filter > button:hover {
         background-image: linear-gradient(color-mix(in srgb, currentColor var(--md-state-hover), transparent), color-mix(in srgb, currentColor var(--md-state-hover), transparent));
     }
 }
-:root[data-app-platform="material"] .k-segmented.app-filter > button:focus-visible {
+:root[data-app-platform="material"] .app-filter > button:focus-visible {
     outline: 3px solid var(--md-focus-ring);
     outline-offset: 2px;
     z-index: 1;
 }
-:root[data-app-platform="material"] .k-segmented.app-filter .k-touch-ripple-wave {
-    display: none;
-}
 
 :root[data-app-platform="material"] .k-fab {
+    right: max(1rem, calc((100% - 44rem) / 2 + 1rem));
+    bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
     height: 56px;
-    min-width: 80px;
-    gap: 12px;
-    padding-inline: 16px 20px;
+    min-width: 56px;
+    gap: 0;
+    padding-inline: 16px;
+    border: 0;
     border-radius: var(--md-shape-lg);
     background-color: var(--md-sys-color-primary-container);
     background-image: none;
@@ -608,6 +597,24 @@
 :root[data-app-platform="material"] .k-fab > span:not(:has(svg)) {
     font: var(--md-type-label-large);
     letter-spacing: 0.1px;
+}
+:root[data-app-platform="material"] .k-fab > span:last-child {
+    display: grid;
+    max-width: 16rem;
+    margin-inline: 12px 4px;
+    overflow: hidden;
+    white-space: nowrap;
+    transition: max-width var(--duration-base) var(--ease-out), margin var(--duration-base) var(--ease-out), opacity var(--duration-fast) linear;
+}
+:root[data-app-platform="material"] .k-fab.app-fab--small > span:last-child {
+    max-width: 0;
+    margin-inline: 0;
+    opacity: 0;
+}
+@media (min-width: 1024px) {
+    :root[data-app-platform="material"] .k-fab {
+        right: calc((100% - 52rem) / 2 + 1rem);
+    }
 }
 :root[data-app-platform="material"] .k-fab svg {
     width: 24px;
@@ -726,8 +733,29 @@
 }
 :root[data-app-platform="material"] .app-dialog-input:focus-visible {
     outline: none;
-    border-bottom: 3px solid var(--md-sys-color-primary);
-    padding-bottom: 14px;
+    border-bottom: 2px solid var(--md-sys-color-primary);
+    padding-bottom: 15px;
+}
+:root[data-app-platform="material"] .app-dialog-input[aria-invalid="true"] {
+    border-bottom: 2px solid var(--app-error);
+    padding-bottom: 15px;
+}
+:root[data-app-platform="material"] .app-dialog-file {
+    border-radius: var(--md-shape-lg);
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+}
+:root[data-app-platform="material"] .app-dialog-field > label {
+    font: var(--md-type-label-medium);
+    letter-spacing: 0.5px;
+}
+:root[data-app-platform="material"] .app-dialog-field .passphrase {
+    background: var(--md-sys-color-surface-container-highest);
+}
+:root[data-app-platform="material"] .app-wipe__kept {
+    font: var(--md-type-title-medium);
+    letter-spacing: 0.15px;
+    color: var(--md-sys-color-on-surface);
 }
 
 :root[data-app-platform="material"] .k-popover > div:not(.k-glass) {
@@ -867,8 +895,11 @@
     padding-inline-start: 16px;
     border-radius: 0;
 }
-:root[data-app-platform="material"] .k-list.app-group .k-list-item > :is(a, button, label, div):has(.text-sm) {
+:root[data-app-platform="material"] .k-list.app-group .k-list-item > :is(a, button, label, div):has([class="text-sm"]) {
     min-height: 72px;
+}
+:root[data-app-platform="material"] .k-list.app-group .k-list-item > * > :last-child:not(:has(svg, .k-toggle)) {
+    padding-inline-end: 16px;
 }
 :root[data-app-platform="material"] .k-list.app-group .k-list-item [class~="shrink"] {
     font: var(--md-type-body-large);
@@ -903,7 +934,7 @@
     color: var(--md-sys-color-primary);
     font: var(--md-type-title-small);
     letter-spacing: 0.1px;
-    padding-inline-start: calc(1rem + env(safe-area-inset-left, 0px) + 4px);
+    padding-inline-start: calc(1rem + env(safe-area-inset-left, 0px));
 }
 :root[data-app-platform="material"] .k-list-item [class="text-sm"] {
     letter-spacing: 0.25px;
@@ -966,17 +997,30 @@
     border-radius: var(--md-shape-sm);
     transition: border-radius var(--md-motion-fast-spatial-duration) var(--md-motion-fast-spatial);
 }
-:root[data-app-platform="material"] .app-content .w-16.h-16.rounded-lg,
 :root[data-app-platform="material"] .app-state-glyph {
     border-radius: var(--md-shape-full);
 }
-:root[data-app-platform="material"] .app-content .w-16.h-16.rounded-lg + p {
+:root[data-app-platform="material"] .app-empty__title {
     font: var(--md-type-title-large);
-    letter-spacing: 0;
 }
-:root[data-app-platform="material"] .app-content .w-16.h-16.rounded-lg + p + p {
+:root[data-app-platform="material"] .app-empty__text {
     font: var(--md-type-body-medium);
     letter-spacing: 0.25px;
+}
+:root[data-app-platform="material"] .app-row-icon {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+}
+:root[data-app-platform="material"] .app-row-icon--first {
+    background: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+}
+:root[data-app-platform="material"] .app-group-note {
+    font: var(--md-type-body-medium);
+    letter-spacing: 0.25px;
+}
+:root[data-app-platform="material"] .app-clean {
+    font: var(--md-type-title-large);
 }
 
 :root[data-app-platform="material"] .app-scroll {
@@ -1892,6 +1936,14 @@
     font: var(--md-type-headline-small);
     letter-spacing: 0;
 }
+:root[data-app-platform="material"] .app-lock__btn {
+    min-height: 56px;
+    font: var(--md-type-title-medium);
+}
+:root[data-app-platform="material"] .app-lock__link {
+    font: var(--md-type-label-large);
+    color: var(--md-sys-color-primary);
+}
 :root[data-app-platform="material"] .app-lock__hint {
     font: var(--md-type-body-medium);
     letter-spacing: 0.25px;
@@ -1951,10 +2003,10 @@
         color: Highlight;
         text-decoration: underline;
     }
-    :root[data-app-platform="material"] .k-segmented.app-filter > button {
+    :root[data-app-platform="material"] .app-filter > button {
         border: 1px solid ButtonText;
     }
-    :root[data-app-platform="material"] .k-segmented.app-filter > button[aria-pressed="true"] {
+    :root[data-app-platform="material"] .app-filter > button[aria-pressed="true"] {
         border: 2px solid Highlight;
         color: Highlight;
     }
@@ -1987,7 +2039,7 @@
         border-top: 1px solid var(--md-sys-color-outline);
     }
     :root[data-app-platform="material"] .k-searchbar input,
-    :root[data-app-platform="material"] .k-segmented.app-filter > button:not([aria-pressed="true"]),
+    :root[data-app-platform="material"] .app-filter > button:not([aria-pressed="true"]),
     :root[data-app-platform="material"] .k-list.app-group > ul > li {
         box-shadow: inset 0 0 0 1px var(--md-sys-color-outline);
     }

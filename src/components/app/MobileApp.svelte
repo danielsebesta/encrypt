@@ -15,8 +15,6 @@
     ListInput,
     Button,
     Searchbar,
-    Segmented,
-    SegmentedButton,
     Sheet,
     Toggle,
     Dialog,
@@ -34,6 +32,10 @@
   import ChatRoom from '../tools/ChatRoom.svelte';
   import Whiteboard from '../tools/Whiteboard.svelte';
   import ShareForm from '../tools/ShareForm.svelte';
+  import PassphraseField from '../PassphraseField.svelte';
+  import LockIcon from '../ui/LockIcon.svelte';
+  import Odometer from '../ui/Odometer.svelte';
+  import { glide } from '../ui/glide';
 
   import {
     listRooms,
@@ -71,8 +73,8 @@
   import { unconfirmedIdbDeletions } from '../../lib/idbDelete';
   import { forgetLocalBoards, suppressLocalBoards, allowLocalBoards } from '../../lib/whiteboardLocalStore';
   import { forgetSharePasswords } from '../../lib/sharePasswordVault';
-  import { forgetIdentity } from '../../lib/identityVault';
-  import { forgetContacts } from '../../lib/contacts';
+  import { forgetIdentity, identityState } from '../../lib/identityVault';
+  import { forgetContacts, listContacts } from '../../lib/contacts';
   import KeysPanel from '../keys/KeysPanel.svelte';
   import { PANIC_FLAG, beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, isWipeInProgress, renewDeviceMark, watchDeviceWipe, wipeRoomStorage, type WipeStage } from '../../lib/appWipe';
   import { inviteIntro, inviteText } from '../../lib/inviteText';
@@ -80,13 +82,16 @@
   import { asButton, asFieldError, asMenu, asSlider, asSwitch } from '../../lib/konstaA11y';
   import { identiconBackground } from '../../lib/identicon';
   import { copyText } from '../../lib/clipboard';
-  import { acceptWeakBoard, checkRoomPassword, roomPasswordOk, RETENTION_CHOICES, formatDuration, type ChatMode } from '../../lib/chatRoomSettings';
+  import { acceptWeakBoard, checkRoomPassword, roomPasswordOk, RETENTION_CHOICES, chatModeTtlSeconds, formatDuration, type ChatMode } from '../../lib/chatRoomSettings';
   import PasswordChecklist, { type PasswordRule } from '../PasswordChecklist.svelte';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
   import { genRoomPassphrase } from '../../lib/roomPassphrase';
   import { suggestRoomName } from '../../lib/roomSuggestion';
   import { languages, locales, type Locale } from '../../lib/languages';
   import { t } from '../../lib/t';
+  import { plural } from '../../lib/plural';
+  import { refuse } from '../../lib/motion';
+  import { formatBytes } from '../../lib/transferProgress';
   import { installSheetSwipe } from '../../lib/sheetSwipe';
   import SlideToConfirm from './SlideToConfirm.svelte';
   import { haptic, hapticsAvailable, hapticsNeedGestureEnd, installHapticGrant } from '../../lib/haptics';
@@ -100,6 +105,7 @@
     saveThemeState,
     DEFAULT_SEED,
     SEED_PRESETS,
+    seedTones,
     type AppPlatform,
     type AppAppearance,
     type AppScheme,
@@ -167,6 +173,7 @@
   let ready = $state(false);
 
   let rooms = $state<RoomEntry[]>([]);
+  let roomsLoaded = $state(false);
   let shotsMode = $state(false);
 
   function withShots(url: string): string {
@@ -191,8 +198,8 @@
   let vaultImportOpen = $state(false);
   let vaultImportPw = $state('');
   let vaultImportBusy = $state(false);
-  let vaultImportError = $state('');
-  let vaultImportInput: HTMLInputElement | null = null;
+  let vaultImportFile = $state<File | null>(null);
+  let vaultImportError = $state<{ at: 'file' | 'password'; text: string } | null>(null);
   let clearBoardDialogOpen = $state(false);
   let pendingClearBoard = $state<(() => void) | null>(null);
   let actionsRoom = $state<RoomEntry | null>(null);
@@ -239,7 +246,7 @@
     { ok: newPwChecks.strength, label: t(dict, 'common.passwordRuleStrength') },
     { ok: newPwChecks.distinct, label: t(dict, 'common.passwordRuleDistinct') },
   ]);
-  const vaultExportPwError = $derived(!vaultExportAttempted ? '' : !vaultExportPw.trim() ? t(dict, 'common.fieldRequired') : !vaultExportWeakOk && !roomPasswordOk(vaultExportPw, '') ? t(dict, 'common.passwordWeak') : '');
+  const vaultExportPwError = $derived(!vaultExportAttempted ? '' : !vaultExportPw.trim() ? t(dict, 'common.error.newPassword') : !vaultExportWeakOk && !roomPasswordOk(vaultExportPw, '') ? t(dict, 'common.passwordWeak') : '');
   const vaultExportChecks = $derived(checkRoomPassword(vaultExportPw, ''));
   const vaultExportRules = $derived<PasswordRule[]>([
     { ok: vaultExportChecks.length, label: t(dict, 'common.passwordRuleLength') },
@@ -263,6 +270,8 @@
   let overlayGuard = $state(false);
   let scroller = $state<HTMLElement | null>(null);
   let hubScrolled = $state(false);
+  let fabSmall = $state(false);
+  let hubScrollTop = 0;
   const tabScroll: Record<TabId, number> = { chats: 0, files: 0, boards: 0, settings: 0 };
   let toastMessage = $state('');
   let toastOpen = $state(false);
@@ -303,19 +312,6 @@
       update(next: { cancel: string; clear: string }) { labels = next; apply(); },
       destroy() { observer.disconnect(); },
     };
-  }
-
-  function segmentHitSlop(node: HTMLElement) {
-    const onClick = (event: MouseEvent) => {
-      if ((event.target as Element).closest('button')) return;
-      const target = [...node.querySelectorAll<HTMLButtonElement>('button')].find((button) => {
-        const rect = button.getBoundingClientRect();
-        return event.clientX >= rect.left && event.clientX <= rect.right;
-      });
-      target?.click();
-    };
-    node.addEventListener('click', onClick);
-    return { destroy() { node.removeEventListener('click', onClick); } };
   }
 
   function onChildOverlay(open: boolean) {
@@ -515,6 +511,7 @@
     if (wiping) return;
     if (appShotsEnabled()) {
       rooms = shotRooms().sort(compareRooms);
+      roomsLoaded = true;
       if (activeRoomId && !activeRoomLabel) {
         activeRoomLabel = labelForRoom(activeRoomId, '', activeView === 'board' ? 'whiteboard' : 'chat');
       }
@@ -529,6 +526,8 @@
       }
     } catch {
       rooms = [];
+    } finally {
+      roomsLoaded = true;
     }
   }
 
@@ -812,7 +811,18 @@
   function pickSeed(hex: string) {
     seed = hex;
     applyAppTheme({});
-    closePrefSheet();
+  }
+
+  const seedIndex = $derived(Math.max(0, SEED_PRESETS.findIndex((option) => option.hex.toLowerCase() === seed.toLowerCase())));
+
+  function onSeedKeys(e: KeyboardEvent) {
+    const steps: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+    const last = SEED_PRESETS.length;
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? last - 1 : e.key in steps ? (seedIndex + steps[e.key] + last) % last : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    pickSeed(SEED_PRESETS[next].hex);
+    (e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
   }
 
   function hapticsLabel(): string {
@@ -913,13 +923,24 @@
     );
   }
 
+  /** What a settings row has just done is said in the row itself. */
+  let rowNote = $state<{ row: 'version' | 'cache'; ok: boolean } | null>(null);
+  let rowNoteTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function noteRow(row: 'version' | 'cache', ok: boolean) {
+    rowNote = { row, ok };
+    triggerHaptic(ok ? 'success' : 'warning');
+    clearTimeout(rowNoteTimer);
+    rowNoteTimer = setTimeout(() => (rowNote = null), ok ? 2000 : 5000);
+  }
+
   async function handleClearCache() {
     if (clearingCache) return;
     clearingCache = true;
     triggerHaptic('medium');
     const ok = await clearAppCaches();
     clearingCache = false;
-    showToast(t(dict, ok ? 'app.settings.clearCacheDone' : 'app.settings.clearCacheError'), ok ? 'success' : 'warning');
+    noteRow('cache', ok);
   }
 
   function closeJoinRoomSheet(popGuard = true) {
@@ -939,7 +960,7 @@
     if (panicDialogOpen) { panicDialogOpen = false; consumeOverlayGuard(); return; }
     if (wipeIssueOpen) { wipeIssueOpen = false; consumeOverlayGuard(); return; }
     if (vaultExportOpen) { vaultExportOpen = false; vaultExportPw = ''; vaultExportAttempted = false; consumeOverlayGuard(); return; }
-    if (vaultImportOpen) { vaultImportOpen = false; vaultImportPw = ''; vaultImportError = ''; consumeOverlayGuard(); return; }
+    if (vaultImportOpen) { closeVaultImport(); return; }
     if (keysSheetOpen) { keysSheetOpen = false; consumeOverlayGuard(); return; }
     if (clearBoardDialogOpen) { clearBoardDialogOpen = false; pendingClearBoard = null; consumeOverlayGuard(); return; }
     if (rememberOfferOpen) { dismissRemember(); return; }
@@ -1082,12 +1103,31 @@
     const target = actionTarget;
     closeRowActions();
     if (!target) return;
+    const before = rowTops();
     try {
       await setRoomPinned(target, !target.pinned);
     } catch {
       showToast(t(dict, 'app.error'));
     }
     await loadRooms();
+    await tick();
+    climb(before, target.id);
+  }
+
+  function rowTops(): Map<string, number> {
+    return new Map([...document.querySelectorAll<HTMLElement>('.app-room-row')].map((row) => [row.dataset.room ?? '', row.getBoundingClientRect().top]));
+  }
+
+  /** The moved room slides to its new place and the others make room for it. */
+  function climb(before: Map<string, number>, moved: string) {
+    if (prefersReducedMotion()) return;
+    for (const row of document.querySelectorAll<HTMLElement>('.app-room-row')) {
+      const id = row.dataset.room ?? '';
+      const from = (before.get(id) ?? 0) - row.getBoundingClientRect().top;
+      if (!before.has(id) || !from) continue;
+      const zIndex = id === moved ? 2 : 1;
+      row.animate([{ transform: `translateY(${from}px)`, zIndex }, { transform: 'none', zIndex }], { duration: 260, easing: id === moved ? 'cubic-bezier(0.3, 1.35, 0.5, 1)' : 'cubic-bezier(0.2, 0, 0, 1)' });
+    }
   }
 
   function openRename() {
@@ -1102,11 +1142,15 @@
     void tick().then(() => { renameInput?.focus(); renameInput?.select(); });
   }
 
+  // The dialog keeps its words while it fades out, after the row has let go of its room.
+  let removing = $state<RoomEntry | null>(null);
+
   function openDelete() {
     if (!actionTarget) {
       closeRowActions();
       return;
     }
+    removing = actionTarget;
     actionsRoom = null;
     deleteDialogOpen = true;
   }
@@ -1195,9 +1239,33 @@
 
   const backLabel = $derived(activeView === 'board' && !boardReturnRoom ? t(dict, 'app.tab.boards') : t(dict, 'app.tab.chats'));
 
-  function modeLabel(room: RoomEntry): string {
-    if (room.kind === 'whiteboard') return t(dict, 'rooms.mode.board');
-    return room.mode === 'live' ? t(dict, 'rooms.mode.live') : t(dict, 'rooms.mode.ttl');
+  /** Searching and filtering help once a list is longer than one look. */
+  const TOOLS_FROM = 8;
+  const listedRooms = $derived(rooms.filter((room) => (room.kind === 'whiteboard') === (activeTab === 'boards')));
+  const listTools = $derived(listedRooms.length >= TOOLS_FROM || !!searchQuery || chatFilter !== 'all');
+  const opensNow = (room: RoomEntry) => savedSecretIds.has(room.id);
+  /** What is true of every row is said once under the list instead of in each of them. */
+  const oneDoor = $derived(listedRooms.length > 1 && listedRooms.every((room) => opensNow(room) === opensNow(listedRooms[0])));
+
+  function rowHint(room: RoomEntry): string {
+    const ttl = room.kind === 'chat' ? chatModeTtlSeconds(room.mode as ChatMode) : 0;
+    if (ttl) return t(dict, 'app.row.vanish').replace('{time}', formatDuration(ttl, locale));
+    if (oneDoor) return '';
+    return t(dict, opensNow(room) ? 'app.row.opensNow' : 'app.row.asksPassword');
+  }
+
+  /** A long name loses its middle, because the end often tells two rooms apart. */
+  function nameParts(name: string): [string, string] {
+    const end = name.search(/[-_ ][^-_ ]{1,8}$/);
+    return end > 4 ? [name.slice(0, end), name.slice(end)] : [name, ''];
+  }
+
+  function onHubScroll() {
+    const top = scroller?.scrollTop ?? 0;
+    hubScrolled = top > 2;
+    if (top <= 24 || top < hubScrollTop - 4) fabSmall = false;
+    else if (top > hubScrollTop + 4) fabSmall = true;
+    hubScrollTop = top;
   }
 
   let creatingRoom = false;
@@ -1468,16 +1536,16 @@
     try {
       const latest = await fetchLatestVersion();
       if (!latest) {
-        if (manual) showToast(t(dict, 'app.settings.updateCheckFailed'), 'warning');
+        if (manual) noteRow('version', false);
         return;
       }
       latestVersion = latest;
       if (isDevBuild) {
-        if (manual) showToast(t(dict, 'app.settings.upToDate'), 'success');
+        if (manual) noteRow('version', true);
         return;
       }
       if (latest.commit === CURRENT_VERSION.commit) {
-        if (manual) showToast(t(dict, 'app.settings.upToDate'), 'success');
+        if (manual) noteRow('version', true);
         return;
       }
       if (dismissedUpdate !== latest.commit || manual) updateToastOpen = true;
@@ -1631,7 +1699,8 @@
     vaultExportAttempted = false;
     vaultImportOpen = false;
     vaultImportPw = '';
-    vaultImportError = '';
+    vaultImportFile = null;
+    vaultImportError = null;
     keysSheetOpen = false;
     actionsRoom = null;
     endRowInteraction();
@@ -1703,6 +1772,47 @@
         unlockAbort = null;
       }
     }
+  }
+
+  let lockFails = $state(0);
+  let lockLost = $state(false);
+  let lockGlyph = $state<HTMLElement | null>(null);
+
+  $effect(() => {
+    if (!locked) return;
+    lockFails = 0;
+    lockLost = false;
+    // A lock that engages again while the last one is still opening is the same element.
+    lockEl?.querySelector('.lock-live')?.classList.add('lock-live--shut');
+  });
+
+  async function pressUnlock() {
+    await tryUnlock();
+    if (!locked || !lockError) return;
+    lockFails++;
+    refuse(lockGlyph);
+  }
+
+  function showLost(on: boolean) {
+    lockLost = on;
+    if (on) void countKept();
+    void tick().then(() => lockEl?.querySelector<HTMLElement>(on ? '.app-lock__link' : '.app-lock__btn')?.focus());
+  }
+
+  /** The shackle lifts and the list grows out of the lock. Everything under it is already unlocked. */
+  function letIn(node: HTMLElement) {
+    const glyph = node.querySelector<HTMLElement>('.app-lock__glyph');
+    if (!glyph || prefersReducedMotion()) return { duration: 0 };
+    // A wipe takes the lock away without opening it.
+    if (lockEnabled) glyph.querySelector('.lock-live')?.classList.remove('lock-live--shut');
+    const box = glyph.getBoundingClientRect();
+    const at = `${box.left + box.width / 2}px ${box.top + box.height / 2}px`;
+    const reach = Math.hypot(window.innerWidth, window.innerHeight);
+    return {
+      delay: lockEnabled ? 140 : 0,
+      duration: 160,
+      css: (_: number, gone: number) => `mask-image: radial-gradient(circle at ${at}, transparent ${gone * reach}px, #000 ${gone * reach + 1}px)`,
+    };
   }
 
   async function toggleLock() {
@@ -1806,6 +1916,64 @@
     wipeIssueOpen = true;
   }
 
+  type Kept = { rooms: number; boards: number; keys: number; contacts: number; passkeys: boolean };
+  let kept = $state<Kept | null>(null);
+  let cleanSlate = $state<Pick<Kept, 'rooms' | 'keys'> | null>(null);
+
+  async function countKept(): Promise<Kept> {
+    const [saved, me, people] = await Promise.all([listRooms().catch(() => []), identityState().catch(() => null), listContacts().catch(() => [])]);
+    const boards = saved.filter((room) => room.kind === 'whiteboard').length;
+    kept = {
+      rooms: saved.length - boards,
+      boards,
+      keys: me && me.state !== 'none' ? 1 : 0,
+      contacts: people.length,
+      passkeys: vaultKnown === 'locked' || vaultKnown === 'unlocked' || (!!me && 'kind' in me && me.kind === 'passkey'),
+    };
+    return kept;
+  }
+
+  const keptLine = $derived.by(() => {
+    if (!kept) return '';
+    const parts = (['rooms', 'boards', 'keys', 'contacts'] as const).filter((what) => kept![what] > 0).map((what) => plural(dict, locale, `app.count.${what}`, kept![what]));
+    return parts.length ? parts.join(', ') : t(dict, 'app.wipe.nothing');
+  });
+
+  const cleanLine = $derived(cleanSlate
+    ? t(dict, 'app.wipe.clean').replace('{rooms}', plural(dict, locale, 'app.count.rooms', cleanSlate.rooms)).replace('{keys}', plural(dict, locale, 'app.count.keys', cleanSlate.keys))
+    : '');
+
+  function openWipe() {
+    kept = null;
+    panicDialogOpen = true;
+    void countKept();
+  }
+
+  async function eraseEverything() {
+    if (wiping) return;
+    const before = kept;
+    const guarded = overlayGuard;
+    await handlePanic();
+    if (wipeIssueOpen) return;
+    // The step back that closes the dialog names the tab it was opened on, so the list comes after it.
+    if (guarded) await new Promise((resolve) => { window.addEventListener('popstate', () => setTimeout(resolve), { once: true }); setTimeout(resolve, 800); });
+    if (activeView !== 'hub') return;
+    if (activeTab !== 'chats') switchTab('chats');
+    const now = await countKept();
+    toastOpen = false;
+    if (before && !prefersReducedMotion()) {
+      cleanSlate = { rooms: before.rooms + before.boards, keys: before.keys };
+      await tick();
+      // A timer, not a frame: a page that is hidden or busy must not go on showing what is gone.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    cleanSlate = { rooms: now.rooms + now.boards, keys: now.keys };
+  }
+
+  $effect(() => {
+    if (activeTab !== 'chats' || rooms.length || activeView !== 'hub') cleanSlate = null;
+  });
+
   async function handleVaultExport() {
     if (vaultExportBusy) return;
     vaultExportAttempted = true;
@@ -1837,23 +2005,67 @@
     }
   }
 
-  async function handleVaultImportFile(e: Event) {
-    const file = (e.target as HTMLInputElement).files?.[0];
-    if (!file || vaultImportBusy) return;
+  function closeVaultExport() {
+    vaultExportOpen = false;
+    vaultExportPw = '';
+    vaultExportAttempted = false;
+    consumeOverlayGuard();
+  }
+
+  function closeVaultImport() {
+    vaultImportOpen = false;
+    vaultImportPw = '';
+    vaultImportFile = null;
+    vaultImportError = null;
+    consumeOverlayGuard();
+  }
+
+  function pickVaultFile(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    vaultImportFile = file;
+    vaultImportError = null;
+    triggerHaptic('light');
+  }
+
+  async function handleVaultImport() {
+    if (vaultImportBusy) return;
+    const file = vaultImportFile;
+    const password = vaultImportPw.trim();
+    if (!file || !password) {
+      vaultImportError = file ? { at: 'password', text: t(dict, 'common.error.password') } : { at: 'file', text: t(dict, 'common.error.file') };
+      triggerHaptic('warning');
+      void focusFirstInvalid(document.querySelector('[data-app-overlay="vaultImport"]'));
+      return;
+    }
     vaultImportBusy = true;
-    vaultImportError = '';
+    vaultImportError = null;
     try {
-      const rows = await decodeVaultBackup(await file.text(), vaultImportPw.trim());
+      let rows: Awaited<ReturnType<typeof decodeVaultBackup>>;
+      try {
+        rows = await decodeVaultBackup(await file.text(), password);
+      } catch (err) {
+        // Only the envelope can tell that a password is wrong; anything else is about the file.
+        if (!(err instanceof Error) || err.message !== 'Wrong password') {
+          vaultImportError = { at: 'file', text: t(dict, err instanceof DOMException && err.name === 'NotReadableError' ? 'app.backup.unreadable' : 'app.backup.notBackup') };
+          triggerHaptic('warning');
+          return;
+        }
+        vaultImportError = { at: 'password', text: t(dict, 'app.backup.wrongPassword') };
+        const field = document.querySelector<HTMLInputElement>('#app-vault-import-pw');
+        refuse(field);
+        field?.focus();
+        field?.select();
+        return;
+      }
       if (locked || wiping) return;
       const count = await importVaultRows(rows);
       await loadRooms();
-      vaultImportOpen = false;
-      vaultImportPw = '';
-      if (vaultImportInput) vaultImportInput.value = '';
-      consumeOverlayGuard();
-      showToast(t(dict, count ? 'app.backup.importDone' : 'app.backup.importEmpty').replace('{n}', String(count)), count ? 'success' : 'warning');
+      closeVaultImport();
+      showToast(count ? t(dict, 'app.backup.importDone').replace('{rooms}', plural(dict, locale, 'app.count.rooms', count)) : t(dict, 'app.backup.importEmpty'), count ? 'success' : 'warning');
     } catch {
-      vaultImportError = t(dict, 'app.backup.importError');
+      showToast(t(dict, 'app.error'));
     } finally {
       vaultImportBusy = false;
     }
@@ -2081,6 +2293,7 @@
       schemeQuery.removeEventListener('change', onScheme);
       transparencyQuery.removeEventListener('change', onTransparency);
       clearTimeout(toastTimer);
+      clearTimeout(rowNoteTimer);
       clearTimeout(lpTimer);
       clearInterval(updateTimer);
     };
@@ -2088,8 +2301,11 @@
 </script>
 
 {#snippet roomRow(room: RoomEntry)}
+  {@const name = room.label || room.roomId}
+  {@const [head, tail] = nameParts(name)}
   <ListItem
-    class={pressingId === room.id ? 'app-row-press' : actionsRoom?.id === room.id ? 'app-row-active' : ''}
+    class="app-room-row {pressingId === room.id ? 'app-row-press' : actionsRoom?.id === room.id ? 'app-row-active' : ''}"
+    data-room={room.id}
     link
     chevronMaterial={false}
     linkComponent="button"
@@ -2118,9 +2334,12 @@
       lpFired = true;
       openRowActions(room, false);
     }}
-    title={room.label || room.roomId}
-    subtitle={modeLabel(room)}
+    subtitle={rowHint(room)}
+    strongTitle={true}
   >
+    {#snippet title()}
+      <span class="sr-only">{name}</span><span class="app-room-row__name" aria-hidden="true"><span>{head}</span>{#if tail}<span>{tail}</span>{/if}</span>
+    {/snippet}
     {#snippet media()}
       <div
         class="w-10 h-10 rounded-full shrink-0"
@@ -2131,14 +2350,11 @@
     {#snippet after()}
       <span class="app-row-meta">
         {#if room.pinned}
-          <span class="app-row-meta__icon"><AppIcons name="pin" size={13} /></span>
+          <span class="app-row-meta__icon"><AppIcons name="pin" size={16} /></span>
           <span class="sr-only">{t(dict, 'app.filter.pinned')}</span>
         {/if}
-        {#if room.kind !== 'whiteboard' && room.mode && room.mode !== 'live'}
-          <span class="app-row-meta__icon"><AppIcons name="timer" size={13} /></span>
-        {/if}
         {#if notifyRooms.has(room.roomId)}
-          <span class="app-row-meta__icon"><AppIcons name="bell" size={13} /></span>
+          <span class="app-row-meta__icon"><AppIcons name="bell" size={16} /></span>
           <span class="sr-only">{t(dict, 'app.row.notifyOnDone')}</span>
         {/if}
         <span class="app-row-meta__time">{rowStamp(room.lastSeen)}</span>
@@ -2194,14 +2410,14 @@
 
 {#snippet choiceRow(title: string, selected: boolean, pick: () => void, text?: string, tabstop?: number, swatch?: string)}
   {#if platform === 'material'}
-    <ListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'radio', 'aria-checked': selected, ...(tabstop === undefined ? {} : { tabindex: tabstop }) }} {title} {text} onClick={pick}>
+    <ListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'radio', 'aria-checked': selected, ...(tabstop === undefined ? {} : { tabindex: tabstop }) }} {title} {text} strongTitle={false} onClick={pick}>
       {#snippet media()}<span class="app-radio" class:app-radio--on={selected} aria-hidden="true"></span>{/snippet}
       {#snippet after()}
         {#if swatch}<span class="app-seed-swatch" style="background: {swatch}" aria-hidden="true"></span>{/if}
       {/snippet}
     </ListItem>
   {:else}
-    <ListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'radio', 'aria-checked': selected, ...(tabstop === undefined ? {} : { tabindex: tabstop }) }} {title} {text} onClick={pick}>
+    <ListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'radio', 'aria-checked': selected, ...(tabstop === undefined ? {} : { tabindex: tabstop }) }} {title} {text} strongTitle={false} onClick={pick}>
       {#snippet after()}
         {#if selected}<AppIcons name="check" size={20} class="text-[var(--app-tint)]" />{/if}
       {/snippet}
@@ -2209,7 +2425,7 @@
   {/if}
 {/snippet}
 
-{#snippet settingIcon(name: IconName, tone: 'accent' | 'warn' | 'danger' | 'neutral' = 'accent')}
+{#snippet settingIcon(name: IconName, tone: 'accent' | 'danger' | 'neutral' = 'neutral')}
   {#if platform === 'ios'}
     <span class="app-icon-tile app-icon-tile--{tone}" aria-hidden="true"><AppIcons {name} size={17} /></span>
   {:else}
@@ -2217,8 +2433,63 @@
   {/if}
 {/snippet}
 
+{#snippet valueRow(title: string, value: string, icon: IconName, open: () => void, tone: 'accent' | 'neutral' = 'neutral')}
+  <ListItem
+    link
+    chevronMaterial={false}
+    linkComponent="button"
+    linkProps={{ type: 'button' }}
+    {title}
+    after={platform === 'ios' ? value : undefined}
+    subtitle={platform === 'ios' ? undefined : value}
+    class="app-value-row"
+    onClick={open}
+  >
+    {#snippet media()}{@render settingIcon(icon, tone)}{/snippet}
+  </ListItem>
+{/snippet}
+
+{#snippet switchRow(title: string, icon: IconName, on: boolean, flip: () => void, hint?: string, tone: 'accent' | 'neutral' = 'neutral', busy = false, key = 0)}
+  <ListItem {title} subtitle={hint}>
+    {#snippet media()}{@render settingIcon(icon, tone)}{/snippet}
+    {#snippet after()}
+      {#if busy}<span class="app-spinner me-3" aria-hidden="true"></span>{/if}
+      {#key key}<Toggle checked={on} {@attach asSwitch(title)} onChange={flip} />{/key}
+    {/snippet}
+  </ListItem>
+{/snippet}
+
+{#snippet actionRow(title: string, icon: IconName, run: () => void, hint: string, tone: 'accent' | 'neutral' = 'neutral')}
+  <ListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button' }} {title} subtitle={hint} onClick={run}>
+    {#snippet media()}{@render settingIcon(icon, tone)}{/snippet}
+  </ListItem>
+{/snippet}
+
+{#snippet startRow(title: string, hint: string, icon: IconName, run: () => void, first = false)}
+  <ListItem link chevronMaterial={false} linkComponent="button" linkProps={{ type: 'button' }} {title} subtitle={hint} class="app-start-row" onClick={run}>
+    {#snippet media()}<span class="app-row-icon" class:app-row-icon--first={first} aria-hidden="true"><AppIcons name={icon} size={24} /></span>{/snippet}
+  </ListItem>
+{/snippet}
+
+{#snippet rowState(busy: boolean, row: 'version' | 'cache')}
+  {#if busy}
+    <span class="app-spinner" aria-hidden="true"></span>
+  {:else if rowNote?.row === row && rowNote.ok}
+    <span class="app-row-done" aria-hidden="true"><AppIcons name="check" size={20} /></span>
+  {/if}
+{/snippet}
+
+{#snippet buildNote()}
+  <span class="app-version">{shotsMode ? 'encrypt.click' : describeVersion(CURRENT_VERSION, locale)}</span>
+  <span role="status">{#if rowNote?.row === 'version'}<span class={rowNote.ok ? 'sr-only' : 'app-row-failed'}>{t(dict, rowNote.ok ? 'app.settings.upToDate' : 'app.settings.updateCheckFailed')}</span>{/if}</span>
+{/snippet}
+
+{#snippet cacheNote()}
+  <span role="status" class:app-row-failed={rowNote?.row === 'cache' && !rowNote.ok}>{t(dict, rowNote?.row === 'cache' ? (rowNote.ok ? 'app.settings.clearCacheDone' : 'app.settings.clearCacheError') : 'app.settings.clearCacheHint')}</span>
+{/snippet}
+
 {#snippet hubTitle()}
-  <span class="app-hub-label">{t(dict, `app.tab.${activeTab}`)}</span>
+  <h1 class="app-hub-label">{t(dict, `app.tab.${activeTab}`)}</h1>
 {/snippet}
 
 {#snippet hubPlus()}
@@ -2332,14 +2603,17 @@
 {/snippet}
 
 {#snippet newRoomFab()}
-  {#if platform === 'material' && (activeTab === 'chats' || activeTab === 'boards') && (visibleRooms.length > 0 || searchQuery.trim() || chatFilter !== 'all')}
+  {#if platform === 'material' && (activeTab === 'chats' || activeTab === 'boards') && visibleRooms.length > 0 && !searchQuery.trim()}
+    {@const label = t(dict, activeTab === 'boards' ? 'app.new.titleBoard' : 'app.new.titleChat')}
     <Fab
-      class="fixed right-4 z-40"
-      style="bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px))"
-      text={t(dict, 'app.empty.new')}
+      component="button"
+      type="button"
+      class="app-fab fixed z-40 {fabSmall ? 'app-fab--small' : ''}"
+      text={label}
+      aria-label={label}
       onClick={() => openNewRoom(activeTab === 'boards' ? 'whiteboard' : 'chat')}
     >
-      {#snippet icon()}<AppIcons name="plus" size={20} />{/snippet}
+      {#snippet icon()}<AppIcons name="plus" size={24} />{/snippet}
     </Fab>
   {/if}
 {/snippet}
@@ -2350,14 +2624,6 @@
       <div class="app-skel-hub" role="status" aria-live="polite" aria-label={t(dict, 'common.working')}>
         <div class="app-skel-hub__bar">
           <span class="app-skel app-skel--title"></span>
-        </div>
-        <div class="app-skel-hub__tools">
-          <span class="app-skel app-skel--search"></span>
-          <div class="app-skel-hub__filter" aria-hidden="true">
-            <span class="app-skel app-skel--chip"></span>
-            <span class="app-skel app-skel--chip"></span>
-            <span class="app-skel app-skel--chip"></span>
-          </div>
         </div>
         <div class="app-skel-hub__list">
           {#each [72, 58, 80, 48, 66] as width, i (i)}
@@ -2402,48 +2668,39 @@
         </div>
       {/if}
     {:else}
-      {@const showPlus = platform === 'ios' && (activeTab === 'chats' || activeTab === 'boards')}
-      <main class="flex-1 overflow-y-auto min-h-0 app-scroll" class:app-scroll--scrolled={hubScrolled} bind:this={scroller} onscroll={() => { hubScrolled = (scroller?.scrollTop ?? 0) > 2; }}>
-        {#if showPlus}
-          <Navbar large={!shotsMode} transparent class="app-hub-bar z-40">
-            {#snippet title()}{@render hubTitle()}{/snippet}
-            {#snippet right()}{@render hubPlus()}{/snippet}
-          </Navbar>
-        {:else if platform === 'ios'}
-          <Navbar large={!shotsMode} transparent class="app-hub-bar z-40">
-            {#snippet title()}{@render hubTitle()}{/snippet}
-          </Navbar>
-        {:else}
-          <Navbar class="app-bar app-hub-bar z-40">
-            {#snippet title()}{@render hubTitle()}{/snippet}
-          </Navbar>
-        {/if}
+      <main class="flex-1 overflow-y-auto min-h-0 app-scroll" class:app-scroll--scrolled={hubScrolled} bind:this={scroller} onscroll={onHubScroll}>
+        <Navbar
+          class="{platform === 'material' ? 'app-bar ' : ''}app-hub-bar z-40"
+          centerTitle={false}
+          title={hubTitle}
+          right={platform === 'ios' && (activeTab === 'chats' || activeTab === 'boards') ? hubPlus : undefined}
+        />
 
       {#if activeTab === 'chats' || activeTab === 'boards'}
-        <div class="app-content px-4 pt-2 pb-1" use:labelSearchButtons={{ cancel: t(dict, 'app.cancel'), clear: t(dict, 'emoji.clearSearch') }}>
-          <Searchbar
-            class="mx-0! w-full!"
-            bind:value={searchQuery}
-            onClear={() => (searchQuery = '')}
-            onDisable={() => (searchQuery = '')}
-            disableButton={platform === 'ios'}
-            placeholder={t(dict, 'app.search')}
-          />
-          {#if activeTab === 'chats'}
-            <div class="app-filter-hit" use:segmentHitSlop>
-              <Segmented strong rounded class="app-filter" colors={{ strongHighlightBgMaterial: 'bg-md-light-secondary-container dark:bg-md-dark-secondary-container' }}>
+        {#if listTools}
+          <div class="app-content px-4 pt-2 pb-1" use:labelSearchButtons={{ cancel: t(dict, 'app.cancel'), clear: t(dict, 'emoji.clearSearch') }}>
+            <Searchbar
+              class="mx-0! w-full!"
+              bind:value={searchQuery}
+              onClear={() => (searchQuery = '')}
+              onDisable={() => (searchQuery = '')}
+              disableButton={platform === 'ios'}
+              placeholder={t(dict, 'app.search')}
+            />
+            {#if activeTab === 'chats'}
+              <div class="app-filter" role="group" aria-label={t(dict, 'app.tab.chats')} use:glide={{ attr: 'aria-pressed' }}>
                 {#each [['all', 'app.filter.all'], ['ttl', 'app.filter.ttl'], ['pinned', 'app.filter.pinned']] as [value, key] (value)}
-                  <SegmentedButton active={chatFilter === value} aria-pressed={chatFilter === value} onClick={() => { chatFilter = value as typeof chatFilter; triggerHaptic('light'); }}>
+                  <button type="button" aria-pressed={chatFilter === value} onclick={() => { chatFilter = value as typeof chatFilter; triggerHaptic('light'); }}>
                     <span class="app-seg">
                       {#if platform === 'material' && chatFilter === value}<AppIcons name="check" size={16} />{/if}
                       {t(dict, key)}
                     </span>
-                  </SegmentedButton>
+                  </button>
                 {/each}
-              </Segmented>
-            </div>
-          {/if}
-        </div>
+              </div>
+            {/if}
+          </div>
+        {/if}
 
         <div class="app-content">
           {#if visibleRooms.length > 0}
@@ -2452,16 +2709,17 @@
                 {@render roomRow(room)}
               {/each}
             </List>
+            {#if oneDoor}<p class="app-group-note">{t(dict, opensNow(listedRooms[0]) ? 'app.list.allOpen' : 'app.list.allAsk')}</p>{/if}
           {:else if searchQuery.trim() || chatFilter !== 'all'}
             {@const filtered = !searchQuery.trim()}
-            <div class="px-8 py-16 text-center flex flex-col items-center">
-              <div class="w-16 h-16 rounded-lg mb-4 flex items-center justify-center bg-[var(--app-fill)] text-[var(--app-label-3)]">
+            <div class="app-empty">
+              <span class="app-empty__icon" aria-hidden="true">
                 <AppIcons name={filtered ? (chatFilter === 'pinned' ? 'pin' : 'timer') : 'search'} size={28} />
-              </div>
-              <p class="text-[17px] font-semibold text-[var(--app-label)]">
+              </span>
+              <p class="app-empty__title">
                 {t(dict, filtered ? (chatFilter === 'pinned' ? 'app.empty.noPinned' : 'app.empty.noTtl') : 'app.empty.noResults')}
               </p>
-              <p class="text-[14px] text-[var(--app-label-2)] mt-1 max-w-[260px]">
+              <p class="app-empty__text">
                 {t(dict, filtered ? (chatFilter === 'pinned' ? 'app.empty.noPinnedHint' : 'app.empty.noTtlHint') : 'app.empty.noResultsHint')}
               </p>
               {#if filtered}
@@ -2470,46 +2728,32 @@
                 </Button>
               {/if}
             </div>
-          {:else}
-            <div class="app-empty px-6 py-16 text-center flex flex-col items-center">
-              <div class="w-16 h-16 rounded-lg mb-4 flex items-center justify-center bg-[var(--app-fill)] text-[var(--app-label-3)]">
-                <AppIcons name={activeTab === 'boards' ? 'whiteboard' : 'chat'} size={30} />
-              </div>
-              <p class="text-[17px] font-semibold text-[var(--app-label)]">
-                {t(dict, activeTab === 'boards' ? 'app.empty.boards' : 'app.empty.chats')}
-              </p>
-              <p class="text-[14px] text-[var(--app-label-2)] mt-1 mb-6 max-w-[240px]">
-                {t(dict, activeTab === 'boards' ? 'app.empty.hintBoards' : 'app.empty.hint')}
-              </p>
-              <div class="flex flex-wrap gap-3 justify-center">
-                <Button rounded class="app-hit-btn px-5 w-auto! whitespace-nowrap" onClick={() => openNewRoom(activeTab === 'boards' ? 'whiteboard' : 'chat')}>
-                  <span class="app-btn-label"><AppIcons name="plus" size={16} />{t(dict, 'app.empty.new')}</span>
-                </Button>
-                {#if activeTab === 'chats'}
-                  <Button rounded tonal class="app-hit-btn app-tonal-btn px-5 w-auto! whitespace-nowrap" onClick={() => { joinRoomSheetOpen = true; }}>
-                    <span class="app-btn-label"><AppIcons name="join" size={16} />{t(dict, 'app.empty.join')}</span>
-                  </Button>
-                {/if}
-              </div>
-            </div>
+          {:else if roomsLoaded}
+            {#if cleanLine}
+              <p class="app-clean" role="status"><Odometer text={cleanLine} /></p>
+            {/if}
+            <List strong inset dividersMaterial={false} class="app-group my-3!">
+              {#if activeTab === 'boards'}
+                {@render startRow(t(dict, 'app.empty.startBoard'), t(dict, 'app.empty.startBoardHint'), 'whiteboard', () => openNewRoom('whiteboard'), true)}
+              {:else}
+                {@render startRow(t(dict, 'app.empty.startChat'), t(dict, 'app.empty.startChatHint'), 'chat', () => openNewRoom('chat'), true)}
+                {@render startRow(t(dict, 'app.empty.joinChat'), t(dict, 'app.empty.joinChatHint'), 'join', () => { joinRoomSheetOpen = true; })}
+              {/if}
+            </List>
+            <p class="app-group-note">{t(dict, activeTab === 'boards' ? 'app.empty.keptBoards' : 'app.empty.keptChats')}</p>
           {/if}
 
           {#if visibleRooms.length > 0 && activeTab === 'chats'}
             <List strong inset dividersMaterial={false} class="app-group my-3!">
               <ListItem
                 link
-                chevron={false}
+                chevronMaterial={false}
                 linkComponent="button"
                 linkProps={{ type: 'button' }}
                 title={t(dict, 'app.join.row')}
                 onClick={() => { joinRoomSheetOpen = true; }}
-                colors={{ primaryTextIos: 'text-[var(--app-tint)]', primaryTextMaterial: 'text-[var(--app-tint)]' }}
               >
-                {#snippet media()}
-                  <span class="w-10 h-10 rounded-lg flex items-center justify-center bg-[var(--app-tint-container)] text-[var(--app-on-tint-container)]">
-                    <AppIcons name="key" size={17} />
-                  </span>
-                {/snippet}
+                {#snippet media()}<span class="app-row-icon" aria-hidden="true"><AppIcons name="join" size={20} /></span>{/snippet}
               </ListItem>
             </List>
           {/if}
@@ -2522,290 +2766,112 @@
           <div class="app-upload-wrapper app-content">
             <ShareForm {locale} {dict} appMode />
           </div>
+          <div class="app-content">
+            <List strong inset dividersMaterial={false} class="app-group my-3!">
+              <ListItem link chevron={false} href={`${locale === 'en' ? '' : `/${locale}`}/u`} title={t(dict, 'app.files.openGot')} subtitle={t(dict, 'app.files.openGotHint')} strongTitle={false}>
+                {#snippet media()}<span class="app-row-icon" aria-hidden="true"><AppIcons name="lock-open" size={20} /></span>{/snippet}
+                {#snippet after()}<AppIcons name="leave" size={20} />{/snippet}
+              </ListItem>
+            </List>
+          </div>
         {/if}
       {:else if activeTab === 'settings'}
-        {@const ios = platform === 'ios'}
         <div class="app-content app-settings">
-          <BlockTitle>{t(dict, 'app.settings.appearance')}</BlockTitle>
-          <List strong inset class="app-group">
-            <ListItem
-              link
-              chevronMaterial={false}
-              linkComponent="button"
-              linkProps={{ type: 'button' }}
-              title={t(dict, 'app.settings.design')}
-              after={ios ? designLabel() : undefined}
-              class="app-value-row"
-              subtitle={ios ? undefined : designLabel()}
-              onClick={() => openPrefSheet('platform')}
-            >
-              {#snippet media()}{@render settingIcon('smartphone')}{/snippet}
-            </ListItem>
-            <ListItem
-              link
-              chevronMaterial={false}
-              linkComponent="button"
-              linkProps={{ type: 'button' }}
-              title={t(dict, 'app.settings.theme')}
-              after={ios ? themeLabel() : undefined}
-              class="app-value-row"
-              subtitle={ios ? undefined : themeLabel()}
-              onClick={() => openPrefSheet('theme')}
-            >
-              {#snippet media()}{@render settingIcon(appearance === 'light' ? 'sun' : appearance === 'dark' ? 'moon' : 'monitor')}{/snippet}
-            </ListItem>
-            {#if !ios}
-              <ListItem
-                link
-                chevronMaterial={false}
-                linkComponent="button"
-                linkProps={{ type: 'button' }}
-                title={t(dict, 'app.settings.seed')}
-                class="app-value-row"
-                subtitle={seedLabel()}
-                onClick={() => openPrefSheet('seed')}
-              >
-                {#snippet media()}{@render settingIcon('palette')}{/snippet}
-              </ListItem>
-            {/if}
-            <ListItem title={t(dict, 'app.settings.amoled')} subtitle={t(dict, 'app.settings.amoledHint')}>
-              {#snippet media()}{@render settingIcon('moon', 'neutral')}{/snippet}
-              {#snippet after()}
-                <Toggle checked={amoled} {@attach asSwitch(t(dict, 'app.settings.amoled'))} onChange={() => applyAppTheme({ amoled: !amoled })} />
-              {/snippet}
-            </ListItem>
-            {#if ios}
-              <ListItem title={t(dict, 'app.settings.reduceTransparency')} subtitle={t(dict, 'app.settings.reduceTransparencyHint')}>
-                {#snippet media()}{@render settingIcon('contrast')}{/snippet}
-                {#snippet after()}
-                  <Toggle
-                    checked={reduceTransparency}
-                    {@attach asSwitch(t(dict, 'app.settings.reduceTransparency'))}
-                    onChange={() => {
-                      reduceTransparency = !reduceTransparency;
-                      saveReduceTransparency(reduceTransparency);
-                      applyReduceTransparency(reduceTransparency);
-                      triggerHaptic('light');
-                    }}
-                  />
-                {/snippet}
-              </ListItem>
-            {/if}
-            <ListItem title={t(dict, 'app.settings.reduceMotion')} subtitle={t(dict, 'app.settings.reduceMotionHint')}>
-              {#snippet media()}{@render settingIcon('accessible')}{/snippet}
-              {#snippet after()}
-                <Toggle
-                  checked={reduceMotion}
-                  {@attach asSwitch(t(dict, 'app.settings.reduceMotion'))}
-                  onChange={() => {
-                    reduceMotion = !reduceMotion;
-                    saveReduceMotion(reduceMotion);
-                    applyReduceMotion(reduceMotion);
-                    triggerHaptic('light');
-                  }}
-                />
-              {/snippet}
-            </ListItem>
-            {#if hapticsOk}
-              <ListItem
-                link
-                chevronMaterial={false}
-                linkComponent="button"
-                linkProps={{ type: 'button' }}
-                title={t(dict, 'app.settings.haptics')}
-                after={ios ? hapticsLabel() : undefined}
-                class="app-value-row"
-                subtitle={ios ? undefined : hapticsLabel()}
-                onClick={() => openPrefSheet('haptics')}
-              >
-                {#snippet media()}{@render settingIcon('haptic')}{/snippet}
-              </ListItem>
-            {/if}
-          </List>
-
-          <BlockTitle>{t(dict, 'app.settings.rooms')}</BlockTitle>
-          <List strong inset class="app-group">
-            <ListItem
-              link
-              chevronMaterial={false}
-              linkComponent="button"
-              linkProps={{ type: 'button' }}
-              title={t(dict, 'app.settings.defaultRoomMode')}
-              after={ios ? roomModeLabel() : undefined}
-              class="app-value-row"
-              subtitle={ios ? undefined : roomModeLabel()}
-              onClick={() => openPrefSheet('roomMode')}
-            >
-              {#snippet media()}{@render settingIcon(defaultRoomMode === 'ttl' ? 'timer' : 'history')}{/snippet}
-            </ListItem>
-            <ListItem title={t(dict, 'app.settings.keepAwake')} subtitle={t(dict, 'app.settings.keepAwakeHint')}>
-              {#snippet media()}{@render settingIcon('lightbulb')}{/snippet}
-              {#snippet after()}
-                <Toggle
-                  checked={keepAwake}
-                  {@attach asSwitch(t(dict, 'app.settings.keepAwake'))}
-                  onChange={() => {
-                    keepAwake = !keepAwake;
-                    saveKeepAwake(keepAwake);
-                    triggerHaptic('light');
-                  }}
-                />
-              {/snippet}
-            </ListItem>
-          </List>
-
-          <BlockTitle>{t(dict, 'app.settings.app')}</BlockTitle>
-          <List strong inset class="app-group">
-            <ListItem
-              link
-              chevronMaterial={false}
-              linkComponent="button"
-              linkProps={{ type: 'button' }}
-              title={t(dict, 'app.settings.language')}
-              after={ios ? languageName() : undefined}
-              class="app-value-row"
-              subtitle={ios ? undefined : languageName()}
-              onClick={() => { langSheetOpen = true; }}
-            >
-              {#snippet media()}{@render settingIcon('globe')}{/snippet}
-            </ListItem>
-            {#if notifPermission !== 'unsupported'}
-              <ListItem
-                link
-                linkComponent="button"
-                linkProps={{ type: 'button' }}
-                chevron={false}
-                title={t(dict, 'app.settings.notifications')}
-                subtitle={notifLabel()}
-                onClick={() => void handleNotificationSetting()}
-              >
-                {#snippet media()}{@render settingIcon(notifPermission === 'granted' ? 'bell' : 'bell-off')}{/snippet}
-              </ListItem>
-            {/if}
-            <ListItem
-              title={t(dict, 'app.settings.version')}
-              subtitle={shotsMode ? t(dict, 'app.settings.upToDate') : describeVersion(CURRENT_VERSION, locale)}
-            >
-              {#snippet media()}{@render settingIcon(updateAvailable ? 'update' : 'check', 'neutral')}{/snippet}
-              {#snippet after()}
-                {#if !shotsMode && updateAvailable}
-                  <Button small rounded tonal class="w-auto! px-3" disabled={updating} onClick={updateApp}>{t(dict, 'app.settings.update')}</Button>
-                {:else if !shotsMode && latestVersion && !updateAvailable}
-                  <span class="app-version-ok">{t(dict, 'app.settings.upToDate')}</span>
-                {/if}
-              {/snippet}
-            </ListItem>
-            {#if !shotsMode && !updateAvailable}
-              <ListItem
-                link
-                linkComponent="button"
-                linkProps={{ type: 'button', disabled: checkingUpdate || updating }}
-                chevron={false}
-                title={checkingUpdate ? t(dict, 'app.settings.checkingUpdates') : t(dict, 'app.settings.checkUpdates')}
-                subtitle={t(dict, 'app.settings.checkUpdatesHint')}
-                onClick={() => {
-                  triggerHaptic('light');
-                  void checkForUpdate(true);
-                }}
-              >
-                {#snippet media()}{@render settingIcon('refresh', 'neutral')}{/snippet}
-                {#snippet after()}
-                  {#if checkingUpdate}<span class="app-spinner" aria-hidden="true"></span>{/if}
-                {/snippet}
-              </ListItem>
-            {/if}
-            <ListItem
-              link
-              linkComponent="button"
-              linkProps={{ type: 'button', disabled: clearingCache }}
-              chevron={false}
-              title={t(dict, 'app.settings.clearCache')}
-              subtitle={t(dict, 'app.settings.clearCacheHint')}
-              onClick={() => void handleClearCache()}
-            >
-              {#snippet media()}{@render settingIcon('database', 'warn')}{/snippet}
-              {#snippet after()}
-                {#if clearingCache}<span class="app-spinner" aria-hidden="true"></span>{/if}
-              {/snippet}
-            </ListItem>
-          </List>
-
           <BlockTitle>{t(dict, 'app.settings.security')}</BlockTitle>
           <List strong inset class="app-group">
-            {#if vaultKnown && vaultKnown !== 'names'}
-              <ListItem title={t(dict, 'app.settings.remember')} subtitle={t(dict, 'app.settings.rememberHint')}>
-                {#snippet media()}{@render settingIcon('key')}{/snippet}
-                {#snippet after()}
-                  {#if rememberBusy}<span class="app-spinner me-3" aria-hidden="true"></span>{/if}
-                  {#key rememberToggleKey}<Toggle checked={rememberPasswords === true} {@attach asSwitch(t(dict, 'app.settings.remember'))} onChange={toggleRemember} />{/key}
-                {/snippet}
-              </ListItem>
-            {/if}
-            <ListItem title={t(dict, 'app.settings.lock')} subtitle={t(dict, 'app.settings.lockHint')}>
-              {#snippet media()}{@render settingIcon('lock')}{/snippet}
-              {#snippet after()}
-                {#if lockBusy}<span class="app-spinner me-3" aria-hidden="true"></span>{/if}
-                {#key lockToggleKey}<Toggle checked={lockEnabled} {@attach asSwitch(t(dict, 'app.settings.lock'))} onChange={toggleLock} />{/key}
-              {/snippet}
-            </ListItem>
+            {@render switchRow(t(dict, 'app.settings.lock'), 'lock', lockEnabled, toggleLock, t(dict, 'app.settings.lockHint'), 'accent', lockBusy, lockToggleKey)}
             {#if lockEnabled}
-              <ListItem
-                link
-                chevronMaterial={false}
-                linkComponent="button"
-                linkProps={{ type: 'button' }}
-                title={t(dict, 'app.settings.lockTimeout')}
-                after={ios ? lockTimeoutLabel() : undefined}
-                class="app-value-row"
-                subtitle={ios ? undefined : lockTimeoutLabel()}
-                onClick={() => openPrefSheet('lockTimeout')}
-              >
-                {#snippet media()}{@render settingIcon('timer')}{/snippet}
-              </ListItem>
+              {@render valueRow(t(dict, 'app.settings.lockTimeout'), lockTimeoutLabel(), 'timer', () => openPrefSheet('lockTimeout'), 'accent')}
+            {/if}
+            {#if vaultKnown && vaultKnown !== 'names'}
+              {@render switchRow(t(dict, 'app.settings.remember'), 'lock-open', rememberPasswords === true, toggleRemember, t(dict, 'app.settings.rememberHint'), 'accent', rememberBusy, rememberToggleKey)}
             {/if}
             <ListItem
               link
-              linkComponent="button"
-              linkProps={{ type: 'button' }}
-              chevron={false}
-              title={t(dict, 'app.backup.export')}
-              subtitle={t(dict, 'app.backup.exportHint')}
-              onClick={() => { vaultExportPw = ''; vaultExportAttempted = false; vaultExportOpen = true; }}
-            >
-              {#snippet media()}{@render settingIcon(shareIcon)}{/snippet}
-            </ListItem>
-            <ListItem
-              link
-              linkComponent="button"
-              linkProps={{ type: 'button' }}
-              chevron={false}
-              title={t(dict, 'app.backup.import')}
-              subtitle={t(dict, 'app.backup.importHint')}
-              onClick={() => { vaultImportOpen = true; }}
-            >
-              {#snippet media()}{@render settingIcon('key')}{/snippet}
-            </ListItem>
-            <ListItem
-              link
+              chevronMaterial={false}
               linkComponent="button"
               linkProps={{ type: 'button' }}
               title={t(dict, 'app.settings.keys')}
               subtitle={t(dict, 'app.settings.keysHint')}
               onClick={() => { keysSheetOpen = true; }}
             >
-              {#snippet media()}{@render settingIcon('share')}{/snippet}
+              {#snippet media()}{@render settingIcon('key', 'accent')}{/snippet}
+            </ListItem>
+            {@render actionRow(t(dict, 'app.backup.export'), 'download', () => { vaultExportPw = ''; vaultExportAttempted = false; vaultExportOpen = true; }, t(dict, 'app.backup.exportHint'), 'accent')}
+            {@render actionRow(t(dict, 'app.backup.import'), 'upload', () => { vaultImportOpen = true; }, t(dict, 'app.backup.importHint'), 'accent')}
+          </List>
+
+          <BlockTitle>{t(dict, 'app.settings.rooms')}</BlockTitle>
+          <List strong inset class="app-group">
+            {@render valueRow(t(dict, 'app.settings.defaultRoomMode'), roomModeLabel(), defaultRoomMode === 'ttl' ? 'timer' : 'history', () => openPrefSheet('roomMode'))}
+            {#if notifPermission !== 'unsupported'}
+              {@render actionRow(t(dict, 'app.settings.notifications'), notifPermission === 'granted' ? 'bell' : 'bell-off', () => void handleNotificationSetting(), notifLabel())}
+            {/if}
+            {@render switchRow(t(dict, 'app.settings.keepAwake'), 'lightbulb', keepAwake, () => {
+              keepAwake = !keepAwake;
+              saveKeepAwake(keepAwake);
+              triggerHaptic('light');
+            })}
+          </List>
+
+          <BlockTitle>{t(dict, 'app.settings.appearance')}</BlockTitle>
+          <List strong inset class="app-group">
+            {@render valueRow(t(dict, 'app.settings.theme'), themeLabel(), appearance === 'light' ? 'sun' : appearance === 'dark' ? 'moon' : 'monitor', () => openPrefSheet('theme'))}
+            {#if platform === 'material'}
+              {@render valueRow(t(dict, 'app.settings.seed'), seedLabel(), 'palette', () => openPrefSheet('seed'))}
+            {/if}
+            {@render valueRow(t(dict, 'app.settings.design'), designLabel(), 'smartphone', () => openPrefSheet('platform'))}
+            {@render switchRow(t(dict, 'app.settings.amoled'), 'moon', amoled, () => applyAppTheme({ amoled: !amoled }), t(dict, 'app.settings.amoledHint'))}
+            {#if platform === 'ios'}
+              {@render switchRow(t(dict, 'app.settings.reduceTransparency'), 'contrast', reduceTransparency, () => {
+                reduceTransparency = !reduceTransparency;
+                saveReduceTransparency(reduceTransparency);
+                applyReduceTransparency(reduceTransparency);
+                triggerHaptic('light');
+              }, t(dict, 'app.settings.reduceTransparencyHint'))}
+            {/if}
+            {@render switchRow(t(dict, 'app.settings.reduceMotion'), 'accessible', reduceMotion, () => {
+              reduceMotion = !reduceMotion;
+              saveReduceMotion(reduceMotion);
+              applyReduceMotion(reduceMotion);
+              triggerHaptic('light');
+            })}
+          </List>
+
+          <BlockTitle>{t(dict, 'app.settings.app')}</BlockTitle>
+          <List strong inset class="app-group">
+            {@render valueRow(t(dict, 'app.settings.language'), languageName(), 'globe', () => { langSheetOpen = true; })}
+            {#if hapticsOk}
+              {@render valueRow(t(dict, 'app.settings.haptics'), hapticsLabel(), 'haptic', () => openPrefSheet('haptics'))}
+            {/if}
+            {#if !shotsMode && updateAvailable}
+              <ListItem title={t(dict, 'app.update.available')} subtitle={buildNote} strongTitle={false}>
+                {#snippet media()}{@render settingIcon('update')}{/snippet}
+                {#snippet after()}<Button small rounded tonal class="app-hit-btn app-tonal-btn w-auto! px-4" disabled={updating} onClick={updateApp}>{t(dict, 'app.settings.update')}</Button>{/snippet}
+              </ListItem>
+            {:else}
+              <ListItem
+                link
+                chevron={false}
+                linkComponent="button"
+                linkProps={{ type: 'button', 'aria-disabled': checkingUpdate || updating || undefined }}
+                title={t(dict, checkingUpdate ? 'app.settings.checkingUpdates' : shotsMode || latestVersion ? 'app.settings.upToDate' : 'app.settings.checkUpdates')}
+                subtitle={buildNote}
+                strongTitle={false}
+                onClick={() => { triggerHaptic('light'); void checkForUpdate(true); }}
+              >
+                {#snippet media()}{@render settingIcon('refresh')}{/snippet}
+                {#snippet after()}{@render rowState(checkingUpdate, 'version')}{/snippet}
+              </ListItem>
+            {/if}
+            <ListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', 'aria-disabled': clearingCache || undefined }} title={t(dict, 'app.settings.clearCache')} subtitle={cacheNote} strongTitle={false} onClick={() => void handleClearCache()}>
+              {#snippet media()}{@render settingIcon('database')}{/snippet}
+              {#snippet after()}{@render rowState(clearingCache, 'cache')}{/snippet}
             </ListItem>
           </List>
 
           <List strong inset class="app-group">
-            <ListItem
-              link
-              linkComponent="button"
-              linkProps={{ type: 'button' }}
-              chevron={false}
-              subtitle={t(dict, 'app.settings.wipeHint')}
-              onClick={() => { panicDialogOpen = true; }}
-            >
+            <ListItem link linkComponent="button" linkProps={{ type: 'button' }} chevron={false} subtitle={t(dict, 'app.settings.wipeHint')} onClick={openWipe}>
               {#snippet title()}
                 <span class="app-danger-text">{t(dict, 'app.settings.wipe')}</span>
               {/snippet}
@@ -3241,6 +3307,22 @@
       <div class="app-sheet__handle"></div>
       <div class="app-sheet-body app-sheet-body--list">
         {@render sheetHeader(prefSheetTitle(), () => closePrefSheet(), undefined, 'app-pref-title')}
+        {#if prefSheet === 'seed'}
+          <div class="app-seed-sample" aria-hidden="true">
+            <span class="app-seed-sample__bubble">{t(dict, 'app.settings.seedAsk')}</span>
+            <span class="app-seed-sample__bubble app-seed-sample__bubble--mine">{t(dict, 'app.settings.seedAnswer')}</span>
+          </div>
+          <!-- svelte-ignore a11y_interactive_supports_focus -->
+          <div class="app-seeds" role="radiogroup" aria-label={prefSheetTitle()} onkeydown={onSeedKeys} use:glide>
+            {#each SEED_PRESETS as option, i (option.id)}
+              {@const [main, bubble, chip] = seedTones(option.hex, scheme === 'dark')}
+              <button type="button" class="app-seeds__pick" role="radio" aria-checked={i === seedIndex} tabindex={i === seedIndex ? 0 : -1} onclick={() => pickSeed(option.hex)}>
+                <span class="app-seeds__dot" aria-hidden="true"><span style="background: {main}"></span><span style="background: {bubble}"></span><span style="background: {chip}"></span></span>
+                <span class="app-seeds__name">{t(dict, `app.settings.seed.${option.id}`)}</span>
+              </button>
+            {/each}
+          </div>
+        {:else}
         <List strong inset class="app-group app-choices m-0!" role="radiogroup" aria-label={prefSheetTitle()}>
           {#if prefSheet === 'platform'}
             {@render choiceRow(t(dict, 'app.settings.designIos'), platform === 'ios', () => { applyAppTheme({ platform: 'ios' }); closePrefSheet(); })}
@@ -3249,10 +3331,6 @@
             {@render choiceRow(t(dict, 'app.settings.themeSystem'), appearance === 'system', () => { applyAppTheme({ appearance: 'system' }); closePrefSheet(); })}
             {@render choiceRow(t(dict, 'app.settings.themeLight'), appearance === 'light', () => { applyAppTheme({ appearance: 'light' }); closePrefSheet(); })}
             {@render choiceRow(t(dict, 'app.settings.themeDark'), appearance === 'dark', () => { applyAppTheme({ appearance: 'dark' }); closePrefSheet(); })}
-          {:else if prefSheet === 'seed'}
-            {#each SEED_PRESETS as option (option.id)}
-              {@render choiceRow(t(dict, `app.settings.seed.${option.id}`), option.hex.toLowerCase() === seed.toLowerCase(), () => pickSeed(option.hex), undefined, undefined, option.hex)}
-            {/each}
           {:else if prefSheet === 'haptics'}
             {@render choiceRow(t(dict, 'app.settings.hapticsOff'), hapticsMode === 'off', () => setHapticsMode('off'))}
             {@render choiceRow(t(dict, 'app.settings.hapticsEssential'), hapticsMode === 'essential', () => setHapticsMode('essential'), t(dict, 'app.settings.hapticsHint'))}
@@ -3266,6 +3344,7 @@
             {@render choiceRow(roomModeLabel('ttl'), defaultRoomMode === 'ttl', () => setDefaultRoomMode('ttl'), t(dict, 'chat.modeTtlHint'))}
           {/if}
         </List>
+        {/if}
         {#if prefSheet === 'haptics' && hapticsOk}
           <div class="app-pref-test">
             <button type="button" class="app-sheet-btn app-sheet-btn--tonal" use:hapticTap={'medium'} onclick={() => haptic('medium')}>
@@ -3319,8 +3398,11 @@
 
     <Dialog opened={panicDialogOpen} inert={!panicDialogOpen} onBackdropClick={() => { panicDialogOpen = false; consumeOverlayGuard(); }} data-app-overlay="panic" role="alertdialog" aria-modal="true" aria-labelledby="app-panic-title" aria-describedby="app-panic-body" tabindex="-1">
       {#snippet title()}<span id="app-panic-title">{t(dict, 'app.settings.wipe')}</span>{/snippet}
-      <span id="app-panic-body">{t(dict, 'app.settings.wipeBody')}</span>
-      <SlideToConfirm label={t(dict, 'app.settings.wipeSlide')} hint={t(dict, 'app.settings.wipeSlideHint')} active={panicDialogOpen} onconfirm={() => void handlePanic()} />
+      <span id="app-panic-body" class="app-wipe">
+        <span>{t(dict, 'app.settings.wipeBody')}{#if kept?.passkeys}{' '}{t(dict, 'app.wipe.passkeys')}{/if}</span>
+        <span class="app-wipe__kept">{keptLine}</span>
+      </span>
+      <SlideToConfirm label={t(dict, 'app.settings.wipeSlide')} hint={t(dict, 'app.settings.wipeSlideHint')} active={panicDialogOpen} onconfirm={() => void eraseEverything()} />
       {#snippet buttons()}
         <DialogButton class="app-dialog-cancel" onClick={() => { panicDialogOpen = false; consumeOverlayGuard(); }}>{t(dict, 'app.cancel')}</DialogButton>
       {/snippet}
@@ -3337,27 +3419,16 @@
       {/snippet}
     </Dialog>
 
-    <Dialog class={dialogStack(t(dict, 'app.cancel'), t(dict, 'app.backup.exportConfirm'))} opened={vaultExportOpen} inert={!vaultExportOpen} onBackdropClick={() => { vaultExportOpen = false; consumeOverlayGuard(); }} data-app-overlay="vaultExport" role="dialog" aria-modal="true" aria-labelledby="app-vault-export-title" tabindex="-1">
+    <Dialog class={dialogStack(t(dict, 'app.cancel'), t(dict, 'app.backup.exportConfirm'))} opened={vaultExportOpen} inert={!vaultExportOpen} onBackdropClick={closeVaultExport} data-app-overlay="vaultExport" role="dialog" aria-modal="true" aria-labelledby="app-vault-export-title" tabindex="-1">
       {#snippet title()}<span id="app-vault-export-title">{t(dict, 'app.backup.export')}</span>{/snippet}
-      <p class="m-0 mb-3 text-[14px] text-[var(--app-label-2)]">{t(dict, 'app.backup.exportBody')}</p>
-      <input
-        class="app-dialog-input"
-        type="password"
-        autocomplete="new-password"
-        placeholder={t(dict, 'app.backup.passwordPlaceholder')}
-        bind:value={vaultExportPw}
-        aria-label={t(dict, 'app.backup.password')}
-        aria-invalid={vaultExportPwError ? 'true' : undefined}
-        aria-describedby={vaultExportPwError ? 'app-vault-export-error app-vault-export-rules' : 'app-vault-export-rules'}
-      />
-      <div class="text-left">
-        {#if vaultExportPwError}
-          <p id="app-vault-export-error" class="m-0 mt-2 text-[13px] text-[var(--app-error)]" role="alert">{vaultExportPwError}</p>
-        {/if}
-        <PasswordChecklist id="app-vault-export-rules" label={t(dict, 'common.passwordRules')} rules={vaultExportRules} {dict} invalid={!!vaultExportPwError} filled={!!vaultExportPw.trim()} password={vaultExportPw} bind:weakOk={vaultExportWeakOk} />
+      <p class="m-0">{t(dict, 'app.backup.exportBody')}</p>
+      <div class="app-dialog-field">
+        <label for="app-vault-export-pw">{t(dict, 'app.backup.password')}</label>
+        <PassphraseField {dict} id="app-vault-export-pw" bind:value={vaultExportPw} describedby="app-vault-export-rules" invalid={!!vaultExportPwError} required autocomplete="new-password" generate={genRoomPassphrase} onsubmit={() => void handleVaultExport()} />
+        <PasswordChecklist id="app-vault-export-rules" label={t(dict, 'common.passwordRules')} rules={vaultExportRules} {dict} invalid={!!vaultExportPwError} reason={vaultExportPwError} filled={!!vaultExportPw.trim()} password={vaultExportPw} bind:weakOk={vaultExportWeakOk} />
       </div>
       {#snippet buttons()}
-        <DialogButton class="app-dialog-cancel" onClick={() => { vaultExportOpen = false; vaultExportPw = ''; vaultExportAttempted = false; consumeOverlayGuard(); }}>{t(dict, 'app.cancel')}</DialogButton>
+        <DialogButton class="app-dialog-cancel" onClick={closeVaultExport}>{t(dict, 'app.cancel')}</DialogButton>
         <DialogButton strong={platform === 'ios'} class="app-dialog-primary" onClick={handleVaultExport} disabled={vaultExportBusy}>{t(dict, 'app.backup.exportConfirm')}</DialogButton>
       {/snippet}
     </Dialog>
@@ -3371,31 +3442,33 @@
       {/snippet}
     </Dialog>
 
-    <Dialog opened={vaultImportOpen} inert={!vaultImportOpen} onBackdropClick={() => { vaultImportOpen = false; consumeOverlayGuard(); }} data-app-overlay="vaultImport" role="dialog" aria-modal="true" aria-labelledby="app-vault-import-title" tabindex="-1">
+    <Dialog class={dialogStack(t(dict, 'app.cancel'), t(dict, 'app.backup.importConfirm'))} opened={vaultImportOpen} inert={!vaultImportOpen} onBackdropClick={closeVaultImport} data-app-overlay="vaultImport" role="dialog" aria-modal="true" aria-labelledby="app-vault-import-title" tabindex="-1">
       {#snippet title()}<span id="app-vault-import-title">{t(dict, 'app.backup.import')}</span>{/snippet}
-      <p class="m-0 mb-3 text-[14px] text-[var(--app-label-2)]">{t(dict, 'app.backup.importBody')}</p>
-      <input
-        class="app-dialog-input"
-        type="password"
-        autocomplete="off"
-        placeholder={t(dict, 'app.backup.passwordPlaceholder')}
-        bind:value={vaultImportPw}
-        aria-label={t(dict, 'app.backup.password')}
-      />
-      <input
-        bind:this={vaultImportInput}
-        class="app-dialog-input mt-2"
-        type="file"
-        accept="application/json,.json"
-        onchange={handleVaultImportFile}
-        disabled={vaultImportBusy || !vaultImportPw.trim()}
-        aria-label={t(dict, 'app.backup.chooseFile')}
-      />
-      {#if vaultImportError}
-        <p class="m-0 mt-2 text-[13px] text-[var(--app-error)]" role="alert">{vaultImportError}</p>
-      {/if}
+      <label class="app-dialog-file" class:app-dialog-file--set={vaultImportFile}>
+        <input
+          type="file"
+          class="sr-only"
+          accept="application/json,.json"
+          disabled={vaultImportBusy}
+          aria-invalid={vaultImportError?.at === 'file' ? 'true' : undefined}
+          aria-describedby={vaultImportError?.at === 'file' ? 'app-vault-import-file-error' : undefined}
+          onchange={(e) => pickVaultFile(e.currentTarget)}
+        />
+        <AppIcons name={vaultImportFile ? 'file-lock' : 'upload'} size={24} />
+        <span class="app-dialog-file__text">
+          <span class="app-dialog-file__name">{vaultImportFile?.name ?? t(dict, 'app.backup.chooseFile')}</span>
+          {#if vaultImportFile}<span class="app-dialog-file__size">{formatBytes(vaultImportFile.size, locale)}</span>{/if}
+        </span>
+      </label>
+      {#if vaultImportError?.at === 'file'}<p id="app-vault-import-file-error" class="field-error app-dialog-error">{vaultImportError.text}</p>{/if}
+      <div class="app-dialog-field" oninput={() => { if (vaultImportError?.at === 'password') vaultImportError = null; }}>
+        <label for="app-vault-import-pw">{t(dict, 'app.backup.password')}</label>
+        <PassphraseField {dict} mode="enter" id="app-vault-import-pw" bind:value={vaultImportPw} invalid={vaultImportError?.at === 'password'} describedby={vaultImportError?.at === 'password' ? 'app-vault-import-pw-error' : undefined} onsubmit={() => void handleVaultImport()} />
+        {#if vaultImportError?.at === 'password'}<p id="app-vault-import-pw-error" class="field-error app-dialog-error" role="alert">{vaultImportError.text}</p>{/if}
+      </div>
       {#snippet buttons()}
-        <DialogButton class="app-dialog-cancel" onClick={() => { vaultImportOpen = false; vaultImportPw = ''; vaultImportError = ''; consumeOverlayGuard(); }}>{t(dict, 'app.cancel')}</DialogButton>
+        <DialogButton class="app-dialog-cancel" onClick={closeVaultImport}>{t(dict, 'app.cancel')}</DialogButton>
+        <DialogButton strong={platform === 'ios'} class="app-dialog-primary" onClick={() => void handleVaultImport()} disabled={vaultImportBusy}>{#if vaultImportBusy}<span class="app-spinner me-2" aria-hidden="true"></span>{/if}{t(dict, 'app.backup.importConfirm')}</DialogButton>
       {/snippet}
     </Dialog>
 
@@ -3477,10 +3550,17 @@
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="app-delete-title"
+      aria-describedby="app-delete-body"
       tabindex="-1"
     >
-      {#snippet title()}<span id="app-delete-title">{t(dict, 'app.remove.title')}</span>{/snippet}
-      {t(dict, actionTarget?.kind === 'whiteboard' ? 'rooms.forgetBoardNote' : 'rooms.forgetNote')}
+      {#snippet title()}<span id="app-delete-title">{t(dict, 'app.remove.title').replace('{name}', () => removing?.label || removing?.roomId || '')}</span>{/snippet}
+      <span id="app-delete-body">
+        {#if removing && opensNow(removing)}
+          {t(dict, removing.kind === 'whiteboard' ? 'app.remove.bodyBoard' : 'app.remove.body')}
+        {:else}
+          {t(dict, removing?.kind === 'whiteboard' ? 'app.remove.leftBoard' : 'app.remove.left')}
+        {/if}
+      </span>
       {#snippet buttons()}
         <DialogButton
           class="app-dialog-cancel"
@@ -3497,21 +3577,30 @@
     </Dialog>
   </Page>
   {#if locked}
-    <div class="app-lock" role="dialog" aria-modal="true" aria-labelledby="app-lock-title" aria-describedby="app-lock-hint" tabindex="-1" bind:this={lockEl}>
-      <span class="app-state-glyph" aria-hidden="true"><AppIcons name="lock" size={28} /></span>
-      <h1 id="app-lock-title" class="app-lock__title">{t(dict, 'app.lock.title')}</h1>
-      <p id="app-lock-hint" class="app-lock__hint">{t(dict, 'app.lock.hint')}</p>
-      {#if lockError}<p class="app-lock__error" role="alert">{lockError}</p>{/if}
-      <Button
-        large
-        rounded
-        class="app-lock__btn"
-        disabled={lockBusy}
-        onClick={() => void tryUnlock()}
-      >
-        {#if lockBusy}<span class="app-spinner" aria-hidden="true"></span>{/if}
-        {lockError ? t(dict, 'app.lock.retry') : t(dict, 'app.lock.unlock')}
-      </Button>
+    <div class="app-lock" role="dialog" aria-modal="true" aria-labelledby="app-lock-title" aria-describedby="app-lock-hint" tabindex="-1" bind:this={lockEl} out:letIn>
+      <div class="app-lock__top">
+        <span class="app-state-glyph app-lock__glyph" bind:this={lockGlyph} aria-hidden="true"><LockIcon locked size={20} /></span>
+        <h1 id="app-lock-title" class="app-lock__title">{t(dict, 'app.lock.title')}</h1>
+        {#if lockError && !lockLost}
+          <p id="app-lock-hint" class="app-lock__hint app-lock__hint--error" role="alert">{lockError}</p>
+        {:else}
+          <p id="app-lock-hint" class="app-lock__hint">{t(dict, lockLost ? 'app.lock.lostBody' : 'app.lock.hint')}</p>
+        {/if}
+      </div>
+      <div class="app-lock__actions">
+        {#if lockLost}
+          <SlideToConfirm label={t(dict, 'app.settings.wipeSlide')} hint={t(dict, 'app.settings.wipeSlideHint')} active onconfirm={() => void eraseEverything()} />
+          <button type="button" class="app-lock__link" onclick={() => showLost(false)}>{t(dict, 'app.cancel')}</button>
+        {:else}
+          <Button large rounded class="app-lock__btn" disabled={lockBusy} onClick={() => void pressUnlock()}>
+            {#if lockBusy}<span class="app-spinner" aria-hidden="true"></span>{/if}
+            {lockError ? t(dict, 'app.lock.retry') : t(dict, 'app.lock.unlock')}
+          </Button>
+          {#if lockFails >= 2}
+            <button type="button" class="app-lock__link" onclick={() => showLost(true)}>{t(dict, 'app.lock.lost')}</button>
+          {/if}
+        {/if}
+      </div>
     </div>
   {/if}
 </App>

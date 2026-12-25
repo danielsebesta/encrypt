@@ -133,6 +133,13 @@ export function materialScheme(seedHex: string, dark: boolean): MdScheme {
   return out;
 }
 
+/** The three colours of a seed the app shows most: buttons, own messages, the chosen tab. */
+export function seedTones(seedHex: string, dark: boolean): [string, string, string] {
+  const scheme = new SchemeTonalSpot(Hct.fromInt(argbFromHex(seedHex)), dark, 0, SPEC_VERSION, 'phone');
+  const tone = (role: MdRole) => hexFromArgb(MD_COLOR_LOOKUP[role].getArgb(scheme));
+  return [tone('primary'), tone('primaryContainer'), tone('secondaryContainer')];
+}
+
 const kebab = (role: string) => role.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 
 function mapScheme(r: MdScheme, dark: boolean): VarMap {
