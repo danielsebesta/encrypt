@@ -7653,7 +7653,7 @@
     display: flex;
     flex-direction: column;
     container: chat-body / inline-size;
-    height: max(22rem, calc(100dvh - 5.75rem));
+    height: max(18rem, calc(100dvh - 5.75rem));
     border-radius: var(--radius-lg);
     overflow: hidden;
     border: 1px solid var(--line);
@@ -7661,7 +7661,7 @@
   }
   @media (max-width: 639px) {
     .chat-container--site {
-      height: max(22rem, calc(100dvh - 5rem));
+      height: max(18rem, calc(100dvh - 5rem));
       border-inline: 0;
       border-block-end: 0;
       border-radius: 0;
@@ -7858,7 +7858,7 @@
   .chat-row--mine .chat-row__side { grid-area: 1 / 1; flex-direction: row-reverse; }
   .chat-row > :global(.msg-reactions) { grid-area: 2 / 2; max-width: var(--row-max); }
   .chat-row__foot { grid-area: 3 / 2; }
-  .chat-row--mine > :is(.chat-row__foot, :global(.msg-reactions)) { justify-self: end; }
+  .chat-row--mine > :is(.chat-row__foot, :global(.msg-reactions)) { justify-self: end; justify-content: flex-end; }
   .chat-bubble {
     position: relative;
     min-width: 0;
