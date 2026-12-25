@@ -1642,7 +1642,7 @@ html.dark {
 
     .page-lead {
         @apply mt-2 max-w-prose text-base leading-relaxed text-muted;
-        text-wrap: pretty;
+        text-wrap: balance;
     }
 
     .section-title {
@@ -4739,7 +4739,6 @@ html.dark {
 
     .home-hero .page-lead {
         @apply mt-0 text-lg;
-        text-wrap: balance;
     }
 
     .home-hero__points {
