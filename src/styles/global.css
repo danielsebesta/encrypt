@@ -643,14 +643,6 @@ html.dark {
         @apply grid grid-cols-1 content-start gap-1.5;
     }
 
-    .field--fill {
-        grid-template-rows: auto 1fr;
-    }
-
-    .field--fill :is(.input, .dropzone) {
-        @apply h-full min-h-40;
-    }
-
     .label {
         @apply text-sm font-medium leading-5 text-text select-none;
     }
@@ -2902,10 +2894,6 @@ html.dark {
         }
     }
 
-    .share-sheet .modal__body {
-        @apply pb-5;
-    }
-
     .tabs {
         @apply relative flex gap-1 border-b border-line;
     }
@@ -3595,10 +3583,6 @@ html.dark {
     .badge--danger {
         @apply bg-danger-weak text-danger;
         border-color: color-mix(in srgb, var(--danger) 35%, transparent);
-    }
-
-    .badge--mono {
-        @apply font-mono;
     }
 
     .badge .icon {
@@ -5513,10 +5497,6 @@ html.dark {
 
     .choice__title {
         @apply block text-sm font-semibold text-text;
-    }
-
-    .choice__hint {
-        @apply mt-0.5 block text-sm leading-5 text-muted;
     }
 
     /* Square from the start, so nothing jumps when the code arrives. */
