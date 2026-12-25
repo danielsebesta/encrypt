@@ -1875,6 +1875,7 @@
     lockError = '';
     // An upload form already on screen stays, so locking cannot lose a transfer; none is mounted while locked.
     shareKept = ready && activeView === 'hub' && activeTab === 'files';
+    if (!shareKept) dropUploadCheck();
     if (rememberOfferOpen) {
       rememberOfferOpen = false;
       rememberOfferDue = true;
@@ -2004,6 +2005,7 @@
 
   // Storage shared with other windows is left alone when only this one is behind on a wipe that has finished.
   function wipeLocalSecrets(shared = true) {
+    dropUploadCheck();
     dropNames();
     reportedModes.clear();
     pendingSecrets.clear();

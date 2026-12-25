@@ -493,8 +493,9 @@
   }
 
   function unlockProblem(at: string, ms: number | null, mode: typeof deliveryMode, keep: Retention, pick: LaterPick): string {
-    if (!at) return pick === 'own' && mode !== 'local' ? t(dict, 'tools.shareForm.options.unlockMissing') : '';
+    if (!at && pick !== 'own') return '';
     if (mode === 'local') return t(dict, 'tools.shareForm.options.unlockLocal');
+    if (!at) return t(dict, 'tools.shareForm.options.unlockMissing');
     if (ms === null || ms <= Date.now() + 5000) return t(dict, 'tools.shareForm.options.unlockPast');
     if (mode === 'upload' && !retentionForUnlock(keep, ms)) return t(dict, 'tools.shareForm.options.unlockTooFar');
     return '';
@@ -702,13 +703,23 @@
   const firstPartyHosts = () => pendingHosts.filter(h => h.id === 'eclk');
   const sendHosts = () => pendingHosts.filter(h => h.id === 'send');
 
+  /** The person said no to the check before the upload. That is not a failure, and nothing else is tried. */
+  class CalledOff extends Error {}
+
   // Send is run by third parties, so it is only used after the sender agrees to a specific instance.
   async function uploadToHosts(hosts: HostInfo[]) {
     try {
       await uploadAndBuildLink(hosts);
       await showResult();
       return;
-    } catch {}
+    } catch (e) {
+      if (e instanceof CalledOff) {
+        pendingUploadBytes = null;
+        step = 'input';
+        await focusAction();
+        return;
+      }
+    }
 
     const failedHost = hosts.some(h => h.id === 'send') ? sendInstance?.host : undefined;
     if (failedHost) failedSendHosts = [...failedSendHosts, failedHost];
@@ -879,6 +890,7 @@
     transferSnap = null;
     setProgress(t(dict, 'tools.shareForm.progressSendingTitle'), t(dict, 'tools.shareForm.progressSendingDetail'));
     const uploadUrls: string[] = [];
+    let calledOff = false;
     let expires: number | undefined;
     let burned = false;
     const kept = pendingLock ? retentionForUnlock(retention, roundTime(pendingLock.lock.round)) ?? retention : retention;
@@ -896,6 +908,7 @@
             burn,
             onProgress: onTransferProgress,
             onWait: showServerBusy,
+            onCalledOff: () => { calledOff = true; },
           });
           if (uploaded?.expires) expires = Math.floor(uploaded.expires / 1000);
           burned = uploaded?.burn ?? false;
@@ -913,6 +926,7 @@
             ...(sendInstance ? { 'X-Send-Instance': sendInstance.host } : {}),
           },
         }, dict, onTransferProgress, showServerBusy);
+        if (res.status === 428) calledOff = true;
         const data = await res.json().catch(() => null) as any;
         const result = data?.results?.[0];
         if (!res.ok || !result?.url) {
@@ -924,8 +938,10 @@
 
     for (const host of hosts) {
       const url = await tryUploadHost(host);
-      if (url) { uploadUrls.push(url); break; }
+      if (url) uploadUrls.push(url);
+      if (url || calledOff) break;
     }
+    if (calledOff) throw new CalledOff();
     if (uploadUrls.length === 0) {
       throw new Error('No host took the upload');
     }

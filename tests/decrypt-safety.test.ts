@@ -20,7 +20,7 @@ function componentScope(component: string, names: string[], env: Record<string, 
   const file = ts.createSourceFile('component.ts', script, ts.ScriptTarget.ES2022, true);
   const found = new Map<string, string>();
   for (const node of file.statements) {
-    const name = ts.isFunctionDeclaration(node) ? node.name?.text
+    const name = ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) ? node.name?.text
       : ts.isVariableStatement(node) ? node.declarationList.declarations[0].name.getText(file)
       : undefined;
     if (name && names.includes(name)) found.set(name, node.getText(file));
@@ -613,6 +613,22 @@ test('the security page says whose code is in the repository right after naming 
   }
 });
 
+test('a no to the check before an upload ends the share there, without a third party and without a failure', async () => {
+  for (const calledOff of [true, false]) {
+    const asked: string[] = [];
+    const page = componentScope('ShareForm', ['CalledOff', 'uploadToHosts'], {
+      uploadAndBuildLink: async () => { throw calledOff ? new page.CalledOff() : new Error('no host'); },
+      showResult: async () => assert.fail('nothing was sent'), sendHosts: () => [{ id: 'send' }], pickSendInstance: async () => { asked.push('send'); return false; },
+      goToConfirm: async () => { asked.push('confirm'); }, focusAction: async () => {}, t: (_dict: unknown, key: string) => key, dict: {},
+    }, "sendInstance = null, failedSendHosts = [], sendAllowed = true, error = '', step = 'processing', pendingUploadBytes = 1");
+    await page.uploadToHosts([{ id: 'eclk' }]);
+    assert.deepEqual(asked, calledOff ? [] : ['send', 'confirm']);
+  }
+  const share = source('ShareForm');
+  assert.match(share, /onCalledOff: \(\) => \{ calledOff = true; \}/);
+  assert.match(share, /if \(res\.status === 428\) calledOff = true;/);
+});
+
 test('a time lock is refused, never dropped, when the file is too large for a link', async () => {
   const page = componentScope('ShareForm', ['unlockProblem', 'encryptLocal'], {
     t: (_dict: unknown, key: string) => key, dict: {}, setProgress() {},
@@ -623,6 +639,7 @@ test('a time lock is refused, never dropped, when the file is too large for a li
   const later = Date.now() + 3600_000;
   assert.equal(page.unlockProblem('2030-01-01T00:00', later, 'local', '7', 'own'), 'tools.shareForm.options.unlockLocal');
   assert.equal(page.unlockProblem('', null, 'local', '7', 'now'), '');
+  assert.equal(page.unlockProblem('', null, 'local', '7', 'own'), 'tools.shareForm.options.unlockLocal');
   assert.equal(page.unlockProblem('', null, 'link', '7', 'own'), 'tools.shareForm.options.unlockMissing', 'a date that was asked for and left empty is not a share without a lock');
   assert.match(source('ShareForm'), /function sendWithoutLock\(\) \{\s*unlockAt = '';\s*laterPick = 'now';/, 'sending without the lock takes the wish for a date back too');
   for (const file of ['../share/ShareLater', '../share/ShareSettings']) assert.doesNotMatch(source(file), /pick = 'now'/, 'neither an emptied date nor a closed dialog takes the choice back');

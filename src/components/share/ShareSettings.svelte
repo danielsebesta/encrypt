@@ -106,8 +106,9 @@
   const passwordProblem = $derived(forContacts ? '' : !password ? t(dict, 'tools.shareForm.errorPasswordRequired') : !weakOk && passwordRules.some((rule) => !rule.ok) ? t(dict, 'common.passwordWeak') : '');
   const unlockProblem = $derived.by(() => {
     if (forContacts) return '';
-    if (!unlockAt) return pick === 'own' ? t(dict, 'tools.shareForm.options.unlockMissing') : '';
+    if (!unlockAt && pick !== 'own') return '';
     if (mode === 'local') return t(dict, 'tools.shareForm.options.unlockLocal');
+    if (!unlockAt) return t(dict, 'tools.shareForm.options.unlockMissing');
     if (!(unlockMs > Date.now() + 5000)) return t(dict, 'tools.shareForm.options.unlockPast');
     return mode === 'upload' && !effectiveRetention ? t(dict, 'tools.shareForm.options.unlockTooFar') : '';
   });

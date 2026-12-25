@@ -458,7 +458,8 @@ test('a link password stays out of a saved room that only shares the name', asyn
 });
 
 test('Back empties every sheet it closes, and neither a lock nor a wipe leaves the name of a room behind', () => {
-  const { s } = app();
+  let dropped = 0;
+  const { s } = app({ dropUploadCheck: () => { dropped++; } });
   const secrets = () => Object.assign(s, {
     joinRoomSheetOpen: true, joinRoomPassword: 'typed', joinInvite: { kind: 'chat', roomId: 'a', password: 'of the link' }, newRoomPassword: 'typed too', vaultExportPw: 'third',
     removing: { label: 'secret club' }, renameValue: 'secret club',
@@ -467,10 +468,17 @@ test('Back empties every sheet it closes, and neither a lock nor a wipe leaves t
   s.handlePopState({ state: { view: 'hub', tab: 'chats' } });
   assert.deepEqual([s.joinRoomSheetOpen, s.joinRoomPassword, s.joinInvite, s.newRoomPassword, s.vaultExportPw], [false, '', null, '', '']);
   secrets();
+  dropped = 0;
+  s.activeTab = 'files';
   s.engageLock();
+  assert.equal(dropped, 0, 'a share that stays under the lock keeps its check');
+  s.activeTab = 'chats';
+  s.engageLock();
+  assert.equal(dropped, 1);
   assert.deepEqual([s.removing, s.renameValue], [null, '']);
   secrets();
   s.wipeLocalSecrets(false);
+  assert.equal(dropped, 2, 'nothing goes out after a wipe');
   assert.deepEqual([s.removing, s.renameValue], [null, '']);
 });
 

@@ -1907,8 +1907,9 @@
     hintDone = true;
   }
 
+  // In the app the shell answers Escape, one layer at a time.
   function onWindowKeydown(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || backupOpen || clearConfirmOpen || inviteOpen || peopleOpen) return;
+    if (appMode || e.key !== 'Escape' || backupOpen || clearConfirmOpen || inviteOpen || peopleOpen) return;
     if (!styleOpen && !menuOpen && !chatOpen) return;
     const trigger = styleOpen ? 'wb-style-trigger' : menuOpen ? 'wb-menu-trigger' : 'wb-chat-trigger';
     if (!styleOpen && !menuOpen) chatOpen = false;
