@@ -138,7 +138,7 @@
             <button type="button" class="person" aria-busy={working === id || undefined} onclick={() => save(id)}>
               <span class="icon-tile"><Icon name={icon} size={20} /></span>
               <span class="person__text">
-                <span class="person__name">{t(dict, `whiteboard.files.${id}`)}</span>
+                <span class="person__name board-files__name">{t(dict, `whiteboard.files.${id}`)}</span>
                 {#if made}<span class="person__sub board-files__receipt swap-in font-mono"><span>{made.name}</span><span>{formatBytes(made.size, locale)}</span></span>
                 {:else}<span class="person__sub board-files__sub">{t(dict, `whiteboard.files.${id}Hint`)}</span>{/if}
               </span>
@@ -150,7 +150,7 @@
           <button type="button" id="board-file-locked" class="person" onclick={onlock}>
             <span class="icon-tile icon-tile--accent"><Icon name="lock" size={20} /></span>
             <span class="person__text">
-              <span class="person__name">{t(dict, 'whiteboard.files.locked')}</span>
+              <span class="person__name board-files__name">{t(dict, 'whiteboard.files.locked')}</span>
               <span class="person__sub board-files__sub">{t(dict, 'whiteboard.files.lockedHint')}</span>
             </span>
             <Icon name="chevron-right" class="board-files__more" />
