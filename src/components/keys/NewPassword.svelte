@@ -1,36 +1,41 @@
 <script lang="ts">
   import PassphraseField from '../PassphraseField.svelte';
   import PasswordChecklist from '../PasswordChecklist.svelte';
+  import Field from '../ui/Field.svelte';
   import { generatePassphrase } from '../../lib/passphrase';
   import { checkRoomPassword } from '../../lib/chatRoomSettings';
   import { t } from '../../lib/t';
 
-  export let dict: Record<string, string>;
-  export let id: string;
-  export let label: string;
-  export let hint = '';
-  export let value = '';
-  export let attempted = false;
-  export let weakOk = false;
+  interface Props {
+    dict: Record<string, string>;
+    id: string;
+    label: string;
+    hint?: string;
+    value?: string;
+    attempted?: boolean;
+    weakOk?: boolean;
+  }
 
-  $: checks = checkRoomPassword(value, '');
-  $: rules = [
+  let { dict, id, label, hint = '', value = $bindable(''), attempted = false, weakOk = $bindable(false) }: Props = $props();
+
+  const checks = $derived(checkRoomPassword(value, ''));
+  const rules = $derived([
     { ok: checks.length, label: t(dict, 'common.passwordRuleLength') },
     { ok: checks.variety, label: t(dict, 'common.passwordRuleVariety') },
     { ok: checks.strength, label: t(dict, 'common.passwordRuleStrength') },
-  ];
-  $: error = attempted ? (!value ? t(dict, 'common.fieldRequired') : !weakOk && (!checks.length || !checks.variety || !checks.strength) ? t(dict, 'common.passwordWeak') : '') : '';
-  $: describedby = [error && `${id}-error`, `${id}-rules`, hint && `${id}-hint`].filter(Boolean).join(' ');
+  ]);
+  const reason = $derived.by(() => {
+    if (!attempted) return '';
+    if (!value) return t(dict, 'common.error.newPassword');
+    return !weakOk && rules.some((rule) => !rule.ok) ? t(dict, 'common.passwordWeak') : '';
+  });
 </script>
 
-<div class="field">
-  <label class="label" for={id}>{label}<span class="label__required" aria-hidden="true">*</span></label>
-  <PassphraseField {dict} {id} bind:value {describedby} invalid={!!error} required generate={generatePassphrase} />
-  {#if error}
-    <p id="{id}-error" class="field-error" role="alert">{error}</p>
-  {/if}
-  <PasswordChecklist id="{id}-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} invalid={!!error} filled={!!value} password={value} bind:weakOk />
-  {#if hint}
-    <p id="{id}-hint" class="hint">{hint}</p>
-  {/if}
-</div>
+<Field {label} {hint} {id} required>
+  {#snippet children(control)}
+    <PassphraseField {dict} {id} bind:value describedby={[`${id}-rules`, control['aria-describedby']].filter(Boolean).join(' ')} invalid={!!reason} required generate={generatePassphrase} />
+  {/snippet}
+  {#snippet below()}
+    <PasswordChecklist id="{id}-rules" label={t(dict, 'common.passwordRules')} {rules} {dict} {reason} invalid={!!reason} filled={!!value} password={value} bind:weakOk />
+  {/snippet}
+</Field>

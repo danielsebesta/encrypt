@@ -2,28 +2,30 @@
   import { onMount } from 'svelte';
   import MyKey from './MyKey.svelte';
   import Contacts from './Contacts.svelte';
+  import Icon from '../Icon.svelte';
   import { t } from '../../lib/t';
   import type { Card } from '../../lib/identity';
   import { dropIdentityCache } from '../../lib/identityVault';
   import { watchDeviceWipe } from '../../lib/appWipe';
 
-  export let dict: Record<string, string>;
+  let { dict }: { dict: Record<string, string> } = $props();
 
-  let ownCard: Card | null = null;
-  let incoming = '';
-  let wiped = false;
+  /** Undefined until the first look into the storage, so that a card is not judged before we know our own. */
+  let ownCard = $state.raw<Card | null | undefined>();
+  let incoming = $state.raw<{ text: string } | null>(null);
+  let wiped = $state(false);
 
   function takeHash() {
     const hash = location.hash.slice(1);
     if (!hash) return;
-    incoming = hash;
+    incoming = { text: hash };
     history.replaceState(null, '', location.pathname + location.search);
   }
 
   function dropKeys() {
     dropIdentityCache();
     ownCard = null;
-    incoming = '';
+    incoming = null;
     wiped = true;
   }
 
@@ -38,10 +40,10 @@
   });
 </script>
 
-<div class="stack gap-8">
+<div class="grid gap-6">
   {#if !wiped}
-    <MyKey {dict} on:change={(event) => { ownCard = event.detail; }} />
+    <MyKey {dict} onchange={(card) => { if (!wiped) ownCard = card; }} />
     <Contacts {dict} {ownCard} {incoming} />
   {/if}
-  <p class="hint">{t(dict, 'keys.storageNote')}</p>
+  <ul class="facts"><li class="items-start!"><Icon name="lock" class="mt-0.5" />{t(dict, 'keys.storageNote')}</li></ul>
 </div>

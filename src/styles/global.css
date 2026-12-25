@@ -2732,24 +2732,125 @@ html.dark {
         }
     }
 
-    .review {
-        @apply m-0 grid rounded-lg border border-line bg-surface text-sm;
+    /* The card stands beside what you do with it and keeps its place and size, so its dots become digits where they are. */
+    .key-card-setting {
+        @apply grid gap-5 md:grid-cols-[21rem_minmax(0,1fr)] md:gap-8;
     }
 
-    .review__row {
-        @apply grid gap-1 border-b border-line px-4 py-3 last:border-b-0 sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-4;
+    .key-card-setting__wait {
+        min-height: 18rem;
     }
 
-    .review__row dt {
-        @apply text-muted;
+    .key-card {
+        @apply grid content-start gap-4 self-start rounded-lg border border-line bg-field p-5;
     }
 
-    .review__row dd {
-        @apply m-0 min-w-0 text-text;
+    /* The digits need the whole width of a phone, so the card runs from edge to edge of its panel. */
+    @media (max-width: 639px) {
+        .key-card {
+            @apply -mx-4 rounded-none border-x-0 px-4;
+        }
     }
 
-    .review__value {
-        @apply break-all font-mono;
+    .key-card__name {
+        @apply m-0 text-xl font-semibold text-text outline-none;
+        overflow-wrap: anywhere;
+    }
+
+    .key-card__name--empty,
+    .key-card--empty .fingerprint {
+        @apply text-placeholder;
+    }
+
+    .key-card__kind {
+        @apply m-0 flex min-h-4 items-center gap-1.5 text-xs text-muted;
+    }
+
+    .key-card__kind .icon {
+        @apply size-3.5;
+    }
+
+    .key-card__foot {
+        @apply flex min-h-8 items-center text-xs text-muted;
+    }
+
+    .key-card__foot .btn-ghost {
+        margin-inline-start: calc(-1 * var(--btn-inset));
+    }
+
+    @media (pointer: coarse) {
+        .key-card__foot {
+            @apply min-h-11;
+        }
+    }
+
+    /* The hover of a row reaches past the text, which stays on the edge of the panel. */
+    .contact-list {
+        @apply -mx-3 my-0 list-none p-0;
+    }
+
+    .contact-list > li {
+        scroll-margin-block: 5rem;
+    }
+
+    .contact-list > li,
+    .contact-list .person {
+        @apply rounded-md;
+    }
+
+    .contact-list__mark {
+        @apply grid size-5 shrink-0 place-items-center text-muted;
+    }
+
+    .contact-list__mark--verified {
+        @apply text-accent;
+    }
+
+    .contact-list__mark .icon {
+        @apply size-5;
+    }
+
+    .contact-list__print {
+        @apply ml-3 font-mono tabular-nums max-sm:hidden;
+    }
+
+    /* An open menu lies over the buttons of the rows below it. */
+    .contact-list .menu-anchor:has(.menu--open) {
+        z-index: var(--z-menu);
+    }
+
+    /* The dots, not the edge of their button, end the line. */
+    .key-card-menu,
+    .contact-list__menu {
+        margin-inline-end: -0.5rem;
+    }
+
+    @media (pointer: coarse) {
+        .key-card-menu,
+        .contact-list__menu {
+            margin-inline-end: -0.875rem;
+        }
+    }
+
+    .contact-state {
+        @apply m-0 flex items-center gap-1.5 text-sm text-muted;
+    }
+
+    .contact-state .icon {
+        @apply size-4;
+    }
+
+    .contact-state--verified {
+        @apply text-accent-strong;
+    }
+
+    /* Four equal columns from edge to edge, on every phone. */
+    .contact-check .fingerprint--tick {
+        @apply grid w-full;
+    }
+
+    .contact-check .tick {
+        @apply px-0;
     }
 
     .dropzone {
@@ -4669,6 +4770,11 @@ html.dark {
         from {
             opacity: 0;
         }
+    }
+
+    /* A card is about 1800 characters: the code has 141 modules a side and needs all the room there is. */
+    .key-card-qr {
+        @apply mb-5 aspect-square max-w-[26rem] md:mb-6;
     }
 
     .burn-notice {

@@ -1,4 +1,5 @@
 import { checkRoomPassword } from '../../lib/chatRoomSettings';
+import { refuse } from '../../lib/motion';
 import { t } from '../../lib/t';
 
 export function strongPassword(value: string): boolean {
@@ -27,4 +28,16 @@ export function saveBytes(bytes: Uint8Array, filename: string): void {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+export function inAppShell(): boolean {
+  return typeof document !== 'undefined' && !!document.documentElement.dataset.appPlatform;
+}
+
+/** Puts the caret back into a field whose answer was wrong and lets it say no. */
+export function refuseField(id: string): void {
+  const input = document.getElementById(id) as HTMLInputElement | null;
+  input?.focus();
+  input?.select();
+  refuse(input);
 }

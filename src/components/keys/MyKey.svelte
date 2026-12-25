@@ -1,83 +1,142 @@
 <script lang="ts">
-  import FormActions from '../ui/FormActions.svelte';
-  import { createEventDispatcher, onMount, tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Icon from '../Icon.svelte';
+  import PassphraseField from '../PassphraseField.svelte';
   import LinkWithQr from '../share/LinkWithQr.svelte';
+  import Disclosure from '../ui/Disclosure.svelte';
+  import Field from '../ui/Field.svelte';
+  import FileField from '../ui/FileField.svelte';
+  import FormActions from '../ui/FormActions.svelte';
+  import Menu from '../ui/Menu.svelte';
+  import KeyCard from './KeyCard.svelte';
+  import KeyDialog from './KeyDialog.svelte';
   import NewPassword from './NewPassword.svelte';
-  import { t } from '../../lib/t';
+  import { focusFirstInvalid } from '../../lib/focusInvalid';
   import { cardLink, cleanName, fingerprint, forgetIdentityKeys, renameIdentity, type Card } from '../../lib/identity';
   import {
-    createPasskeyIdentity, createPasswordIdentity, exportBackup, finishPasskeyIdentity, forgetIdentity, identityState, importBackup,
+    createPasskeyIdentity, createPasswordIdentity, exportBackup, finishPasskeyIdentity, forgetIdentity, identityState, importBackup, looksLikeBackup,
     passkeyMaybe, renameStoredIdentity, restorePasskeyIdentity, unlockIdentity, updateIdentity, warmIdentity, type IdentityState,
   } from '../../lib/identityVault';
-  import { keyErrorText, saveBytes, strongPassword } from './keysUi';
+  import { pulse } from '../../lib/motion';
+  import { t } from '../../lib/t';
+  import { inAppShell, keyErrorText, refuseField, saveBytes, strongPassword } from './keysUi';
 
-  export let dict: Record<string, string>;
+  let { dict, onchange }: { dict: Record<string, string>; onchange?: (card: Card | null) => void } = $props();
 
-  const dispatch = createEventDispatcher<{ change: Card | null }>();
+  type Dialog = '' | 'rename' | 'backup' | 'delete';
+  const shell = inAppShell();
 
-  let current: IdentityState | null = null;
-  let print = '';
-  let link = '';
-  let canPasskey = false;
-  let busy = '';
-  let error = '';
-  let notice = '';
+  let current = $state.raw<IdentityState | null>(null);
+  let print = $state('');
+  let link = $state('');
+  let canPasskey = $state(false);
+  let busy = $state('');
+  let error = $state('');
+  let dialog = $state<Dialog>('');
+  let justMade = $state(false);
+  let backupSaved = $state(false);
+  let cardElement = $state<HTMLElement>();
+  let setupForm = $state<HTMLFormElement>();
+  let renameForm = $state<HTMLElement>();
 
-  let name = '';
-  let nameAttempted = false;
-  let setup: 'choose' | 'password' | 'import' = 'choose';
-  let newPassword = '';
-  let passwordAttempted = false;
-  let importInput: HTMLInputElement | undefined;
-  let importFile: File | null = null;
-  let importPassword = '';
+  let name = $state('');
+  let setup = $state<'choose' | 'password' | 'import'>('choose');
+  let attempted = $state(false);
+  let newPassword = $state('');
+  let weakPasswordOk = $state(false);
+  let importFile = $state<File | null>(null);
+  let importPassword = $state('');
+  let notBackup = $state.raw<File | null>(null);
 
-  let renaming = false;
-  let renameValue = '';
-  let unlockPassword = '';
-  let backupOpen = false;
-  let backupPassword = '';
-  let backupAttempted = false;
-  let weakPasswordOk = false;
-  let weakBackupOk = false;
-  let confirmDelete = false;
+  let renameValue = $state('');
+  let unlockPassword = $state('');
+  /** The password that has just been refused. The error leaves with the first letter that changes. */
+  let refused = $state('');
+  let backupPassword = $state('');
+  let weakBackupOk = $state(false);
 
-  $: ready = current?.state === 'ready' ? current : null;
-  $: nameError = nameAttempted && !cleanName(name) ? t(dict, 'keys.error.nameRequired') : '';
+  const ready = $derived(current?.state === 'ready' ? current : null);
+  const chosen = $derived(cleanName(name));
+  const nameError = $derived(attempted && setup !== 'import' && !chosen ? t(dict, 'keys.error.nameRequired') : '');
+  const fileError = $derived.by(() => {
+    if (!attempted || setup !== 'import') return '';
+    if (!importFile) return t(dict, 'keys.error.backupFile');
+    return importFile === notBackup ? t(dict, 'keys.error.notBackup') : '';
+  });
+  const importError = $derived(passwordProblem(importPassword, 'keys.error.badBackup'));
+  const unlockError = $derived(passwordProblem(unlockPassword, 'keys.error.wrongPassword'));
+  const renameError = $derived(attempted && !cleanName(renameValue) ? t(dict, 'keys.error.nameRequired') : '');
+
+  function passwordProblem(value: string, wrong: string): string {
+    if (!attempted) return '';
+    if (!value) return t(dict, 'common.error.password');
+    return value === refused ? t(dict, wrong) : '';
+  }
 
   async function refresh() {
     await warmIdentity();
-    current = await identityState();
-    const card = current.state === 'ready' ? current.card : null;
+    const next = await identityState();
+    const card = next.state === 'ready' ? next.card : null;
     print = card ? await fingerprint(card) : '';
     link = card ? cardLink(card, location.origin) : '';
-    dispatch('change', card);
+    current = next;
+    onchange?.(card);
   }
 
   onMount(async () => {
     canPasskey = await passkeyMaybe();
+    if (!canPasskey) setup = 'password';
     await refresh();
   });
 
   function begin(action: string) {
     busy = action;
     error = '';
-    notice = '';
+  }
+
+  function goTo(next: typeof setup) {
+    setup = next;
+    attempted = false;
+    error = '';
+    refused = '';
+    notBackup = null;
+    importFile = null;
+    newPassword = importPassword = '';
+  }
+
+  async function showDialog(next: Dialog) {
+    dialog = next;
+    error = '';
+    attempted = false;
+    refused = '';
+    unlockPassword = backupPassword = '';
+    if (next === 'rename') renameValue = ready?.card.name ?? '';
+  }
+
+  function closed(which: Dialog) {
+    if (dialog === which) dialog = '';
+    unlockPassword = backupPassword = '';
+    attempted = false;
+    error = '';
+  }
+
+  async function arrived() {
+    justMade = true;
+    await refresh();
+    goTo(canPasskey ? 'choose' : 'password');
+    await tick();
+    if (ready) document.getElementById('mk-card-name')?.focus();
   }
 
   async function createWithPasskey() {
     if (busy) return;
-    nameAttempted = true;
-    if (!cleanName(name)) {
-      document.getElementById('mk-name')?.focus();
-      return;
-    }
+    attempted = true;
+    if (!chosen) return focusFirstInvalid(setupForm);
     begin('passkey');
     try {
-      const label = t(dict, 'keys.passkeyAccount').replace('{name}', cleanName(name));
+      const label = t(dict, 'keys.passkeyAccount').replace('{name}', chosen);
       const result = await createPasskeyIdentity(name, label);
-      if (result === 'ok' || result === 'pending') await refresh();
+      if (result === 'ok' || result === 'pending') await arrived();
       else error = keyErrorText(dict, result);
     } finally {
       busy = '';
@@ -89,7 +148,7 @@
     begin('finish');
     try {
       const result = await finishPasskeyIdentity();
-      if (result === 'ok') await refresh();
+      if (result === 'ok') await arrived();
       else error = keyErrorText(dict, result);
     } finally {
       busy = '';
@@ -100,8 +159,8 @@
     if (busy) return;
     begin('restore');
     try {
-      const result = await restorePasskeyIdentity(cleanName(name));
-      if (result === 'ok') await refresh();
+      const result = await restorePasskeyIdentity(chosen);
+      if (result === 'ok') await arrived();
       else error = keyErrorText(dict, result);
     } finally {
       busy = '';
@@ -110,24 +169,12 @@
 
   async function createWithPassword() {
     if (busy) return;
-    nameAttempted = true;
-    passwordAttempted = true;
-    if (!cleanName(name)) {
-      document.getElementById('mk-name')?.focus();
-      return;
-    }
-    if (!strongPassword(newPassword) && !(weakPasswordOk && newPassword)) {
-      document.getElementById('mk-password')?.focus();
-      return;
-    }
+    attempted = true;
+    if (!chosen || (!strongPassword(newPassword) && !(weakPasswordOk && newPassword))) return focusFirstInvalid(setupForm);
     begin('password');
     try {
       await createPasswordIdentity(name, newPassword);
-      newPassword = '';
-      passwordAttempted = false;
-      weakPasswordOk = false;
-      setup = 'choose';
-      await refresh();
+      await arrived();
     } catch {
       error = keyErrorText(dict, 'failed');
     } finally {
@@ -137,21 +184,23 @@
 
   async function importKey() {
     if (busy) return;
-    if (!importFile || !importPassword) {
-      error = t(dict, 'keys.error.badBackup');
-      return;
-    }
+    attempted = true;
+    refused = '';
+    notBackup = null;
+    if (!importFile || !importPassword) return focusFirstInvalid(setupForm);
     begin('import');
     try {
-      const card = await importBackup(new Uint8Array(await importFile.arrayBuffer()), importPassword);
-      if (!card) {
-        error = t(dict, 'keys.error.badBackup');
-        return;
+      const bytes = new Uint8Array(await importFile.arrayBuffer());
+      if (!looksLikeBackup(bytes)) {
+        notBackup = importFile;
+        return focusFirstInvalid(setupForm);
       }
-      importPassword = '';
-      importFile = null;
-      setup = 'choose';
-      await refresh();
+      if (!(await importBackup(bytes, importPassword))) {
+        refused = importPassword;
+        await tick();
+        return refuseField('mk-import-password');
+      }
+      await arrived();
     } catch {
       error = keyErrorText(dict, 'failed');
     } finally {
@@ -159,27 +208,31 @@
     }
   }
 
-  async function startRename() {
-    renaming = true;
-    renameValue = ready?.card.name ?? '';
-    unlockPassword = '';
-    error = '';
+  function submitSetup(event: SubmitEvent) {
+    event.preventDefault();
+    if (setup === 'choose') void createWithPasskey();
+    else if (setup === 'password') void createWithPassword();
+    else void importKey();
+  }
+
+  async function wrongUnlock(id: string) {
+    refused = unlockPassword;
     await tick();
-    document.getElementById('mk-rename')?.focus();
+    refuseField(id);
   }
 
   async function saveRename() {
     if (busy || !ready) return;
-    if (!cleanName(renameValue)) {
-      error = t(dict, 'keys.error.nameRequired');
-      return;
-    }
+    attempted = true;
+    refused = '';
+    if (!cleanName(renameValue) || (ready.kind === 'password' && !unlockPassword)) return focusFirstInvalid(renameForm);
     begin('rename');
     try {
       const unlocked = await unlockIdentity(unlockPassword || undefined);
       if ('error' in unlocked) {
         if (unlocked.error === 'none') await refresh();
-        error = keyErrorText(dict, unlocked.error);
+        if (unlocked.error === 'wrong-password') await wrongUnlock('mk-unlock');
+        else error = keyErrorText(dict, unlocked.error);
         return;
       }
       const renamed = await renameIdentity(unlocked.identity, renameValue);
@@ -189,10 +242,10 @@
         error = keyErrorText(dict, 'none');
         return;
       }
-      renaming = false;
-      unlockPassword = '';
       await refresh();
-      notice = t(dict, 'keys.saved');
+      dialog = '';
+      await tick();
+      pulse(cardElement);
     } catch {
       error = keyErrorText(dict, 'failed');
     } finally {
@@ -200,18 +253,24 @@
     }
   }
 
-  async function updateKey() {
+  async function updateKey(event: SubmitEvent) {
+    event.preventDefault();
     if (busy || current?.state !== 'outdated') return;
+    const { kind } = current;
+    attempted = true;
+    refused = '';
+    if (kind === 'password' && !unlockPassword) return focusFirstInvalid(setupForm);
     begin('update');
     try {
-      const result = await updateIdentity(current.kind === 'password' ? unlockPassword : undefined);
+      const result = await updateIdentity(kind === 'password' ? unlockPassword : undefined);
       if ('error' in result) {
         if (result.error === 'none') await refresh();
-        error = keyErrorText(dict, result.error);
+        if (result.error === 'wrong-password') await wrongUnlock('mk-update-password');
+        else error = keyErrorText(dict, result.error);
         return;
       }
       unlockPassword = '';
-      await refresh();
+      await arrived();
     } catch {
       error = keyErrorText(dict, 'failed');
     } finally {
@@ -222,7 +281,7 @@
   async function downloadBackup() {
     if (busy || !ready) return;
     if (ready.kind === 'passkey') {
-      backupAttempted = true;
+      attempted = true;
       if (!strongPassword(backupPassword) && !(weakBackupOk && backupPassword)) {
         document.getElementById('mk-backup-password')?.focus();
         return;
@@ -237,16 +296,19 @@
         return;
       }
       saveBytes(result, 'encrypt-click-key.encryptkey');
-      backupPassword = '';
-      backupAttempted = false;
-      weakBackupOk = false;
-      backupOpen = false;
-      notice = t(dict, 'keys.me.backupSaved');
+      backupSaved = true;
+      if (dialog === 'backup') dialog = '';
     } catch {
       error = keyErrorText(dict, 'failed');
     } finally {
       busy = '';
     }
+  }
+
+  // A key behind a password already is its own backup file; one behind a passkey first needs a password for the file.
+  function askForBackup() {
+    if (ready?.kind === 'passkey') void showDialog('backup');
+    else void downloadBackup();
   }
 
   async function deleteKey() {
@@ -257,9 +319,8 @@
         error = t(dict, 'keys.error.deleteUnconfirmed');
         return;
       }
-      confirmDelete = false;
-      renaming = false;
-      backupOpen = false;
+      dialog = '';
+      justMade = backupSaved = false;
       await refresh();
     } catch {
       error = keyErrorText(dict, 'failed');
@@ -267,188 +328,178 @@
       busy = '';
     }
   }
-
-  $: passwordKind = ready?.kind === 'password';
 </script>
 
-<section class="stack" aria-labelledby="mk-title">
-  <h2 class="section-title" id="mk-title">{t(dict, 'keys.me.title')}</h2>
+{#snippet problem()}
+  {#if error}<p class="status status--error" role="alert">{error}</p>{/if}
+{/snippet}
 
-  {#if current === null}
-    <p class="hint" role="status">{t(dict, 'common.working')}</p>
-  {:else if current.state === 'none'}
-    <p class="hint">{t(dict, 'keys.me.empty')}</p>
-    <div class="field">
-      <label class="label" for="mk-name">{t(dict, 'keys.me.name')}<span class="label__required" aria-hidden="true">*</span></label>
-      <input
-        id="mk-name"
-        class="input"
-        type="text"
-        maxlength="40"
-        autocomplete="nickname"
-        bind:value={name}
-        aria-required="true"
-        aria-invalid={nameError ? 'true' : undefined}
-        aria-describedby={nameError ? 'mk-name-error mk-name-hint' : 'mk-name-hint'}
-      />
-      {#if nameError}
-        <p id="mk-name-error" class="field-error" role="alert">{nameError}</p>
+{#snippet alreadyHave()}
+  <Disclosure title={t(dict, 'keys.me.have')}>
+    <div class="flex flex-wrap gap-2 *:flex-auto *:whitespace-nowrap">
+      {#if canPasskey}
+        <button type="button" class="btn-secondary" aria-busy={busy === 'restore'} disabled={!!busy && busy !== 'restore'} onclick={restore}><Icon name="rotate-ccw-key" />{t(dict, 'keys.me.restore')}</button>
       {/if}
-      <p id="mk-name-hint" class="hint">{t(dict, 'keys.me.nameHint')}</p>
+      <button type="button" class="btn-secondary" disabled={!!busy} onclick={() => goTo('import')}><Icon name="upload" />{t(dict, 'keys.me.import')}</button>
+    </div>
+  </Disclosure>
+{/snippet}
+
+<section class="panel stack" aria-labelledby="mk-title" aria-busy={current === null}>
+  {#if !shell || !dialog}
+    <div class="-my-1 flex min-h-8 items-center justify-between gap-2">
+      <h2 class="section-title" id="mk-title">{t(dict, 'keys.me.title')}</h2>
+      {#if ready}
+        <Menu class="key-card-menu" label={t(dict, 'keys.options').replace('{name}', t(dict, 'keys.me.title'))}>
+          {#snippet children(close)}
+            <button type="button" role="menuitem" class="menu__item" onclick={() => { close(); void showDialog('rename'); }}><Icon name="pencil" />{t(dict, 'keys.me.rename')}</button>
+            <button type="button" role="menuitem" class="menu__item" onclick={() => { close(); askForBackup(); }}><Icon name="download" />{t(dict, 'keys.me.backup')}</button>
+            <div class="menu__sep" role="separator"></div>
+            <button type="button" role="menuitem" class="menu__item menu__item--danger" onclick={() => { close(); void showDialog('delete'); }}><Icon name="trash" />{t(dict, 'keys.me.delete')}</button>
+          {/snippet}
+        </Menu>
+      {/if}
     </div>
 
-    {#if setup === 'choose'}
-      <div class="actions max-sm:flex-col max-sm:items-stretch">
-        {#if canPasskey}
-          <button type="button" class="btn" aria-busy={busy === 'passkey'} disabled={!!busy} on:click={createWithPasskey}><Icon name="fingerprint-pattern" />{t(dict, 'keys.me.createPasskey')}</button>
+    {#if current?.state === 'outdated'}
+      <p class="status status--warn">{t(dict, 'keys.me.outdated')}</p>
+      <form class="stack" novalidate bind:this={setupForm} onsubmit={updateKey}>
+        {#if current.kind === 'password'}
+          <Field label={t(dict, 'keys.me.passwordLabel')} error={unlockError} id="mk-update-password" required>
+            {#snippet children(control)}
+              <PassphraseField {dict} mode="enter" id={control.id} bind:value={unlockPassword} describedby={control['aria-describedby']} invalid={!!unlockError} required />
+            {/snippet}
+          </Field>
         {/if}
-        <button type="button" class={canPasskey ? 'btn-secondary' : 'btn'} disabled={!!busy} on:click={() => { setup = 'password'; error = ''; }}><Icon name="key" />{t(dict, canPasskey ? 'keys.me.createPassword' : 'keys.me.createWithPassword')}</button>
-      </div>
-      <div class="actions max-sm:flex-col max-sm:items-stretch">
-        {#if canPasskey}
-          <button type="button" class="btn-ghost" aria-busy={busy === 'restore'} disabled={!!busy} on:click={restore}><Icon name="rotate-ccw-key" />{t(dict, 'keys.me.restore')}</button>
-        {/if}
-        <button type="button" class="btn-ghost" disabled={!!busy} on:click={() => { setup = 'import'; error = ''; }}><Icon name="upload" />{t(dict, 'keys.me.import')}</button>
-      </div>
-      {#if canPasskey}
-        <p class="hint">{t(dict, 'keys.me.passkeyHint')}</p>
-      {/if}
-    {:else if setup === 'password'}
-      <form class="stack" novalidate on:submit|preventDefault={createWithPassword}>
-        <NewPassword {dict} id="mk-password" label={t(dict, 'keys.me.passwordLabel')} hint={t(dict, 'keys.me.passwordHint')} bind:value={newPassword} attempted={passwordAttempted} bind:weakOk={weakPasswordOk} />
-        <FormActions back={t(dict, 'common.back')} onback={() => { setup = 'choose'; passwordAttempted = false; }}>
-          <button type="submit" class="btn" aria-busy={busy === 'password'} disabled={!!busy}>{t(dict, 'keys.me.createWithPassword')}</button>
+        <FormActions back={t(dict, 'keys.me.delete')} onback={() => showDialog('delete')} disabled={!!busy}>
+          <button type="submit" class="btn" aria-busy={busy === 'update'}><Icon name={current.kind === 'passkey' ? 'fingerprint-pattern' : 'key'} />{t(dict, 'keys.me.update')}</button>
         </FormActions>
+        {#if !dialog}{@render problem()}{/if}
       </form>
     {:else}
-      <form class="stack" novalidate on:submit|preventDefault={importKey}>
-        <div class="field">
-          <label class="label" for="mk-import-file">{t(dict, 'keys.me.importFile')}</label>
-          <input id="mk-import-file" class="input" type="file" accept=".encryptkey,application/octet-stream" bind:this={importInput} on:change={() => { importFile = importInput?.files?.[0] ?? null; }} />
-        </div>
-        <div class="field">
-          <label class="label" for="mk-import-password">{t(dict, 'keys.me.importPassword')}</label>
-          <input id="mk-import-password" class="input" type="password" autocomplete="off" bind:value={importPassword} />
-        </div>
-        <FormActions back={t(dict, 'common.back')} onback={() => { setup = 'choose'; }}>
-          <button type="submit" class="btn" aria-busy={busy === 'import'} disabled={!!busy}>{t(dict, 'keys.me.importApply')}</button>
-        </FormActions>
-      </form>
-    {/if}
-  {:else if current.state === 'pending'}
-    <p class="status status--warn">{t(dict, 'keys.me.pending')}</p>
-    <FormActions back={t(dict, 'keys.me.startOver')} onback={deleteKey} disabled={!!busy}>
-      <button type="button" class="btn" aria-busy={busy === 'finish'} disabled={!!busy} on:click={finishSetup}><Icon name="fingerprint-pattern" />{t(dict, 'keys.me.finish')}</button>
-    </FormActions>
-  {:else if current.state === 'outdated'}
-    <p class="status status--warn">{t(dict, 'keys.me.outdated')}</p>
-    <form class="stack" novalidate on:submit|preventDefault={updateKey}>
-      {#if current.kind === 'password'}
-        <div class="field">
-          <label class="label" for="mk-update-password">{t(dict, 'keys.me.passwordLabel')}</label>
-          <input id="mk-update-password" class="input" type="password" autocomplete="off" bind:value={unlockPassword} />
-        </div>
-      {/if}
-      {#if !confirmDelete}
-        <FormActions back={t(dict, 'keys.me.delete')} onback={() => { confirmDelete = true; error = ''; }} disabled={!!busy}>
-          <button type="submit" class="btn" aria-busy={busy === 'update'} disabled={!!busy}><Icon name={current.kind === 'passkey' ? 'fingerprint-pattern' : 'key'} />{t(dict, 'keys.me.update')}</button>
-        </FormActions>
-      {/if}
-    </form>
-    {#if confirmDelete}
-      <div class="status status--warn">
-        <div>
-          <p class="status__title">{t(dict, 'keys.me.deleteConfirm')}</p>
-          {#if current.kind === 'passkey'}<p>{t(dict, 'keys.me.deletePasskeyNote')}</p>{/if}
-        </div>
-      </div>
-      <FormActions back={t(dict, 'common.back')} onback={() => { confirmDelete = false; }}>
-        <button type="button" class="btn-danger" aria-busy={busy === 'delete'} disabled={!!busy} on:click={deleteKey}><Icon name="trash" />{t(dict, 'keys.me.deleteYes')}</button>
-      </FormActions>
-    {/if}
-  {:else if ready}
-    <dl class="review">
-      <div class="review__row">
-        <dt>{t(dict, 'keys.me.name')}</dt>
-        <dd class="review__value">{ready.card.name || '–'}</dd>
-      </div>
-      <div class="review__row">
-        <dt>{t(dict, 'keys.fingerprint')}</dt>
-        <dd class="font-mono tabular-nums">{print}</dd>
-      </div>
-      <div class="review__row">
-        <dt>{t(dict, 'keys.me.protection')}</dt>
-        <dd>{t(dict, ready.kind === 'passkey' ? 'keys.me.protectedPasskey' : 'keys.me.protectedPassword')}</dd>
-      </div>
-    </dl>
+      <div class="key-card-setting">
+        <KeyCard {dict} name={ready ? ready.card.name || '–' : current?.state === 'pending' ? current.name : chosen} {print} kind={ready?.kind} reveal={justMade} bind:element={cardElement} />
 
-    <LinkWithQr
-      id="mk-card"
-      url={link}
-      label={t(dict, 'keys.me.cardLink')}
-      copyLabel={t(dict, 'common.copy')}
-      copiedLabel={t(dict, 'common.copied')}
-      qrLabel={t(dict, 'keys.qr')}
-      qrAlt={t(dict, 'keys.qrAlt')}
-      hint={t(dict, 'keys.me.cardHint')}
-    />
-
-    {#if renaming}
-      <form class="stack" novalidate on:submit|preventDefault={saveRename}>
-        <div class="field">
-          <label class="label" for="mk-rename">{t(dict, 'keys.me.name')}</label>
-          <input id="mk-rename" class="input" type="text" maxlength="40" bind:value={renameValue} />
-        </div>
-        {#if passwordKind}
-          <div class="field">
-            <label class="label" for="mk-unlock">{t(dict, 'keys.me.passwordLabel')}</label>
-            <input id="mk-unlock" class="input" type="password" autocomplete="off" bind:value={unlockPassword} />
+        {#if current === null}
+          <div class="key-card-setting__wait"><span class="sr-only" role="status">{t(dict, 'common.working')}</span></div>
+        {:else if current.state === 'none'}
+          <form class="stack content-start" novalidate bind:this={setupForm} onsubmit={submitSetup}>
+            {#if setup === 'import'}
+              <FileField {dict} id="mk-import-file" label={t(dict, 'keys.me.importFile')} accept=".encryptkey" bind:file={importFile} error={fileError} />
+              <Field label={t(dict, 'keys.me.importPassword')} error={importError} id="mk-import-password" required>
+                {#snippet children(control)}
+                  <PassphraseField {dict} mode="enter" id={control.id} bind:value={importPassword} describedby={control['aria-describedby']} invalid={!!importError} required />
+                {/snippet}
+              </Field>
+              <FormActions back={t(dict, 'common.back')} onback={() => goTo(canPasskey ? 'choose' : 'password')} disabled={!!busy}>
+                <button type="submit" class="btn" aria-busy={busy === 'import'}>{t(dict, 'keys.me.import')}</button>
+              </FormActions>
+            {:else}
+              <p class="hint">{t(dict, 'keys.me.makeLead')}</p>
+              <Field label={t(dict, 'keys.me.name')} error={nameError} id="mk-name" required>
+                {#snippet children(control)}
+                  <input class="input" type="text" maxlength="40" autocomplete="nickname" bind:value={name} {...control} />
+                {/snippet}
+              </Field>
+              {#if setup === 'password'}
+                <NewPassword {dict} id="mk-password" label={t(dict, 'keys.me.passwordLabel')} hint={t(dict, 'keys.me.passwordHint')} bind:value={newPassword} {attempted} bind:weakOk={weakPasswordOk} />
+                <FormActions back={canPasskey ? t(dict, 'common.back') : ''} onback={() => goTo('choose')} disabled={!!busy}>
+                  <button type="submit" class="btn" aria-busy={busy === 'password'}><Icon name="key" />{t(dict, 'keys.me.createWithPassword')}</button>
+                </FormActions>
+                {#if !canPasskey}{@render alreadyHave()}{/if}
+              {:else}
+                <div class="grid gap-2">
+                  <div class="form-actions">
+                    <button type="button" class="btn-secondary" disabled={!!busy} onclick={() => goTo('password')}>{t(dict, 'keys.me.createPassword')}</button>
+                    <button type="submit" class="btn" aria-busy={busy === 'passkey'} disabled={!!busy && busy !== 'passkey'}><Icon name="fingerprint-pattern" />{t(dict, 'keys.me.createPasskey')}</button>
+                  </div>
+                  <p class="hint">{t(dict, 'keys.me.passkeyHint')}</p>
+                </div>
+                {@render alreadyHave()}
+              {/if}
+            {/if}
+            {@render problem()}
+          </form>
+        {:else if current.state === 'pending'}
+          <div class="stack content-start">
+            <p class="text-sm">{t(dict, 'keys.me.pending')}</p>
+            <FormActions back={t(dict, 'keys.me.startOver')} onback={deleteKey} disabled={!!busy}>
+              <button type="button" class="btn" aria-busy={busy === 'finish'} onclick={finishSetup}><Icon name="fingerprint-pattern" />{t(dict, 'keys.me.finish')}</button>
+            </FormActions>
+            {@render problem()}
+          </div>
+        {:else}
+          <div class="stack content-start">
+            <div class="grid gap-3">
+              <p class="hint" role="status">{#if justMade}<strong class="font-medium text-text">{t(dict, 'keys.me.made')}</strong>{' '}{/if}{t(dict, 'keys.me.cardHint')}</p>
+              <LinkWithQr {dict} url={link} />
+            </div>
+            {#if backupSaved}
+              <p class="facts border-t border-line-soft pt-4" role="status"><span><Icon name="check" class="text-accent" />{t(dict, ready?.kind === 'passkey' ? 'keys.me.backupSavedOwn' : 'keys.me.backupSaved')}</span></p>
+            {:else if ready?.kind === 'password'}
+              <div class="grid gap-3 border-t border-line-soft pt-4">
+                <p class="hint">{t(dict, 'keys.me.backupWarn')}</p>
+                <button type="button" class="btn-secondary justify-self-start max-sm:justify-self-stretch" aria-busy={busy === 'backup'} onclick={askForBackup}><Icon name="download" />{t(dict, 'keys.me.backup')}</button>
+              </div>
+            {/if}
+            {#if !dialog}{@render problem()}{/if}
           </div>
         {/if}
-        <FormActions back={t(dict, 'common.back')} onback={() => { renaming = false; }}>
-          <button type="submit" class="btn" aria-busy={busy === 'rename'} disabled={!!busy}>{t(dict, 'keys.me.renameSave')}</button>
-        </FormActions>
-      </form>
-    {/if}
-
-    {#if backupOpen}
-      <form class="stack" novalidate on:submit|preventDefault={downloadBackup}>
-        {#if ready.kind === 'passkey'}
-          <NewPassword {dict} id="mk-backup-password" label={t(dict, 'keys.me.backupPassword')} hint={t(dict, 'keys.me.backupHint')} bind:value={backupPassword} attempted={backupAttempted} bind:weakOk={weakBackupOk} />
-        {:else}
-          <p class="hint">{t(dict, 'keys.me.backupSamePassword')}</p>
-        {/if}
-        <FormActions back={t(dict, 'common.back')} onback={() => { backupOpen = false; backupAttempted = false; }}>
-          <button type="submit" class="btn" aria-busy={busy === 'backup'} disabled={!!busy}><Icon name="download" />{t(dict, 'keys.me.backup')}</button>
-        </FormActions>
-      </form>
-    {/if}
-
-    {#if confirmDelete}
-      <div class="status status--warn">
-        <div>
-          <p class="status__title">{t(dict, 'keys.me.deleteConfirm')}</p>
-          {#if ready.kind === 'passkey'}<p>{t(dict, 'keys.me.deletePasskeyNote')}</p>{/if}
-        </div>
-      </div>
-      <FormActions back={t(dict, 'common.back')} onback={() => { confirmDelete = false; }}>
-        <button type="button" class="btn-danger" aria-busy={busy === 'delete'} disabled={!!busy} on:click={deleteKey}><Icon name="trash" />{t(dict, 'keys.me.deleteYes')}</button>
-      </FormActions>
-    {/if}
-
-    {#if !renaming && !backupOpen && !confirmDelete}
-      <div class="actions max-sm:flex-col max-sm:items-stretch">
-        <button type="button" class="btn-secondary" disabled={!!busy} on:click={() => { backupOpen = true; error = ''; notice = ''; }}><Icon name="download" />{t(dict, 'keys.me.backup')}</button>
-        <button type="button" class="btn-ghost" disabled={!!busy} on:click={startRename}><Icon name="pencil" />{t(dict, 'keys.me.rename')}</button>
-        <button type="button" class="btn-ghost" disabled={!!busy} on:click={() => { confirmDelete = true; error = ''; notice = ''; }}><Icon name="trash" />{t(dict, 'keys.me.delete')}</button>
       </div>
     {/if}
   {/if}
 
-  {#if error}
-    <p class="status status--error" role="alert">{error}</p>
-  {/if}
-  {#if notice}
-    <p class="status status--ok" role="status">{notice}</p>
-  {/if}
+  <KeyDialog open={dialog === 'rename'} {dict} title={t(dict, 'keys.me.renameTitle')} busy={busy === 'rename'} onsubmit={saveRename} onclose={() => closed('rename')}>
+    <div class="stack" bind:this={renameForm}>
+      <Field label={t(dict, 'keys.me.name')} error={renameError} id="mk-rename" required>
+        {#snippet children(control)}
+          <input class="input" type="text" maxlength="40" autocomplete="nickname" bind:value={renameValue} {...control} />
+        {/snippet}
+      </Field>
+      {#if ready?.kind === 'password'}
+        <Field label={t(dict, 'keys.me.passwordLabel')} error={unlockError} id="mk-unlock" required>
+          {#snippet children(control)}
+            <PassphraseField {dict} mode="enter" id={control.id} bind:value={unlockPassword} describedby={control['aria-describedby']} invalid={!!unlockError} required />
+          {/snippet}
+        </Field>
+      {/if}
+      {@render problem()}
+    </div>
+    {#snippet actions()}
+      <button type="submit" class="btn" aria-busy={busy === 'rename'}>{t(dict, 'keys.me.renameSave')}</button>
+    {/snippet}
+  </KeyDialog>
+
+  <KeyDialog open={dialog === 'backup'} {dict} title={t(dict, 'keys.me.backup')} description={t(dict, 'keys.me.backupHint')} busy={busy === 'backup'} onsubmit={downloadBackup} onclose={() => closed('backup')}>
+    <NewPassword {dict} id="mk-backup-password" label={t(dict, 'keys.me.backupPassword')} bind:value={backupPassword} attempted={attempted && dialog === 'backup'} bind:weakOk={weakBackupOk} />
+    {@render problem()}
+    {#snippet actions()}
+      <button type="submit" class="btn" aria-busy={busy === 'backup'}><Icon name="download" />{t(dict, 'keys.me.backup')}</button>
+    {/snippet}
+  </KeyDialog>
+
+  <KeyDialog
+    open={dialog === 'delete'}
+    {dict}
+    role="alertdialog"
+    tone="danger"
+    icon="trash"
+    title={t(dict, 'keys.me.deleteTitle')}
+    description={t(dict, 'keys.me.deleteText')}
+    busy={busy === 'delete'}
+    initialFocus="[data-cancel]"
+    onclose={() => closed('delete')}
+  >
+    {#if current && current.state !== 'none' && current.state !== 'pending' && current.kind === 'passkey'}<p class="hint">{t(dict, 'keys.me.deletePasskeyNote')}</p>{/if}
+    {#if backupSaved}
+      <p class="facts" role="status"><span><Icon name="check" class="text-accent" />{t(dict, ready?.kind === 'passkey' ? 'keys.me.backupSavedOwn' : 'keys.me.backupSaved')}</span></p>
+    {:else if ready}
+      <button type="button" class="btn-secondary justify-self-start max-sm:justify-self-stretch" aria-busy={busy === 'backup'} onclick={askForBackup}><Icon name="download" />{t(dict, 'keys.me.backup')}</button>
+    {/if}
+    {@render problem()}
+    {#snippet actions()}
+      <button type="button" class="btn-secondary" data-cancel disabled={busy === 'delete'} onclick={() => { dialog = ''; }}>{t(dict, 'keys.me.keep')}</button>
+      <button type="button" class={shell ? 'btn-secondary text-danger!' : 'btn-danger'} aria-busy={busy === 'delete'} onclick={deleteKey}><Icon name="trash" />{t(dict, 'keys.me.delete')}</button>
+    {/snippet}
+  </KeyDialog>
 </section>
