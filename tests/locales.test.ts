@@ -33,7 +33,6 @@ const ALLOW_SAME_AS_EN = new Set([
   'common.send.link',
   'common.transfer.indeterminate',
   'common.transfer.offline',
-  'common.transfer.online',
   'integrity.repoLabel',
   'landing.try.tab.chat',
   'landing.try.tab.whiteboard',
