@@ -934,13 +934,18 @@
 :root[data-app-platform="ios"] .app-composer__field {
     flex: 1;
     min-width: 0;
-    min-height: 38px;
+    min-height: 44px;
     background: var(--app-fill);
-    border-radius: var(--ios-shape-lg-inc);
+    border-radius: var(--ios-shape-xl);
     padding: 0 14px;
     display: flex;
     align-items: center;
 }
+:root[data-app-platform="ios"] .chat-input .chat-send-btn.app-composer__slot {
+    width: 44px;
+    height: 44px;
+}
+:root[data-app-platform="ios"] .app-composer__bar { border-radius: var(--ios-shape-md); }
 :root[data-app-platform="ios"] .voice-rec-app__cancel {
     background: var(--app-fill);
     box-shadow: none;
@@ -952,9 +957,6 @@
     :root[data-app-platform="ios"] .voice-rec-app__cancel:hover {
         background: color-mix(in srgb, var(--app-surface) 80%, var(--app-label) 16%);
     }
-}
-:root[data-app-platform="ios"] .voice-rec-app__mic:active:not(:disabled) {
-    transform: scale(0.9);
 }
 :root[data-app-platform="ios"] .chat-input .chat-attach-btn {
     width: 38px;

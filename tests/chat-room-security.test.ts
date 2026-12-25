@@ -1467,11 +1467,11 @@ function uploader() {
     uploadFirstParty: async (body: Uint8Array, _dict: unknown, options: any) => { uploads.push({ text: new TextDecoder().decode(body), burn: options.burn }); return scope.refuse ? null : { url: 'u' }; },
     buildContent: async (payload: any) => { payloads.push(payload); return { signed: 'signed', wire: 'wire' }; }, transmit: () => true,
     storeLocalSigned: async (id: string) => { stored.push(id); }, isPreviewable: () => false, autoPreview: noop, TEXT_AS_FILE_LIMIT: 2000, parseBurnSuffix, inputText: '',
-    onNotice: noop, fileError: '', uploadSnap: null,
+    onNotice: noop, fileError: '', uploadSnap: null, uploadingId: '',
     sendMessage: async () => { payloads.push('text'); }, clock: Date.now(), scheduleClock: Date.now(), scheduledDrafts: [], clearOnceTimer: noop, previewAborts: new Map(), releasePreview: noop, reactionBook: { forget: noop },
   };
   const fns = load([
-    'sendFile', 'queueFileMessage', 'flushOutbox', 'messageLifetime', 'soleRecipient', 'membersKnown', 'cancelled', 'seenKey', 'genMessageId', 'handleSend', 'tick', 'retryQueued', 'markSlowLater', 'SLOW_SEND_MS', 'slowTimers', 'failedPayloads',
+    'sendFile', 'queueFileMessage', 'sendFileMessage', 'sendWaitingFiles', 'filesLeaving', 'queueFiles', 'retryFile', 'removeUnsentFile', 'flushOutbox', 'messageLifetime', 'soleRecipient', 'membersKnown', 'cancelled', 'seenKey', 'genMessageId', 'handleSend', 'tick', 'retryQueued', 'markSlowLater', 'SLOW_SEND_MS', 'slowTimers', 'failedPayloads',
   ], scope);
   return Object.assign(fns, { scope, payloads, uploads, stored });
 }
@@ -1547,6 +1547,57 @@ test('a file retried while another one uploads is sent once that upload ends', a
     assert.ok(app.payloads.some((payload) => payload.id === failed.id));
     assert.deepEqual(app.scope.fileOutbox, []);
   }
+});
+
+test('files stand in the talk at once and leave one after another', async () => {
+  const app = uploader();
+  const first = gate();
+  let running = 0;
+  let most = 0;
+  app.scope.encryptDataWithKey = async (bytes: Uint8Array) => { most = Math.max(most, ++running); await first.wait; running--; return bytes; };
+  void app.sendFileMessage(file());
+  app.scope.onceEnabled = true;
+  void app.sendFileMessage(file());
+  void app.sendFileMessage(file());
+  assert.deepEqual(app.scope.messages.map((m: any) => [m.pending, m.once]), [[true, false], [true, true], [true, false]]);
+  assert.equal(app.payloads.length, 0);
+  first.open();
+  await settled();
+  assert.equal(most, 1);
+  assert.deepEqual(app.payloads.map((payload) => payload.id), app.scope.messages.map((m: any) => m.id));
+  assert.deepEqual(app.payloads.map((payload) => payload.once), [undefined, true, undefined]);
+  assert.ok(app.scope.messages.every((m: any) => !m.pending && !m.unsent), 'a sent file is no longer held');
+});
+
+test('files chosen together all open once when that is on', async () => {
+  const app = uploader();
+  Object.assign(app.scope, { onceEnabled: true, MAX_FILE: 10, tooLarge: () => 'too large' });
+  app.queueFiles([file(), new File(['far too long'], 'b.bin'), file()]);
+  await settled();
+  assert.deepEqual(app.payloads.map((payload) => payload.once), [true, true]);
+  assert.equal(app.scope.onceEnabled, false);
+  assert.equal(app.scope.fileError, 'too large');
+});
+
+test('a file that failed waits to be asked for again, and a removed one never leaves', async () => {
+  const app = uploader();
+  Object.assign(app.scope, {
+    refuse: true, cancelOutgoing: (id: string) => { app.scope.burnedIds.add(id); app.scope.fileOutbox = app.scope.fileOutbox.filter((item: any) => item.msgId !== id); },
+    removeBurnedMessage: (id: string) => { app.scope.messages = app.scope.messages.filter((m: any) => m.id !== id); },
+  });
+  await app.sendFileMessage(file());
+  await app.sendFileMessage(file());
+  assert.deepEqual(app.scope.messages.map((m: any) => m.failed), [true, true]);
+  app.scope.refuse = false;
+  await app.sendFileMessage(file());
+  assert.equal(app.payloads.length, 1, 'sending something else does not send the failed ones');
+  const [again, gone] = app.scope.messages;
+  app.removeUnsentFile(gone);
+  app.retryFile(again);
+  await settled();
+  await app.flushOutbox();
+  assert.deepEqual(app.payloads.map((payload) => payload.id).slice(1), [again.id]);
+  assert.equal(app.scope.messages.length, 2);
 });
 
 test('turning view once on during an upload does not change that upload or get lost', async () => {

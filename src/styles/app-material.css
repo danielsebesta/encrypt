@@ -1064,7 +1064,7 @@
     min-width: 0;
     min-height: 48px;
     background: var(--md-sys-color-surface-container-high);
-    border-radius: var(--md-shape-full);
+    border-radius: var(--md-shape-xl);
     padding: 0 8px 0 20px;
     display: flex;
     align-items: center;
@@ -1074,10 +1074,11 @@
     outline-offset: -2px;
 }
 :root[data-app-platform="material"] .app-composer__input {
-    padding: 12px 0;
+    margin: 12px 0;
     font: var(--md-type-body-large);
     letter-spacing: 0.5px;
 }
+:root[data-app-platform="material"] .app-composer__bar { border-radius: var(--md-shape-md); }
 :root[data-app-platform="material"] .app-composer__emoji {
     height: 48px;
     width: 40px;
@@ -1086,9 +1087,11 @@
     --voice-ctl: 44px;
 }
 :root[data-app-platform="material"] .voice-rec-app,
-:root[data-app-platform="material"] .voice-rec-app__cancel,
-:root[data-app-platform="material"] .voice-rec-app__send {
+:root[data-app-platform="material"] .voice-rec-app__cancel {
     --voice-ctl: 44px;
+}
+@media (max-width: 359px) {
+    :root[data-app-platform="material"] .app-composer__field { padding-inline-start: 16px; }
 }
 :root[data-app-platform="material"] .voice-rec-app {
     background: var(--md-sys-color-surface-container-high);
@@ -1096,10 +1099,6 @@
 :root[data-app-platform="material"] .voice-rec-app__cancel {
     background: var(--app-error-weak);
     color: var(--app-on-error-weak);
-}
-:root[data-app-platform="material"] .voice-rec-app__mic {
-    width: 40px;
-    height: 40px;
 }
 
 :root[data-app-platform="material"] .chat-attach-btn {

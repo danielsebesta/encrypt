@@ -620,7 +620,7 @@ html[data-app-platform] ::selection {
     -webkit-user-drag: none;
     will-change: transform;
 }
-.chat-lightbox__save {
+.chat-lightbox__close.chat-lightbox__save {
     right: calc(0.75rem + 44px + 0.5rem);
 }
 .chat-lightbox__close {
@@ -1046,7 +1046,7 @@ html[data-app-platform] ::selection {
 }
 .app-composer {
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     gap: 8px;
     width: 100%;
 }
@@ -1060,9 +1060,27 @@ html[data-app-platform] ::selection {
     font-family: inherit;
     color: var(--app-label);
     resize: none;
-    padding: 8px 0;
-    margin: 0;
+    padding: 0;
+    margin: 11px 0;
     vertical-align: middle;
+    transition: height var(--duration-fast) var(--ease-out);
+}
+:root[data-app-platform] .chat-input .chat-send-btn.app-composer__slot:not(.chat-send-btn--ready) {
+    color: var(--app-label);
+}
+:root[data-app-platform] .app-composer__slot svg {
+    width: 20px;
+    height: 20px;
+}
+.app-composer__field {
+    position: relative;
+}
+.app-composer__field.chat-field--scrolled::before {
+    content: '';
+    position: absolute;
+    inset: 9px 18px auto;
+    height: 1px;
+    background: var(--app-separator);
 }
 .app-composer__input::placeholder {
     color: var(--app-label-3);
@@ -1084,7 +1102,7 @@ html[data-app-platform] ::selection {
 .app-composer .chat-send-btn {
     min-width: 44px;
     min-height: 44px;
-    align-self: center;
+    align-self: flex-end;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1201,7 +1219,7 @@ html[data-app-platform] ::selection {
     height: 24px;
     padding: 0 8px;
     flex-shrink: 0;
-    border-radius: 50%;
+    border-radius: var(--app-shape-full);
     font-size: var(--app-type-caption);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
@@ -1226,8 +1244,7 @@ html[data-app-platform] ::selection {
 }
 
 :root[data-app-platform] .voice-rec-app,
-:root[data-app-platform] .voice-rec-app__cancel,
-:root[data-app-platform] .voice-rec-app__send {
+:root[data-app-platform] .voice-rec-app__cancel {
     --voice-ctl: 44px;
     height: var(--voice-ctl);
 }
@@ -1238,7 +1255,7 @@ html[data-app-platform] ::selection {
     align-items: center;
     gap: 10px;
     padding: 0 16px;
-    border-radius: var(--radius-md);
+    border-radius: var(--app-shape-full);
     background: var(--app-fill);
     color: var(--app-label);
 }
@@ -1273,8 +1290,7 @@ html[data-app-platform] ::selection {
     background: var(--app-tint);
     transition: height var(--duration-fast) var(--ease-move);
 }
-:root[data-app-platform] .voice-rec-app__cancel,
-:root[data-app-platform] .voice-rec-app__send {
+:root[data-app-platform] .voice-rec-app__cancel {
     width: var(--voice-ctl);
     display: grid;
     place-items: center;
@@ -1282,62 +1298,12 @@ html[data-app-platform] ::selection {
     border-radius: 50%;
     transition: transform var(--duration-slow) var(--ease-move), background var(--duration-base) var(--ease-move);
 }
-:root[data-app-platform] .voice-rec-app__cancel:active,
-:root[data-app-platform] .voice-rec-app__send:active {
+:root[data-app-platform] .voice-rec-app__cancel:active {
     transform: scale(0.9);
 }
-:root[data-app-platform] .voice-rec-app__cancel:focus-visible,
-:root[data-app-platform] .voice-rec-app__send:focus-visible {
+:root[data-app-platform] .voice-rec-app__cancel:focus-visible {
     outline: 2px solid var(--app-tint);
     outline-offset: 2px;
-}
-:root[data-app-platform] .voice-rec-app__send {
-    background: var(--app-tint);
-    color: var(--app-on-tint);
-}
-@media (hover: hover) {
-    :root[data-app-platform] .voice-rec-app__send:hover {
-        background: var(--app-tint-strong);
-    }
-}
-:root[data-app-platform] .voice-rec-app__mic {
-    position: relative;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    flex-shrink: 0;
-    align-self: center;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 50%;
-    color: var(--app-label-2);
-    transition: transform var(--duration-base) var(--ease-move), background var(--duration-base), color var(--duration-base);
-}
-:root[data-app-platform] .voice-rec-app__mic::after {
-    content: '';
-    position: absolute;
-    inset: -4px;
-    border-radius: inherit;
-}
-:root[data-app-platform="material"] .voice-rec-app__mic:active:not(:disabled) {
-    background: color-mix(in srgb, var(--app-label) 12%, transparent);
-}
-:root[data-app-platform] .voice-rec-app__mic:disabled {
-    opacity: 0.45;
-}
-:root[data-app-platform] .voice-rec-app__mic:focus-visible {
-    outline: 2px solid var(--app-tint);
-    outline-offset: 2px;
-}
-@media (hover: hover) {
-    :root[data-app-platform] .voice-rec-app__mic:hover:not(:disabled) {
-        background: var(--app-fill);
-        color: var(--app-label);
-    }
-}
-@media (prefers-reduced-motion: reduce) {
-    :root[data-app-platform] .voice-rec-app__mic { transition: none; }
 }
 
 :root[data-app-platform] .chat-input .chat-attach-btn,
@@ -1358,8 +1324,7 @@ html[data-app-platform] ::selection {
 @media (prefers-reduced-motion: reduce) {
     :root[data-app-platform] .voice-rec-app__dot { animation: none; }
     :root[data-app-platform] .voice-rec-app__wave > span,
-    :root[data-app-platform] .voice-rec-app__cancel,
-    :root[data-app-platform] .voice-rec-app__send { transition: none; }
+    :root[data-app-platform] .voice-rec-app__cancel { transition: none; }
 }
 
 @media (orientation: landscape) {
@@ -2510,7 +2475,7 @@ html[data-app-platform] ::selection {
     align-items: center;
     justify-content: center;
     width: 32px;
-    height: 38px;
+    height: 44px;
     margin: 0 -8px 0 4px;
     padding: 0;
     border: 0;

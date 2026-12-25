@@ -24,10 +24,11 @@ test('schedule presets stay within the allowed window', () => {
   assert.equal(validSendAt(now + 8 * 24 * 60 * 60_000, now), false);
 });
 
-test('schedule labels use relative time for near offsets', () => {
-  const now = Date.UTC(2026, 0, 1, 12, 0, 0);
-  assert.match(formatScheduleAt(now + 60_000, 'en', now), /minute/i);
-  assert.match(formatScheduleAt(now + 3_600_000, 'en', now), /hour/i);
+test('a scheduled message says the time it leaves, and the date only when it is further away', () => {
+  const now = new Date(2026, 0, 1, 12, 0).getTime();
+  assert.equal(formatScheduleAt(now + 3_600_000, 'cs', now), '13:00');
+  assert.match(formatScheduleAt(now + 3_600_000, 'en', now), /^1:00\sPM$/);
+  assert.match(formatScheduleAt(now + 2 * 24 * 3_600_000, 'cs', now), /2026/);
 });
 
 test('scheduled drafts round-trip through session storage helpers', () => {

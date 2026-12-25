@@ -3,7 +3,7 @@
   import Reel from '../ui/Reel.svelte';
   import { burnAway, hop, pixelReveal, pulse } from '../../lib/motion';
   import { haptic } from '../../lib/haptics';
-  import { Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Progressbar, Sheet } from 'konsta/svelte';
+  import { Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Sheet } from 'konsta/svelte';
   import {
     CLOCK_SKEW_MS, PREVIEW_MEMORY, PreviewBudget, ROW_MEMORY, SEND_PREVIEW_REQUESTS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, PREVIEW_BACKLOG, AnswerQueue, BurnedIds, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler, RelayBudget, type AnswerLane,
     autoPreviewAllowed, claimedClient, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, previewTransferBytes, previewableImage, relayedContentOk, rowCost,
@@ -61,7 +61,7 @@
   import { MAX_SINGLE_UPLOAD_BYTES, FIRST_PARTY_ENVELOPE_LIMIT, SEND_ENVELOPE_LIMIT } from '../../lib/httpLimits';
   import {
     TransferMeter,
-    formatTransferLine,
+    formatBytes,
     transferRatio,
     type TransferSnapshot,
   } from '../../lib/transferProgress';
@@ -69,7 +69,6 @@
   import Icon from '../Icon.svelte';
   import { menu } from '../ui/menu';
   import Modal from '../Modal.svelte';
-  import ProgressPulse from '../ProgressPulse.svelte';
   import SaveRoomButton from './SaveRoomButton.svelte';
   import RoomGate, { growFrom, type GateState } from './RoomGate.svelte';
   import EmptyRoom from './EmptyRoom.svelte';
@@ -90,6 +89,11 @@
   import RoomMe from './chat/RoomMe.svelte';
   import KeyStrip from './chat/KeyStrip.svelte';
   import ConnectionLine from './chat/ConnectionLine.svelte';
+  import BoardInvite from './chat/BoardInvite.svelte';
+  import DropPanel from './chat/DropPanel.svelte';
+  import MessageFile from './chat/MessageFile.svelte';
+  import PictureViewer from './chat/PictureViewer.svelte';
+  import ScheduledNotes from './chat/ScheduledNotes.svelte';
   import { keyboardFit } from './chat/keyboardFit';
   import Notice from './chat/Notice.svelte';
   import MessageWho from './chat/MessageWho.svelte';
@@ -107,7 +111,6 @@
   import { NotificationBurst, loadNotifyPref, saveNotifyPref, titleWithUnread } from '../../lib/chatAttention';
   import {
     SCHEDULE_PRESETS,
-    formatScheduleAt,
     readSealedDrafts,
     scheduleAt,
     validSendAt,
@@ -119,7 +122,6 @@
   import ChatReactions from './ChatReactions.svelte';
   import { prefersReducedMotion } from '../../lib/appPrefs';
   import ChatQuote from './ChatQuote.svelte';
-  import ChatVoiceMessage from './ChatVoiceMessage.svelte';
   import ChatComposer from './ChatComposer.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
   import { mountCallPip } from './callPipWindow.svelte';
@@ -188,7 +190,9 @@
     file?: ChatFile;
     fileError?: boolean;
     fileData?: { data: Uint8Array; name: string };
-    preview?: { type: 'image' | 'text'; url?: string; text?: string; expanded?: boolean; width?: number; height?: number };
+    /** The file itself, for as long as it has not been sent. */
+    unsent?: File;
+    preview?: { type: 'image' | 'text'; url?: string; text?: string; width?: number; height?: number };
     previewState?: 'loading' | 'ready' | 'failed';
     revealed?: boolean;
     once?: boolean;
@@ -418,12 +422,13 @@
 
   let ws: PartySocket | null = null;
   let netOffline = false;
-  let lightbox: { url: string; name: string } | null = null;
+  let lightbox: { url: string; name: string; size?: number; from?: { x: number; y: number } } | null = null;
   let lightboxEl: HTMLDivElement | undefined;
   let lightboxOpener: HTMLElement | null = null;
-  function openLightbox(url: string, name = '') {
+  function openLightbox(url: string, name = '', size = 0) {
     lightboxOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    lightbox = { url, name };
+    const box = lightboxOpener?.getBoundingClientRect();
+    lightbox = { url, name, size, ...(box ? { from: { x: box.x + box.width / 2, y: box.y + box.height / 2 } } : {}) };
     window.addEventListener('keydown', onLightboxKey);
     requestAnimationFrame(() => requestAnimationFrame(() => lightboxEl?.focus()));
   }
@@ -446,7 +451,7 @@
       const active = document.activeElement;
       if (active && active !== document.body) return;
       if (opener && opener !== document.body && opener.isConnected) opener.focus();
-      else document.querySelector<HTMLElement>('.chat-preview-img-btn')?.focus();
+      else document.querySelector<HTMLElement>('.chat-preview-img-btn, .chat-pic__open')?.focus();
     }));
   }
   function onLightboxKey(e: KeyboardEvent) {
@@ -673,7 +678,7 @@
   let uploading = false;
   let uploadSnap: TransferSnapshot | null = null;
   const uploadMeter = new TransferMeter();
-  $: uploadLine = uploadSnap ? formatTransferLine(dict, t, uploadSnap) : '';
+  let uploadingId = '';
   $: uploadBar = transferRatio(uploadSnap);
   let fileError = '';
   $: if (appMode && onNotice && fileError) {
@@ -1080,9 +1085,14 @@
       const width = Math.min(352, vw - 16);
       const height = Math.min(400, vh - 24);
       const rect = anchor?.getBoundingClientRect() ?? new DOMRect(vw / 2, vh / 2, 0, 0);
-      const left = Math.min(Math.max(8, rect.right - width), vw - width - 8);
-      const above = rect.top - height - 8;
-      const top = above >= 8 ? above : Math.min(rect.bottom + 8, vh - height - 8);
+      // The picker hangs on the edge of the bubble it answers, and stays inside the room.
+      const box = (target.kind === 'react' ? document.querySelector(`#chat-msg-${target.msg.id} .chat-bubble`)?.getBoundingClientRect() : undefined) ?? rect;
+      const room = document.querySelector('.chat-container--site')?.getBoundingClientRect();
+      const wanted = target.kind === 'react' && !target.msg.mine ? box.left : box.right - width;
+      const least = Math.max(8, (room?.left ?? 0) + 8);
+      const left = Math.max(least, Math.min(wanted, Math.min(vw, room?.right ?? vw) - width - 8));
+      const above = box.top - height - 8;
+      const top = above >= 8 ? above : Math.min(box.bottom + 8, vh - height - 8);
       emojiPos = { left, top: Math.max(8, top), width, height };
     }
     composerMenuOpen = false;
@@ -2647,16 +2657,68 @@
     seenMessageIds.add(seenKey(mySignerId, msgId));
     const fileTtl = messageLifetime(once, ttl);
     const voiceMeta = voiceSeconds === undefined ? {} : { voice: true as const, duration: voiceSeconds };
-    messages = [...messages, {
+    const row: Message = {
       id: msgId, text: '', sender: identity.name, initials: myInitials, alias, nick: nickname || undefined,
       color: identity.color, mine: true, time: createdAt,
       ttl: fileTtl, remaining: fileTtl,
       file: { name: file.name, size: file.size, urls: [], key: '', ...voiceMeta },
-      once, revealed: true, pk: mySignerId, pending: true,
-    }];
+      once, revealed: true, pk: mySignerId, pending: true, unsent: file,
+    };
+    messages = [...messages, row];
+    if (isPreviewable(row)) void autoPreview(row, file);
+    if (voiceSeconds !== undefined) {
+      void voicePeaks(file, voiceSeconds).then((peaks) => {
+        const shown = messages.find((m) => m.id === msgId);
+        if (peaks && shown?.file && !shown.file.peaks) patchMessage(msgId, { file: { ...shown.file, peaks } });
+      }).catch(() => {});
+    }
     onceEnabled = false;
     scrollToBottom(true);
     if (netOffline) onNotice?.(t(dict, 'chat.offlineSend'));
+  }
+
+  /** A file stands in the talk from the moment it is chosen. Files leave one after another, and writing goes on meanwhile. */
+  async function sendFileMessage(file: File, voiceSeconds?: number, ttl?: number) {
+    if (!cryptoKey) return;
+    queueFileMessage(file, voiceSeconds, ttl);
+    await sendWaitingFiles();
+  }
+
+  let filesLeaving = false;
+  async function sendWaitingFiles() {
+    if (outboxFlush) { flushAgain = true; return; }
+    if (filesLeaving || uploading) return;
+    filesLeaving = true;
+    try {
+      for (;;) {
+        const next = messages.find((m) => m.pending && fileOutbox.some((item) => item.msgId === m.id));
+        const item = next && fileOutbox.find((waiting) => waiting.msgId === next.id);
+        if (!item || uploading || netOffline || !cryptoKey || !ws || ws.readyState !== 1 || !joinedRoom) return;
+        if (roomConfig.mode === 'live' && !fsSession) return;
+        fileOutbox = fileOutbox.filter((waiting) => waiting !== item);
+        try {
+          await sendFile(item.file, { voiceSeconds: item.voiceSeconds, queued: item });
+        } catch {
+          if (cancelled(item.msgId)) continue;
+          fileOutbox = [...fileOutbox, item];
+          messages = messages.map((m) => (m.id === item.msgId ? { ...m, pending: false, failed: true } : m));
+        }
+      }
+    } finally {
+      filesLeaving = false;
+    }
+  }
+
+  function retryFile(msg: Message) {
+    if (!msg.failed) return;
+    messages = messages.map((m) => (m.id === msg.id ? { ...m, failed: false, pending: true } : m));
+    void sendWaitingFiles();
+  }
+
+  function removeUnsentFile(msg: Message) {
+    if (!msg.failed || !msg.unsent) return;
+    cancelOutgoing(msg.id);
+    removeBurnedMessage(msg.id);
   }
 
   function retryQueued(msg: Message) {
@@ -4260,6 +4322,14 @@
     void persistScheduledDrafts();
   }
 
+  function editScheduled(draft: ScheduledDraft) {
+    cancelScheduled(draft.id);
+    inputText = inputText.trim() ? `${draft.text}\n${inputText}` : draft.text;
+    onceEnabled = draft.once;
+    replyTarget = (draft.replyTo && messageIndex.get(draft.replyTo)) || replyTarget;
+    void settled().then(() => inputEl?.focus());
+  }
+
   function armScheduled(draft: ScheduledDraft) {
     clearScheduleTimer(draft.id);
     const delay = Math.max(0, draft.sendAt - Date.now());
@@ -4404,8 +4474,8 @@
     if (body.length > TEXT_AS_FILE_LIMIT) {
       const blob = new Blob([body], { type: 'text/plain' });
       const file = new File([blob], 'message.txt', { type: 'text/plain' });
-      await sendFile(file, { ttl: timed?.ttl });
       inputText = '';
+      await sendFileMessage(file, undefined, timed?.ttl);
       return;
     }
 
@@ -4414,10 +4484,9 @@
 
   function handleFileSelect(e: Event) {
     const target = e.target as HTMLInputElement;
-    const file = target.files?.[0];
+    const files = Array.from(target.files ?? []);
     target.value = '';
-    if (!file) return;
-    void queueFile(file);
+    queueFiles(files);
   }
 
   function pastedFileName(file: File): string {
@@ -4428,19 +4497,19 @@
   }
 
   function handlePaste(e: ClipboardEvent) {
-    if (!cryptoKey || !connected || uploading) return;
+    if (!cryptoKey || !connected) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest('input, textarea, [contenteditable]') && !(target.classList.contains('chat-input-field') || target.id === 'chat-messagebar-input')) return;
+    if (target?.closest('input, textarea, [contenteditable]') && !(target.classList.contains('chat-input-field') || target.id === 'chat-compose-input')) return;
     const file = Array.from(e.clipboardData?.files ?? [])[0];
     if (!file) return;
     e.preventDefault();
-    void queueFile(new File([file], pastedFileName(file), { type: file.type }));
+    queueFiles([new File([file], pastedFileName(file), { type: file.type })]);
   }
 
   let dragDepth = 0;
 
   function draggingFiles(e: DragEvent): boolean {
-    return Boolean(cryptoKey && connected && !uploading && e.dataTransfer?.types.includes('Files'));
+    return Boolean(cryptoKey && connected && e.dataTransfer?.types.includes('Files'));
   }
 
   function handleDragEnter(e: DragEvent) {
@@ -4459,29 +4528,44 @@
     dragDepth = Math.max(0, dragDepth - 1);
   }
 
-  async function handleDrop(e: DragEvent) {
+  function handleDrop(e: DragEvent) {
     dragDepth = 0;
     const files = Array.from(e.dataTransfer?.files ?? []);
     if (!files.length || !draggingFiles(e)) return;
     e.preventDefault();
-    for (const file of files) await queueFile(file);
+    queueFiles(files);
   }
 
-  async function queueFile(file: File) {
-    if (file.size > MAX_FILE) {
-      fileError = t(dict, 'chat.fileTooLarge').replace('{max}', String(MAX_FILE / (1024 * 1024)));
-      return;
+  // The limit is written in the same megabytes everywhere on the site, so the file is measured in them too.
+  function megabytes(bytes: number): string {
+    return new Intl.NumberFormat(locale, { style: 'unit', unit: 'megabyte', unitDisplay: 'short', maximumFractionDigits: 1 }).format(Math.ceil((bytes / 1048576) * 10) / 10);
+  }
+
+  function tooLarge(file: File): string {
+    return t(dict, 'chat.fileTooLarge').replace('{size}', megabytes(file.size)).replace('{max}', megabytes(MAX_FILE)).replace('{name}', () => file.name);
+  }
+
+  $: fileLimits = t(dict, 'chat.fileLimits').replace('{max}', megabytes(MAX_FILE));
+
+  // Several files chosen together are all sent the way the first one is.
+  function queueFiles(files: File[]) {
+    if (!cryptoKey || !files.length) return;
+    const once = onceEnabled;
+    fileError = '';
+    for (const file of files) {
+      if (file.size > MAX_FILE) { fileError = tooLarge(file); continue; }
+      onceEnabled = once;
+      void sendFileMessage(file);
     }
-    await sendFile(file);
   }
 
   async function sendVoice(recording: VoiceRecording) {
     const file = new File([recording.blob], voiceFileName(recording.type, new Date()), { type: recording.type });
     if (file.size > MAX_FILE) {
-      fileError = t(dict, 'chat.fileTooLarge').replace('{max}', String(MAX_FILE / (1024 * 1024)));
+      fileError = tooLarge(file);
       return;
     }
-    await sendFile(file, { voiceSeconds: recording.seconds });
+    await sendFileMessage(file, recording.seconds);
   }
 
   async function sendFile(file: File, { voiceSeconds, ttl, queued }: { voiceSeconds?: number; ttl?: number; queued?: FileOutboxItem } = {}) {
@@ -4496,7 +4580,8 @@
     let sent = false;
     if (!queued) onceEnabled = false;
     uploading = true;
-    fileError = '';
+    uploadingId = queueId ?? '';
+    if (!queued) fileError = '';
     uploadMeter.reset();
     uploadSnap = null;
 
@@ -4506,6 +4591,7 @@
       const fileKeyBytes = crypto.getRandomValues(new Uint8Array(32));
       const fileKey = arrayToB64url(fileKeyBytes);
       const encrypted = await encryptDataWithKey(buffer, fileKeyBytes, file.name);
+      uploadSnap = uploadMeter.report(0, encrypted.length);
 
       const uploadUrls: string[] = [];
       if (once) await membersKnown();
@@ -4599,10 +4685,12 @@
         // The sender's own download would use up the only one.
         ...(once ? { fileData: { data: buffer, name: file.name } } : {}),
       };
-      if (isPreviewable(ownMsg)) ownMsg.previewState = 'loading';
+      const shown = queueId ? messages.find((m) => m.id === queueId) : undefined;
+      if (shown?.previewState) Object.assign(ownMsg, { preview: shown.preview, previewState: shown.previewState });
+      else if (isPreviewable(ownMsg)) ownMsg.previewState = 'loading';
       if (queueId) {
         messages = messages.map((m) => (m.id === queueId ? ownMsg : m));
-        void autoPreview(ownMsg, file);
+        if (!shown?.previewState) void autoPreview(ownMsg, file);
       } else {
         messages = [...messages, ownMsg];
         scrollToBottom(true);
@@ -4611,6 +4699,7 @@
     } finally {
       if (once && !queued && !sent) onceEnabled = true;
       uploading = false;
+      uploadingId = '';
       uploadSnap = null;
       uploadMeter.reset();
       if (!queued && fileOutbox.length) void flushOutbox();
@@ -4668,17 +4757,18 @@
   }
 
   async function loadVoice(msg: Message): Promise<Blob | null> {
+    if (msg.unsent) return msg.unsent;
     const data = await fetchChatFile(msg);
     if (!data || !msg.file) return null;
     return new Blob([data as BlobPart], { type: voiceTypeOf(msg.file.name) });
   }
 
-  async function downloadChatFile(msg: Message) {
-    if (!msg.file) return;
+  async function downloadChatFile(msg: Message): Promise<boolean> {
+    if (!msg.file) return false;
     if (fileGone(msg)) {
       msg.fileError = true;
       messages = messages;
-      return;
+      return false;
     }
     const opened = await openChatFile(msg);
     if (opened) {
@@ -4687,10 +4777,17 @@
       a.href = url; a.download = msg.file.name || opened.name;
       document.body.appendChild(a); a.click(); a.remove();
       URL.revokeObjectURL(url);
-      return;
+      return true;
     }
     msg.fileError = true;
     messages = messages;
+    return false;
+  }
+
+  function filePhase(msg: Message, uploadId: string, _now: number): 'waiting' | 'sending' | 'sent' | 'failed' | 'gone' {
+    if (msg.failed) return 'failed';
+    if (msg.pending) return msg.id === uploadId ? 'sending' : 'waiting';
+    return fileGone(msg) ? 'gone' : 'sent';
   }
 
   let typingSent = 0;
@@ -5997,7 +6094,6 @@
 
   const IMAGE_EXTS = new Set(['png','jpg','jpeg','gif','webp','bmp','ico']);
   const TEXT_EXTS = new Set(['txt','md','json','csv','log','xml','yaml','yml','toml','ini','env','cfg','conf','html','css','js','ts','py','sh','sql','go','rs','c','h','cpp','java','rb','php','swift','kt']);
-  const PREVIEW_TEXT_LIMIT = 500;
 
   function getFileExt(name: string): string {
     return name.split('.').pop()?.toLowerCase() ?? '';
@@ -6121,7 +6217,7 @@
         if (size && !signal.aborted) preview = { type: 'image', url, ...size };
         else URL.revokeObjectURL(url);
       } else if (data && !isImage) {
-        preview = { type: 'text', text: new TextDecoder().decode(data), expanded: false };
+        preview = { type: 'text', text: new TextDecoder().decode(data) };
       }
       if (signal.aborted) return;
       // The row may have been replaced by a changed copy in the meantime.
@@ -6568,8 +6664,8 @@
     return Boolean(msg.fileError) || !Number.isFinite(msg.time) || msg.time > Date.now() + CLOCK_SKEW_MS || clock - msg.time > FILE_LIFETIME_MS;
   }
 
-  function fileTimeLeft(msg: Message): string {
-    const left = Math.max(0, FILE_LIFETIME_MS - (clock - msg.time));
+  function fileTimeLeft(msg: Message, now: number): string {
+    const left = Math.max(0, FILE_LIFETIME_MS - (now - msg.time));
     const hours = Math.floor(left / 3_600_000);
     if (hours >= 1) return t(dict, 'chat.fileExpiresInHours').replace('{n}', String(hours));
     return t(dict, 'chat.fileExpiresInMinutes').replace('{n}', String(Math.max(1, Math.ceil(left / 60_000))));
@@ -6735,6 +6831,7 @@
     needsPassword = false;
     checkingRoom = true;
     outbox = [];
+    fileOutbox = [];
     inflight.clear();
     failedPayloads.clear();
     scheduledDrafts = [];
@@ -6867,6 +6964,31 @@
 {/snippet}
 
 <svelte:window on:paste={handlePaste} on:pointerdown|capture={(e) => { closeCallSettingsOnOutside(e); closeHeaderMenuOnOutside(e); closeMenusOnOutside(e); onEmojiOutside(e); }} on:keydown={(e) => { closeCallSettingsOnEscape(e); closeHeaderMenuOnEscape(e); }} />
+
+{#snippet fileBody(msg: Message)}
+  <MessageFile
+    {dict}
+    {locale}
+    {appMode}
+    id={msg.id}
+    name={msg.file!.name}
+    size={msg.file!.size}
+    voice={msg.file!.voice}
+    seconds={msg.file!.duration}
+    peaks={msg.file!.peaks}
+    phase={filePhase(msg, uploadingId, clock)}
+    ratio={msg.id === uploadingId ? uploadBar : null}
+    left={fileTimeLeft(msg, clock)}
+    picture={IMAGE_EXTS.has(getFileExt(msg.file!.name))}
+    loading={msg.previewState === 'loading'}
+    preview={msg.preview}
+    load={() => loadVoice(msg)}
+    ondownload={() => downloadChatFile(msg)}
+    onopen={(url) => openLightbox(url, msg.file?.name, msg.file?.size)}
+    onretry={() => retryFile(msg)}
+    onremove={() => removeUnsentFile(msg)}
+  />
+{/snippet}
 
 <div class="chat-container" class:chat-away={blurWhenAway && blurred} class:chat-container--site={!appMode} inert={Boolean(lightbox)} use:keyboardFit={appMode ? null : () => { if (stickToBottom) scrollToBottom(true); }}>
   {#if gate || atDoor}
@@ -7235,8 +7357,9 @@
         ></div>
       {/if}
 
-      <div class="chat-thread" class:chat-thread--drop={dragDepth > 0} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop}>
+      <div class="chat-thread" on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop}>
         <div class="chat-messages-shell">
+        {#if dragDepth > 0}<DropPanel {dict} once={onceEnabled} limits={fileLimits} />{/if}
         <div class="chat-messages" bind:this={messagesEl} on:scroll={updateStickToBottom} use:watchHeight={holdEnd} use:revealSpoilers role="log" aria-live="polite" aria-label={t(dict, 'chat.messagesLabel')} tabindex="0">
       {#if threadEmpty && historyReady && !allGone && !splitShown}
         <EmptyRoom
@@ -7316,72 +7439,8 @@
                   <span class="chat-once-reveal__label">{t(dict, 'chat.onceReveal')}</span>
                 </button>
               {:else}
-              {#if msg.file?.voice && !msg.pending}
-                {@const gone = fileGone(msg)}
-                <ChatVoiceMessage {dict} {appMode} seed={msg.id} seconds={msg.file.duration ?? 0} waveform={msg.file.peaks} {gone} note={gone ? t(dict, 'chat.fileExpired') : fileTimeLeft(msg)} load={() => loadVoice(msg)} />
-              {:else if msg.file && msg.previewState === 'loading'}
-                <div class="chat-preview-skeleton" class:chat-preview-skeleton--text={!IMAGE_EXTS.has(getFileExt(msg.file.name))} aria-busy="true" aria-label={msg.file.name}></div>
-              {:else if msg.file && appMode && msg.previewState === 'ready' && msg.preview?.type === 'image'}
-              {:else if msg.file}
-                {@const gone = !msg.pending && fileGone(msg)}
-                <div class="chat-file" class:chat-file--error={gone}>
-                  <Icon name="file" />
-                  <div class="flex-1 min-w-0">
-                    <span class="chat-file__name">{msg.file.name}</span>
-                    <span class="chat-file__size">
-                      {#if gone}
-                        {t(dict, 'chat.fileExpired')}
-                      {:else if msg.pending}
-                        {msg.file.size < 1048576 ? `${(msg.file.size / 1024).toFixed(1)} KB` : `${(msg.file.size / 1048576).toFixed(1)} MB`} · {t(dict, 'chat.queued')}
-                      {:else}
-                        {msg.file.size < 1048576 ? `${(msg.file.size / 1024).toFixed(1)} KB` : `${(msg.file.size / 1048576).toFixed(1)} MB`} · {fileTimeLeft(msg)}
-                      {/if}
-                    </span>
-                  </div>
-                  {#if !gone && !msg.pending}
-                    <button type="button" class="chat-file__dl" on:click={() => downloadChatFile(msg)} aria-label={t(dict, 'chat.downloadFile')}>
-                      <Icon name="download" />
-                    </button>
-                  {/if}
-                </div>
-              {/if}
-              {#if msg.whiteboard}
-                <div class="chat-whiteboard-card">
-                  <div class="chat-whiteboard-card__icon">
-                    <Icon name="presentation" />
-                  </div>
-                  <div class="chat-whiteboard-card__body">
-                    <p class="chat-whiteboard-card__title">{t(dict, 'chat.whiteboardTitle')}</p>
-                    <p class="chat-whiteboard-card__meta">{t(dict, 'chat.whiteboardStartedBy').replace('{name}', msg.whiteboard.sender)}</p>
-                    <div class="chat-whiteboard-card__actions">
-                      <button type="button" class="chat-whiteboard-card__btn chat-whiteboard-card__btn--primary" on:click={() => openWhiteboardNewTab(msg.whiteboard!)}>
-                        <Icon name="external-link" />
-                        {t(dict, 'chat.whiteboardOpenNewTab')}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              {/if}
-              {#if msg.preview}
-                {#if msg.preview.type === 'image' && msg.preview.url}
-                  {#if appMode}
-                    <button type="button" class="chat-preview-img-btn" on:click={() => openLightbox(msg.preview!.url!, msg.file?.name)} aria-label={t(dict, 'app.lightbox.image')}>
-                      <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" use:pixelReveal style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
-                    </button>
-                  {:else}
-                    <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" use:pixelReveal style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
-                  {/if}
-                {:else if msg.preview.type === 'text' && msg.preview.text}
-                  <div class="chat-preview-text">
-                    <pre class="chat-preview-code">{msg.preview.expanded ? msg.preview.text : msg.preview.text.slice(0, PREVIEW_TEXT_LIMIT)}{!msg.preview.expanded && msg.preview.text.length > PREVIEW_TEXT_LIMIT ? '…' : ''}</pre>
-                    {#if msg.preview.text.length > PREVIEW_TEXT_LIMIT}
-                      <button class="chat-preview-expand" on:click={() => { if (msg.preview) msg.preview.expanded = !msg.preview.expanded; messages = messages; }}>
-                        {msg.preview.expanded ? t(dict, 'chat.previewLess') : t(dict, 'chat.previewMore')}
-                      </button>
-                    {/if}
-                  </div>
-                {/if}
-              {/if}
+              {#if msg.file}{@render fileBody(msg)}{/if}
+              {#if msg.whiteboard}<BoardInvite {dict} {appMode} onopen={() => openWhiteboardNewTab(msg.whiteboard!)} />{/if}
               {#if msg.text}
                 <div class="chat-text chat-md">{@html messageHtml(msg)}</div>
               {/if}
@@ -7412,7 +7471,7 @@
                     <Icon name="clock" />
                     {t(dict, 'chat.queued')}
                   </span>
-                {:else if msg.failed}
+                {:else if msg.failed && !msg.file}
                   <button type="button" class="chat-kmsg-pending chat-kmsg-pending--failed" on:click={() => retryQueued(msg)}>
                     <Icon name="rotate-ccw-clock" />
                     {t(dict, 'chat.tryAgain')}
@@ -7428,6 +7487,7 @@
         </div>
         {:else}
         {@const state = sendState(msg, link === 'on')}
+        {@const ownFoot = Boolean(msg.file && (msg.pending || msg.failed))}
         {@const bare = !msg.replyTo && !msg.file && !msg.whiteboard && !sealedOnce(msg) && messageHtml(msg).startsWith('<span class="chat-jumbo"')}
         <div
           class="chat-row"
@@ -7451,66 +7511,8 @@
               {#if sealedOnce(msg)}
                 <OnceSeal {dict} {locale} seconds={ONCE_CLEAR_MS / 1000} onopen={() => revealOnce(msg)} />
               {:else}
-              {#if msg.file?.voice && !msg.pending}
-                {@const gone = fileGone(msg)}
-                <ChatVoiceMessage {dict} {appMode} seed={msg.id} seconds={msg.file.duration ?? 0} waveform={msg.file.peaks} {gone} note={gone ? t(dict, 'chat.fileExpired') : fileTimeLeft(msg)} load={() => loadVoice(msg)} />
-              {:else if msg.file && msg.previewState === 'loading'}
-                <div class="chat-preview-skeleton" class:chat-preview-skeleton--text={!IMAGE_EXTS.has(getFileExt(msg.file.name))} aria-busy="true" aria-label={msg.file.name}></div>
-              {:else if msg.file && appMode && msg.previewState === 'ready' && msg.preview?.type === 'image'}
-              {:else if msg.file}
-                {@const gone = !msg.pending && fileGone(msg)}
-                <div class="chat-file" class:chat-file--error={gone}>
-                  <Icon name="file" />
-                  <div class="flex-1 min-w-0">
-                    <span class="chat-file__name">{msg.file.name}</span>
-                    <span class="chat-file__size">
-                      {#if gone}
-                        {t(dict, 'chat.fileExpired')}
-                      {:else if msg.pending}
-                        {msg.file.size < 1048576 ? `${(msg.file.size / 1024).toFixed(1)} KB` : `${(msg.file.size / 1048576).toFixed(1)} MB`} · {t(dict, 'chat.queued')}
-                      {:else}
-                        {msg.file.size < 1048576 ? `${(msg.file.size / 1024).toFixed(1)} KB` : `${(msg.file.size / 1048576).toFixed(1)} MB`} · {fileTimeLeft(msg)}
-                      {/if}
-                    </span>
-                  </div>
-                  {#if !gone && !msg.pending}
-                    <button type="button" class="btn-ghost btn-sm btn-icon" on:click={() => downloadChatFile(msg)} aria-label={t(dict, 'chat.downloadFile')} title={t(dict, 'chat.downloadFile')}>
-                      <Icon name="download" />
-                    </button>
-                  {/if}
-                </div>
-              {/if}
-              {#if msg.whiteboard}
-                <div class="chat-whiteboard-card">
-                  <div class="chat-whiteboard-card__icon">
-                    <Icon name="presentation" />
-                  </div>
-                  <div class="chat-whiteboard-card__body">
-                    <p class="chat-whiteboard-card__title">{t(dict, 'chat.whiteboardTitle')}</p>
-                    <p class="chat-whiteboard-card__meta">{t(dict, 'chat.whiteboardStartedBy').replace('{name}', msg.whiteboard.sender)}</p>
-                    <div class="chat-whiteboard-card__actions">
-                      <button type="button" class="btn btn-sm" on:click={() => openWhiteboardNewTab(msg.whiteboard!)}>
-                        <Icon name="external-link" />
-                        {t(dict, 'chat.whiteboardOpenNewTab')}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              {/if}
-              {#if msg.preview}
-                {#if msg.preview.type === 'image' && msg.preview.url}
-                  <img src={msg.preview.url} alt={msg.file?.name || ''} class="chat-preview-img" decoding="async" use:pixelReveal style={msg.preview.width && msg.preview.height ? `aspect-ratio: ${msg.preview.width} / ${msg.preview.height}` : undefined} />
-                {:else if msg.preview.type === 'text' && msg.preview.text}
-                  <div class="chat-preview-text">
-                    <pre class="chat-preview-code" tabindex="0">{msg.preview.expanded ? msg.preview.text : msg.preview.text.slice(0, PREVIEW_TEXT_LIMIT)}{!msg.preview.expanded && msg.preview.text.length > PREVIEW_TEXT_LIMIT ? '…' : ''}</pre>
-                    {#if msg.preview.text.length > PREVIEW_TEXT_LIMIT}
-                      <button type="button" class="btn-ghost btn-sm btn-block chat-preview-more" aria-expanded={msg.preview.expanded} on:click={() => { if (msg.preview) msg.preview.expanded = !msg.preview.expanded; messages = messages; }}>
-                        {msg.preview.expanded ? t(dict, 'chat.previewLess') : t(dict, 'chat.previewMore')}
-                      </button>
-                    {/if}
-                  </div>
-                {/if}
-              {/if}
+              {#if msg.file}{@render fileBody(msg)}{/if}
+              {#if msg.whiteboard}<BoardInvite {dict} {appMode} onopen={() => openWhiteboardNewTab(msg.whiteboard!)} />{/if}
               {#if msg.text}
                 <div class="chat-text chat-md">{@html messageHtml(msg)}</div>
               {/if}
@@ -7541,7 +7543,7 @@
               />
             {/if}
           </div>
-          <div class="chat-row__foot"><MessageFoot {dict} {locale} {state} time={!timed && spot?.end ? msg.time : undefined} once={Boolean(msg.once && msg.mine)} onretry={() => retryQueued(msg)} /></div>
+          <div class="chat-row__foot"><MessageFoot {dict} {locale} state={ownFoot ? 'sent' : state} time={!timed && spot?.end && !ownFoot ? msg.time : undefined} once={Boolean(msg.once && msg.mine)} onretry={() => retryQueued(msg)} /></div>
         </div>
         {/if}
       {/each}
@@ -7577,21 +7579,6 @@
           {/if}
         </div>
 
-        {#if uploading}
-          <div class="chat-upload-progress">
-            {#if appMode}
-              <Progressbar progress={uploadBar} />
-              <span class="chat-upload-line">{uploadLine || t(dict, 'chat.uploading')}</span>
-            {:else}
-              <ProgressPulse
-                title={t(dict, 'chat.uploading')}
-                compact={true}
-                ratio={uploadBar}
-                transferLine={uploadLine}
-              />
-            {/if}
-          </div>
-        {/if}
         {#if fileError}
           <div class={appMode ? 'chat-file-error' : 'status status--error chat-file-error--site'} role="alert">
             <span class="flex-1">{fileError}</span>
@@ -7606,25 +7593,12 @@
             <ChatQuote {dict} {appMode} name={quote.name} color={quote.color} text={quote.text} oncancel={() => { replyTarget = null; inputEl?.focus(); }} />
           </div>
         {/if}
-        {#if scheduledDrafts.length}
-          <div class="chat-schedule-list" aria-live="polite">
-            {#each scheduledDrafts as draft (draft.id)}
-              <div class="chat-schedule-item">
-                <div class="chat-schedule-item__body">
-                  <span class="chat-schedule-item__when">{t(dict, 'chat.scheduleFor').replace('{when}', formatScheduleAt(draft.sendAt, locale, scheduleClock))}</span>
-                  <span class="chat-schedule-item__text">{draft.text}</span>
-                </div>
-                <button type="button" class="btn-ghost btn-sm" on:click={() => cancelScheduled(draft.id)}>{t(dict, 'chat.scheduleCancel')}</button>
-              </div>
-            {/each}
-          </div>
-        {/if}
+        <ScheduledNotes {dict} {locale} drafts={scheduledDrafts} now={scheduleClock} onedit={editScheduled} oncancel={cancelScheduled} />
         {#if !appMode}<ConnectionLine {dict} {link} />{/if}
         <ChatComposer
           {dict}
           {connected}
           {verified}
-          {uploading}
           allowQueue={Boolean(cryptoKey)}
           {appMode}
           bind:inputText
@@ -7636,6 +7610,7 @@
           bind:scheduleMenuOpen
           hasReply={Boolean(replyTarget)}
           schedulePresets={SCHEDULE_PRESETS}
+          {fileLimits}
           onsend={handleSend}
           ontyping={handleTyping}
           onchoosefile={chooseFileUpload}
@@ -7674,7 +7649,9 @@
   </div>
 {/if}
 
-{#if appMode && lightbox}
+{#if !appMode && lightbox}
+  <PictureViewer {dict} url={lightbox.url} name={lightbox.name} size={formatBytes(lightbox.size ?? 0, locale)} from={lightbox.from} away={blurWhenAway && blurred} onsave={saveLightboxImage} onclose={closeLightbox} />
+{:else if lightbox}
   <div
     class="chat-lightbox"
     class:chat-away={blurWhenAway && blurred}
@@ -7809,11 +7786,6 @@
     container-type: inline-size;
     background: var(--field);
   }
-  .chat-preview-more {
-    border-radius: 0;
-    border-top: 1px solid var(--line);
-    background: var(--surface-2);
-  }
   .chat-messages {
     scrollbar-width: auto;
     scrollbar-color: auto;
@@ -7842,7 +7814,6 @@
   @media (hover: hover) and (pointer: fine) {
     .chat-messages::-webkit-scrollbar-thumb:hover { background: var(--muted) padding-box; }
   }
-  .chat-thread--drop { outline: 1px dashed var(--control-line); outline-offset: -6px; border-radius: 8px; }
   .chat-avatar {
     width: 34px; height: 34px; border-radius: 50%;
     display: flex; align-items: center; justify-content: center;
@@ -7978,38 +7949,15 @@
   .chat-row:global([data-erasing]) .chat-text { color: transparent; }
   .chat-bubble--menu { content-visibility: visible; position: relative; z-index: 5; }
   .chat-bubble--highlight { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
-  .chat-reply-bar { padding: 0.4rem 0.75rem 0; }
-  .chat-schedule-list {
-    display: grid;
-    gap: 0.35rem;
-    padding: 0.5rem 0.75rem 0;
-  }
-  .chat-schedule-item {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.45rem 0.65rem;
-    border-radius: 8px;
-    border: 1px solid var(--line-soft);
-    background: var(--surface-2);
-  }
-  .chat-schedule-item__body {
-    flex: 1;
-    min-width: 0;
-    display: grid;
-    gap: 0.1rem;
-  }
-  .chat-schedule-item__when {
-    font-size: 0.75rem;
-    font-weight: 600;
-    color: var(--accent);
-  }
-  .chat-schedule-item__text {
-    font-size: 0.85rem;
-    color: var(--text);
+  .chat-reply-bar { padding: 0.5rem var(--chat-pad) 0; }
+  .chat-emoji-pop {
+    position: fixed;
+    z-index: 60;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    animation: chat-emoji-pop-in var(--duration-menu) var(--ease-out);
+  }
+  @keyframes chat-emoji-pop-in {
+    from { opacity: 0; transform: translateY(4px); }
   }
   .chat-sender-row {
     display: flex;
@@ -8108,166 +8056,9 @@
   }
   .chat-file-error--site {
     align-items: center;
-    margin: 0.5rem 0.75rem 0;
+    margin: 0.5rem var(--chat-pad) 0;
     padding-block: 0.25rem;
     padding-inline-end: 0.25rem;
-  }
-  .chat-upload-line {
-    font-size: 11px;
-    color: var(--muted);
-  }
-  .chat-upload-progress {
-    padding: 0.5rem 0.75rem 0;
-  }
-  .chat-upload-progress :global(.status) {
-    margin: 0;
-  }
-  .chat-preview-skeleton {
-    position: relative;
-    overflow: hidden;
-    width: 100%;
-    max-width: min(300px, 70vw);
-    aspect-ratio: 4 / 3;
-    margin-top: 0.25rem;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--text) 8%, transparent);
-  }
-  .chat-preview-skeleton--text { aspect-ratio: 16 / 5; }
-  .chat-preview-skeleton::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: color-mix(in srgb, var(--text) 10%, transparent);
-    animation: chat-skel-pulse 1.6s var(--ease-move, ease) infinite;
-  }
-  @keyframes chat-skel-pulse {
-    0%, 100% { opacity: 0; }
-    50% { opacity: 1; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .chat-preview-skeleton::after { animation: none; opacity: 0; }
-  }
-  .chat-preview-img {
-    max-width: 100%; max-height: 240px;
-    border-radius: 8px; margin-top: 0.25rem;
-    object-fit: contain;
-  }
-  .chat-preview-text {
-    margin-top: 0.25rem; border-radius: 6px; overflow: hidden;
-    border: 1px solid var(--line);
-  }
-  .chat-preview-code {
-    margin: 0; padding: 0.5rem 0.6rem;
-    font-family: var(--font-mono); font-size: 12px; line-height: 1.5;
-    white-space: pre-wrap; word-break: break-all;
-    color: var(--muted); background: var(--surface-2);
-    max-height: 200px; overflow-y: auto;
-  }
-  .chat-preview-expand {
-    display: block; width: 100%; padding: 0.3rem;
-    font-size: 0.75rem; font-weight: 600; text-align: center;
-    color: var(--accent);
-    background: var(--surface-2);
-    border-top: 1px solid var(--line);
-  }
-  .chat-preview-expand:hover { background: var(--accent-weak); }
-  .chat-file {
-    display: flex; align-items: center; gap: 0.5rem;
-    padding: 0.4rem 0.6rem; margin: 0.25rem 0;
-    border-radius: 8px;
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-    color: var(--accent);
-  }
-  .chat-file--error {
-    border-color: var(--danger);
-    background: color-mix(in srgb, var(--danger) 10%, var(--surface));
-    color: var(--danger);
-    opacity: 0.6;
-  }
-  .chat-file__name {
-    font-size: 13px; font-weight: 600; display: block;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    color: var(--muted);
-  }
-  :global(.dark) .chat-file__name { color: var(--text); }
-  .chat-file__size { font-size: 0.75rem; color: var(--muted); }
-  .chat-file__dl {
-    padding: 0.25rem; border-radius: 6px;
-    color: var(--accent); transition: background-color var(--duration-fast) var(--ease-out);
-  }
-  .chat-file__dl:hover { background: var(--accent-weak); }
-  .chat-whiteboard-card {
-    display: flex;
-    gap: 0.6rem;
-    min-width: min(320px, 72vw);
-    margin: 0.25rem 0;
-    padding: 0.6rem;
-    border-radius: 8px;
-    border: 1px solid var(--accent-line);
-    background: var(--accent-weak);
-  }
-  .chat-whiteboard-card__icon {
-    width: 32px;
-    height: 32px;
-    border-radius: 6px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    color: var(--accent);
-    background: var(--surface);
-  }
-  .chat-whiteboard-card__body {
-    min-width: 0;
-    flex: 1;
-  }
-  .chat-whiteboard-card__title {
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--text);
-  }
-  .chat-whiteboard-card__meta {
-    margin-top: 1px;
-    font-size: 0.75rem;
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .chat-whiteboard-card__actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin-top: 0.55rem;
-  }
-  .chat-whiteboard-card__btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    min-height: 32px;
-    padding: 0 0.65rem;
-    border-radius: 6px;
-    font-size: 0.75rem;
-    font-weight: 700;
-    color: var(--text);
-    background: var(--surface);
-    border: 1px solid var(--line);
-  }
-  .chat-whiteboard-card__btn:hover {
-    color: var(--accent-strong);
-    border-color: var(--accent-line);
-    background: var(--surface-2);
-  }
-  .chat-whiteboard-card__btn--primary {
-    color: var(--on-accent);
-    background: var(--accent);
-    border-color: var(--accent);
-  }
-  .chat-whiteboard-card__btn--primary:hover {
-    color: var(--on-accent);
-    background: var(--accent-strong);
-    border-color: var(--accent-strong);
   }
   .chat-kmsg-actions__btn {
     display: grid;

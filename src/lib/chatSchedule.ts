@@ -34,12 +34,10 @@ export function validSendAt(sendAt: number, now = Date.now()): boolean {
   return delta >= SCHEDULE_MIN_AHEAD_MS && delta <= SCHEDULE_MAX_AHEAD_MS;
 }
 
+/** The clock says when a message leaves, and a date only when that is not today or tonight. */
 export function formatScheduleAt(sendAt: number, locale: string, now = Date.now()): string {
-  const delta = sendAt - now;
-  if (delta < 60_000) return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(Math.max(1, Math.round(delta / 1000)), 'second');
-  if (delta < 60 * 60_000) return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(Math.round(delta / 60_000), 'minute');
-  if (delta < 24 * 60 * 60_000) return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(Math.round(delta / 3_600_000), 'hour');
-  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(sendAt);
+  const near = sendAt - now < 24 * 60 * 60_000;
+  return new Intl.DateTimeFormat(locale, near ? { timeStyle: 'short' } : { dateStyle: 'medium', timeStyle: 'short' }).format(sendAt);
 }
 
 export function scheduleStorageKey(roomId: string, channel: string): string {

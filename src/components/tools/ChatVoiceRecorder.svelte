@@ -1,31 +1,30 @@
 <script lang="ts">
   import { haptic } from '../../lib/haptics';
   import { hapticTap } from '../../lib/hapticTap';
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { t } from '../../lib/t';
   import Icon from '../Icon.svelte';
   import { MAX_VOICE_SECONDS, VoiceRecorder, formatClock, type VoiceRecording } from '../../lib/voiceMessage';
 
   const WAVE_BARS = 44;
 
-  let { dict, disabled = false, appMode = false, recording = $bindable(false), onrecorded, onerror }: {
+  /** Draws only while it records. The composer has the one button that starts it, and sends what was said. */
+  let { dict, appMode = false, recording = $bindable(false), supported = $bindable(false), onrecorded, onerror, onend }: {
     dict: Record<string, string>;
-    disabled?: boolean;
     appMode?: boolean;
     recording?: boolean;
+    supported?: boolean;
     onrecorded: (recording: VoiceRecording) => void;
     onerror: (message: string) => void;
+    onend: () => void;
   } = $props();
 
-  let supported = $state(false);
-  let starting = $state(false);
+  let starting = false;
   let elapsed = $state(0);
   let recorder: VoiceRecorder | null = null;
   let ticker: ReturnType<typeof setInterval> | undefined;
   let meterTimer: ReturnType<typeof setInterval> | undefined;
   let levels = $state<number[]>(Array(WAVE_BARS).fill(0));
-  let stopEl: HTMLButtonElement | undefined = $state();
-  let micEl: HTMLButtonElement | undefined = $state();
 
   onMount(() => {
     supported = VoiceRecorder.supported();
@@ -37,8 +36,8 @@
     recorder?.cancel();
   });
 
-  async function start() {
-    if (recording || starting || disabled) return;
+  export async function start() {
+    if (recording || starting) return;
     starting = true;
     if (appMode) haptic('medium');
     const next = new VoiceRecorder(() => void stop(), true);
@@ -56,75 +55,53 @@
     ticker = setInterval(() => { elapsed = (recorder?.elapsedMs ?? 0) / 1000; }, 250);
     levels = Array(WAVE_BARS).fill(0);
     meterTimer = setInterval(() => { levels = [...levels.slice(1), recorder?.level ?? 0]; }, 70);
-    await tick();
-    stopEl?.focus();
   }
 
-  async function stop() {
+  export async function stop() {
     const current = recorder;
     if (!current) return;
     recorder = null;
     clearInterval(ticker);
     clearInterval(meterTimer);
     recording = false;
+    onend();
     const result = await current.stop();
-    await tick();
-    micEl?.focus();
     if (result) onrecorded(result);
     else onerror(t(dict, 'chat.voiceFailed'));
   }
 
-  async function cancel() {
+  function cancel() {
     recorder?.cancel();
     recorder = null;
     if (appMode) haptic('warning');
     clearInterval(ticker);
     clearInterval(meterTimer);
     recording = false;
-    await tick();
-    micEl?.focus();
+    onend();
   }
 </script>
 
-{#if supported}
-  {#if recording && appMode}
-    <button type="button" class="voice-rec-app__cancel" use:hapticTap={'warning'} onclick={cancel} aria-label={t(dict, 'chat.voiceCancel')} title={t(dict, 'chat.voiceCancel')}>
-      <Icon name="trash" size={20} />
-    </button>
-    <div class="voice-rec-app" role="status" aria-label={t(dict, 'chat.voiceRecording')}>
-      <span class="voice-rec-app__dot" aria-hidden="true"></span>
-      <span class="voice-rec-app__time">{formatClock(elapsed)}</span>
-      <span class="voice-rec-app__wave" aria-hidden="true">
-        {#each levels as level, i (i)}
-          <span style:height="{Math.round(14 + Math.min(1, level) * 86)}%"></span>
-        {/each}
-      </span>
-    </div>
-    <button type="button" class="voice-rec-app__send" bind:this={stopEl} onclick={stop} aria-label={t(dict, 'chat.send')} title={t(dict, 'chat.send')}>
-      <Icon name="arrow-up" size={20} />
-    </button>
-  {:else if recording}
-    <div class="input voice-rec" role="status">
-      <span class="voice-rec__dot" aria-hidden="true"></span>
-      <span class="sr-only">{t(dict, 'chat.voiceRecording')}</span>
-      <span class="voice-rec__time" role="timer" aria-live="off">{formatClock(elapsed)} / {formatClock(MAX_VOICE_SECONDS)}</span>
-      <span class="voice-rec__wave" aria-hidden="true">
-        {#each levels as level, i (i)}
-          <span style:height="{Math.round(14 + Math.min(1, level) * 86)}%"></span>
-        {/each}
-      </span>
-    </div>
-    <button type="button" class="btn-ghost btn-icon" onclick={cancel} aria-label={t(dict, 'chat.voiceCancel')} title={t(dict, 'chat.voiceCancel')}>
-      <Icon name="trash" />
-    </button>
-    <button type="button" class="btn btn-icon" bind:this={stopEl} onclick={stop} aria-label={t(dict, 'chat.voiceStop')} title={t(dict, 'chat.voiceStop')}>
-      <Icon name="send" size={20} />
-    </button>
-  {:else}
-    <button type="button" class={appMode ? 'voice-rec-app__mic' : 'btn-ghost btn-icon'} use:hapticTap={'medium'} bind:this={micEl} onclick={start} disabled={disabled || starting} aria-label={t(dict, 'chat.voiceRecord')} title={t(dict, 'chat.voiceRecord')}>
-      <Icon name="mic" size={20} />
-    </button>
-  {/if}
+{#if recording}
+  <button
+    type="button"
+    class={appMode ? 'voice-rec-app__cancel' : 'btn-ghost btn-icon voice-rec__cancel'}
+    use:hapticTap={'warning'}
+    onclick={cancel}
+    aria-label={t(dict, 'chat.voiceCancel')}
+    title={t(dict, 'chat.voiceCancel')}
+  >
+    <Icon name="trash" size={20} />
+  </button>
+  <div class={appMode ? 'voice-rec-app' : 'input voice-rec'} role="status">
+    <span class={appMode ? 'voice-rec-app__dot' : 'voice-rec__dot'} aria-hidden="true"></span>
+    <span class="sr-only">{t(dict, 'chat.voiceRecording')}</span>
+    <span class={appMode ? 'voice-rec-app__time' : 'voice-rec__time'} role="timer" aria-live="off">{formatClock(elapsed)}{#if !appMode}<span class="voice-rec__max">{` / ${formatClock(MAX_VOICE_SECONDS)}`}</span>{/if}</span>
+    <span class={appMode ? 'voice-rec-app__wave' : 'voice-rec__wave'} aria-hidden="true">
+      {#each levels as level, i (i)}
+        <span style:height="{Math.round(14 + Math.min(1, level) * 86)}%"></span>
+      {/each}
+    </span>
+  </div>
 {/if}
 
 <style>
@@ -136,6 +113,7 @@
     width: auto;
     font-size: 0.875rem;
   }
+  .voice-rec__cancel { --btn-fg: var(--danger); }
   .voice-rec__dot {
     flex: none;
     width: 0.5rem;
@@ -146,9 +124,14 @@
   }
   .voice-rec__time {
     flex: none;
+    font-family: var(--font-mono);
     color: var(--text);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+  }
+  .voice-rec__max {
+    white-space: pre;
+    color: var(--muted);
   }
   .voice-rec__wave {
     flex: 1;
@@ -156,14 +139,14 @@
     height: 1.25rem;
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 2px;
     overflow: hidden;
   }
   .voice-rec__wave > span {
     flex: 0 0 2px;
     min-height: 2px;
-    border-radius: 1px;
-    background: var(--muted);
+    background: var(--accent);
   }
   @keyframes voice-pulse {
     50% { opacity: 0.35; }

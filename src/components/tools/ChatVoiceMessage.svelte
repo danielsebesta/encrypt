@@ -146,10 +146,14 @@
   {/if}
 {/snippet}
 
+{#snippet speed()}
+  <button type="button" class={appMode ? 'voice-msg__rate' : 'btn-link btn-sm voice-msg__rate'} onclick={cycleRate} disabled={gone} aria-label={`${t(dict, 'chat.voiceSpeed')} ${rate}×`} title={t(dict, 'chat.voiceSpeed')}>{rate}×</button>
+{/snippet}
+
 <div class="voice-msg" class:voice-msg--gone={gone} class:voice-msg--app={appMode}>
   <button
     type="button"
-    class={appMode ? 'voice-msg__play' : 'btn-secondary btn-sm btn-icon'}
+    class={appMode ? 'voice-msg__play' : 'btn-secondary btn-icon'}
     onclick={toggle}
     disabled={gone || (appMode && loading)}
     aria-busy={!appMode && loading ? 'true' : undefined}
@@ -181,15 +185,11 @@
     </div>
     <span class="voice-msg__meta">
       <span class="voice-msg__time">{playing || position ? formatClock(position) : formatClock(total)}</span>
-      <span class="voice-msg__note"><span class="voice-msg__sep" aria-hidden="true">· </span>{failed ? t(dict, 'chat.voiceUnavailable') : note}</span>
-      {#if !appMode}
-        <button type="button" class="btn-link btn-sm voice-msg__rate" onclick={cycleRate} disabled={gone} aria-label={`${t(dict, 'chat.voiceSpeed')} ${rate}×`} title={t(dict, 'chat.voiceSpeed')}>{rate}×</button>
-      {/if}
+      <span class="voice-msg__note">{failed ? t(dict, 'chat.voiceUnavailable') : note}</span>
+      {#if !appMode}{@render speed()}{/if}
     </span>
   </div>
-  {#if appMode && url}
-    <button type="button" class="voice-msg__rate" onclick={cycleRate} aria-label={`${t(dict, 'app.voice.speed')} ${rate}×`} title={t(dict, 'app.voice.speed')}>{rate}×</button>
-  {/if}
+  {#if appMode && url}{@render speed()}{/if}
   <audio
     bind:this={audio}
     preload="none"
@@ -216,53 +216,39 @@
   .voice-msg {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
-    min-width: min(15rem, 60vw);
-    margin: 0.25rem 0;
-  }
-  .voice-msg__play {
-    display: grid;
-    place-items: center;
-    width: 2.25rem;
-    height: 2.25rem;
-    flex-shrink: 0;
-    border-radius: 50%;
-    background: var(--accent);
-    color: var(--on-accent);
-  }
-  .voice-msg__play:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
+    gap: 0.75rem;
+    min-width: 0;
   }
   .voice-msg__body {
     flex: 1;
     min-width: 0;
     display: grid;
-    gap: 0.15rem;
+    gap: 0.25rem;
   }
   .voice-msg__meta {
     display: flex;
-    gap: 0.3rem;
+    align-items: center;
+    gap: 0.75rem;
     font-size: 0.75rem;
-    color: var(--muted);
+    line-height: 1rem;
     white-space: nowrap;
+  }
+  .voice-msg__time {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .voice-msg__note {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .voice-msg__time {
-    font-variant-numeric: tabular-nums;
-  }
+
+  /* On the site every colour comes from the text of the bubble, whichever bubble that is. */
   .voice-msg:not(.voice-msg--app) {
-    --voice-on: var(--accent);
-    container-type: inline-size;
-    align-items: flex-start;
-    gap: 0.5rem;
-    width: 16rem;
-    min-width: 0;
+    width: 17rem;
     max-width: 100%;
-  }
-  .voice-msg:not(.voice-msg--app) .voice-msg__body {
-    gap: 0.25rem;
+    padding-block: 0.25rem 0.375rem;
   }
   .voice-msg:not(.voice-msg--app) .voice-msg__wave {
     display: flex;
@@ -270,7 +256,7 @@
     justify-content: space-between;
     gap: 1px;
     height: 2rem;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     cursor: pointer;
     touch-action: none;
   }
@@ -279,68 +265,39 @@
     min-width: 1px;
     max-width: 3px;
     min-height: 3px;
-    border-radius: 1px;
     background: currentColor;
     opacity: 0.35;
-    transition: opacity var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+    transition: opacity var(--duration-fast) var(--ease-out);
   }
-  .voice-msg:not(.voice-msg--app) .voice-msg__wave > span.voice-msg__tick--on {
-    background: var(--voice-on);
-    opacity: 1;
-  }
-  .voice-msg:not(.voice-msg--app) .voice-msg__meta {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas: "time note rate";
-    align-items: center;
-    column-gap: 0.5rem;
-    overflow: visible;
-    line-height: 1rem;
-  }
-  .voice-msg:not(.voice-msg--app) .voice-msg__time {
-    grid-area: time;
-  }
-  .voice-msg:not(.voice-msg--app) .voice-msg__note {
-    grid-area: note;
-  }
-  .voice-msg:not(.voice-msg--app) .voice-msg__sep {
-    display: none;
-  }
-  @container (max-width: 15rem) {
-    .voice-msg:not(.voice-msg--app) .voice-msg__meta {
-      grid-template-areas: "time . rate" "note note note";
-    }
-    .voice-msg:not(.voice-msg--app) .voice-msg__note {
-      white-space: normal;
-    }
-  }
-  .voice-msg__time {
-    flex: none;
-  }
-  .voice-msg__note {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .voice-msg:not(.voice-msg--app) .voice-msg__wave > span.voice-msg__tick--on { opacity: 1; }
+  .voice-msg:not(.voice-msg--app) :is(.voice-msg__time, .voice-msg__note) {
+    font-family: var(--font-mono);
+    color: color-mix(in srgb, currentColor 78%, transparent);
   }
   .voice-msg:not(.voice-msg--app) .voice-msg__rate {
-    grid-area: rate;
+    --btn-fg: currentColor;
+    flex: none;
     min-width: 2rem;
     min-height: 1.5rem;
+    margin-block: -0.25rem;
     padding: 0 0.25rem;
+    font-family: var(--font-mono);
     font-size: 0.75rem;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
+    color: inherit;
+  }
+  @media (pointer: coarse) {
+    .voice-msg:not(.voice-msg--app) .voice-msg__rate::after {
+      content: "";
+      position: absolute;
+      inset: -10px -6px;
+    }
   }
   .voice-msg--gone:not(.voice-msg--app) .voice-msg__wave {
     cursor: not-allowed;
     opacity: 0.5;
   }
   @media (forced-colors: active) {
-    .voice-msg:not(.voice-msg--app) .voice-msg__wave > span {
-      background: CanvasText;
-    }
-    .voice-msg:not(.voice-msg--app) .voice-msg__wave > span.voice-msg__tick--on {
-      background: Highlight;
-    }
+    .voice-msg:not(.voice-msg--app) .voice-msg__wave > span { background: CanvasText; }
+    .voice-msg:not(.voice-msg--app) .voice-msg__wave > span.voice-msg__tick--on { background: Highlight; }
   }
 </style>
