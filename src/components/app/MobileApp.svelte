@@ -214,7 +214,7 @@
     return new Set(rooms.filter((room) => room.kind !== 'whiteboard' && loadNotifyPref(localStorage, room.roomId)).map((room) => room.roomId));
   });
   let actionsAnchor = $state<HTMLElement | null>(null);
-  let roomConn = $state<'connected' | 'connecting' | 'loading' | 'offline'>('connected');
+  let roomConn = $state<'connected' | 'connecting' | 'loading' | 'offline' | 'asking'>('connected');
   let roomCall = $state<(() => void) | undefined>(undefined);
   let roomHangup = $state<(() => void) | undefined>(undefined);
   let callRoom = $state<{ id: string; label: string } | null>(null);
@@ -2626,7 +2626,7 @@
         <button
           type="button"
           class="app-conn-status"
-          class:app-conn-status--idle={roomConn === 'connected' && !roomSealed}
+          class:app-conn-status--idle={roomConn === 'asking' || (roomConn === 'connected' && !roomSealed)}
           onclick={() => {
             if (roomConn === 'connecting') roomReconnect?.();
           }}

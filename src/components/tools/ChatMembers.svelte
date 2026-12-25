@@ -135,7 +135,7 @@
           {#if member.safety}<SafetyGrid groups={member.safety.split(' ')} {dict} onconfirm={() => { ticked[member.pk] = true; }} />{/if}
           <div class="form-actions">
             <button type="button" class="{secondary} text-danger" disabled={!member.safety} onclick={() => mismatch(member.pk)}>{t(dict, 'chat.verifyMismatch')}</button>
-            <button type="button" class={ticked[member.pk] || appMode ? primary : secondary} disabled={!member.safety} onclick={() => match(member)}>{t(dict, 'chat.verifyMatch')}</button>
+            <button type="button" class={ticked[member.pk] ? primary : secondary} disabled={!member.safety} onclick={() => match(member)}>{t(dict, 'chat.verifyMatch')}</button>
           </div>
         {/if}
         {#if member.code && state !== 'danger'}

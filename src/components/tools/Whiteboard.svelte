@@ -66,7 +66,7 @@
   export let onForgotten: (() => void) | undefined = undefined;
   export let onRoomSaved: (() => void) | undefined = undefined;
   export let onClearRequest: ((doClear: () => void, text: string) => void) | undefined = undefined;
-  export let onConnStatus: ((status: 'connected' | 'connecting' | 'loading' | 'offline') => void) | undefined = undefined;
+  export let onConnStatus: ((status: 'connected' | 'connecting' | 'loading' | 'offline' | 'asking') => void) | undefined = undefined;
   export let onHaptic: ((type: 'light' | 'medium' | 'success' | 'warning') => void) | undefined = undefined;
   export let requestReconnect = () => {};
   export let requestInvite = () => {};
@@ -260,11 +260,13 @@
   function reportConn() {
     const st = netOffline
       ? 'offline'
-      : connected || needsPassword
-        ? 'connected'
-        : (cryptoKey && !verifying)
-          ? 'connecting'
-          : 'loading';
+      : needsPassword
+        ? 'asking'
+        : connected
+          ? 'connected'
+          : (cryptoKey && !verifying)
+            ? 'connecting'
+            : 'loading';
     if (st !== lastConnStatus) { lastConnStatus = st; onConnStatus?.(st); }
   }
   $: if (connected !== undefined || netOffline !== undefined || cryptoKey || needsPassword || verifying) reportConn();
