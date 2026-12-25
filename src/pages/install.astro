@@ -7,12 +7,8 @@ import { getTranslations, pickDict, t, type Locale } from '../lib/i18n';
 
 const locale = (Astro.currentLocale ?? 'en') as Locale;
 const dict = getTranslations(locale);
-const guideDict = pickDict(dict, ['install.guide', 'common.copy', 'common.copied', 'common.working', 'common.uploadChallenge.retry']);
+const guideDict = pickDict(dict, ['install.guide', 'install.ios', 'install.android', 'install.manual', 'common.copied', 'common.working', 'common.uploadChallenge.retry']);
 const perks = [['fingerprint-pattern', 1], ['bookmark', 2], ['share', 3], ['download', 4]] as const;
-const platforms = [
-  { id: 'install-ios', icon: 'apple', prefix: 'install.ios' },
-  { id: 'install-android', icon: 'android', prefix: 'install.android' },
-] as const;
 
 export const prerender = true;
 ---
@@ -35,24 +31,7 @@ export const prerender = true;
       <AppShowcase class="install-hero__showcase" />
     </header>
 
-    <InstallGuide client:load dict={guideDict} appHref="/app" />
-
-    <section class="install-manual" aria-labelledby="install-manual-title">
-      <h2 id="install-manual-title" class="section-title">{t(dict, 'install.manual.title')}</h2>
-      <div class="install-guides">
-        {platforms.map(({ id, icon, prefix }) => (
-          <section class="install-guide panel" aria-labelledby={id}>
-            <h3 id={id} class="install-guide__title">
-              <span class="icon-tile"><Icon name={icon} size={20} /></span>
-              {t(dict, `${prefix}.title`)}
-            </h3>
-            <ol class="install-steps">
-              {[1, 2, 3].map((n) => <li>{t(dict, `${prefix}.${n}`)}</li>)}
-            </ol>
-          </section>
-        ))}
-      </div>
-    </section>
+    <div class="install-ways"><InstallGuide client:load dict={guideDict} appHref="/app" /></div>
 
     <nav class="install-more" aria-label={t(dict, 'install.more')}>
       <a href="/share" class="btn-secondary"><Icon name="lock" />{t(dict, 'install.cta.share')}</a>

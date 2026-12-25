@@ -1,61 +1,19 @@
 ---
+import Icon from '../components/Icon.astro';
 import Layout from '../layouts/Layout.astro';
+import LinkedText from '../components/LinkedText.astro';
 import { getTranslations, t, type Locale } from '../lib/i18n';
-import { REPO_URL } from '../lib/repo';
 
 const locale = (Astro.currentLocale ?? 'en') as Locale;
 const dict = getTranslations(locale);
 
-const links: Record<string, { href: string; key: string; external?: boolean }> = {
-  license: {
-    href: 'https://github.com/tabler/tabler-icons/blob/main/LICENSE',
-    key: 'licenses.link.license',
-    external: true,
-  },
-  source: {
-    href: 'https://github.com/tabler/tabler-icons',
-    key: 'licenses.link.source',
-    external: true,
-  },
-  fontsSans: {
-    href: 'https://github.com/joshpuckett/allo',
-    key: 'licenses.link.fontsSans',
-    external: true,
-  },
-  fontsMono: {
-    href: 'https://github.com/eigilnikolajsen/commit-mono',
-    key: 'licenses.link.fontsMono',
-    external: true,
-  },
-  oflSans: {
-    href: '/fonts/OFL-allo.txt',
-    key: 'licenses.link.oflSans',
-  },
-  oflMono: {
-    href: '/fonts/OFL-commit-mono.txt',
-    key: 'licenses.link.oflMono',
-  },
-  fontsApp: {
-    href: 'https://github.com/googlefonts/roboto-flex',
-    key: 'licenses.link.fontsApp',
-    external: true,
-  },
-  oflApp: {
-    href: '/fonts/OFL-roboto-flex.txt',
-    key: 'licenses.link.oflApp',
-  },
-  repo: {
-    href: REPO_URL,
-    key: 'licenses.link.repo',
-    external: true,
-  },
-};
-
-const sections = [
-  { id: 'icons', title: 'licenses.icons.title', body: 'licenses.icons.body' },
-  { id: 'fonts', title: 'licenses.fonts.title', body: 'licenses.fonts.body' },
-  { id: 'dependencies', title: 'licenses.deps.title', body: 'licenses.deps.body' },
-] as const;
+const OFL = 'OFL 1.1';
+const fonts = [
+  { name: 'Allo', by: '© 2026 Josh Puckett, © 2016 The Inter Project Authors', href: 'https://github.com/joshpuckett/allo', license: '/fonts/OFL-allo.txt', face: 'font-sans' },
+  { name: 'Commit Mono', by: '© 2023 Commit Mono authors', href: 'https://github.com/eigilnikolajsen/commit-mono', license: '/fonts/OFL-commit-mono.txt', face: 'font-mono' },
+  { name: 'Roboto Flex', by: '© 2017 The Roboto Flex Project Authors', href: 'https://github.com/googlefonts/roboto-flex', license: '/fonts/OFL-roboto-flex.txt', face: 'credit-roboto' },
+];
+const samples = ['lock', 'key', 'message-circle', 'users', 'fingerprint-pattern'] as const;
 ---
 
 <Layout
@@ -68,23 +26,55 @@ const sections = [
       <p class="page-lead">{t(dict, 'licenses.lead')}</p>
     </header>
 
-    {sections.map((section) => (
-      <section id={section.id} class="sec-block">
-        <h2>{t(dict, section.title)}</h2>
-        <p>
-          {t(dict, section.body).split(/(\{[a-zA-Z]+\})/).filter((part) => part.length > 0).map((part) => {
-            const name = part.match(/^\{([a-zA-Z]+)\}$/)?.[1];
-            const link = name ? links[name] : undefined;
-            if (!link) return part;
-            const label = t(dict, link.key);
-            return link.external ? (
-              <a href={link.href} class="link" target="_blank" rel="noopener noreferrer">{label}</a>
-            ) : (
-              <a href={link.href} class="link">{label}</a>
-            );
-          })}
-        </p>
-      </section>
-    ))}
+    <section id="icons" class="sec-block">
+      <h2>{t(dict, 'licenses.icons.title')}</h2>
+      <div class="sec-block__text">
+        <ul class="article-credits">
+          <li>
+            <a href="https://github.com/tabler/tabler-icons" class="article-credits__name" target="_blank" rel="noopener noreferrer">Tabler Icons</a>
+            <span class="article-credits__sample">{samples.map((name) => <Icon name={name} size={20} />)}</span>
+            <span class="article-credits__by">Paweł Kuna</span>
+            <a href="https://github.com/tabler/tabler-icons/blob/main/LICENSE" class="link article-credits__license" target="_blank" rel="noopener noreferrer">MIT</a>
+          </li>
+        </ul>
+        <p><LinkedText text={t(dict, 'licenses.icons.note')} /></p>
+      </div>
+    </section>
+
+    <section id="fonts" class="sec-block">
+      <h2>{t(dict, 'licenses.fonts.title')}</h2>
+      <div class="sec-block__text">
+        <ul class="article-credits">
+          {fonts.map(({ name, by, href, license, face }) => (
+            <li>
+              <a href={href} class:list={['article-credits__name', face]} target="_blank" rel="noopener noreferrer">{name}</a>
+              <span class="article-credits__by">{by}</span>
+              <a href={license} class="link article-credits__license" aria-label={`${OFL}, ${name}`}>{OFL}</a>
+            </li>
+          ))}
+        </ul>
+        <p>{t(dict, 'licenses.fonts.note')}</p>
+      </div>
+    </section>
+
+    <section id="dependencies" class="sec-block">
+      <h2>{t(dict, 'licenses.deps.title')}</h2>
+      <div class="sec-block__text">
+        <p><LinkedText text={t(dict, 'licenses.deps.note')} /></p>
+      </div>
+    </section>
   </article>
 </Layout>
+
+<style>
+  @font-face {
+    font-display: swap;
+    font-family: 'Roboto Flex';
+    font-weight: 400 700;
+    src: url('/fonts/roboto-flex-latin.woff2') format('woff2');
+  }
+
+  .credit-roboto {
+    font-family: 'Roboto Flex', sans-serif;
+  }
+</style>

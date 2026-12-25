@@ -8,9 +8,10 @@ interface Props {
 const parts = linkedParts(Astro.props.text);
 ---
 
-{parts.map(({ text, href }) => {
-  if (!href) return text;
+{parts.map(({ text, href, code }) => {
+  const label = code ? <code class="article-code">{text}</code> : text;
+  if (!href) return label;
   return href.startsWith('https:')
-    ? <a href={href} class="link" target="_blank" rel="noopener noreferrer">{text}</a>
-    : <a href={href} class="link">{text}</a>;
+    ? <a href={href} class="link" target="_blank" rel="noopener noreferrer">{label}</a>
+    : <a href={href} class="link">{label}</a>;
 })}

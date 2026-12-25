@@ -117,7 +117,7 @@ const YOU = {
 /** Here "you" is two people doing something together, or everybody in the room. */
 const SEVERAL = new Set([
   'chat.about.8', 'chat.start.stay', 'chat.safetyNumberHint', 'whiteboard.safetyNumberHint', 'chat.pageSubtitle', 'landing.paths.whiteboard.text', 'whiteboard.meta.createDescription',
-  'whiteboard.pageSubtitle', 'security.recipients.p4', 'keys.me.cardHint', 'keys.about.3', 'home.features.chat.2',
+  'whiteboard.pageSubtitle', 'security.recipients.p4', 'keys.me.cardHint', 'keys.about.4', 'home.features.chat.2',
 ]);
 
 test('Czech and Slovak speak to one person as a friend', () => {

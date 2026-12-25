@@ -15,11 +15,20 @@ export const prerender = true;
       <h1 class="page-title">{t(dict, 'changelog.h1')}</h1>
       <p class="page-lead">{t(dict, 'changelog.lead')}</p>
     </header>
-    {CHANGELOG.map(({ date, id }) => (
+    {CHANGELOG.map(({ date, id, href }) => (
       <section id={id} class="sec-block">
-        <time class="hint" datetime={date}>{formatChangeDate(date, locale)}</time>
-        <h2>{t(dict, `changelog.${id}.title`)}</h2>
-        <p>{t(dict, `changelog.${id}.text`)}</p>
+        <time class="article-date" datetime={date}>{formatChangeDate(date, locale)}</time>
+        <div class="sec-block__text">
+          <h2>{t(dict, `changelog.${id}.title`)}</h2>
+          <p>{t(dict, `changelog.${id}.text`)}</p>
+          {href && (
+            <p>
+              {href.startsWith('https:')
+                ? <a href={href} class="link" target="_blank" rel="noopener noreferrer">{t(dict, `changelog.${id}.link`)}</a>
+                : <a href={href} class="link">{t(dict, `changelog.${id}.link`)}</a>}
+            </p>
+          )}
+        </div>
       </section>
     ))}
   </article>

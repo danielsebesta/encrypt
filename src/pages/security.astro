@@ -2,6 +2,8 @@
 import Disclosure from '../components/ui/Disclosure.svelte';
 import Layout from '../layouts/Layout.astro';
 import Icon from '../components/Icon.astro';
+import LinkedText from '../components/LinkedText.astro';
+import MorphIcon from '../components/ui/MorphIcon.svelte';
 import type { IconName } from '../lib/iconManifest';
 import { getTranslations, t, type Locale } from '../lib/i18n';
 
@@ -45,11 +47,9 @@ const sections: Section[] = [
   { id: 'disclosure', title: 'security.disclosure.title', lead: 'security.disclosure.text' },
 ];
 
-const glance: { n: number; icon: IconName }[] = [
-  { n: 1, icon: 'user-x' },
-  { n: 2, icon: 'lock' },
-  { n: 3, icon: 'key' },
-  { n: 4, icon: 'database-x' },
+const ledger: { id: 'sees' | 'never'; icon: IconName }[] = [
+  { id: 'sees', icon: 'eye' },
+  { id: 'never', icon: 'eye-off' },
 ];
 
 const sentences = (key: string) => t(dict, key).split(/(?<=[.!?])\s+(?=\p{Lu})/u);
@@ -66,44 +66,106 @@ const sentences = (key: string) => t(dict, key).split(/(?<=[.!?])\s+(?=\p{Lu})/u
       <p class="page-lead">{t(dict, 'security.subtitle')}</p>
     </header>
 
-    <ul class="sec-glance">
-      {glance.map((g) => (
-        <li class="sec-glance__item panel">
-          <span class="sec-glance__icon" aria-hidden="true">
-            <Icon name={g.icon} size={20} />
-          </span>
-          {t(dict, `security.glance.${g.n}`)}
-        </li>
-      ))}
-    </ul>
-
-    <nav class="sec-toc panel" aria-label={t(dict, 'security.toc')}>
-      <p class="sec-toc__title">{t(dict, 'security.toc')}</p>
-      <ol>
-        {sections.map((s) => <li><a href={`#${s.id}`}>{t(dict, s.title)}</a></li>)}
-      </ol>
-    </nav>
-
-    {sections.map((s) => {
-      const storage = s.id === 'storage' ? sentences(s.lead!) : null;
-      return (
-        <section id={s.id} class="sec-block">
-          <h2>{t(dict, s.title)}</h2>
-          {storage ? (
-            <ul>{storage.map((line) => <li>{line}</li>)}</ul>
-          ) : (
-            s.lead && <p>{t(dict, s.lead)}</p>
-          )}
-          {s.list && <ul>{s.list.map((li) => <li>{t(dict, li)}</li>)}</ul>}
-          {s.more && (
-            <Disclosure title={t(dict, 'security.details')}>
-              {s.more.map((p) => <p>{t(dict, p)}</p>)}
-            </Disclosure>
-          )}
+    <div class="sec-ledger">
+      {ledger.map(({ id, icon }) => (
+        <section class="sec-ledger__side panel" aria-labelledby={`ledger-${id}`}>
+          <h2 id={`ledger-${id}`} class="sec-ledger__title"><Icon name={icon} size={20} />{t(dict, `security.${id}.title`)}</h2>
+          <ul class="sec-ledger__list">
+            {[1, 2, 3, 4].map((n) => <li>{t(dict, `security.${id}.${n}`)}</li>)}
+          </ul>
         </section>
-      );
-    })}
+      ))}
+    </div>
 
-    <p class="sec-note">{t(dict, 'security.nonLegal.text')}</p>
+    <div class="sec-guide">
+      <Disclosure title={t(dict, 'security.toc')} class="sec-toc-fold">
+        <ol class="sec-toc">
+          {sections.map((s) => <li><a href={`#${s.id}`}>{t(dict, s.title)}</a></li>)}
+        </ol>
+      </Disclosure>
+
+      <nav class="sec-toc-side" aria-labelledby="toc-title">
+        <p id="toc-title" class="sec-toc__title">{t(dict, 'security.toc')}</p>
+        <ol class="sec-toc" data-toc>
+          {sections.map((s) => <li><a href={`#${s.id}`}>{t(dict, s.title)}</a></li>)}
+        </ol>
+      </nav>
+
+      <div class="sec-body">
+        {sections.map((s) => {
+          const list = s.id === 'storage' ? sentences(s.lead!) : s.list?.map((key) => t(dict, key));
+          return (
+            <section id={s.id} class="sec-block sec-block--stacked">
+              <h2>
+                {t(dict, s.title)}
+                <a href={`#${s.id}`} class="btn-ghost btn-sm btn-icon sec-copy" aria-label={t(dict, 'security.copyLink')} title={t(dict, 'security.copyLink')} data-copy-section><MorphIcon name="link" done={false} /></a>
+              </h2>
+              <div class="sec-block__text">
+                {list ? (
+                  <ul>{list.map((line) => <li><LinkedText text={line} /></li>)}</ul>
+                ) : (
+                  <p><LinkedText text={t(dict, s.lead!)} /></p>
+                )}
+                {s.more && (
+                  <Disclosure title={t(dict, `security.more.${s.id}`)}>
+                    {s.more.map((p) => <p><LinkedText text={t(dict, p)} /></p>)}
+                  </Disclosure>
+                )}
+              </div>
+            </section>
+          );
+        })}
+        <p class="sec-note">{t(dict, 'security.nonLegal.text')}</p>
+      </div>
+    </div>
+    <span class="sr-only" role="status" data-copy-status data-done={t(dict, 'common.copied')}></span>
   </article>
 </Layout>
+
+<script>
+  import { copyText } from '../lib/clipboard';
+
+  const status = document.querySelector<HTMLElement>('[data-copy-status]');
+  document.querySelectorAll<HTMLAnchorElement>('[data-copy-section]').forEach((link) => {
+    const icon = link.querySelector('.morph');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    link.addEventListener('click', async (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      history.replaceState(history.state, '', link.hash);
+      if (!(await copyText(link.href))) return;
+      icon?.classList.add('morph--done');
+      if (status) status.textContent = status.dataset.done ?? '';
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        icon?.classList.remove('morph--done');
+        if (status) status.textContent = '';
+      }, 1500);
+    });
+  });
+
+  const toc = document.querySelector<HTMLElement>('[data-toc]');
+  const links = [...(toc?.querySelectorAll('a') ?? [])];
+  const targets = links.map((link) => document.getElementById(link.hash.slice(1)));
+  let queued = false;
+
+  /** The reading line runs from the top of the window to its bottom, so the last short sections get their turn too. */
+  function mark() {
+    queued = false;
+    if (!toc?.offsetParent) return;
+    const end = document.documentElement.scrollHeight - innerHeight;
+    const line = 96 + (end > 0 ? Math.min(1, scrollY / end) : 0) * (innerHeight - 96);
+    let at = -1;
+    targets.forEach((target, i) => { if (target && target.getBoundingClientRect().top <= line) at = i; });
+    links.forEach((link, i) => (i === at ? link.setAttribute('aria-current', 'location') : link.removeAttribute('aria-current')));
+    toc.toggleAttribute('data-marked', at >= 0);
+    if (at >= 0) {
+      toc.style.setProperty('--at', `${links[at].offsetTop}px`);
+      toc.style.setProperty('--tall', `${links[at].offsetHeight}px`);
+    }
+  }
+  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(mark); } };
+  addEventListener('scroll', queue, { passive: true });
+  addEventListener('resize', queue);
+  document.fonts.ready.then(mark);
+</script>

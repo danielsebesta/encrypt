@@ -10,7 +10,6 @@ interface Props {
 const { code } = Astro.props;
 const locale = (Astro.currentLocale ?? 'en') as Locale;
 const dict = getTranslations(locale);
-const homeHref = '/';
 ---
 
 <Layout title={t(dict, `${code}.meta.title`)} description={t(dict, `${code}.meta.description`)} robots="noindex, follow" mainClass="grid content-center">
@@ -18,9 +17,19 @@ const homeHref = '/';
     <p class="error-code">{code}</p>
     <h1 class="page-title">{t(dict, `${code}.h1`)}</h1>
     <p class="page-lead mx-auto">{t(dict, `${code}.text`)}</p>
-    <div class="actions mt-8 justify-center">
-      <a href={homeHref} class="btn">{t(dict, `${code}.ctaPrimary`)}</a>
-      <a href={`${REPO_URL}/issues`} target="_blank" rel="noopener noreferrer" class="btn-secondary">{t(dict, `${code}.ctaSecondary`)}</a>
+    <div class="error-actions">
+      {code === '500' && <a href="" class="btn" data-reload>{t(dict, '500.ctaRetry')}</a>}
+      <a href="/" class={code === '500' ? 'btn-secondary' : 'btn'}>{t(dict, `${code}.ctaPrimary`)}</a>
+      {code === '404' && <a href="/u" class="btn-secondary">{t(dict, '404.ctaOpen')}</a>}
     </div>
+    <a href={`${REPO_URL}/issues`} target="_blank" rel="noopener noreferrer" class="btn-link error-report">{t(dict, `${code}.ctaSecondary`)}</a>
   </div>
 </Layout>
+
+<script>
+  // Following the link would drop what stands after the # sign, and with it the key of a share or a room.
+  document.querySelector('[data-reload]')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    location.reload();
+  });
+</script>

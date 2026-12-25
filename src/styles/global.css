@@ -1572,12 +1572,40 @@ html.dark {
         }
     }
 
+    .modal.about-modal {
+        --modal-w: 39rem;
+    }
+
     .about-list {
         @apply grid gap-1 pb-5;
     }
 
-    .about-list p {
-        @apply mb-3 text-base leading-relaxed text-muted;
+    .about-short {
+        @apply m-0 grid list-none p-0 text-base text-text;
+    }
+
+    .about-short li + li {
+        @apply border-t border-line-soft;
+    }
+
+    .about-short li {
+        @apply py-3;
+    }
+
+    .about-short li:first-child {
+        @apply pt-1;
+    }
+
+    .about-details {
+        @apply m-0 border-t border-line pt-5 pb-1 text-sm font-semibold text-text;
+    }
+
+    .about-list .more__body {
+        @apply gap-3 pb-4;
+    }
+
+    .about-list .more__body p {
+        @apply m-0 text-base leading-relaxed text-text;
     }
 
     .page-title {
@@ -3406,21 +3434,6 @@ html.dark {
         }
     }
 
-    .steps {
-        @apply grid list-none gap-3 p-0 text-sm leading-5 text-muted;
-        counter-reset: step;
-    }
-
-    .steps li {
-        @apply flex items-start gap-3;
-        counter-increment: step;
-    }
-
-    .steps li::before {
-        content: counter(step, decimal-leading-zero);
-        @apply w-6 shrink-0 font-mono text-xs font-medium text-muted;
-    }
-
     .passphrase {
         @apply flex items-start rounded-md border border-control-line bg-field pr-[3px];
         container-type: inline-size;
@@ -4157,6 +4170,16 @@ html.dark {
         @apply block;
     }
 
+    /* The wrapper of the island is no box of its own. */
+    .install-ways,
+    .install-ways > astro-island {
+        @apply grid grid-cols-[minmax(0,1fr)] gap-6;
+    }
+
+    .install-ways > astro-island > .install-manual {
+        @apply mt-6;
+    }
+
     .install-manual {
         @apply grid gap-4;
     }
@@ -4267,8 +4290,7 @@ html.dark {
     }
 
     @media (pointer: coarse) {
-        .site-footer__legal a,
-        .sec-toc a {
+        .site-footer__legal a {
             @apply min-h-11;
         }
     }
@@ -4408,26 +4430,6 @@ html.dark {
         @apply m-0 text-2xl font-semibold text-text;
         letter-spacing: -0.02em;
         text-wrap: balance;
-    }
-
-    .home-limits {
-        @apply grid gap-6 md:gap-8;
-    }
-
-    .home-limits__list {
-        @apply m-0 grid gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-3;
-    }
-
-    .home-limits dt .icon {
-        @apply shrink-0 text-accent;
-    }
-
-    .home-limits dt {
-        @apply flex items-center gap-3 font-semibold text-text;
-    }
-
-    .home-limits dd {
-        @apply mt-1 ml-0 text-base leading-relaxed text-muted;
     }
 
     .home-tools {
@@ -4674,15 +4676,19 @@ html.dark {
     }
 
     .install-now__ready {
-        @apply m-0 text-base text-text;
+        @apply grid gap-2 sm:justify-items-start;
     }
 
-    .install-now__body {
-        @apply grid items-start gap-6 sm:grid-cols-[minmax(0,1fr)_auto];
+    .install-now__text {
+        @apply m-0 mt-1 text-base text-muted;
+    }
+
+    .install-now--qr {
+        @apply grid-cols-[auto_minmax(0,1fr)] items-center gap-6;
     }
 
     .install-now__qr {
-        @apply size-36 shrink-0 overflow-hidden rounded-md border border-line bg-white p-1;
+        @apply size-40 shrink-0 overflow-hidden rounded-md border border-line bg-white p-1;
     }
 
     .install-now__qr svg {
@@ -4927,86 +4933,235 @@ html.dark {
         @apply text-accent-strong underline;
     }
 
-    .article section {
-        @apply mt-8;
+    /* Heading at the left, text at the right, both edges of the page in use: 15 + 3 + 36 rem. */
+    .sec-block {
+        @apply mt-8 grid scroll-mt-6 grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-3 border-t border-line pt-6;
     }
 
     .article h2 {
-        @apply text-lg font-semibold text-text;
+        @apply m-0 text-xl font-semibold text-text;
+        text-wrap: balance;
     }
 
-    .article p,
-    .article ul {
-        @apply mt-3 max-w-[70ch] text-base leading-relaxed text-muted;
+    .sec-block__text {
+        @apply m-0 grid max-w-[36rem] min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-3 text-base leading-relaxed text-text;
     }
 
-    .article ul {
-        @apply list-disc pl-5;
+    .sec-block__text ul,
+    ul.sec-block__text {
+        @apply grid list-disc gap-2 pl-5;
     }
 
-    .article li + li {
-        @apply mt-2;
+    .sec-block__text li::marker {
+        color: var(--muted);
     }
 
-    .sec-glance,
-    .article ul.sec-glance {
-        @apply mt-6 grid list-none gap-3 p-0 sm:grid-cols-2 lg:grid-cols-4;
-        max-width: none;
+    @media (min-width: 768px) {
+        .sec-block:not(.sec-block--stacked) {
+            @apply items-baseline;
+            grid-template-columns: 15rem minmax(0, 1fr);
+        }
     }
 
-    .sec-glance__item {
-        @apply flex items-center gap-3 text-sm font-semibold text-text;
-        margin-top: 0 !important;
+    .article-date {
+        @apply font-mono text-sm text-muted;
     }
 
-    .sec-glance__icon {
-        @apply flex shrink-0 items-center justify-center text-muted;
+    .article-code {
+        white-space: nowrap;
+    }
+
+    .article-credits.article-credits {
+        @apply m-0 grid list-none gap-0 p-0;
+    }
+
+    .article-credits li {
+        @apply grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 border-b border-line-soft py-3;
+    }
+
+    .article-credits li:first-child {
+        @apply pt-0;
+    }
+
+    .article-credits__name {
+        @apply justify-self-start text-xl font-medium text-text underline;
+        text-decoration-color: var(--control-line);
+        text-underline-offset: 0.2em;
+        transition: text-decoration-color var(--tint-out) var(--ease-out);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .article-credits__name:hover {
+            text-decoration-color: var(--text);
+        }
+    }
+
+    .article-credits__name:active {
+        color: var(--accent-strong);
+    }
+
+    .article-credits__sample {
+        @apply flex gap-3 self-center text-muted;
+    }
+
+    .article-credits__by {
+        @apply col-start-1 text-sm text-muted;
+    }
+
+    .article-credits__license {
+        @apply col-start-2 justify-self-end font-mono text-sm;
+    }
+
+    .about-limits {
+        @apply gap-x-8 gap-y-6 sm:grid-cols-2;
+    }
+
+    .about-limits dt {
+        @apply font-semibold;
+    }
+
+    .about-limits dd {
+        @apply mt-1 ml-0 text-muted;
+    }
+
+    .sec-ledger {
+        @apply grid gap-3 md:grid-cols-2 md:gap-x-6;
+    }
+
+    .sec-ledger__side {
+        @apply grid content-start gap-y-0;
+    }
+
+    .sec-ledger__title.sec-ledger__title {
+        @apply flex items-center gap-2 pb-3 text-lg;
+    }
+
+    .sec-ledger__title .icon {
+        @apply shrink-0 text-muted;
+    }
+
+    .sec-ledger__list {
+        @apply m-0 grid list-none p-0 text-base text-text;
+    }
+
+    .sec-ledger__list li {
+        @apply border-t border-line-soft py-3;
+    }
+
+    .sec-ledger__list li:last-child {
+        @apply pb-0;
+    }
+
+    /* The rows of both lists share their lines. */
+    @media (min-width: 768px) {
+        .sec-ledger {
+            grid-template-rows: repeat(5, auto);
+        }
+
+        .sec-ledger__side,
+        .sec-ledger__list {
+            grid-row: span 5;
+            grid-template-rows: subgrid;
+        }
+
+        .sec-ledger__list {
+            grid-row: span 4;
+        }
+    }
+
+    .sec-guide {
+        @apply mt-8 grid grid-cols-[minmax(0,1fr)] gap-x-12 md:mt-12;
+    }
+
+    .sec-body > .sec-block:first-child {
+        @apply md:mt-0 md:border-t-0 md:pt-0;
     }
 
     .sec-toc {
-        @apply mt-6;
-    }
-
-    .sec-toc__title {
-        @apply mt-0 text-sm font-semibold text-text;
-    }
-
-    .sec-toc ol {
-        @apply mt-2 grid list-none gap-x-6 gap-y-1 p-0 text-sm sm:grid-cols-2;
-        counter-reset: sec;
-        max-width: none;
-    }
-
-    .sec-toc li {
-        counter-increment: sec;
-        margin-top: 0 !important;
+        @apply relative m-0 grid list-none p-0;
     }
 
     .sec-toc a {
-        @apply grid min-h-8 grid-cols-[1.75rem_minmax(0,1fr)] content-center items-baseline py-1 text-muted hover:text-accent-strong hover:underline;
+        @apply flex min-h-9 items-center py-1.5 text-sm text-muted no-underline hover:text-text;
+        transition: color var(--tint-out) var(--ease-out);
     }
 
-    .sec-toc a::before {
-        content: counter(sec) ".";
-        @apply font-mono text-xs text-muted;
+    .sec-toc a[aria-current] {
+        @apply text-text;
     }
 
-    .article .sec-block {
-        @apply mt-0 scroll-mt-20 border-t border-line pt-6;
-        margin-top: 2rem;
+    @media (pointer: coarse) {
+        .sec-toc a {
+            @apply min-h-11;
+        }
     }
 
-    .sec-block .more {
-        @apply mt-3;
+    .sec-toc-side {
+        display: none;
     }
 
-    .sec-block .more__body p {
-        @apply mt-0;
+    @media (min-width: 768px) {
+        .sec-guide {
+            grid-template-columns: 15rem minmax(0, 1fr);
+        }
+
+        .sec-toc-fold {
+            display: none;
+        }
+
+        .sec-toc-side {
+            @apply sticky top-6 block self-start overflow-y-auto;
+            max-height: calc(100dvh - 3rem);
+        }
+
+        .sec-toc__title {
+            @apply m-0 mb-2 text-sm font-semibold text-text;
+        }
+
+        .sec-toc-side .sec-toc {
+            @apply border-l border-line;
+        }
+
+        .sec-toc-side a {
+            @apply pl-4;
+            outline-offset: -2px;
+        }
+
+        .sec-toc-side .sec-toc::before {
+            content: "";
+            @apply absolute top-0 left-0 w-0.5 bg-accent;
+            height: var(--tall, 0);
+            margin-left: -1px;
+            opacity: 0;
+            transform: translateY(var(--at, 0));
+            transition: transform var(--duration-base) var(--ease-move), opacity var(--duration-fast) var(--ease-out);
+        }
+
+        .sec-toc-side .sec-toc[data-marked]::before {
+            opacity: 1;
+        }
+    }
+
+    .sec-copy {
+        @apply -my-1 ml-1 align-middle no-underline;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .sec-copy:not(:focus-visible, :has(.morph--done)) {
+            opacity: 0;
+        }
+
+        .sec-block h2:hover .sec-copy {
+            opacity: 1;
+        }
+    }
+
+    .sec-copy .morph--done {
+        @apply text-accent;
     }
 
     .sec-note {
-        @apply border-t border-line-soft pt-6 text-sm;
-        margin-top: 2rem !important;
+        @apply mt-8 max-w-[36rem] border-t border-line pt-6 text-sm text-muted;
     }
 
     .choice-list {
@@ -5557,5 +5712,13 @@ html.dark {
 
     .error-code {
         @apply mb-2 font-mono text-base text-muted;
+    }
+
+    .error-actions {
+        @apply mx-auto mt-8 grid w-fit gap-3 sm:flex sm:flex-wrap sm:justify-center;
+    }
+
+    .error-report {
+        @apply mt-4;
     }
 }

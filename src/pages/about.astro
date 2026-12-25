@@ -17,15 +17,19 @@ export const prerender = true;
     </header>
     <section id="what" class="sec-block">
       <h2>{t(dict, 'about.what.title')}</h2>
-      <p><LinkedText text={t(dict, 'about.what.body')} /></p>
+      <div class="sec-block__text">
+        <p><LinkedText text={t(dict, 'about.what.body')} /></p>
+      </div>
     </section>
     <section id="check" class="sec-block">
       <h2>{t(dict, 'about.check.title')}</h2>
-      <p><LinkedText text={t(dict, 'about.check.body')} /></p>
+      <div class="sec-block__text">
+        <p><LinkedText text={t(dict, 'about.check.body')} /></p>
+      </div>
     </section>
-    <section id="limits" class="sec-block home-limits">
+    <section id="limits" class="sec-block">
       <h2>{t(dict, 'home.limits.title')}</h2>
-      <dl class="home-limits__list">
+      <dl class="sec-block__text about-limits">
         {[1, 2, 3, 4, 5, 6].map((n) => (
           <div>
             <dt>{t(dict, `home.limits.${n}.title`)}</dt>
@@ -36,13 +40,15 @@ export const prerender = true;
     </section>
     <section id="help" class="sec-block">
       <h2>{t(dict, 'about.help.title')}</h2>
-      <ul>
+      <ul class="sec-block__text">
         {[1, 2, 3, 4].map((n) => <li><LinkedText text={t(dict, `about.help.${n}`)} /></li>)}
       </ul>
     </section>
     <section id="thanks" class="sec-block">
       <h2>{t(dict, 'about.thanks.title')}</h2>
-      <p><LinkedText text={t(dict, 'about.thanks.body')} /></p>
+      <div class="sec-block__text">
+        <p><LinkedText text={t(dict, 'about.thanks.body')} /></p>
+      </div>
     </section>
   </article>
 </Layout>

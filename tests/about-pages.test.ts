@@ -26,7 +26,51 @@ test('changes run from newest to oldest and are described in every locale', () =
   assert.deepEqual(dates, [...dates].sort().reverse());
   for (const locale of LOCALES) {
     const copy = dict(locale);
-    for (const { id } of CHANGELOG) assert.ok(copy[`changelog.${id}.title`] && copy[`changelog.${id}.text`], `${locale} ${id}`);
+    for (const { id, href } of CHANGELOG) {
+      assert.ok(copy[`changelog.${id}.title`] && copy[`changelog.${id}.text`], `${locale} ${id}`);
+      assert.equal(Boolean(copy[`changelog.${id}.link`]), Boolean(href), `${locale} ${id} link`);
+    }
   }
   assert.equal(formatChangeDate('2026-11-28', 'en'), 'November 28, 2026');
+});
+
+test('code words, folders of the source and mail addresses in reading texts', () => {
+  assert.deepEqual(linkedParts('Set `ec-lang` or mail security@encrypt.click.'), [
+    { text: 'Set ' },
+    { text: 'ec-lang', href: undefined, code: true },
+    { text: ' or mail ' },
+    { text: 'security@encrypt.click', href: 'mailto:security@encrypt.click' },
+    { text: '.' },
+  ]);
+  assert.match(linkedParts('`workers/shortener`')[0].href ?? '', /^https:\/\/github\.com\/.+\/workers\/shortener$/);
+  for (const locale of LOCALES) {
+    for (const [key, text] of Object.entries(dict(locale))) {
+      if (/^(security|licenses)\./.test(key)) assert.equal((text.match(/`/g) ?? []).length % 2, 0, `${locale} ${key}`);
+    }
+  }
+});
+
+test('every "How it works" opens with a short answer, in every locale', () => {
+  const prefixes = Object.keys(dict('en')).filter((key) => key.endsWith('.about.1')).map((key) => key.slice(0, -2));
+  assert.ok(prefixes.length >= 8);
+  for (const locale of LOCALES) {
+    const copy = dict(locale);
+    for (const prefix of prefixes) {
+      const short = Object.keys(copy).filter((key) => key.startsWith(`${prefix}.short.`));
+      assert.ok(short.length >= 3 && short.length <= 4, `${locale} ${prefix}`);
+      for (const key of short) assert.ok(copy[key].length <= 130, `${locale} ${key}: ${copy[key].length}`);
+    }
+  }
+});
+
+test('what the server sees and never gets stands on the security page as two lists of the same length', () => {
+  for (const locale of LOCALES) {
+    const copy = dict(locale);
+    for (const side of ['sees', 'never']) for (const n of ['title', 1, 2, 3, 4]) assert.ok(copy[`security.${side}.${n}`], `${locale} ${side} ${n}`);
+  }
+});
+
+test('the type of a reading page does not leak into its lead, its lists and its notes', () => {
+  const css = readFileSync(new URL('../src/styles/global.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /\.article (?:p|ul|section)\b/);
 });

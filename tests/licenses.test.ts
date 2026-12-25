@@ -11,10 +11,13 @@ const LICENSES_KEYS = [
   'licenses.lead',
   'licenses.icons.title',
   'licenses.icons.body',
+  'licenses.icons.note',
   'licenses.fonts.title',
   'licenses.fonts.body',
+  'licenses.fonts.note',
   'licenses.deps.title',
   'licenses.deps.body',
+  'licenses.deps.note',
   'licenses.link.license',
   'licenses.link.source',
   'licenses.link.fontsSans',
@@ -50,4 +53,13 @@ test('the icon credit names Paweł Kuna and links the license in every locale', 
     assert.match(credits, /\{license\}/, locale);
     assert.equal(dict(locale)['licenses.link.license'], 'MIT', locale);
   }
+});
+
+test('every font on the page has its own row with the license file that ships', () => {
+  const page = readFileSync(new URL('../src/pages/licenses.astro', import.meta.url), 'utf8');
+  for (const [name, holder, file] of [['Allo', 'Josh Puckett', 'OFL-allo.txt'], ['Commit Mono', 'Commit Mono authors', 'OFL-commit-mono.txt'], ['Roboto Flex', 'The Roboto Flex Project Authors', 'OFL-roboto-flex.txt']]) {
+    assert.match(page, new RegExp(`name: '${name}', by: '[^']*${holder}[^']*'[^}]*'/fonts/${file}'`));
+    assert.ok(readFileSync(new URL(`../public/fonts/${file}`, import.meta.url), 'utf8').includes('SIL OPEN FONT LICENSE'), file);
+  }
+  assert.match(page, /Paweł Kuna/);
 });

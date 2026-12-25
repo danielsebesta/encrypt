@@ -8,10 +8,12 @@ interface Props {
 }
 
 const { dict, prefix } = Astro.props;
+const short: string[] = [];
+for (let n = 1; dict[`${prefix}.about.short.${n}`]; n++) short.push(dict[`${prefix}.about.short.${n}`]);
 const sections: { title: string; body: string }[] = [];
 for (let n = 1; dict[`${prefix}.about.${n}`]; n++) {
   sections.push({ title: dict[`${prefix}.about.${n}.title`] ?? t(dict, 'tools.about.title'), body: dict[`${prefix}.about.${n}`] });
 }
 ---
 
-{sections.length > 0 && <AboutModal client:idle dict={pickDict(dict, ['tools.about'], ['common.close'])} sections={sections} />}
+{sections.length > 0 && <AboutModal client:idle dict={pickDict(dict, ['tools.about'], ['common.close'])} short={short} sections={sections} />}
