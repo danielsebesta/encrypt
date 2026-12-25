@@ -12,6 +12,8 @@
     members: BoardMember[];
     /** By public key, empty until they are worked out. */
     codes: Record<string, { code: string; safety: string }>;
+    /** Public keys of the members who are on the board right now. */
+    online: string[];
     ontrust: (pk: string) => void;
     onclose: () => void;
   }

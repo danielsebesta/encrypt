@@ -1118,10 +1118,13 @@
     recipients={resultRecipients}
     bind:separate={sendSeparately}
     {sealFrom}
+    name={files.length > 1 ? `${files.length} ${t(dict, 'tools.shareForm.confirm.files')}` : files[0]?.name ?? ''}
+    size={payloadSize}
     facts={{ expires: resultExpires, burn: resultBurn, unlock: resultUnlock, stored: resultHasTemporaryUpload, deadMan }}
     drop={{ url: dropUrl, name: dropName }}
     shorten={{ available: !!shortenableUrl, busy: shortening, failed: shortenFailed }}
     onshorten={shortenLink}
+    onreset={reset}
   />
 {/snippet}
 

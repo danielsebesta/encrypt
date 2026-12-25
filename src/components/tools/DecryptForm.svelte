@@ -66,6 +66,7 @@
   let openedFileName = '';
   let openedFileUrl = '';
   let openedFileMime = '';
+  let openedFileSize = 0;
   let openedCodeHtml = '';
   let openedCodeLanguage = '';
   let openedCsvRows: string[][] = [];
@@ -438,6 +439,7 @@
     openedText = '';
     openedFileName = '';
     openedFileMime = '';
+    openedFileSize = 0;
     openedCodeHtml = '';
     openedCodeLanguage = '';
     openedCsvRows = [];
@@ -1130,6 +1132,7 @@
 
   function presentFile(bytes: Uint8Array, name: string) {
     openedFileName = name;
+    openedFileSize = bytes.byteLength;
     const mime = mimeFromName(name);
     openedFileMime = mime;
     previewType = detectPreview(mime, name);
@@ -1411,7 +1414,8 @@
     {dict}
     sender={senderChecked ? openedSender : undefined}
     text={openedText}
-    file={openedFileName ? { name: openedFileName, url: openedFileUrl } : null}
+    file={openedFileName ? { name: openedFileName, url: openedFileUrl, size: openedFileSize } : null}
+    facts={shareLink ? { expires: shareLink.expires, burn: !!shareLink.burn, unlock: unlockTime } : null}
     preview={{
       type: previewType,
       truncated: previewTruncated,
@@ -1421,5 +1425,6 @@
     }}
     bind:env={openedEnvEntries}
     ondownload={downloadFile}
+    onanother={() => { resetReceiveState(); backToPick(); }}
   />
 </div>

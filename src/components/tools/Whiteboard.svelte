@@ -2291,6 +2291,7 @@
         me={{ name: identity.name, alias, code: myKeyCode }}
         members={memberList.map((m) => ({ ...m }))}
         codes={memberCodes}
+        online={onlineUsers.map((u) => u.pk)}
         ontrust={trustMember}
         onclose={togglePeople}
       />

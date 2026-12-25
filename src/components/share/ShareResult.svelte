@@ -18,10 +18,16 @@
     separate: boolean;
     /** What was sealed: the message, or the name of the first file. */
     sealFrom: string;
+    /** The file, or how many of them. Empty for a message. */
+    name: string;
+    /** Bytes before sealing. */
+    size: number;
     facts: { expires?: number; burn: boolean; unlock?: number; stored: boolean; deadMan: boolean };
     drop: { url: string; name: string };
     shorten: { available: boolean; busy: boolean; failed: boolean };
     onshorten: () => void;
+    /** Back to an empty form. */
+    onreset: () => void;
   }
 
   let { dict, locale, appMode = false, urls, password, recipients, separate = $bindable(), sealFrom, facts, drop, shorten, onshorten }: Props = $props();

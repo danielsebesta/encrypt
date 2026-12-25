@@ -13,7 +13,9 @@
     sender: { card: Card; print: string; contact: Contact | null; own: boolean } | null | undefined;
     /** The message, or with a file the text of its preview. */
     text: string;
-    file: { name: string; url: string } | null;
+    file: { name: string; url: string; size: number } | null;
+    /** What the link said about itself; `null` for a file or picture opened without a link. */
+    facts: { expires?: number; burn: boolean; unlock?: number } | null;
     preview: {
       type: 'none' | 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'code' | 'csv' | 'zip' | 'env';
       truncated: boolean;
@@ -24,6 +26,8 @@
     };
     env: { key: string; value: string; visible: boolean; isComment: boolean }[];
     ondownload: () => void;
+    /** Forgets this share and goes back to the choice of link, file and picture. */
+    onanother: () => void;
   }
 
   let { dict, sender, text, file, preview, env = $bindable(), ondownload }: Props = $props();
