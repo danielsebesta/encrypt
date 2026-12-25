@@ -2328,9 +2328,9 @@ html[data-app-platform] ::selection {
     font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--app-label);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.25;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
 }
 .app-sheet-bar__btn,
 .app-invite-sheet .invite-card__head .app-icon-btn {
