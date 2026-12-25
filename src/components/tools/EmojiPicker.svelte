@@ -591,11 +591,11 @@
     --ep-text: var(--text);
     --ep-muted: var(--muted);
     --ep-line: var(--line);
-    --ep-hover: var(--surface-2);
-    --ep-press: color-mix(in srgb, var(--surface-2), var(--text) 8%);
+    --ep-hover: var(--hover);
+    --ep-press: var(--press);
     --ep-accent: var(--accent);
     --ep-emoji: 1.5rem;
-    --ep-radius: 0.5rem;
+    --ep-radius: var(--radius-md);
   }
 
   .ep--ios {
@@ -608,7 +608,7 @@
     --ep-press: var(--app-fill-2);
     --ep-accent: var(--app-tint);
     --ep-emoji: 2rem;
-    --ep-radius: 8px;
+    --ep-radius: var(--ios-shape-sm);
     font-family: var(--font-sans);
   }
 
@@ -622,7 +622,7 @@
     --ep-press: color-mix(in srgb, var(--app-label) 12%, transparent);
     --ep-accent: var(--app-tint);
     --ep-emoji: 1.875rem;
-    --ep-radius: 6px;
+    --ep-radius: var(--md-shape-sm);
     font-family: var(--font-sans);
   }
 
@@ -697,8 +697,8 @@
   .ep--ios .ep__input {
     height: 2.25rem;
     padding: 0 2rem 0 2.0625rem;
-    border-radius: 8px;
-    font-size: 1.0625rem;
+    border-radius: var(--ios-shape-sm);
+    font-size: var(--app-type-headline);
     letter-spacing: -0.01em;
   }
 
@@ -709,7 +709,7 @@
   .ep--material .ep__input {
     height: 3rem;
     padding: 0 3rem 0 3.25rem;
-    border-radius: 8px;
+    border-radius: var(--md-shape-full);
   }
 
   .ep--material .ep__search-icon {
@@ -734,11 +734,6 @@
   .ep__end {
     position: absolute;
     right: 0.25rem;
-  }
-
-  .ep--material .ep__clear:hover {
-    background: var(--ep-hover);
-    color: var(--ep-text);
   }
 
   .ep--ios .ep__clear {
@@ -782,10 +777,6 @@
 
   .ep__tone-toggle[aria-expanded="true"] {
     background: var(--ep-hover);
-  }
-
-  .ep--material .ep__tone-toggle:hover {
-    background: color-mix(in srgb, var(--app-label) 8%, var(--ep-field));
   }
 
   .ep__dot {
@@ -901,7 +892,6 @@
     height: 2px;
     width: min(1.5rem, 70%);
     translate: -50% 0;
-    border-radius: 2px 2px 0 0;
     background: var(--ep-accent);
   }
 
@@ -931,7 +921,7 @@
     content: "";
     position: absolute;
     inset: 0.25rem 0;
-    border-radius: 6px;
+    border-radius: var(--ep-radius);
     background: transparent;
     transition: background-color var(--duration-fast) var(--ease-out);
   }
@@ -943,7 +933,6 @@
   .ep--material .ep__tab[aria-current="true"]::after {
     bottom: 0;
     height: 3px;
-    border-radius: 3px 3px 0 0;
   }
 
   .ep--ios .ep__tabs {
@@ -967,7 +956,7 @@
     width: 2rem;
     height: 2rem;
     translate: -50% -50%;
-    border-radius: 6px;
+    border-radius: var(--ep-radius);
     background: transparent;
   }
 
@@ -1007,7 +996,7 @@
     color: var(--ep-muted);
     font-family: var(--font-sans);
     font-size: 0.75rem;
-    font-weight: 700;
+    font-weight: 500;
     line-height: 1.25rem;
     white-space: nowrap;
     overflow: hidden;
@@ -1082,7 +1071,16 @@
     justify-self: center;
   }
 
-  @media (hover: hover) {
+  @media (hover: hover) and (pointer: fine) {
+    .ep--material .ep__clear:hover {
+      background: var(--ep-hover);
+      color: var(--ep-text);
+    }
+
+    .ep--material .ep__tone-toggle:hover {
+      background: color-mix(in srgb, var(--app-label) 8%, var(--ep-field));
+    }
+
     .ep__cell:hover {
       background: var(--ep-hover);
     }
@@ -1116,7 +1114,7 @@
     padding: 1.5rem 1rem;
     text-align: center;
     color: var(--ep-muted);
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
   }
 
   .ep__skeleton-head,
@@ -1124,7 +1122,7 @@
     position: relative;
     overflow: hidden;
     display: block;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: var(--ep-hover);
   }
   .ep__skeleton-head {
@@ -1144,7 +1142,7 @@
     inset: 0;
     background: color-mix(in srgb, currentColor 12%, transparent);
     color: var(--ep-muted);
-    animation: ep-skel-pulse 1.6s ease infinite;
+    animation: ep-skel-pulse var(--duration-shimmer) var(--ease-move) infinite;
   }
   @keyframes ep-skel-pulse {
     0%, 100% { opacity: 0; }
