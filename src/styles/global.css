@@ -392,8 +392,25 @@ html.dark {
         --btn-fg: var(--text);
     }
 
-    :is(.link, .site-footer a, .sec-toc a):active {
+    :is(.link, .sec-toc a):active {
         color: var(--text);
+    }
+
+    .site-footer a:active {
+        color: var(--accent-strong);
+    }
+
+    .site-footer a:has(img):active {
+        transform: scale(0.985);
+    }
+
+    .check:active > input:not(:disabled, :checked, [role="switch"]) {
+        border-color: var(--text);
+        background-color: var(--press);
+    }
+
+    .check:active > input:not(:disabled):is(:checked, [role="switch"]) {
+        transform: scale(0.94);
     }
 
     :is(.btn-secondary, .btn-ghost):is([aria-pressed="true"], [aria-checked="true"]) {
