@@ -1427,28 +1427,84 @@
 :root[data-app-platform="ios"] .app-row-menu .k-list-item button {
     font-size: var(--app-type-headline);
 }
-:root[data-app-platform="ios"] .app-upload-wrapper .label {
-    font-size: var(--app-type-headline);
-    font-weight: 600;
-    color: var(--app-label-2);
-    padding-inline: 1rem;
-}
-:root[data-app-platform="ios"] .app-upload-wrapper :is(.input, .dropzone) {
-    background: var(--app-surface);
-    border-radius: var(--ios-shape-md);
-}
 :root[data-app-platform="ios"] .app-upload-wrapper {
     --field: var(--app-surface);
 }
-:root[data-app-platform="ios"] .app-upload-wrapper .passphrase .input {
-    background: transparent;
+:root[data-app-platform="ios"] .app-upload-wrapper .composer {
+    border-radius: var(--ios-shape-xl);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .composer__text {
+    min-height: 9rem;
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card {
+    background: var(--app-surface);
+    border-radius: var(--ios-shape-xl);
+    padding-inline: 1rem;
+    --field: var(--app-fill);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card > * + * {
+    border-top: 0.5px solid var(--app-separator);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card .share-row {
+    border-bottom: 0;
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card :is(.share-row > summary, .check--switch) {
+    min-height: 52px;
+    font-size: var(--app-type-headline);
+    font-weight: 400;
+    color: var(--app-label);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card .passphrase {
+    background: var(--app-fill);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card .choice {
+    border-color: var(--app-separator);
+    border-radius: var(--ios-shape-md);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card .check__hint {
+    font-size: var(--app-type-subhead);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card .more__value {
+    font-size: var(--app-type-subhead);
+    color: var(--app-label-2);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card input[role="switch"] {
+    width: 51px;
+    height: 31px;
+    border: 0;
+    border-radius: var(--app-shape-full);
+    background: radial-gradient(circle at 15.5px 50%, white 0 13.5px, transparent 14px) 0 0 / auto var(--app-fill);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card input[role="switch"]:checked {
+    background-color: var(--app-tint);
+    background-position: 20px 0;
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card .choice-chips .chip {
+    border-color: var(--app-separator);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card .choice-chips .chip[aria-checked="true"] {
+    border-color: var(--app-tint);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card :is(.choice-chips .chip, .choice-chips > .glide-thumb, .tabs, .share-nothing) {
+    border-radius: var(--ios-shape-md);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card :is(.tab, .tabs__thumb) {
+    border-radius: var(--ios-shape-sm);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card .tabs {
+    border-color: transparent;
+    background: var(--app-fill);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card .choice--active {
+    border-color: var(--app-tint);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .share-card .rp-people {
+    border-color: var(--app-separator);
+    border-radius: var(--ios-shape-md);
 }
 :root[data-app-platform="ios"] .app-upload-wrapper .passphrase textarea.input {
     padding: 9px 0.25rem 9px 0.75rem;
-}
-:root[data-app-platform="ios"] .app-upload-wrapper textarea.input {
-    padding: 0.75rem 1rem;
-    font-size: var(--app-type-headline);
+    font-size: var(--app-type-body);
 }
 :root[data-app-platform="ios"] :is(.chat-center, .wb-center) .input {
     background: var(--app-surface);

@@ -1914,23 +1914,56 @@
 :root[data-app-platform="material"] .app-incoming__btn--decline { background: var(--app-error); }
 :root[data-app-platform="material"] .app-incoming__btn { width: 64px; height: 64px; }
 
-:root[data-app-platform="material"] .app-upload-wrapper .label {
-    font: var(--md-type-title-small);
-    letter-spacing: 0.1px;
-    color: var(--app-tint);
-    padding-inline: 0.25rem;
+:root[data-app-platform="material"] .app-upload-wrapper .composer__text {
+    min-height: 9rem;
 }
-:root[data-app-platform="material"] .app-upload-wrapper .dropzone {
+:root[data-app-platform="material"] .app-upload-wrapper .share-card {
     background: var(--md-sys-color-surface-container);
-    border-radius: var(--md-shape-xl);
+    border-radius: var(--md-shape-lg);
+    padding-inline: 1rem;
 }
-:root[data-app-platform="material"] .app-upload-wrapper .dropzone__icon {
-    border-radius: var(--md-shape-full);
+:root[data-app-platform="material"] .app-upload-wrapper .share-card > * + * {
+    border-top: 1px solid var(--md-sys-color-outline-variant);
 }
-:root[data-app-platform="material"] .app-upload-wrapper .dropzone__title {
-    font: var(--md-type-title-medium);
-    letter-spacing: 0.15px;
+:root[data-app-platform="material"] .app-upload-wrapper .share-card .share-row {
+    border-bottom: 0;
+}
+:root[data-app-platform="material"] .app-upload-wrapper .share-card :is(.share-row > summary, .check--switch) {
+    min-height: 56px;
+    font: var(--md-type-body-large);
+    letter-spacing: 0.5px;
     color: var(--app-label);
+}
+:root[data-app-platform="material"] .app-upload-wrapper .share-card .more__value {
+    font: var(--md-type-body-medium);
+    color: var(--app-label-2);
+}
+:root[data-app-platform="material"] .app-upload-wrapper .share-card :is(.choice, .rp-people) {
+    border-color: var(--md-sys-color-outline-variant);
+    border-radius: var(--md-shape-md);
+}
+:root[data-app-platform="material"] .app-upload-wrapper .share-card .check__hint {
+    font: var(--md-type-body-medium);
+}
+:root[data-app-platform="material"] .app-upload-wrapper .share-card input[role="switch"] {
+    width: 52px;
+    height: 32px;
+    border: 2px solid var(--app-label-2);
+    border-radius: var(--md-shape-full);
+    background: radial-gradient(circle at 14px 50%, var(--app-label-2) 0 8px, transparent 8.5px) 0 0 / auto var(--md-sys-color-surface-container-highest);
+}
+:root[data-app-platform="material"] .app-upload-wrapper .share-card input[role="switch"]:checked {
+    border-color: var(--app-tint);
+    background: radial-gradient(circle at 14px 50%, var(--app-on-tint) 0 11.5px, transparent 12px) 20px 0 / auto var(--app-tint);
+}
+:root[data-app-platform="material"] .app-upload-wrapper .share-card :is(.choice-chips .chip, .choice-chips > .glide-thumb, .tab, .tabs__thumb, .tabs, .share-nothing) {
+    border-radius: var(--md-shape-sm);
+}
+:root[data-app-platform="material"] .app-upload-wrapper .share-card :is(.choice-chips .chip, .tabs):not([aria-checked="true"]) {
+    border-color: var(--md-sys-color-outline-variant);
+}
+:root[data-app-platform="material"] .app-upload-wrapper .share-card .choice--active {
+    border-color: var(--app-tint);
 }
 :root[data-app-platform="material"] .room-gate__title,
 :root[data-app-platform="material"] :is(.chat-center, .wb-center) .text-base.font-bold {
