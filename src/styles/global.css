@@ -3974,6 +3974,10 @@ html.dark {
         overflow-wrap: anywhere;
     }
 
+    .chat-md :is(h1, h2, .chat-subtext) .chat-code-inline {
+        font-size: inherit;
+    }
+
     .chat-md .chat-code-block {
         display: block;
         max-width: 100%;

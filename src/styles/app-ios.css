@@ -718,6 +718,9 @@
         border-radius: var(--ios-shape-lg);
         color: var(--app-tint);
     }
+    .app-room-wrapper .chat-file__name {
+        font-size: var(--app-type-footnote);
+    }
     .chat-kmsg--mine .chat-file {
         background: color-mix(in srgb, var(--app-on-bubble-mine) 12%, transparent);
         color: var(--app-on-bubble-mine);
