@@ -638,5 +638,7 @@ test('sending the password separately takes it out of every link on the result',
   assert.match(full(withShareKey, false), /[#&]k=/);
   assert.equal(full(withShareKey, true), 'https://x.example/u/#abc');
   assert.match(share.slice(share.indexOf('<HandOff'), share.indexOf('/>', share.indexOf('<HandOff'))), /bind:separate=\{sendSeparately\}/);
-  assert.match(share, /<input type="checkbox" bind:checked=\{sendSeparately\} \/>/);
+  const tag = (text: string, name: string) => text.slice(text.indexOf(`<${name}`), text.indexOf('/>', text.indexOf(`<${name}`)));
+  assert.match(tag(share, 'ShareSettings'), /bind:separate=\{sendSeparately\}/);
+  assert.match(source('../share/ShareSettings'), /<input type="checkbox" bind:checked=\{separate\} \/>/);
 });

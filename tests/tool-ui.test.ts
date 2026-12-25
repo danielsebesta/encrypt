@@ -9,6 +9,7 @@ const read = (name: string) => readFileSync(join(root, 'src/components/tools', n
 const SHARE_AND_TOOLS = [
   'ShareForm.svelte', 'DecryptForm.svelte', 'ChatCipher.svelte', 'CoverStream.svelte', 'PhotoCipher.svelte',
   'ImageInSound.svelte', 'Steganography.svelte', 'TimeCapsule.svelte', 'PasskeyExplain.svelte',
+  '../share/ShareSettings.svelte',
 ];
 
 test('every file dropzone of the image and audio tools accepts dropped files', () => {

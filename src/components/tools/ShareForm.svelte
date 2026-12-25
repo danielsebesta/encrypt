@@ -7,8 +7,6 @@
   import { onMount, onDestroy } from 'svelte';
   import { sealPassword } from '../../lib/passwordEnvelope';
   import { encryptData, encryptForRecipients } from '../../lib/fileCrypto';
-  import RecipientPicker from '../share/RecipientPicker.svelte';
-  import Tabs from '../ui/Tabs.svelte';
   import { unlockIdentity, type IdentityKind } from '../../lib/identityVault';
   import { forgetIdentityKeys, type Card, type Identity } from '../../lib/identity';
   import type { Contact } from '../../lib/contacts';
@@ -24,14 +22,12 @@
   import CopyButton from '../CopyButton.svelte';
   import ProgressPulse from '../ProgressPulse.svelte';
   import { t } from '../../lib/t';
-  import PassphraseField from '../PassphraseField.svelte';
-  import PasswordChecklist from '../PasswordChecklist.svelte';
   import { checkRoomPassword } from '../../lib/chatRoomSettings';
   import { prefersReducedMotion } from '../../lib/appPrefs';
   import { haptic } from '../../lib/haptics';
   import { tick } from 'svelte';
   import { takeSharedContent } from '../../lib/shareTarget';
-  import ShareOptions from '../share/ShareOptions.svelte';
+  import ShareSettings from '../share/ShareSettings.svelte';
   import ShareLinkFacts from '../share/ShareLinkFacts.svelte';
   import { DEFAULT_RETENTION, retentionForUnlock, type Retention } from '../../lib/retention';
   import HandOff from '../share/HandOff.svelte';
@@ -998,15 +994,7 @@
       {#if !hasContent}
         <p id="share-empty-hint" class="sr-only">{t(dict, 'tools.shareForm.errorEnterMessageOrFile')}</p>
       {/if}
-      {#if appMode}
-        <Disclosure title={chipParts} bind:open={optionsOpen}>
-          {@render settings()}
-        </Disclosure>
-      {:else}
-        <button type="button" class="chip share-chip" aria-haspopup="dialog" aria-label="{t(dict, 'tools.shareForm.options.title')}: {chipParts}" on:click={() => (optionsOpen = true)}>
-          <Icon name="settings" /><span>{chipParts}</span>
-        </button>
-      {/if}
+      {@render settings('row')}
     </form>
 
   {:else if step === 'confirm'}
@@ -1089,49 +1077,38 @@
   {/if}
 </div>
 
-{#snippet settings()}
-            <ShareOptions {dict} mode={deliveryMode} short={!isLarge} {burnUnavailable} {unlockError} recipients={forContacts} bind:retention bind:burn bind:deadMan bind:unlockAt {effectiveRetention} />
-  {#if !forContacts}
-    <label class="check">
-      <input type="checkbox" bind:checked={sendSeparately} />
-      <span>{t(dict, 'common.send.preferSeparate')}</span>
-    </label>
-  {/if}
-  <Disclosure title={t(dict, 'tools.shareForm.options.more')} bind:open={moreOptionsOpen}>
-    <Tabs
-      items={[{ id: 'password', label: t(dict, 'tools.shareForm.protection.password'), icon: 'key' }, { id: 'contacts', label: t(dict, 'tools.shareForm.protection.contacts'), icon: 'users' }]}
-      bind:value={protection}
-      label={t(dict, 'tools.shareForm.protection.label')}
-      idBase="share-protection"
-      variant="segmented"
-    >
-    {#if forContacts}
-      <div class="rp-list">
-        <RecipientPicker {dict} bind:selected={recipientIds} bind:includeSelf bind:sign={signFile} bind:keyPassword bind:contacts={pickerContacts} bind:own={pickerOwn} error={recipientError} />
-      </div>
-    {:else}
-    <div class="field">
-      <label class="label" for="share-pass">{t(dict, 'tools.shareForm.passwordLabel')}<span class="label__required" aria-hidden="true">*</span></label>
-      <PassphraseField
-        {dict}
-        id="share-pass"
-        bind:value={password}
-        bind:revealed={passwordRevealed}
-        placeholder={t(dict, 'tools.shareForm.passwordPlaceholder')}
-        describedby={passwordError ? 'share-pass-error share-pass-rules' : 'share-pass-rules'}
-        invalid={!!passwordError}
-        required
-        generate={generatePassphrase}
-      />
-      {#if passwordError}
-        <p id="share-pass-error" class="field-error" role="alert">{passwordError}</p>
-      {/if}
-      <PasswordChecklist id="share-pass-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} {password} bind:weakOk />
-    </div>
-    {/if}
-    </Tabs>
-        <ShareOptions part="more" {dict} mode={deliveryMode} short={!isLarge} {burnUnavailable} {unlockError} recipients={forContacts} bind:retention bind:burn bind:deadMan bind:unlockAt {effectiveRetention} />
-  </Disclosure>
+{#snippet settings(part: 'row' | 'dialog')}
+  <ShareSettings
+    {dict}
+    {appMode}
+    {part}
+    summary={chipParts}
+    bind:open={optionsOpen}
+    bind:moreOpen={moreOptionsOpen}
+    mode={deliveryMode}
+    short={!isLarge}
+    {burnUnavailable}
+    bind:retention
+    {effectiveRetention}
+    bind:burn
+    bind:deadMan
+    bind:unlockAt
+    {unlockError}
+    bind:separate={sendSeparately}
+    bind:protection
+    bind:password
+    bind:passwordRevealed
+    {passwordRules}
+    {passwordError}
+    bind:weakOk
+    bind:recipientIds
+    bind:includeSelf
+    bind:sign={signFile}
+    bind:keyPassword
+    bind:contacts={pickerContacts}
+    bind:own={pickerOwn}
+    {recipientError}
+  />
 {/snippet}
 
 {#snippet ready()}
@@ -1183,12 +1160,7 @@
 {/snippet}
 
 {#if !appMode}
-  <Modal bind:open={optionsOpen} {dict} title={t(dict, 'tools.shareForm.options.title')} initialFocus="[data-share-done]">
-    {@render settings()}
-    {#snippet actions()}
-      <button type="button" class="btn" data-share-done on:click={() => (optionsOpen = false)}>{t(dict, 'common.done')}</button>
-    {/snippet}
-  </Modal>
+  {@render settings('dialog')}
   {#if step === 'result' && shareUrlOne}
     <Modal bind:open={resultOpen} {dict} icon="check" title={t(dict, 'tools.shareForm.result.readyTitle')} initialFocus="[data-handoff-copy]" class="share-sheet">
       {@render ready()}
