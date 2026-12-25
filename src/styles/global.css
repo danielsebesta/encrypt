@@ -1858,49 +1858,130 @@ html.dark {
     }
 
     .composer {
-        @apply relative grid min-h-36 rounded-md border border-control-line bg-field;
-        transition: border-color var(--duration-fast) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
+        @apply relative grid min-h-36 grid-cols-1 overflow-clip rounded-md border border-control-line bg-field;
+        grid-template-rows: 1fr auto;
+        container-type: inline-size;
+        transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-base) var(--ease-out);
     }
 
-    .composer--dragging {
-        @apply border-dashed border-accent bg-accent-weak;
+    .composer.dropzone--dragging {
+        @apply border-dashed;
+        transform: none;
+    }
+
+    /* What is being sealed, or waits sealed, stays in view and cannot be changed under the work. */
+    .composer--still {
+        @apply border-line bg-surface-2 caret-transparent;
+    }
+
+    .composer--still:has(.composer__text:focus) {
+        border-color: var(--line);
+        box-shadow: none;
     }
 
     .composer__text {
-        @apply min-h-36 w-full resize-y rounded-md bg-transparent px-3 pt-2 pb-14 text-base leading-6 text-text outline-none placeholder:text-placeholder;
+        @apply block min-h-24 w-full resize-y scroll-py-3 bg-transparent px-3 pt-2 pb-1 text-base leading-6 text-text outline-none placeholder:text-placeholder;
+        max-height: min(24rem, 50dvh);
+    }
+
+    @supports (field-sizing: content) {
+        .composer__text {
+            @apply resize-none;
+            field-sizing: content;
+        }
     }
 
     .composer__foot {
-        @apply pointer-events-none absolute inset-x-3 bottom-3 flex items-center gap-3;
-        container-type: inline-size;
+        @apply relative flex min-h-12 min-w-0 items-center gap-3 px-3 pt-1 pb-3 text-sm leading-5 text-muted;
+    }
+
+    .composer__files + .composer__foot {
+        @apply border-t border-line-soft py-2;
     }
 
     .composer__attach {
-        @apply pointer-events-auto shrink-0;
+        @apply shrink-0;
     }
 
     .composer__attach .icon {
         @apply text-accent;
     }
 
+    .composer:has(#share-file:focus-visible) .composer__attach {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+    }
+
+    .composer__foot-line {
+        @apply min-w-0;
+    }
+
+    .composer__foot-transfer {
+        @apply grid min-w-0 text-xs;
+    }
+
+    .composer__foot-size {
+        @apply ml-auto flex min-w-0 items-baseline gap-1.5 text-right font-mono text-xs leading-4 tabular-nums;
+    }
+
+    .composer__foot-size > .composer__drop {
+        @apply font-sans;
+    }
+
+    .composer__foot-key {
+        @apply shrink-0 rounded-xs border border-line px-1.5 font-mono text-xs;
+    }
+
+    /* On a narrow box the answer stands on the free line above the button, so nothing has to move for it. */
+    .composer__foot-answer {
+        @apply absolute inset-x-3 bottom-full text-text;
+    }
+
     .composer__drop {
-        @apply hidden min-w-0 text-sm leading-5 text-muted;
+        @apply hidden min-w-0;
+    }
+
+    @container (min-width: 24rem) {
+        .composer__foot-answer {
+            @apply static;
+        }
+
+        :is(.composer__foot-size, .composer__foot-transfer) > .composer__drop {
+            @apply block;
+        }
     }
 
     @media (hover: hover) and (pointer: fine) {
-        @container (min-width: 26rem) {
+        @container (min-width: 27rem) {
             .composer__drop {
                 @apply block;
             }
         }
     }
 
-    .composer__file {
-        @apply flex min-w-0 items-center gap-3 self-center px-3 font-medium text-text;
+    .composer__drop-here {
+        @apply absolute inset-0 z-2 flex items-center justify-center gap-2 bg-accent-weak px-3 text-center text-sm font-medium text-accent-strong;
     }
 
-    .composer__file > .icon {
-        @apply shrink-0 text-accent;
+    .composer:has(> .composer__files) {
+        @apply min-h-0;
+    }
+
+    .composer__files {
+        @apply m-0 list-none self-start overflow-y-auto overscroll-contain p-0;
+        max-height: min(24rem, 50dvh);
+    }
+
+    .composer__file-tile {
+        @apply overflow-clip;
+    }
+
+    .composer__file-tile img {
+        @apply size-full object-cover;
+    }
+
+    .composer__file-more {
+        @apply border-t border-line-soft px-3 py-1;
     }
 
     .share-chip {
@@ -2530,13 +2611,13 @@ html.dark {
     }
 
     .file-chip--enter {
-        animation: chip-enter var(--duration-base) var(--ease-out) both;
+        animation: chip-enter var(--duration-base) var(--ease-out) calc(var(--i, 0) * var(--duration-fast) / 5) both;
     }
 
     @keyframes chip-enter {
         from {
             opacity: 0;
-            transform: translateY(2px);
+            transform: translateY(8px);
         }
     }
 
@@ -2569,7 +2650,7 @@ html.dark {
         transition: transform var(--duration-spring) var(--ease-spring);
     }
 
-    :is(.dropzone--dragging, .composer--dragging) {
+    .dropzone--dragging {
         transform: scale(1.015);
     }
 

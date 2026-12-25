@@ -67,7 +67,6 @@
   "reduced-motion src/components/share/OpenedShare.svelte": 1,
   "reduced-motion src/components/tools/ChatRoom.svelte": 1,
   "reduced-motion src/components/tools/CoverStream.svelte": 1,
-  "reduced-motion src/components/tools/ShareForm.svelte": 1,
   "reduced-motion src/lib/swipeReply.ts": 1,
   "required-mark src/components/keys/MyKey.svelte": 1,
   "required-mark src/components/keys/NewPassword.svelte": 1,
