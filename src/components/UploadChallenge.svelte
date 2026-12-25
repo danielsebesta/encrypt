@@ -28,9 +28,12 @@
     failed = false;
     progress = 0;
     try {
-      const challenge = (await (await fetch('/upload/challenge', { cache: 'no-store' })).json()) as PowChallenge;
+      const issued = await fetch('/upload/challenge', { cache: 'no-store' });
+      if (!issued.ok) throw new Error();
+      const challenge = (await issued.json()) as PowChallenge;
       const solution = await solvePow(challenge, (share) => { progress = share; }, abort.signal);
-      if (!solution) return;
+      if (abort.signal.aborted) return;
+      if (!solution) throw new Error();
       const res = await fetch('/upload/pass', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ solution }) });
       const data = (await res.json()) as { pass?: unknown; expires?: unknown };
       if (!res.ok || typeof data.pass !== 'string' || !Number.isSafeInteger(data.expires)) throw new Error();
