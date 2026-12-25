@@ -50,3 +50,15 @@ test('a page hands every interactive component all the texts it uses', () => {
   assert.ok(checked >= 3, `only ${checked} components checked`);
   assert.deepEqual(missing, []);
 });
+
+test('the screen outside a room finds its texts in the namespace of its page', () => {
+  const gate = readFileSync('src/components/tools/RoomGate.svelte', 'utf8');
+  assert.match(gate, /const texts = \$derived\(kind === 'chat' \? 'chat' : 'whiteboard'\);/);
+  const [chat, board] = gate.slice(gate.indexOf("{#if kind === 'chat'}")).split('\n{:else}\n');
+  for (const [namespace, markup, page] of [['chat', chat, 'chat'], ['whiteboard', board, 'whiteboard']] as const) {
+    const keys = [...markup.matchAll(/`\$\{texts\}\.(\w+)`/g)].map((m) => `${namespace}.${m[1]}`);
+    assert.ok(keys.length >= 9);
+    for (const key of keys) assert.ok(Object.hasOwn(en, key), key);
+    assert.match(readFileSync(`src/pages/${page}/[id].astro`, 'utf8'), new RegExp(`pickDict\\(dict, \\[[^\\]]*'${namespace}'`));
+  }
+});

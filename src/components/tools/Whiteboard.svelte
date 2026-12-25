@@ -36,6 +36,7 @@
   import type { IconName } from '../../lib/iconManifest';
   import SaveRoomButton from './SaveRoomButton.svelte';
   import RoomInviteCard from './RoomInviteCard.svelte';
+  import RoomGate, { type GateState } from './RoomGate.svelte';
   import BoardMenu from './board/BoardMenu.svelte';
   import BoardPeople from './board/BoardPeople.svelte';
   import { takeRoomKeyFromHash, withRoomKey } from '../../lib/roomLinkKey';
@@ -44,10 +45,8 @@
   import { inviteText } from '../../lib/inviteText';
   import Icon from '../Icon.svelte';
   import Modal from '../Modal.svelte';
-  import Field from '../ui/Field.svelte';
   import { roving } from '../ui/roving';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
-  import ToolStatus from './ToolStatus.svelte';
 
   export let locale = 'en';
   export let roomId = '';
@@ -362,6 +361,8 @@
 
   let roomLocked = false;
   let lockedOut = false;
+  let gate: GateState | null = null;
+  $: gate = lockedOut ? 'locked' : roomFull ? 'full' : needsPassword ? (boardMissing ? 'missing' : 'password') : verifying ? 'opening' : null;
 
   function genId(): string {
     const arr = crypto.getRandomValues(new Uint8Array(8));
@@ -2004,62 +2005,21 @@
 </script>
 
 <div class="wb-container" class:wb-container--fullscreen={isFullscreen} bind:this={rootEl}>
-  {#if roomFull || lockedOut}
-    <div class="wb-center">
-      <div class="stack w-full max-w-xs text-center">
-        {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name={lockedOut ? 'lock' : 'users'} size={20} /></span>{/if}
-        <ToolStatus tone={lockedOut ? 'warn' : 'error'}>{t(dict, lockedOut ? 'common.roomLock.outTitle' : 'whiteboard.roomFull')}</ToolStatus>
-        <p class="hint">{t(dict, lockedOut ? 'common.roomLock.outDetail' : 'whiteboard.roomFullDetail')}</p>
-        <button type="button" class="btn btn-block" on:click={() => { roomFull = false; lockedOut = false; verifying = true; try { ws?.reconnect(); } catch {} }}>{t(dict, 'whiteboard.roomFullRetry')}</button>
-        {#if appMode}
-          <button type="button" class="btn-secondary btn-block" on:click={() => onExitApp?.()}>{t(dict, 'common.back')}</button>
-        {/if}
-      </div>
-    </div>
-
-  {:else if needsPassword}
-    <div class="wb-center">
-      <form class="stack w-full max-w-xs" novalidate on:submit|preventDefault={submitPassword}>
-        <div class="space-y-2 text-center">
-          {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name="lock-keyhole" size={20} /></span>{/if}
-          <h2 class="text-base font-bold text-text">{t(dict, 'whiteboard.roomRequiresPassword')}</h2>
-          <p class="hint">{t(dict, 'whiteboard.roomPasswordHint')}</p>
-        </div>
-        {#if boardMissing}
-          <ToolStatus tone="warn">{t(dict, 'whiteboard.boardMissing')}</ToolStatus>
-          {#if appMode}
-            <button type="button" class="btn-secondary btn-block" on:click={() => onExitApp?.()}>{t(dict, 'common.back')}</button>
-          {:else}
-            <a class="btn-secondary btn-block" href={`/whiteboard?name=${encodeURIComponent(roomId)}`}>{t(dict, 'whiteboard.boardMissingCreate')}</a>
-          {/if}
-        {/if}
-        <Field label={t(dict, 'whiteboard.password')} hideLabel={appMode} error={passwordError}>
-          {#snippet children(control)}
-            <input
-              {...control}
-              bind:this={passwordEl}
-              type="password"
-              class="input w-full"
-              placeholder={t(dict, 'whiteboard.roomPasswordPlaceholder')}
-              bind:value={passwordInput}
-              autocomplete="off"
-              data-lpignore="true"
-              data-1p-ignore
-              data-bwignore="true"
-            />
-          {/snippet}
-        </Field>
-        <button type="submit" class="btn btn-block">{t(dict, 'whiteboard.enterRoom')}</button>
-      </form>
-    </div>
-
-  {:else if verifying}
-    <div class="wb-center">
-      <div class="space-y-2 text-center" role="status" aria-live="polite">
-        <span class="spinner" aria-hidden="true"></span>
-        <p class="hint">{serverPresence > 1 ? t(dict, 'whiteboard.verifyingPassword') : t(dict, 'whiteboard.verifyingAlone')}</p>
-      </div>
-    </div>
+  {#if gate}
+    <RoomGate
+      {dict}
+      kind="board"
+      room={roomId}
+      state={gate}
+      {appMode}
+      bind:password={passwordInput}
+      bind:field={passwordEl}
+      error={passwordError}
+      note={t(dict, serverPresence > 1 ? 'whiteboard.verifyingPassword' : 'whiteboard.verifyingAlone')}
+      onsubmit={submitPassword}
+      onretry={() => { roomFull = false; lockedOut = false; verifying = true; try { ws?.reconnect(); } catch {} }}
+      onleave={() => onExitApp?.()}
+    />
 
   {:else}
     <div class="wb-stage" use:stageHeight>
@@ -2473,14 +2433,6 @@
     height: 100dvh;
     border-radius: 0;
     border: 0;
-  }
-
-  .wb-center {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 2rem 1rem;
   }
 
   .wb-stage {

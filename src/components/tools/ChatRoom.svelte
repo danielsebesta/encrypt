@@ -71,6 +71,7 @@
   import Modal from '../Modal.svelte';
   import ProgressPulse from '../ProgressPulse.svelte';
   import SaveRoomButton from './SaveRoomButton.svelte';
+  import RoomGate, { type GateState } from './RoomGate.svelte';
   import RoomInviteCard from './RoomInviteCard.svelte';
   import { inviteText } from '../../lib/inviteText';
   import CopyButton from '../CopyButton.svelte';
@@ -684,6 +685,16 @@
   let roomLocked = false;
   let lockedOut = false;
   let configChanged = false;
+  let gate: GateState | null = null;
+  $: gate = unsupportedBrowser ? 'unsupported'
+    : configChanged ? 'changed'
+    : lockedOut ? 'locked'
+    : roomFull ? 'full'
+    : roomMissing ? 'missing'
+    : checkingRoom ? 'opening'
+    : needsPassword ? 'password'
+    : verifying && !everVerified ? 'opening'
+    : null;
   const members = new Map<string, Member>();
   let memberList: Member[] = [];
   let mySignerId = '';
@@ -6756,36 +6767,6 @@
   }
 </script>
 
-{#snippet chatSkeleton(caption: string)}
-  <div class="app-skel-chat" role="status" aria-live="polite" aria-label={caption}>
-    <div class="app-skel-chat__bar" aria-hidden="true">
-      <span class="app-skel app-skel-chat__back"></span>
-      <span class="app-skel app-skel--title"></span>
-    </div>
-    <div class="app-skel-chat__messages" aria-hidden="true">
-      <div class="app-skel-chat__row">
-        <span class="app-skel app-skel-chat__face"></span>
-        <span class="app-skel app-skel-chat__bubble app-skel-chat__bubble--mid"></span>
-      </div>
-      <div class="app-skel-chat__row app-skel-chat__row--mine">
-        <span class="app-skel app-skel-chat__bubble app-skel-chat__bubble--long"></span>
-      </div>
-      <div class="app-skel-chat__row">
-        <span class="app-skel app-skel-chat__face"></span>
-        <span class="app-skel app-skel-chat__bubble app-skel-chat__bubble--long"></span>
-      </div>
-      <div class="app-skel-chat__row app-skel-chat__row--mine">
-        <span class="app-skel app-skel-chat__bubble app-skel-chat__bubble--short"></span>
-      </div>
-      <div class="app-skel-chat__row">
-        <span class="app-skel app-skel-chat__face"></span>
-        <span class="app-skel app-skel-chat__bubble app-skel-chat__bubble--mid"></span>
-      </div>
-    </div>
-    <p class="app-skel-chat__caption">{caption}</p>
-  </div>
-{/snippet}
-
 {#snippet identityCard()}
   <section class="chat-me" aria-label={t(dict, 'chat.yourProfile')}>
     <div class="chat-me__row">
@@ -6829,109 +6810,21 @@
 <svelte:window on:paste={handlePaste} on:pointerdown|capture={(e) => { closeCallSettingsOnOutside(e); closeProfileOnOutside(e); closeHeaderMenuOnOutside(e); closeMenusOnOutside(e); onEmojiOutside(e); }} on:keydown={(e) => { closeCallSettingsOnEscape(e); closeProfileOnEscape(e); closeHeaderMenuOnEscape(e); closeMembersOnEscape(e); }} />
 
 <div class="chat-container" class:chat-away={blurWhenAway && blurred} inert={Boolean(lightbox)}>
-  {#if unsupportedBrowser}
-    <div class="chat-center">
-      <div class="space-y-4 max-w-xs w-full text-center">
-        {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name="search" size={20} /></span>{/if}
-        <p class="status status--error" role="alert">{t(dict, 'chat.unsupportedBrowser')}</p>
-      </div>
-    </div>
-
-  {:else if configChanged}
-    <div class="chat-center">
-      <div class="space-y-4 max-w-xs w-full text-center">
-        {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name="search" size={20} /></span>{/if}
-        <p class="status status--error" role="alert">{t(dict, 'chat.configChanged')}</p>
-        <p class="hint">{t(dict, 'chat.configChangedDetail')}</p>
-        {#if appMode}
-          <button type="button" class="btn-secondary btn-block" on:click={() => onExitApp?.()}>{t(dict, 'common.back')}</button>
-        {:else}
-          <a class="btn-secondary btn-block" href={`${getLocalePrefix()}/chat`}>{t(dict, 'chat.newChat')}</a>
-        {/if}
-      </div>
-    </div>
-
-  {:else if roomFull || lockedOut}
-    <div class="chat-center">
-      <div class="space-y-4 max-w-xs w-full text-center">
-        {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name={lockedOut ? 'lock' : 'users'} size={20} /></span>{/if}
-        <p class="status {lockedOut ? 'status--warn' : 'status--error'}" role="alert">{t(dict, lockedOut ? 'common.roomLock.outTitle' : 'chat.roomFull')}</p>
-        <p class="hint">{t(dict, lockedOut ? 'common.roomLock.outDetail' : 'chat.roomFullDetail')}</p>
-        <button type="button" class="btn btn-block" on:click={retryRoom}>{t(dict, 'chat.roomFullRetry')}</button>
-        {#if appMode}
-          <button type="button" class="btn-secondary btn-block" on:click={() => onExitApp?.()}>{t(dict, 'common.back')}</button>
-        {/if}
-      </div>
-    </div>
-
-  {:else if roomMissing}
-    <div class="chat-center">
-      <div class="space-y-4 max-w-xs w-full text-center">
-        {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name="search" size={20} /></span>{/if}
-        <h2 class="text-base font-bold text-text">{t(dict, 'chat.roomMissing')}</h2>
-        <p class="hint">{t(dict, 'chat.roomMissingDetail')}</p>
-        {#if appMode}
-          <button type="button" class="btn btn-block" on:click={() => onExitApp?.()}>{t(dict, 'common.back')}</button>
-        {:else}
-          <a class="btn btn-block" href={`${getLocalePrefix()}/chat?room=${encodeURIComponent(roomId)}`}>{t(dict, 'chat.roomMissingCreate')}</a>
-        {/if}
-        <button type="button" class="btn-secondary btn-block" on:click={retryPasswordEntry}>{t(dict, 'chat.tryAgain')}</button>
-      </div>
-    </div>
-
-  {:else if checkingRoom}
-    {#if appMode}
-      {@render chatSkeleton(t(dict, 'chat.opening'))}
-    {:else}
-    <div class="chat-center">
-      <p class="status status--busy" role="status">{t(dict, 'common.working')}</p>
-    </div>
-    {/if}
-
-  {:else if needsPassword}
-    <div class="chat-center">
-      <div class="stack max-w-xs w-full">
-        <div class="text-center space-y-2">
-          {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon name="lock-keyhole" size={20} /></span>{/if}
-          <h2 class="text-base font-bold text-text">{t(dict, 'chat.roomRequiresPassword')}</h2>
-          <p id="chat-password-hint" class="hint">{t(dict, 'chat.roomPasswordHint')}</p>
-        </div>
-        <form class="stack" novalidate on:submit|preventDefault={submitPassword}>
-          {#if appMode && onSavedPassword && savedPasswordReady}
-            <button type="button" class="btn btn-block" on:click={() => void usePasskeyPassword(true)}>{t(dict, 'rooms.unlock')}</button>
-          {/if}
-          <div class="field">
-            <label class="label" class:sr-only={appMode} for="chat-password">{t(dict, 'chat.password')}</label>
-            <input
-              id="chat-password"
-              type="password"
-              class="input w-full"
-              aria-invalid={passwordError ? 'true' : undefined}
-              aria-describedby={passwordError ? 'chat-password-error chat-password-hint' : 'chat-password-hint'}
-              placeholder={t(dict, 'chat.roomPasswordPlaceholder')}
-              bind:value={passwordInput}
-              autocomplete="off"
-              data-lpignore="true"
-              data-1p-ignore
-              data-bwignore="true"
-            />
-            {#if passwordError}
-              <p id="chat-password-error" class="field-error" role="alert">{passwordError}</p>
-            {/if}
-          </div>
-          <button type="submit" class={appMode && onSavedPassword && savedPasswordReady ? 'btn-secondary btn-block' : 'btn btn-block'}>{t(dict, 'chat.enterRoom')}</button>
-        </form>
-      </div>
-    </div>
-
-  {:else if verifying && !everVerified}
-    {#if appMode}
-      {@render chatSkeleton(serverPresence > 1 ? t(dict, 'chat.verifyingPassword') : t(dict, 'chat.verifyingAlone'))}
-    {:else}
-    <div class="chat-center">
-      <p class="status status--busy max-w-xs" role="status">{serverPresence > 1 ? t(dict, 'chat.verifyingPassword') : t(dict, 'chat.verifyingAlone')}</p>
-    </div>
-    {/if}
+  {#if gate}
+    <RoomGate
+      {dict}
+      kind="chat"
+      room={roomId}
+      state={gate}
+      {appMode}
+      bind:password={passwordInput}
+      error={passwordError}
+      note={checkingRoom ? '' : serverPresence > 1 ? t(dict, 'chat.verifyingPassword') : t(dict, 'chat.verifyingAlone')}
+      onsubmit={submitPassword}
+      onpasskey={appMode && onSavedPassword && savedPasswordReady ? () => void usePasskeyPassword(true) : undefined}
+      onretry={gate === 'missing' ? retryPasswordEntry : retryRoom}
+      onleave={() => onExitApp?.()}
+    />
 
   {:else}
     {#if !appMode}
@@ -7889,13 +7782,6 @@
   }
   .chat-container:has(.chat-body--call) {
     height: clamp(24rem, calc(100dvh - 8.5rem), 1300px);
-  }
-  .chat-center {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 2rem;
   }
   .chat-header__actions { margin-inline-start: auto; }
   .chat-header {
