@@ -538,6 +538,7 @@
   "chat.modeTtlHint": "Delivered live and gone from every screen after the time you pick. Nothing is kept anywhere.",
   "chat.chip.modeDisappearing": "Gone after {time}",
   "chat.chip.online": "{n} online",
+  "chat.onlyYou": "Only you",
   "chat.members": "People and keys",
   "chat.noMembersYet": "Nobody else is here yet. When someone joins, you can check their key here.",
   "chat.keyNew": "New key",

@@ -55,7 +55,8 @@
     if (connected) known = others;
     return gone ? [] : known.slice(-2);
   });
-  const online = $derived(t(dict, 'chat.chip.online').replace('{n}', String(Math.max(1, count))));
+  const alone = $derived(count <= 1);
+  const online = $derived(alone ? t(dict, 'chat.onlyYou') : t(dict, 'chat.chip.online').replace('{n}', String(count)));
 
   let settled = false;
   function arriving(node: HTMLElement) {
@@ -124,7 +125,10 @@
         {/each}
         <span class="avatar chat-avatar room-head__face" style="background: {aliasGradient(me.alias, me.name)}; background-color: var(--surface)"></span>
       </span>
-      {#if !gone}<span class="room-head__count" aria-hidden="true"><Odometer text={String(Math.max(1, count))} /></span>{/if}
+      {#if !gone}
+        {#if alone}<span class="room-head__alone" aria-hidden="true">{online}</span>{/if}
+        <span class="room-head__count" class:room-head__count--alone={alone} aria-hidden="true"><Odometer text={String(Math.max(1, count))} /></span>
+      {/if}
       {#if alarm}<Icon name="shield" class="room-head__alarm room-head__alarm--{alarm}" />{/if}
     </button>
     <button type="button" class="btn-secondary btn-sm room-head__invite" onclick={oninvite}><Icon name="users" />{t(dict, 'chat.inviteShort')}</button>
@@ -243,6 +247,10 @@
     font-variant-numeric: tabular-nums;
     color: var(--text);
   }
+  .room-head__alone { color: var(--muted); }
+  @container chat-body (min-width: 480px) {
+    .room-head__count--alone { display: none; }
+  }
   .room-head :global(.room-head__alarm--warn) { color: var(--warn); }
   .room-head :global(.room-head__alarm--danger) { color: var(--danger); }
   .room-head__invite { margin-inline: 0.25rem; }
@@ -259,6 +267,7 @@
   /* The lock takes the place of the dot, and its touch area reaches the edge of the room. */
   @container chat-body (max-width: 479px) {
     .room-head--locked .room-head__state,
+    .room-head__alone,
     .room-head__lock-word { display: none; }
     .room-head__lock {
       order: -1;

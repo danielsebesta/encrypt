@@ -538,6 +538,7 @@
   "chat.modeTtlHint": "Doručí se živě a po zvolené době zmizí ze všech obrazovek. Nikde se nic neukládá.",
   "chat.chip.modeDisappearing": "Zmizí za {time}",
   "chat.chip.online": "{n} online",
+  "chat.onlyYou": "Jen ty",
   "chat.members": "Lidé a klíče",
   "chat.noMembersYet": "Zatím tu nikdo další není. Až někdo přijde, ověříš si tady jeho klíč.",
   "chat.keyNew": "Nový klíč",

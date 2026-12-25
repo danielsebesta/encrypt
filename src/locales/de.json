@@ -538,6 +538,7 @@
   "chat.modeTtlHint": "Werden live zugestellt und verschwinden nach der gewählten Zeit von jedem Bildschirm. Nirgends wird etwas gespeichert.",
   "chat.chip.modeDisappearing": "Verschwindend {time}",
   "chat.chip.online": "{n} verbunden",
+  "chat.onlyYou": "Nur du",
   "chat.members": "Personen und Schlüssel",
   "chat.noMembersYet": "Noch ist sonst niemand hier. Wenn jemand dazukommt, kannst du hier den Schlüssel prüfen.",
   "chat.keyNew": "Neuer Schlüssel",

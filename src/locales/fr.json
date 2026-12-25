@@ -538,6 +538,7 @@
   "chat.modeTtlHint": "Livrés en direct et effacés de tous les écrans après le délai choisi. Rien n’est conservé nulle part.",
   "chat.chip.modeDisappearing": "Disparaissent dans {time}",
   "chat.chip.online": "{n} en ligne",
+  "chat.onlyYou": "Vous seul",
   "chat.members": "Personnes et clés",
   "chat.noMembersYet": "Personne d’autre pour l’instant. Quand quelqu’un arrivera, vous pourrez vérifier sa clé ici.",
   "chat.keyNew": "Nouvelle clé",

@@ -538,6 +538,7 @@
   "chat.modeTtlHint": "Se entregan en directo y desaparecen de todas las pantallas pasado el tiempo que elijas. No se guarda nada en ningún sitio.",
   "chat.chip.modeDisappearing": "Desaparecen en {time}",
   "chat.chip.online": "{n} en línea",
+  "chat.onlyYou": "Solo tú",
   "chat.members": "Personas y claves",
   "chat.noMembersYet": "Todavía no hay nadie más. Cuando alguien entre, podrás comprobar aquí su clave.",
   "chat.keyNew": "Clave nueva",
