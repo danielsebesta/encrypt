@@ -258,6 +258,10 @@
   .call__tile:not(.call__tile--picture, .call__tile--small) .call__chip { display: none; }
   .call__tile--small :is(.call__who, .call__state) { display: none; }
   .call__tile--small .call__face { --grow: 2px; }
+  /* On a phone the own tile stands in the corner of this one. The words stay clear of it. */
+  @container call-tile (max-width: 30rem) and (max-aspect-ratio: 11 / 10) and (min-height: 160px) {
+    .call__tile:not(.call__tile--small, .call__tile--bare) > .call__person { padding-bottom: 5rem; }
+  }
   @container call-tile (max-height: 159px) {
     .call__tile .call__person .call__name,
     .call__state { display: none; }
