@@ -18,7 +18,7 @@
     passkeyMaybe, renameStoredIdentity, restorePasskeyIdentity, unlockIdentity, updateIdentity, warmIdentity, type IdentityState,
   } from '../../lib/identityVault';
   import { pulse } from '../../lib/motion';
-  import { t } from '../../lib/t';
+  import { t, tApp } from '../../lib/t';
   import { inAppShell, keyErrorText, refuseField, saveBytes, strongPassword } from './keysUi';
 
   let { dict, onchange }: { dict: Record<string, string>; onchange?: (card: Card | null) => void } = $props();
@@ -438,7 +438,7 @@
               <p class="facts border-t border-line-soft pt-4" role="status"><span><Icon name="check" class="text-accent" />{t(dict, ready?.kind === 'passkey' ? 'keys.me.backupSavedOwn' : 'keys.me.backupSaved')}</span></p>
             {:else if ready?.kind === 'password'}
               <div class="grid gap-3 border-t border-line-soft pt-4">
-                <p class="hint">{t(dict, 'keys.me.backupWarn')}</p>
+                <p class="hint">{tApp(dict, 'keys.me.backupWarn', shell)}</p>
                 <button type="button" class="btn-secondary justify-self-start max-sm:justify-self-stretch" aria-busy={busy === 'backup'} onclick={askForBackup}><Icon name="download" />{t(dict, 'keys.me.backup')}</button>
               </div>
             {/if}

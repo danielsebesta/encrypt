@@ -3,7 +3,8 @@
   import MyKey from './MyKey.svelte';
   import Contacts from './Contacts.svelte';
   import Icon from '../Icon.svelte';
-  import { t } from '../../lib/t';
+  import { inAppShell } from './keysUi';
+  import { tApp } from '../../lib/t';
   import type { Card } from '../../lib/identity';
   import { dropIdentityCache } from '../../lib/identityVault';
   import { watchDeviceWipe } from '../../lib/appWipe';
@@ -45,5 +46,5 @@
     <MyKey {dict} onchange={(card) => { if (!wiped) ownCard = card; }} />
     <Contacts {dict} {ownCard} {incoming} />
   {/if}
-  <ul class="facts"><li class="items-start!"><Icon name="lock" class="mt-0.5" />{t(dict, 'keys.storageNote')}</li></ul>
+  <ul class="facts"><li class="items-start!"><Icon name="lock" class="mt-0.5" />{tApp(dict, 'keys.storageNote', inAppShell())}</li></ul>
 </div>

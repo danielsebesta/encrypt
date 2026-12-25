@@ -7,7 +7,7 @@
   import { copyText } from '../../lib/clipboard';
   import { formatDuration } from '../../lib/chatRoomSettings';
   import { hop, pulse } from '../../lib/motion';
-  import { t } from '../../lib/t';
+  import { t, tApp } from '../../lib/t';
 
   interface Props {
     dict: Record<string, string>;
@@ -116,7 +116,7 @@
   <ul class="facts empty-room__facts">
     <li><Icon name="key" />{t(dict, 'chat.empty.fact.password')}</li>
     <li><Icon name="cloud" />{t(dict, 'chat.empty.fact.server')}</li>
-    <li><Icon name={ttl ? 'timer' : 'monitor'} />{ttl ? t(dict, 'chat.empty.fact.ttl').replace('{time}', formatDuration(ttl, locale)) : t(dict, 'chat.empty.fact.live')}</li>
+    <li><Icon name={ttl ? 'timer' : 'monitor'} />{ttl ? t(dict, 'chat.empty.fact.ttl').replace('{time}', formatDuration(ttl, locale)) : tApp(dict, 'chat.empty.fact.live', appMode)}</li>
   </ul>
 </div>
 
