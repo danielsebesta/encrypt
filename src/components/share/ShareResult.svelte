@@ -1,10 +1,15 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import CopyButton from '../CopyButton.svelte';
   import Icon from '../Icon.svelte';
   import Disclosure from '../ui/Disclosure.svelte';
+  import LockIcon from '../ui/LockIcon.svelte';
+  import Odometer from '../ui/Odometer.svelte';
   import HandOff from './HandOff.svelte';
+  import Receipt from './Receipt.svelte';
   import ShareLinkFacts from './ShareLinkFacts.svelte';
   import { t } from '../../lib/t';
+  import { formatDistance, formatMoment } from '../../lib/when';
 
   interface Props {
     dict: Record<string, string>;
@@ -30,10 +35,39 @@
     onreset: () => void;
   }
 
-  let { dict, locale, appMode = false, urls, password, recipients, separate = $bindable(), sealFrom, facts, drop, shorten, onshorten }: Props = $props();
+  let { dict, locale, appMode = false, urls, password, recipients, separate = $bindable(), sealFrom, name, size, facts, drop, shorten, onshorten, onreset }: Props = $props();
+
+  const DAY_MS = 86_400_000;
+  const at = Date.now();
+  let now = $state(at);
+  let shut = $state(false);
+  let root = $state<HTMLElement>();
+
+  const ends = $derived(facts.expires === undefined ? 0 : facts.expires * 1000);
+  const people = $derived(new Intl.ListFormat(locale, { type: 'conjunction' }).format(recipients));
+  const shortHint = $derived(t(dict, facts.unlock ? 'tools.shareForm.shortenLockedHint' : 'tools.shareForm.shortenStoresHint'));
+  // Only a share that opens again, and that this browser can open, is worth a look.
+  const canTry = $derived(!appMode && !facts.burn && !facts.unlock && !recipients.length && !!urls.full);
+
+  onMount(() => {
+    // The Encrypt button is gone, and the focus went with it.
+    if (document.activeElement === document.body) root?.querySelector<HTMLElement>('[data-handoff-copy]')?.focus({ preventScroll: true });
+  });
+
+  $effect(() => {
+    if (!ends) return;
+    const timer = setInterval(() => { if (!document.hidden) now = Date.now(); }, 1000);
+    return () => clearInterval(timer);
+  });
 </script>
 
-<div class="stack">
+{#snippet lead()}
+  <span class="icon-tile icon-tile--accent"><LockIcon locked={shut} size={20} /></span>
+{/snippet}
+
+<div class="share-result" bind:this={root}>
+  <p class="sr-only" role="status">{t(dict, 'tools.shareForm.result.readyTitle')}</p>
+  <Receipt {dict} {locale} {name} {size} {at} state="sealed" {lead} />
   <HandOff
     {dict}
     {appMode}
@@ -44,25 +78,33 @@
     password={recipients.length ? '' : password}
     bind:separate
     copyLabel={t(dict, 'tools.shareForm.result.copyLink')}
-    note={recipients.length ? `${t(dict, 'tools.shareForm.settled.contacts').replace('{names}', recipients.join(', '))} ${t(dict, 'tools.shareForm.result.recipientsNote')}` : ''}
+    note={recipients.length ? t(dict, 'tools.shareForm.result.onlyNames').replace('{names}', people) : ''}
+    onsealed={() => { shut = true; }}
   />
-  <ShareLinkFacts {dict} {locale} expires={facts.expires} burn={facts.burn} unlock={facts.unlock} />
+  <div class="share-result__facts">
+    {#if urls.short && !facts.stored}
+      <p class="hint">{shortHint}</p>
+    {/if}
+    <ShareLinkFacts {dict} {locale} expires={facts.expires} burn={facts.burn} unlock={facts.unlock} always={!facts.stored && !urls.short} />
+    {#if ends > now}
+      <p class="facts"><span class="tabular-nums"><Icon name="trash" /><span><Odometer text={t(dict, 'tools.shareForm.result.timeLeft').replace('{time}', formatDistance(ends, locale, now))} /></span></span></p>
+    {/if}
+    {#if ends - at > DAY_MS * 1.5}
+      <p class="hint">{t(dict, 'tools.shareForm.result.storageNote')}</p>
+    {/if}
+  </div>
   {#if facts.deadMan && facts.unlock}
-    <p class="status status--warn">{t(dict, 'tools.shareForm.options.deadManResult').replace('{time}', new Date(facts.unlock).toLocaleString(locale))}</p>
+    <p class="status status--warn">{t(dict, 'tools.shareForm.options.deadManResult').replace('{time}', formatMoment(facts.unlock, locale))}</p>
   {/if}
-  <Disclosure title={t(dict, 'tools.shareForm.result.moreTitle')}>
+  <Disclosure title={t(dict, 'tools.shareForm.result.moreTitle')} bodyClass="share-result__more">
     {#if urls.short}
       <div class="field">
         <div class="output-head">
           <label class="label" for="share-result-full">{t(dict, 'tools.shareForm.fullLink')}</label>
           <CopyButton text={urls.full} label={t(dict, 'common.copy')} copiedLabel={t(dict, 'common.copied')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
         </div>
-        <input id="share-result-full" class="input input--mono" type="text" readonly value={urls.full} />
-        {#if !facts.stored}<p class="hint">{t(dict, 'tools.shareForm.shortenStoresHint')}</p>{/if}
+        <input id="share-result-full" class="input input--mono" type="text" readonly value={urls.full} onfocus={(e) => e.currentTarget.select()} />
       </div>
-    {/if}
-    {#if facts.stored}
-      <p class="hint">{t(dict, 'tools.shareForm.result.storageNote')}</p>
     {/if}
     {#if drop.url}
       <div class="field">
@@ -72,9 +114,15 @@
     {/if}
     {#if shorten.available && !urls.short && (shorten.failed || !facts.stored)}
       <div class="field">
-        <button type="button" class="btn-secondary justify-self-start" aria-busy={shorten.busy} aria-describedby="share-shorten-status" onclick={onshorten}>{t(dict, 'tools.shareForm.shortenLink')}</button>
-        <p id="share-shorten-status" class="hint" role="status">{shorten.busy ? '' : t(dict, shorten.failed ? 'tools.shareForm.shortenFailed' : 'tools.shareForm.shortenStoresHint')}</p>
+        <button type="button" class="btn-secondary justify-self-start" aria-busy={shorten.busy} aria-describedby="share-shorten-status" onclick={onshorten}><Icon name="link" />{t(dict, 'tools.shareForm.shortenLink')}</button>
+        <p id="share-shorten-status" class="hint" role="status">{shorten.busy ? '' : shorten.failed ? t(dict, 'tools.shareForm.shortenFailed') : shortHint}</p>
       </div>
     {/if}
   </Disclosure>
+  <div class="share-result__next">
+    <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal w-full' : 'btn-secondary'} onclick={onreset}><Icon name="plus" />{t(dict, 'tools.shareForm.encryptAnother')}</button>
+    {#if canTry}
+      <a class="btn-ghost" href={urls.full} target="_blank" rel="noopener noreferrer">{t(dict, 'tools.shareForm.result.tryIt')}<Icon name="arrow-up-right" /></a>
+    {/if}
+  </div>
 </div>

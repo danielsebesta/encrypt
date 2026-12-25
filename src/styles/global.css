@@ -2176,8 +2176,114 @@ html.dark {
         @apply grid auto-cols-fr grid-flow-col gap-2;
     }
 
+    /* The button is taller than its line of text; the row keeps the height of the text. */
     .handoff__note {
         @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-1;
+    }
+
+    .handoff__note .btn-link {
+        margin-block: -0.625rem;
+    }
+
+    .handoff__scan {
+        @apply m-0 grid gap-2 text-center;
+    }
+
+    .two-step {
+        @apply grid gap-2;
+    }
+
+    .two-step__secret {
+        @apply flex min-h-10 items-start gap-1 rounded-md border border-line bg-surface-2 py-0.75 pr-1 pl-3;
+    }
+
+    .two-step__secret code {
+        @apply min-w-0 flex-1 self-center py-1 font-mono text-base text-text select-all;
+        overflow-wrap: anywhere;
+    }
+
+    .two-step__hidden {
+        @apply overflow-hidden whitespace-nowrap text-muted select-none;
+    }
+
+    .two-step__note:empty {
+        display: none;
+    }
+
+    .two-step__done {
+        @apply border-accent-line bg-accent-weak text-accent-strong;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .two-step .btn-secondary.two-step__done:hover {
+            @apply border-accent bg-accent-weak;
+        }
+    }
+
+    /* The first line of both ends of a link: what it is, when it happened, how large it is. */
+    .share-receipt {
+        @apply grid items-center gap-x-3 gap-y-4 text-left;
+        grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .share-receipt__text {
+        @apply grid min-w-0 gap-0.5;
+    }
+
+    .share-receipt__name {
+        @apply flex min-w-0 text-lg font-semibold whitespace-pre text-text;
+    }
+
+    .share-receipt__line {
+        @apply font-mono text-xs text-muted tabular-nums;
+    }
+
+    .share-receipt__line > * {
+        @apply inline-block;
+    }
+
+    .share-receipt__line > :not(:last-child)::after {
+        content: "·";
+        @apply mx-1.5;
+    }
+
+    .share-receipt__action {
+        @apply col-span-full grid;
+    }
+
+    .share-result,
+    .opened {
+        @apply grid gap-4 text-left *:min-w-0;
+    }
+
+    .share-result__facts {
+        @apply grid gap-1;
+    }
+
+    .share-result__more {
+        @apply mt-2 grid gap-4;
+    }
+
+    .share-result__next {
+        @apply grid gap-x-3 gap-y-2 border-t border-line-soft pt-4;
+    }
+
+    .share-result > .more > summary {
+        margin-block: -0.625rem;
+    }
+
+    @media (width >= 40rem) {
+        .share-receipt--action {
+            grid-template-columns: auto minmax(0, 1fr) auto;
+        }
+
+        .share-receipt__action {
+            @apply col-auto min-w-32;
+        }
+
+        .share-result__next {
+            @apply flex;
+        }
     }
 
     .share-sheet .modal__body {
@@ -4543,12 +4649,21 @@ html.dark {
         @apply mt-0.5 block text-sm leading-5 text-muted;
     }
 
+    /* Square from the start, so nothing jumps when the code arrives. */
     .share-qr {
-        @apply mx-auto w-full max-w-[220px] rounded-lg border border-line-soft bg-white p-3;
+        @apply mx-auto w-full max-w-80 rounded-lg border border-line-soft bg-white p-3;
+        aspect-ratio: 1;
     }
 
     .share-qr svg {
         @apply block h-auto w-full;
+        animation: share-qr-in var(--duration-base) var(--ease-out);
+    }
+
+    @keyframes share-qr-in {
+        from {
+            opacity: 0;
+        }
     }
 
     .burn-notice {
@@ -4563,16 +4678,25 @@ html.dark {
         @apply pointer-events-none absolute inset-y-0 right-3 left-10 flex items-center overflow-hidden font-mono whitespace-pre;
     }
 
-    .share-seal {
-        @apply relative;
+    .share-seal :is(.settle, .settle > span:first-child) {
+        @apply block;
     }
 
-    .share-seal__input--busy {
+    .share-seal .settle__veil {
+        @apply inset-y-0 flex items-center px-3;
+    }
+
+    .share-seal .settle__text--veiled .input {
         color: transparent;
+        -webkit-text-fill-color: transparent;
     }
 
-    .share-seal__text {
-        @apply pointer-events-none absolute inset-0 flex items-center overflow-hidden px-3 font-mono text-base whitespace-pre text-accent;
+    .share-seal .input {
+        transition: border-color var(--duration-spring) var(--ease-out);
+    }
+
+    .share-seal--busy .input {
+        @apply border-accent;
     }
 
     .share-result__ready {
@@ -4588,15 +4712,178 @@ html.dark {
     }
 
     .decrypt-preview {
-        @apply overflow-hidden rounded-lg border border-line-soft bg-surface;
+        @apply overflow-hidden rounded-lg border border-line bg-surface;
     }
 
     .decrypt-preview__head {
-        @apply flex items-center gap-2 border-b border-line-soft bg-surface-2 px-4 py-2 text-sm font-semibold text-muted;
+        @apply flex min-h-10 items-center justify-between gap-3 border-b border-line-soft bg-surface-2 py-0.5 pr-1 pl-4 text-sm font-medium text-muted;
+    }
+
+    .decrypt-preview__head > :last-child:not(:first-child, .btn-ghost) {
+        @apply pr-3;
     }
 
     .decrypt-preview__body {
         @apply max-h-[50vh] overflow-auto;
+        scrollbar-width: thin;
+    }
+
+    .opened__head {
+        outline: none;
+    }
+
+    .opened__sender {
+        @apply grid gap-3 border-b border-line-soft pb-4;
+    }
+
+    .opened__person {
+        @apply flex flex-wrap items-center gap-x-3 gap-y-2;
+    }
+
+    .opened__from {
+        @apply min-w-0 text-base font-semibold text-text;
+        overflow-wrap: anywhere;
+    }
+
+    .opened__key {
+        @apply flex flex-wrap items-end justify-between gap-3;
+    }
+
+    .opened__message .settle__text--veiled .link {
+        color: transparent;
+        text-decoration-color: transparent;
+        -webkit-text-fill-color: transparent;
+    }
+
+    .opened__message--value {
+        @apply font-mono text-lg;
+    }
+
+    .opened__picture {
+        @apply relative grid place-items-center bg-surface-2;
+    }
+
+    .opened__picture img {
+        @apply max-h-[70vh] w-auto max-w-full object-contain;
+    }
+
+    .opened__media {
+        @apply max-h-[70vh] w-full rounded-lg border border-line bg-surface-2;
+    }
+
+    .modal.opened-full {
+        --modal-w: 72rem;
+    }
+
+    .opened-full img {
+        @apply mx-auto block max-w-full;
+    }
+
+    .opened__tree {
+        @apply m-0 list-none px-0 py-2 font-mono text-sm;
+    }
+
+    .opened__tree li {
+        @apply flex items-center gap-1.5 py-1 pr-4;
+    }
+
+    .opened__code {
+        @apply m-0 p-4 font-mono text-sm leading-6 whitespace-pre-wrap text-text;
+        overflow-wrap: anywhere;
+    }
+
+    .opened__note {
+        @apply p-4 text-base leading-relaxed text-text;
+        overflow-wrap: anywhere;
+    }
+
+    .opened__env {
+        @apply py-1 font-mono text-sm;
+    }
+
+    .opened__env-note {
+        @apply px-4 py-1 text-muted;
+        overflow-wrap: anywhere;
+    }
+
+    .opened__env-row {
+        @apply grid items-center gap-x-3 pr-2 pl-4;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas: "key tools" "value value";
+    }
+
+    .opened__env-key {
+        @apply py-1.5 font-medium text-accent-strong;
+        grid-area: key;
+        overflow-wrap: anywhere;
+    }
+
+    .opened__env-value {
+        @apply pb-2 text-text select-all;
+        grid-area: value;
+        overflow-wrap: anywhere;
+    }
+
+    .opened__env-value--hidden {
+        @apply text-muted select-none;
+    }
+
+    .opened__env-tools {
+        @apply flex;
+        grid-area: tools;
+    }
+
+    @media (width >= 40rem) {
+        .opened__env {
+            @apply grid;
+            grid-template-columns: fit-content(50%) minmax(0, 1fr) auto;
+        }
+
+        .opened__env-note {
+            @apply col-span-full;
+        }
+
+        .opened__env-row {
+            @apply col-span-full items-start py-0.5;
+            grid-template-columns: subgrid;
+            grid-template-areas: "key value tools";
+        }
+
+        .opened__env-value {
+            @apply py-1.5;
+        }
+    }
+
+    .opened__table table {
+        @apply min-w-full text-left font-mono text-sm;
+        border-collapse: separate;
+        border-spacing: 0;
+    }
+
+    .opened__table :is(th, td) {
+        @apply px-3 py-2 align-top text-text first:pl-4 last:pr-4;
+    }
+
+    .opened__table th {
+        @apply sticky top-0 border-b border-line bg-surface font-medium;
+    }
+
+    .opened__table tr:not(:last-child) > td {
+        @apply border-b border-line-soft;
+    }
+
+    .opened__table :is(th, td) > div {
+        width: max-content;
+        max-width: 15rem;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .opened__env-row:hover,
+        .opened__table tbody tr:hover > td {
+            @apply bg-surface-2;
+        }
     }
 
     .integrity-alert {

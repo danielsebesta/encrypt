@@ -425,6 +425,11 @@
         border: 0;
         border-radius: var(--ios-shape-md);
     }
+    .two-step__secret {
+        border: 0;
+        border-radius: var(--ios-shape-md);
+        background: var(--field);
+    }
     .passphrase:has(.input:focus),
     .composer:has(.composer__text:focus) {
         outline: 1.5px solid var(--app-tint);

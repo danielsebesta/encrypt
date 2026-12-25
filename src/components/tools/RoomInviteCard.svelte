@@ -34,18 +34,18 @@
       <button type="button" class={appMode ? 'app-sheet-btn w-full' : 'btn btn-block'} on:click={() => onUnlock?.()}><Icon name="lock-open" />{t(dict, 'common.roomLock.unlock')}</button>
     </div>
   {:else}
-  <HandOff
-    {dict}
-    {appMode}
-    {password}
-    id="invite-link"
-    one={url && password ? withRoomKey(url, password) : url}
-    plain={url}
-    copyLabel={t(dict, 'chat.inviteCard.copyInvite')}
-    {startQr}
-    note={t(dict, !password ? 'chat.inviteNoPassword' : kind === 'board' ? 'common.invite.opensBoard' : 'common.invite.opensRoom')}
-    intro={(passwordFollows) => inviteIntro(dict, kind, passwordFollows)}
-  />
+    <HandOff
+      {dict}
+      {appMode}
+      {password}
+      id="invite-link"
+      one={url && password ? withRoomKey(url, password) : url}
+      plain={url}
+      copyLabel={t(dict, 'chat.inviteCard.copyInvite')}
+      {startQr}
+      note={t(dict, password ? 'common.invite.anyone' : 'chat.inviteNoPassword')}
+      intro={(passwordFollows) => inviteIntro(dict, kind, passwordFollows)}
+    />
   {/if}
 </div>
 

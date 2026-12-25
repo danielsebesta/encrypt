@@ -31,6 +31,7 @@ const ALLOW_SAME_AS_EN = new Set([
   'chat.voicePause',
   'chat.whiteboardTitle',
   'common.send.link',
+  'common.receipt.message',
   'common.transfer.indeterminate',
   'common.transfer.offline',
   'integrity.repoLabel',

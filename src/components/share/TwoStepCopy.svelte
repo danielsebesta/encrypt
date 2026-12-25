@@ -1,6 +1,7 @@
 <script lang="ts">
   import MorphIcon from '../ui/MorphIcon.svelte';
   import Icon from '../Icon.svelte';
+  import { peek } from '../ui/peek';
   import { copyText } from '../../lib/clipboard';
   import { haptic } from '../../lib/haptics';
   import { t } from '../../lib/t';
@@ -11,15 +12,20 @@
     password: string;
     appMode?: boolean;
     firstLabel?: string;
+    /** What stands under the buttons before anything is copied. */
+    startNote?: string;
     doneNote?: string;
     /** Shows the password from the start instead of waiting for the eye. */
     shown?: boolean;
   }
 
-  let { dict, link, password, appMode = false, firstLabel = '', doneNote = '', shown = false }: Props = $props();
+  let { dict, link, password, appMode = false, firstLabel = '', startNote = '', doneNote = '', shown = false }: Props = $props();
+
+  const DOTS = '•'.repeat(16);
 
   let linkDone = $state(false);
   let passwordDone = $state(false);
+  let peeking = $state(false);
   let passwordButton = $state<HTMLButtonElement>();
 
   $effect(() => {
@@ -42,50 +48,23 @@
     haptic(linkDone ? 'success' : 'light');
   }
 
+  const visible = $derived(shown || peeking);
   const onPassword = $derived(linkDone && !passwordDone);
-  const note = $derived(linkDone && passwordDone ? doneNote || t(dict, 'common.send.done') : linkDone ? t(dict, 'common.send.next') : '');
+  const firstText = $derived(firstLabel || t(dict, linkDone ? 'common.send.step1Done' : 'common.send.step1'));
+  const secondText = $derived(t(dict, passwordDone ? 'common.send.step2Done' : 'common.send.step2'));
+  const note = $derived(linkDone && passwordDone ? doneNote || t(dict, 'common.send.done') : linkDone ? t(dict, 'common.send.next') : startNote);
 </script>
 
 <div class="two-step">
-  <button type="button" class={appMode ? (linkDone ? 'app-sheet-btn app-sheet-btn--tonal w-full' : 'app-sheet-btn w-full') : linkDone ? 'btn-secondary btn-block two-step__done' : 'btn btn-block'} onclick={copyLink}>
-    <MorphIcon done={linkDone} />{firstLabel || t(dict, 'common.send.step1')}
+  <button type="button" data-handoff-copy class={appMode ? (linkDone ? 'app-sheet-btn app-sheet-btn--tonal w-full' : 'app-sheet-btn w-full') : linkDone ? 'btn-secondary btn-block two-step__done' : 'btn btn-block'} onclick={copyLink}>
+    <MorphIcon done={linkDone} />{#key firstText}<span class:swap-in={linkDone}>{firstText}</span>{/key}
   </button>
-  <div class="two-step__row">
-    <button type="button" class={appMode ? (onPassword ? 'app-sheet-btn w-full' : 'app-sheet-btn app-sheet-btn--tonal w-full') : onPassword ? 'btn btn-block' : 'btn-secondary btn-block'} class:two-step__done={passwordDone && !appMode} bind:this={passwordButton} onclick={copyPassword}>
-      <MorphIcon done={passwordDone} name="key" />{t(dict, 'common.send.step2')}
-    </button>
-    <button type="button" class="btn-secondary btn-icon" aria-label={t(dict, 'common.showPassword')} title={t(dict, shown ? 'common.hidePassword' : 'common.showPassword')} aria-pressed={shown} onclick={() => { shown = !shown; }}><Icon name={shown ? 'eye-off' : 'eye'} /></button>
+  <div class="two-step__secret">
+    <code class:two-step__hidden={!visible} aria-hidden={!visible}>{visible ? password : DOTS}</code>
+    <button type="button" class="btn-ghost btn-sm btn-icon" aria-label={t(dict, 'common.showPassword')} title={t(dict, shown ? 'common.hidePassword' : 'common.showPassword')} aria-pressed={shown} use:peek={{ onpeek: (on) => { peeking = on; } }} onclick={() => { shown = !shown; }}><Icon name={shown ? 'eye-off' : 'eye'} /></button>
   </div>
-  {#if shown}
-    <code class="two-step__password">{password}</code>
-  {/if}
+  <button type="button" class={appMode ? (onPassword ? 'app-sheet-btn w-full' : 'app-sheet-btn app-sheet-btn--tonal w-full') : onPassword ? 'btn btn-block' : 'btn-secondary btn-block'} class:two-step__done={passwordDone && !appMode} bind:this={passwordButton} onclick={copyPassword}>
+    <MorphIcon done={passwordDone} name="key" />{#key secondText}<span class:swap-in={passwordDone}>{secondText}</span>{/key}
+  </button>
   <p class="hint two-step__note" role="status">{note}</p>
 </div>
-
-<style>
-  .two-step {
-    display: grid;
-    gap: 0.5rem;
-  }
-  .two-step__row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .two-step__note:empty {
-    display: none;
-  }
-  .two-step__password {
-    padding: 0.5rem 0.75rem;
-    border-radius: 6px;
-    background: var(--surface-2);
-    font-size: 0.875rem;
-    overflow-wrap: anywhere;
-  }
-  .two-step :global(.two-step__done) {
-    border-color: var(--accent-line);
-    background: var(--accent-weak);
-    color: var(--accent-strong);
-  }
-</style>

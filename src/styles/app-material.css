@@ -1309,6 +1309,12 @@
         border-radius: var(--md-shape-xs) var(--md-shape-xs) 0 0;
         box-shadow: inset 0 -1px 0 var(--md-sys-color-on-surface-variant);
     }
+    .two-step__secret {
+        border: 0;
+        border-radius: var(--md-shape-xs) var(--md-shape-xs) 0 0;
+        background: var(--field);
+        box-shadow: inset 0 -1px 0 var(--md-sys-color-on-surface-variant);
+    }
     .passphrase:has(.input:focus),
     .composer:has(.composer__text:focus) {
         box-shadow: inset 0 -2px 0 var(--app-tint);

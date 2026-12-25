@@ -23,7 +23,9 @@ test('every file dropzone of the image and audio tools accepts dropped files', (
 
 test('a decrypted file is shown once, not also as a decrypted message', () => {
   assert.match(read('DecryptForm.svelte'), /text=\{openedText\}\s*file=\{openedFileName \? \{ name: openedFileName, url: openedFileUrl, size: openedFileSize \} : null\}/);
-  assert.match(read('../share/OpenedShare.svelte'), /\{#if text && !file\}\s*<div class="field">\s*<div class="output-head">\s*<span class="label">\{t\(dict, 'tools\.decryptForm\.decryptedMessage'\)\}/);
+  const opened = read('../share/OpenedShare.svelte');
+  assert.match(opened, /const message = \$derived\(file \? '' : text\);/);
+  assert.match(opened, /\{#if text && !file\}\s*<div class="output output--prose opened__message"[\s\S]*?\{:else if file\}/);
 });
 
 test('the time capsule countdown is a timer, not a live region that speaks every second', () => {
