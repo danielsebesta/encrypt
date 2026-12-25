@@ -5,6 +5,26 @@
     console.log('%cChecking that we tell the truth? Good.%c\nThe Network tab shows everything that leaves this page.\nThe source is at https://github.com/danielsebesta/encrypt', 'font-size:16px;font-weight:600', '');
   } catch (e) {}
 
+  // iOS only shows :active on a page that listens for touches.
+  document.addEventListener('touchstart', function () {}, { passive: true });
+
+  function paintBrowserBar() {
+    var colour = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    if (!colour) return;
+    document.querySelectorAll('meta[name="theme-color"]').forEach(function (meta) { meta.setAttribute('content', colour); });
+  }
+  paintBrowserBar();
+
+  var mark = document.querySelector('.nav__mark');
+  if (mark) {
+    document.addEventListener('encrypt:sealed', function () {
+      mark.classList.remove('nav__mark--sealed');
+      void mark.offsetWidth;
+      mark.classList.add('nav__mark--sealed');
+    });
+    mark.addEventListener('animationend', function () { mark.classList.remove('nav__mark--sealed'); });
+  }
+
   var themeBtn = document.getElementById('theme-toggle');
   if (themeBtn) {
     var syncTheme = function () {
@@ -20,6 +40,7 @@
       var isDark = root.classList.toggle('dark');
       syncTheme();
       root.style.colorScheme = isDark ? 'only dark' : 'only light';
+      paintBrowserBar();
       try {
         localStorage.setItem('theme', isDark ? 'dark' : 'light');
       } catch (e) {}

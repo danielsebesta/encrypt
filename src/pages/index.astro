@@ -3,6 +3,7 @@ import Layout from '../layouts/Layout.astro';
 import AppShowcase from '../components/AppShowcase.astro';
 import Icon from '../components/Icon.astro';
 import HomeQuickStart from '../components/home/HomeQuickStart.svelte';
+import ToolTiles from '../components/home/ToolTiles.svelte';
 import { tools } from '../lib/tools';
 import { getTranslations, t, pickDict, type Locale } from '../lib/i18n';
 import { siteOrigin } from '../lib/siteBrand';
@@ -55,16 +56,16 @@ const features = [
   { id: 'chat', href: '/chat' },
   { id: 'board', href: '/whiteboard' },
 ] as const;
-const toolText: Record<string, string> = { 'time-capsule': '3', 'chat-cipher': '5', steganography: '1', 'photo-cipher': '2', 'image-in-sound': '4' };
-const toolOrder = Object.keys(toolText);
 const appPerks = [['fingerprint-pattern', 1], ['bookmark', 2], ['share', 3]] as const;
-const toolLinks = [...tools].sort((a, b) => toolOrder.indexOf(a.slug) - toolOrder.indexOf(b.slug)).map((tool) => ({
+const toolLinks = tools.map((tool) => ({
+  slug: tool.slug,
   label: t(dict, tool.navLabelKey),
   href: `/tools/${tool.slug}`,
   icon: tool.icon,
-  text: t(dict, `home.tools.tasks.${toolText[tool.slug]}`),
+  text: t(dict, `home.tools.tasks.${tool.slug}`),
+  trick: dict[`home.tools.trick.${tool.slug}`],
 }));
-const heroPoints = [[1, 'file'], [2, 'video'], [3, 'flame'], [4, 'shield-keyhole'], [5, 'circle-check-big']] as const;
+const heroPoints = [[1, 'file'], [2, 'video'], [3, 'flame'], [4, 'presentation'], [5, 'circle-check-big']] as const;
 const jsonLdExtra = [
   {
     '@type': 'ItemList',
@@ -92,43 +93,36 @@ const jsonLdExtra = [
 <Layout title={t(dict, 'meta.defaultTitle')} description={t(dict, 'meta.defaultDescription')} background="classic" {jsonLdExtra}>
   <div class="page home">
     <section class="home-hero" aria-labelledby="home-hero-title">
-      <div class="home-hero__copy">
-        <h1 id="home-hero-title" class="page-title home-hero__title">{headline.map((line) => <span class="block">{line}</span>)}</h1>
-        <p class="page-lead">{t(dict, 'landing.hero.subtitle')}</p>
+      <div class="home-hero__columns">
+        <div class="home-hero__copy">
+          <h1 id="home-hero-title" class="page-title home-hero__title">{headline.map((line) => <span class="block">{line}</span>)}</h1>
+          <p class="page-lead">{t(dict, 'landing.hero.subtitle')}</p>
+        </div>
+        <div class="home-hero__form panel" id="try">
+          <HomeQuickStart client:load locale={locale} dict={tryDict} />
+        </div>
+        <ul class="home-hero__points">
+          {heroPoints.map(([n, icon]) => <li><Icon name={icon} size={20} />{t(dict, `home.hero.point.${n}`)}</li>)}
+        </ul>
       </div>
-      <div class="home-hero__form panel" id="try">
-        <HomeQuickStart client:visible locale={locale} dict={tryDict} />
-      </div>
-      <ul class="home-hero__points">
-        {heroPoints.map(([n, icon]) => <li><Icon name={icon} size={20} />{t(dict, `home.hero.point.${n}`)}</li>)}
-      </ul>
     </section>
 
     <section class="home-tools" aria-labelledby="home-tools-title">
       <h2 id="home-tools-title" class="home-title">{t(dict, 'home.features.more')}</h2>
-      <ul>
-        {toolLinks.map((tool) => (
-          <li>
-            <a href={tool.href}>
-              <Icon name={tool.icon} size={20} />
-              <span><strong>{tool.label}</strong><span>{tool.text}</span></span>
-            </a>
-          </li>
-        ))}
-      </ul>
+      <ToolTiles client:visible tools={toolLinks} locale={locale} />
     </section>
 
     <section class="home-app" aria-labelledby="home-app-title">
       <div class="home-app__copy">
         <h2 id="home-app-title" class="home-title">{t(dict, 'pwa.promo.title')}</h2>
-        <p class="hint">{t(dict, 'pwa.promo.lead')}</p>
-        <ul class="home-app__perks home-app__perks--start">
+        <p class="home-app__lead">{t(dict, 'pwa.promo.lead')}</p>
+        <ul class="home-app__perks home-app__perks--list">
           {appPerks.map(([icon, n]) => (
-            <li><Icon name={icon} />{t(dict, `pwa.feature.${n}.title`)}</li>
+            <li><Icon name={icon} size={20} />{t(dict, `pwa.feature.${n}.title`)}</li>
           ))}
         </ul>
         <div class="actions">
-          <a class="btn-secondary" href="/install"><Icon name="download" />{t(dict, 'home.footer.install')}</a>
+          <a class="btn-secondary" href="/install"><Icon name="smartphone" />{t(dict, 'pwa.promo.cta')}</a>
         </div>
       </div>
       <AppShowcase class="home-app__showcase" />

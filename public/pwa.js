@@ -23,14 +23,17 @@
   var promo = document.getElementById('pwa-promo');
   var notice = document.getElementById('pwa-notice');
   var installButtons = document.querySelectorAll('[data-pwa-install]');
+  var guideLinks = document.querySelectorAll('[data-pwa-how]');
   var deferred = null;
   var promoDismissKey = 'encrypt-pwa-promo-dismissed';
 
   function show(el) { if (el) el.classList.remove('hidden'); }
   function hide(el) { if (el) el.classList.add('hidden'); }
 
-  function showInstallButtons() {
-    for (var i = 0; i < installButtons.length; i++) show(installButtons[i]);
+  // The button only exists while the browser really offers to install; until then the guide stands in its place.
+  function offerInstall(on) {
+    installButtons.forEach(on ? show : hide);
+    guideLinks.forEach(on ? hide : show);
   }
 
   function promoDismissed() {
@@ -42,10 +45,7 @@
     try { localStorage.setItem(promoDismissKey, '1'); } catch (e) {}
   }
 
-  if (promo && mobile && !installed && !promoDismissed()) {
-    show(promo);
-    show(promo.querySelector(ios ? '[data-pwa-hint-ios]' : '[data-pwa-hint-menu]'));
-  }
+  if (mobile && !installed && !promoDismissed()) show(promo);
 
   if (promo) {
     var promoClose = promo.querySelector('[data-pwa-promo-dismiss]');
@@ -63,7 +63,6 @@
       var text = notice.querySelector('[data-pwa-notice-text]');
       if (text) text.textContent = notice.getAttribute('data-' + key) || '';
       show(notice);
-      if (reason === 'install') showInstallButtons();
     }
   }
 
@@ -84,9 +83,8 @@
     };
     window.dispatchEvent(new CustomEvent('pwa-installable'));
     if (installed || !mobile) return;
-    hide(promo && promo.querySelector('[data-pwa-hint-menu]'));
-    if (promo && !promoDismissed()) show(promo);
-    showInstallButtons();
+    if (!promoDismissed()) show(promo);
+    offerInstall(true);
   });
 
   window.addEventListener('appinstalled', function () {
@@ -108,7 +106,7 @@
           hide(notice);
         }
       }, function () {});
-      for (var j = 0; j < installButtons.length; j++) hide(installButtons[j]);
+      offerInstall(false);
     });
   }
 })();

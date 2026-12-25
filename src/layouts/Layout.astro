@@ -26,7 +26,6 @@ type Props = {
 };
 
 const isHome = /^\/(?:(?:cs|de|es|fr|sk|pl)\/?)?$/.test(Astro.url.pathname);
-const isInstall = /^\/(?:(?:cs|de|es|fr|sk|pl)\/)?install\/?$/.test(Astro.url.pathname);
 const locale = (Astro.currentLocale ?? 'en') as Locale;
 const dict = getTranslations(locale);
 const site = siteOrigin();
@@ -49,6 +48,8 @@ const previewTitle = invite ? t(dict, `og.${invite}.title`) : title;
 const previewDescription = invite ? t(dict, `og.${invite}.description`) : description;
 const path = Astro.url.pathname;
 const cleanPath = getLocalePath(path, 'en');
+const showsPromo = !isHome && !/^\/(?:install|about|security|licenses|403|404|500)\/?$/.test(cleanPath) && !/^\/(?:chat|whiteboard)\/[^/]/.test(cleanPath);
+const commit = /^[0-9a-f]{40}$/.test(__APP_COMMIT__) ? __APP_COMMIT__ : '';
 const canonicalUrl = canonical || new URL(cleanPath, site).href;
 const markdownHref = cleanPath === '/' ? '/index.md' : `${cleanPath.replace(/\/$/, '')}.md`;
 const indexable = !robots.toLowerCase().includes('noindex');
@@ -167,14 +168,14 @@ const primaryLinks = [
   { href: '/whiteboard', label: t(dict, 'nav.whiteboard'), icon: whiteboardIcon },
 ];
 
-const isCurrent = (href: string) => path === href || path === `${href}/`;
+const currentIn = (href: string) => (cleanPath === href || cleanPath === `${href}/` ? 'page' : cleanPath.startsWith(`${href}/`) ? 'true' : undefined);
 ---
 
 <!doctype html>
 <html lang={locale} class="notranslate">
 	<head>
 		<meta charset="UTF-8" />
-		<style>.theme-instant,.theme-instant *,.theme-instant *::before,.theme-instant *::after{transition:none!important;animation:none!important}</style>
+		<style>.theme-instant,.theme-instant *:not(.nav__sky > *),.theme-instant *::before,.theme-instant *::after{transition:none!important;animation:none!important}</style>
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 		<meta name="google" content="notranslate" />
 		<meta name="format-detection" content="telephone=no" />
@@ -244,7 +245,7 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 				data-repo-label={t(dict, 'integrity.repoLabel')}
 				role="alert"
 			>
-				<div class="mx-auto flex max-w-6xl items-start gap-3 px-4 py-3">
+				<div class="integrity-alert__inner">
 					<div class="integrity-alert__icon" aria-hidden="true">
 						<Icon name="triangle-exclamation-point" size={20} />
 					</div>
@@ -261,29 +262,32 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 
 			<nav id="site-nav" class="nav" aria-label={t(dict, 'nav.menu')}>
 				<a href={homeHref} class="nav__brand">
-					<span class="nav__mark" aria-hidden="true"></span>
+					<span class="nav__mark" aria-hidden="true"><span class="nav__shackle"></span><span class="nav__body"></span></span>
 					<span class="nav__brand-name">{PRODUCT_NAME}</span>
 				</a>
 
 				<div id="nav-links" class="nav__links">
 					{primaryLinks.map((link) => (
-						<a href={link.href} class="nav__link" aria-current={isCurrent(link.href) ? 'page' : undefined}>
+						<a href={link.href} class="nav__link" aria-current={currentIn(link.href)}>
 							<Icon name={link.icon} class="nav__icon" />
 							{link.label}
 						</a>
 					))}
 					{navCategories.map((cat, i) => (
 						<div class="nav__group">
-							<button type="button" class="nav__link" aria-expanded="false" aria-controls={`nav-menu-${i}`} data-menu-toggle>
+							<button type="button" class="nav__link" aria-expanded="false" aria-controls={`nav-menu-${i}`} data-menu-toggle data-current={cat.tools.some((tool) => currentIn(tool.href)) ? '' : undefined}>
 								<Icon name={cat.icon} class="nav__icon" />
 								{cat.name}
 								<Icon name="chevron-down" class="nav__chevron" />
 							</button>
 							<div id={`nav-menu-${i}`} class="menu">
 								{cat.tools.map((tool) => (
-									<a href={tool.href} class="menu__item" aria-current={isCurrent(tool.href) ? 'page' : undefined}>
+									<a href={tool.href} class="menu__item" aria-current={currentIn(tool.href)}>
 										<Icon name={tool.icon} class="nav__icon" />
-										{tool.label}
+										<span class="nav__tool">
+											{tool.label}
+											<span class="nav__task">{t(dict, `home.tools.tasks.${tool.href.split('/').pop()}`)}</span>
+										</span>
 									</a>
 								))}
 							</div>
@@ -296,8 +300,10 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 						<Icon name="github" size={20} />
 					</a>
 					<button id="theme-toggle" type="button" class="btn-ghost btn-icon" aria-label={t(dict, 'nav.themeToDark')} title={t(dict, 'nav.themeToDark')} data-label-dark={t(dict, 'nav.themeToDark')} data-label-light={t(dict, 'nav.themeToLight')}>
-						<Icon name="moon" size={20} class="dark:hidden" />
-						<Icon name="sun" size={20} class="hidden dark:block" />
+						<span class="nav__sky">
+							<Icon name="moon" size={20} class="nav__moon" />
+							<Icon name="sun" size={20} class="nav__sun" />
+						</span>
 					</button>
 					<div class="nav__group">
 						<button type="button" class="nav__link nav__lang" aria-label={languageLabel} title={languageLabel} aria-expanded="false" aria-controls="nav-menu-lang" data-menu-toggle>
@@ -321,19 +327,18 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 			</nav>
 			<div
 				id="pwa-notice"
-				class="pwa-notice hidden"
+				class="pwa-notice panel hidden"
 				role="status"
 				data-desktop={t(dict, 'pwa.notice.desktop')}
 				data-install-ios={t(dict, 'pwa.notice.installIos')}
 				data-install-android={t(dict, 'pwa.notice.installAndroid')}
 			>
-				<img class="app-shot app-shot--xs pwa-notice__shot" src="/screens/ios-chats-dark.webp?v=2" alt="" width="52" height="113" decoding="async" />
-				<div class="pwa-notice__body min-w-0 flex-1">
-					<p data-pwa-notice-text></p>
-					<a class="pwa-notice__cta" href="/install">{t(dict, 'pwa.notice.cta')}</a>
-				</div>
-				<button type="button" class="btn btn-sm hidden" data-pwa-install>{t(dict, 'pwa.promo.install')}</button>
-				<button type="button" class="btn-ghost btn-sm" data-pwa-notice-dismiss>{t(dict, 'pwa.notice.dismiss')}</button>
+				<p class="pwa-notice__text" data-pwa-notice-text></p>
+				<a class="btn-secondary btn-sm" href="/install" data-pwa-how>{t(dict, 'pwa.notice.cta')}</a>
+				<button type="button" class="btn-secondary btn-sm hidden" data-pwa-install>{t(dict, 'pwa.promo.install')}</button>
+				<button type="button" class="btn-ghost btn-sm btn-icon pwa-notice__close" aria-label={t(dict, 'pwa.notice.dismiss')} title={t(dict, 'pwa.notice.dismiss')} data-pwa-notice-dismiss>
+					<Icon name="x" />
+				</button>
 			</div>
 		</header>
 
@@ -342,47 +347,49 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 		</main>
 
 		<footer class="site-footer">
-			{!isHome && !isInstall && <div id="pwa-promo" class="pwa-promo hidden">
+			{showsPromo && <div id="pwa-promo" class="pwa-promo hidden">
 				<div class="pwa-promo__inner">
-					<div class="pwa-promo__shots" aria-hidden="true">
-						<img class="app-shot app-shot--sm" src="/screens/ios-chats-dark.webp?v=2" alt="" width="72" height="156" decoding="async" />
-						<img class="app-shot app-shot--sm" src="/screenshot-android-hub-settings.png?v=11" alt="" width="72" height="156" decoding="async" />
-					</div>
-					<div class="pwa-promo__copy min-w-0 flex-1">
+					<span class="icon-tile"><Icon name="smartphone" size={20} /></span>
+					<div class="pwa-promo__copy">
 						<p class="pwa-promo__title">{t(dict, 'pwa.promo.title')}</p>
-						<p class="pwa-promo__text">{t(dict, 'pwa.promo.text')}</p>
-						<p class="hidden pwa-promo__hint" data-pwa-hint-ios>{t(dict, 'pwa.promo.ios')}</p>
-						<p class="hidden pwa-promo__hint" data-pwa-hint-menu>{t(dict, 'pwa.promo.menu')}</p>
-						<div class="pwa-promo__actions">
-							<button type="button" class="btn btn-sm hidden" data-pwa-install>{t(dict, 'pwa.promo.install')}</button>
-							<a class="btn-secondary btn-sm" href="/install">{t(dict, 'pwa.promo.how')}</a>
-							<button type="button" class="btn-ghost btn-sm" data-pwa-promo-dismiss>{t(dict, 'pwa.promo.dismiss')}</button>
-						</div>
+						<a class="btn-link pwa-promo__go" href="/install" data-pwa-how>{t(dict, 'pwa.promo.how')}</a>
+						<button type="button" class="btn-link pwa-promo__go hidden" data-pwa-install>{t(dict, 'pwa.promo.install')}</button>
 					</div>
+					<button type="button" class="btn-ghost btn-sm btn-icon pwa-promo__close" aria-label={t(dict, 'pwa.notice.dismiss')} title={t(dict, 'pwa.notice.dismiss')} data-pwa-promo-dismiss>
+						<Icon name="x" />
+					</button>
 				</div>
 			</div>}
 			<div class="site-footer__inner">
 				<nav class="site-footer__nav" aria-label={t(dict, 'nav.footer')}>
-					<a href="/u">{t(dict, 'home.footer.decrypt')}</a>
-					<a href="/keys">{t(dict, 'home.footer.keys')}</a>
-					<a href="/install">{t(dict, 'home.footer.install')}</a>
-					<a href="/security">{t(dict, 'home.footer.security')}</a>
-					<a href="/about">{t(dict, 'home.footer.about')}</a>
-					<a href="/changelog">{t(dict, 'home.footer.changelog')}</a>
-					<a href="mailto:hello@encrypt.click">{t(dict, 'home.footer.contact')}</a>
-					<a href={repoUrl} target="_blank" rel="noopener noreferrer">
-						<Icon name="github" /><span class="site-footer__label">GitHub</span>
-						{githubStars !== null && <span class="site-footer__stars"><Icon name="star" />{githubStars.toLocaleString('en')}</span>}
-						<Icon name="arrow-up-right" />
-					</a>
-					<a href={DEPLOY_URL} target="_blank" rel="noopener noreferrer">
-						<img class="site-footer__deploy--light" src="/deploy-to-cloudflare-light.svg" width="147" height="31" alt={t(dict, 'home.trust.deploy')} loading="lazy" decoding="async" />
-						<img class="site-footer__deploy--dark" src="/deploy-to-cloudflare.svg" width="147" height="31" alt={t(dict, 'home.trust.deploy')} loading="lazy" decoding="async" />
-					</a>
+					<div class="site-footer__group">
+						<a href="/u">{t(dict, 'home.footer.decrypt')}</a>
+						<a href="/keys">{t(dict, 'home.footer.keys')}</a>
+						<a href="/install">{t(dict, 'home.footer.install')}</a>
+						<a href="/security">{t(dict, 'home.footer.security')}</a>
+					</div>
+					<div class="site-footer__group">
+						<a href="/about">{t(dict, 'home.footer.about')}</a>
+						<a href="/changelog">{t(dict, 'home.footer.changelog')}</a>
+						<a href="mailto:hello@encrypt.click">{t(dict, 'home.footer.contact')}</a>
+						<a href={repoUrl} target="_blank" rel="noopener noreferrer">
+							<span class="site-footer__label">GitHub</span>
+							{githubStars !== null && <span class="site-footer__stars"><Icon name="star" />{githubStars.toLocaleString('en')}</span>}
+							<Icon name="arrow-up-right" />
+						</a>
+						<a href={DEPLOY_URL} target="_blank" rel="noopener noreferrer">
+							<span class="site-footer__label">{t(dict, 'home.footer.selfHost')}</span>
+							<Icon name="arrow-up-right" />
+						</a>
+					</div>
 				</nav>
-				<p class="site-footer__legal">
-					{t(dict, 'home.footer.builtBy')} <a href="https://sebesta.dev" target="_blank" rel="noopener noreferrer">Daniel Šebesta</a>
-				</p>
+				<div class="site-footer__legal">
+					<p>{t(dict, 'home.footer.builtBy')} <a href="https://sebesta.dev" target="_blank" rel="noopener noreferrer">Daniel Šebesta</a></p>
+					{commit && <a class="site-footer__build" href={`${repoUrl}/commit/${commit}`} target="_blank" rel="noopener noreferrer" title={t(dict, 'home.footer.build')}>
+						<span class="site-footer__matches" title={t(dict, 'home.footer.buildMatches')}><Icon name="check" label={t(dict, 'home.footer.buildMatches')} /></span>
+						<span class="sr-only">{t(dict, 'home.footer.build')}</span>{commit.slice(0, 7)}
+					</a>}
+				</div>
 			</div>
 		</footer>
 		<script>
@@ -390,7 +397,7 @@ const isCurrent = (href: string) => path === href || path === `${href}/`;
 
 			sweepSessionOnWipe();
 		</script>
-		<script is:inline src="/ui.js?v=ui-v12" defer></script>
-		<script is:inline src="/pwa.js?v=pwa-v4" defer></script>
+		<script is:inline src="/ui.js?v=ui-v13" defer></script>
+		<script is:inline src="/pwa.js?v=pwa-v5" defer></script>
 	</body>
 </html>
