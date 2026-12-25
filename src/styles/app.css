@@ -3,6 +3,24 @@
 @source "../../node_modules/konsta";
 @import "konsta/svelte/theme.css";
 
+/* The two platforms have their own type: Apple's text styles and the M3 type scale. Every size in the app is one of these or a step of the site. */
+:root {
+    --app-type-large: 1.75rem;
+    --app-type-title: 1.375rem;
+    --app-type-headline: 1.0625rem;
+    --app-type-body: 1rem;
+    --app-type-subhead: 0.9375rem;
+    --app-type-footnote: 0.8125rem;
+    --app-type-caption: 0.75rem;
+    --app-shape-bubble: 18px;
+    --app-shape-full: 9999px;
+}
+:root[data-app-platform="material"] {
+    --app-type-headline: 1rem;
+    --app-type-subhead: 0.875rem;
+    --app-type-footnote: 0.75rem;
+}
+
 :root[data-app-shots="1"] {
     --k-safe-area-top: 0px;
     --k-safe-area-bottom: 0px;
@@ -276,7 +294,7 @@ html[data-app-platform] body {
     -webkit-touch-callout: none;
 }
 .k-list-item.app-row-press > :is(a, button, label) {
-    animation: app-row-hold 320ms var(--ease-move) 100ms forwards;
+    animation: app-row-hold var(--duration-slow) var(--ease-move) var(--duration-fast) forwards;
 }
 @keyframes app-row-hold {
     to {
@@ -317,7 +335,7 @@ html[data-app-platform] img {
 }
 html[data-app-platform] input,
 html[data-app-platform] textarea {
-    font-size: 16px;
+    font-size: var(--app-type-body);
 }
 
 html[data-app-platform] h1,
@@ -368,7 +386,7 @@ html[data-app-platform] ::selection {
     position: relative;
     width: 44px;
     height: 5px;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     margin: 10px auto 6px;
     background: var(--app-label-3);
     touch-action: none;
@@ -431,7 +449,7 @@ html[data-app-platform] ::selection {
     padding: 0.75rem 1rem 1rem;
 }
 :root[data-app-platform="material"] .app-main-tabbar .k-tabbar-link-icon > span {
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     box-shadow: none;
 }
 
@@ -441,7 +459,7 @@ html[data-app-platform] ::selection {
     flex-shrink: 0;
     display: grid;
     place-items: center;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
 }
 :root[data-app-platform] .attach-badge svg { display: block; }
 .app-pass-rules {
@@ -462,7 +480,7 @@ html[data-app-platform] ::selection {
     background: transparent;
     color: var(--app-label);
     font: inherit;
-    font-size: 1rem;
+    font-size: var(--app-type-body);
     line-height: 1.35;
     padding: 0;
     height: 1.5rem;
@@ -500,12 +518,12 @@ html[data-app-platform] ::selection {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.4rem;
+    gap: 0.375rem;
 }
 .app-row-meta {
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: 0.375rem;
 }
 
 .app-retention {
@@ -537,7 +555,7 @@ html[data-app-platform] ::selection {
     overflow: hidden;
 }
 .chat-kmsg > .flex-col > .break-words {
-    transition: opacity 320ms var(--ease-out);
+    transition: opacity var(--duration-slow) var(--ease-out);
 }
 .chat-kmsg--pending > .flex-col > .break-words {
     opacity: 0.7;
@@ -546,7 +564,7 @@ html[data-app-platform] ::selection {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: 11px;
+    font-size: var(--app-type-caption);
     font-weight: 500;
     line-height: 1;
     opacity: 0.75;
@@ -579,7 +597,7 @@ html[data-app-platform] ::selection {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     padding: calc(1rem + env(safe-area-inset-top, 0px)) 1rem calc(1rem + env(safe-area-inset-bottom, 0px));
-    animation: app-fade-in 180ms var(--ease-out);
+    animation: app-fade-in var(--duration-base) var(--ease-out);
 }
 .chat-lightbox__stage {
     position: absolute;
@@ -631,7 +649,7 @@ html[data-app-platform] ::selection {
     border-radius: 50%;
     border: 2px solid color-mix(in srgb, var(--app-tint) 22%, transparent);
     border-top-color: var(--app-tint);
-    animation: app-spin 320ms var(--ease-move) infinite;
+    animation: app-spin var(--duration-spin) linear infinite;
     will-change: transform;
     backface-visibility: hidden;
 }
@@ -650,7 +668,7 @@ html[data-app-platform] ::selection {
 }
 
 .app-conn-status .app-spinner {
-    animation: app-spin 320ms var(--ease-move) infinite, app-delayed-in 180ms var(--ease-move) 320ms both;
+    animation: app-spin var(--duration-spin) linear infinite, app-delayed-in var(--duration-base) var(--ease-move) var(--duration-slow) both;
 }
 @keyframes app-delayed-in {
     from { opacity: 0; }
@@ -661,7 +679,7 @@ html[data-app-platform] ::selection {
     position: relative;
     display: block;
     overflow: hidden;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: var(--app-fill);
 }
 .app-skel::after {
@@ -675,7 +693,7 @@ html[data-app-platform] ::selection {
         transparent 90%
     );
     transform: translateX(-100%);
-    animation: app-skel-shimmer 1.6s var(--ease-move) infinite;
+    animation: app-skel-shimmer var(--duration-shimmer) var(--ease-move) infinite;
 }
 @keyframes app-skel-shimmer {
     100% { transform: translateX(100%); }
@@ -710,15 +728,15 @@ html[data-app-platform] ::selection {
     margin: 0.75rem 1rem 1rem;
     padding: 0;
 }
-.app-skel--title { width: 8.5rem; height: 1.75rem; border-radius: 8px; }
-.app-skel--search { width: 100%; height: 2.25rem; border-radius: 6px; }
+.app-skel--title { width: 8.5rem; height: 1.75rem; border-radius: var(--radius-lg); }
+.app-skel--search { width: 100%; height: 2.25rem; border-radius: var(--radius-md); }
 .app-skel--chip {
     flex: 1 1 0;
     height: 2rem;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
 }
-.app-skel--chip:first-child { border-radius: 9999px 6px 6px 9999px; }
-.app-skel--chip:last-child { border-radius: 6px 9999px 9999px 6px; }
+.app-skel--chip:first-child { border-radius: var(--app-shape-full) var(--radius-md) var(--radius-md) var(--app-shape-full); }
+.app-skel--chip:last-child { border-radius: var(--radius-md) var(--app-shape-full) var(--app-shape-full) var(--radius-md); }
 .app-skel-row {
     display: flex;
     align-items: center;
@@ -730,7 +748,7 @@ html[data-app-platform] ::selection {
 .app-skel-row__lines { flex: 1; min-width: 0; display: grid; gap: 0.5rem; }
 .app-skel--line { height: 0.875rem; max-width: 100%; }
 .app-skel--sm { height: 0.75rem; width: 55%; max-width: 11rem; }
-.app-skel--meta { width: 2.25rem; height: 0.625rem; flex: none; border-radius: 4px; align-self: flex-start; margin-top: 0.25rem; }
+.app-skel--meta { width: 2.25rem; height: 0.625rem; flex: none; border-radius: var(--radius-xs); align-self: flex-start; margin-top: 0.25rem; }
 .app-skel-chat {
     flex: 1;
     display: flex;
@@ -767,11 +785,11 @@ html[data-app-platform] ::selection {
 .app-skel-chat__face { width: 1.75rem; height: 1.75rem; flex: none; border-radius: 50%; }
 .app-skel-chat__bubble {
     height: 2.75rem;
-    border-radius: 1.125rem 1.125rem 1.125rem 0.375rem;
+    border-radius: var(--app-shape-bubble) var(--app-shape-bubble) var(--app-shape-bubble) var(--radius-md);
     background: var(--app-bubble, var(--app-fill));
 }
 .app-skel-chat__row--mine .app-skel-chat__bubble {
-    border-radius: 1.125rem 1.125rem 0.375rem 1.125rem;
+    border-radius: var(--app-shape-bubble) var(--app-shape-bubble) var(--radius-md) var(--app-shape-bubble);
     background: color-mix(in srgb, var(--app-tint) 28%, var(--app-fill));
 }
 .app-skel-chat__bubble--short { width: 7.5rem; height: 2.25rem; }
@@ -781,7 +799,7 @@ html[data-app-platform] ::selection {
     margin: 0;
     padding: 0 1rem 1rem;
     text-align: center;
-    font-size: 0.8125rem;
+    font-size: var(--app-type-footnote);
     color: var(--app-label-2);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -794,12 +812,12 @@ html[data-app-platform] ::selection {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.35rem;
+    gap: 0.375rem;
     min-height: 1.375rem;
     min-width: 1.375rem;
     padding: 0.125rem;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: transparent;
     color: var(--app-label-2);
     line-height: 1;
@@ -816,7 +834,7 @@ html[data-app-platform] ::selection {
     padding: 0.1875rem 0.5rem;
     background: var(--app-error-weak);
     color: var(--app-on-error-weak);
-    font-size: 0.6875rem;
+    font-size: var(--app-type-caption);
     font-weight: 600;
     max-width: 50vw;
     overflow: hidden;
@@ -834,7 +852,7 @@ html[data-app-platform] ::selection {
     border: 2.5px solid color-mix(in srgb, var(--app-tint) 22%, transparent);
     border-top-color: var(--app-tint);
     background: transparent;
-    animation: app-spin 320ms var(--ease-move) infinite !important;
+    animation: app-spin var(--duration-spin) linear infinite !important;
     stroke: none !important;
 }
 :root[data-app-platform] .chat-center .animate-spin :is(path, circle, line),
@@ -864,11 +882,11 @@ html[data-app-platform] ::selection {
     width: 100%;
     margin-top: 12px;
     padding: 8px 10px;
-    font-size: 15px;
+    font-size: var(--app-type-body);
     color: var(--app-label);
     background: var(--app-fill);
     border: 1px solid var(--app-outline);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     outline: none;
 }
 .app-dialog-input:focus-visible {
@@ -881,7 +899,7 @@ html[data-app-platform] ::selection {
     .btn-secondary,
     .btn-ghost,
     .btn-outline {
-        border-radius: 6px;
+        border-radius: var(--radius-md);
         border: none;
         font-weight: 600;
         min-height: 44px;
@@ -908,7 +926,7 @@ html[data-app-platform] ::selection {
     }
     .hint {
         color: var(--app-label-2);
-        font-size: 13px;
+        font-size: var(--app-type-footnote);
     }
 }
 
@@ -944,7 +962,7 @@ html[data-app-platform] ::selection {
     }
     .hint {
         color: var(--app-label-2);
-        font-size: 13px;
+        font-size: var(--app-type-subhead);
     }
 }
 :root[data-app-platform] .check:has(input:disabled) {
@@ -966,14 +984,14 @@ html[data-app-platform] ::selection {
 }
 
 :root[data-app-platform="ios"] .chat-input {
-    padding: 0.35rem 0.5rem calc(0.5rem + max(env(safe-area-inset-bottom, 0px), 1.75rem));
+    padding: 0.375rem 0.5rem calc(0.5rem + max(env(safe-area-inset-bottom, 0px), 1.75rem));
     border-top: none;
-    gap: 0.35rem;
+    gap: 0.375rem;
 }
 :root[data-app-platform="material"] .chat-input {
-    padding: 0.4rem 0.6rem calc(0.5rem + max(env(safe-area-inset-bottom, 0px), 1.75rem));
+    padding: 0.375rem 0.625rem calc(0.5rem + max(env(safe-area-inset-bottom, 0px), 1.75rem));
     border-top: none;
-    gap: 0.4rem;
+    gap: 0.375rem;
 }
 .app-composer {
     display: flex;
@@ -986,7 +1004,7 @@ html[data-app-platform] ::selection {
     background: transparent;
     border: none;
     outline: none;
-    font-size: 16px;
+    font-size: var(--app-type-body);
     line-height: 22px;
     font-family: inherit;
     color: var(--app-label);
@@ -1072,10 +1090,10 @@ html[data-app-platform] ::selection {
     border-radius: 50%;
     background: var(--app-tint);
     color: var(--app-on-tint);
-    transition: transform 320ms var(--ease-move), background 180ms var(--ease-move);
+    transition: transform var(--duration-slow) var(--ease-move), background var(--duration-base) var(--ease-move);
 }
 :root[data-app-platform="material"] .voice-msg--app .voice-msg__play {
-    transition: transform 320ms var(--ease-move), background 180ms var(--ease-move);
+    transition: transform var(--duration-slow) var(--ease-move), background var(--duration-base) var(--ease-move);
 }
 :root[data-app-platform] .chat-kmsg--mine .voice-msg--app .voice-msg__play {
     background: var(--app-on-bubble-mine);
@@ -1107,10 +1125,10 @@ html[data-app-platform] ::selection {
     flex: 1 1 0;
     min-width: 2px;
     max-width: 4px;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: currentColor;
     opacity: 0.3;
-    transition: opacity 180ms var(--ease-out), background-color 180ms var(--ease-out);
+    transition: opacity var(--duration-base) var(--ease-out), background-color var(--duration-base) var(--ease-out);
 }
 :root[data-app-platform] .voice-msg--app .voice-msg__wave > span.voice-msg__tick--on {
     opacity: 1;
@@ -1120,7 +1138,7 @@ html[data-app-platform] ::selection {
     background: var(--app-on-bubble-mine);
 }
 :root[data-app-platform] .voice-msg--app .voice-msg__meta {
-    font-size: 12px;
+    font-size: var(--app-type-caption);
     color: var(--app-label-2);
     font-variant-numeric: tabular-nums;
 }
@@ -1133,12 +1151,12 @@ html[data-app-platform] ::selection {
     padding: 0 8px;
     flex-shrink: 0;
     border-radius: 50%;
-    font-size: 12px;
+    font-size: var(--app-type-caption);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     background: color-mix(in srgb, currentColor 14%, transparent);
     color: inherit;
-    transition: transform 320ms var(--ease-move), background 180ms var(--ease-move);
+    transition: transform var(--duration-slow) var(--ease-move), background var(--duration-base) var(--ease-move);
 }
 :root[data-app-platform] .voice-msg--app .voice-msg__rate:active {
     transform: scale(0.92);
@@ -1169,7 +1187,7 @@ html[data-app-platform] ::selection {
     align-items: center;
     gap: 10px;
     padding: 0 16px;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: var(--app-fill);
     color: var(--app-label);
 }
@@ -1179,10 +1197,10 @@ html[data-app-platform] ::selection {
     flex-shrink: 0;
     border-radius: 50%;
     background: var(--app-error);
-    animation: voice-rec-pulse 320ms var(--ease-out) infinite;
+    animation: voice-rec-pulse var(--duration-slow) var(--ease-out) infinite;
 }
 :root[data-app-platform] .voice-rec-app__time {
-    font-size: 15px;
+    font-size: var(--app-type-subhead);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
     flex-shrink: 0;
@@ -1200,9 +1218,9 @@ html[data-app-platform] ::selection {
 :root[data-app-platform] .voice-rec-app__wave > span {
     flex: 0 0 3px;
     min-height: 3px;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: var(--app-tint);
-    transition: height 100ms var(--ease-move);
+    transition: height var(--duration-fast) var(--ease-move);
 }
 :root[data-app-platform] .voice-rec-app__cancel,
 :root[data-app-platform] .voice-rec-app__send {
@@ -1211,7 +1229,7 @@ html[data-app-platform] ::selection {
     place-items: center;
     flex-shrink: 0;
     border-radius: 50%;
-    transition: transform 320ms var(--ease-move), background 180ms var(--ease-move);
+    transition: transform var(--duration-slow) var(--ease-move), background var(--duration-base) var(--ease-move);
 }
 :root[data-app-platform] .voice-rec-app__cancel:active,
 :root[data-app-platform] .voice-rec-app__send:active {
@@ -1243,7 +1261,7 @@ html[data-app-platform] ::selection {
     justify-content: center;
     border-radius: 50%;
     color: var(--app-label-2);
-    transition: transform 180ms var(--ease-move), background 180ms, color 180ms;
+    transition: transform var(--duration-base) var(--ease-move), background var(--duration-base), color var(--duration-base);
 }
 :root[data-app-platform] .voice-rec-app__mic::after {
     content: '';
@@ -1349,19 +1367,19 @@ html[data-app-platform] ::selection {
 .app-invite-sheet .invite-card__qr svg {
     width: min(11rem, 44vw);
     height: auto;
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
 }
 .app-room-info__title {
     margin: 0;
-    font-size: 1.05rem;
-    font-weight: 700;
+    font-size: var(--app-type-headline);
+    font-weight: 600;
     color: var(--app-label);
     text-align: center;
     word-break: break-all;
 }
 .app-room-info__meta {
-    margin: 0.15rem 0 0.25rem;
-    font-size: 0.8rem;
+    margin: 0.125rem 0 0.25rem;
+    font-size: var(--app-type-footnote);
     color: var(--app-label-2);
     text-align: center;
 }
@@ -1378,11 +1396,11 @@ html[data-app-platform] ::selection {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.4rem;
+    gap: 0.375rem;
     min-height: 2.75rem;
     padding: 0.5rem 1rem;
-    border-radius: 6px;
-    font-size: 0.9rem;
+    border-radius: var(--radius-md);
+    font-size: var(--app-type-subhead);
     font-weight: 600;
     color: var(--app-on-tint);
     background: var(--app-tint);
@@ -1438,7 +1456,7 @@ html[data-app-platform] ::selection {
 
 :root[data-app-platform] .k-popover {
     transition-property: opacity, scale, visibility;
-    transition-duration: 180ms;
+    transition-duration: var(--duration-base);
     transition-timing-function: var(--ease-move);
     transform-origin: 50% 0;
 }
@@ -1514,7 +1532,7 @@ html[data-app-platform] ::selection {
 :root[data-app-platform] .call__settings .input {
     background-color: var(--app-fill);
     border: 1px solid var(--app-outline);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     color: var(--app-label);
     min-height: 2.25rem;
 }
@@ -1547,7 +1565,7 @@ html[data-app-platform] ::selection {
     overflow-x: clip;
 }
 .chat-swipe--settle {
-    transition: transform 320ms var(--ease-move);
+    transition: transform var(--duration-slow) var(--ease-move);
 }
 .chat-swipe-icon {
     position: absolute;
@@ -1564,7 +1582,7 @@ html[data-app-platform] ::selection {
     color: var(--app-label-2);
     opacity: 0;
     pointer-events: none;
-    transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out);
+    transition: background-color var(--duration-base) var(--ease-out), color var(--duration-base) var(--ease-out);
 }
 .chat-swipe-icon--armed {
     background: var(--app-tint);
@@ -1576,20 +1594,20 @@ html[data-app-platform] ::selection {
     gap: 0.25rem;
     margin: 0.75rem 1rem 0.5rem;
     padding: 0.375rem;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: var(--app-fill);
 }
 .chat-react-btn {
     flex: 1 1 0;
     min-width: 0;
     height: 44px;
-    border-radius: 6px;
-    font-size: 24px;
+    border-radius: var(--radius-md);
+    font-size: 1.5rem;
     line-height: 1;
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background-color 180ms var(--ease-move), transform 100ms var(--ease-move);
+    transition: background-color var(--duration-base) var(--ease-move), transform var(--duration-fast) var(--ease-move);
 }
 .chat-react-btn:active {
     transform: scale(0.88);
@@ -1647,18 +1665,18 @@ html[data-app-platform] ::selection {
 .app-incoming__avatar {
     width: 88px;
     height: 88px;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     margin-bottom: 0.5rem;
 }
 .app-incoming__label {
     margin: 0;
-    font-size: 0.9375rem;
+    font-size: var(--app-type-subhead);
     color: var(--app-label-2);
 }
 .app-incoming__name {
     margin: 0;
-    font-size: 1.75rem;
-    font-weight: 700;
+    font-size: var(--app-type-large);
+    font-weight: 600;
     line-height: 1.2;
     overflow-wrap: anywhere;
 }
@@ -1673,7 +1691,7 @@ html[data-app-platform] ::selection {
     flex-direction: column;
     align-items: center;
     gap: 0.5rem;
-    font-size: 0.875rem;
+    font-size: var(--app-type-subhead);
 }
 .app-incoming__btn {
     width: 72px;
@@ -1685,7 +1703,7 @@ html[data-app-platform] ::selection {
     justify-content: center;
     color: var(--app-on-tint);
     cursor: pointer;
-    transition: transform 100ms var(--ease-move);
+    transition: transform var(--duration-fast) var(--ease-move);
 }
 .app-incoming__btn:active { transform: scale(0.92); }
 .app-incoming__btn--accept { background: var(--app-tint); }
@@ -1696,7 +1714,7 @@ html[data-app-platform] ::selection {
     margin-top: 2px;
     border: 0;
     background: none;
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     overflow: hidden;
     line-height: 0;
 }
@@ -1707,13 +1725,13 @@ html[data-app-platform] ::selection {
     height: auto;
     max-height: 340px;
     margin: 0;
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     object-fit: cover;
 }
 .app-room-wrapper .chat-preview-skeleton {
     margin: 2px 0 0;
     max-width: min(260px, 64vw);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     background: var(--app-fill);
 }
 .app-room-wrapper .chat-preview-skeleton::after {
@@ -1726,10 +1744,10 @@ html[data-app-platform] ::selection {
 }
 .app-room-wrapper .chat-file {
     padding: 6px 8px;
-    font-size: 12px;
+    font-size: var(--app-type-caption);
 }
 .app-room-wrapper .chat-file__name {
-    font-size: 13px;
+    font-size: var(--app-type-subhead);
 }
 
 .chat-kmsg--gutter {
@@ -1737,7 +1755,7 @@ html[data-app-platform] ::selection {
 }
 
 .app-version-ok {
-    font-size: 0.8125rem;
+    font-size: var(--app-type-footnote);
     font-weight: 500;
     color: var(--app-label-2);
     white-space: nowrap;
@@ -1754,13 +1772,13 @@ html[data-app-platform] ::selection {
     grid-template-areas:
         "icon copy"
         "actions actions";
-    gap: 0.65rem 0.75rem;
-    padding: 0.9rem 0.95rem;
-    border-radius: 8px;
+    gap: 0.625rem 0.75rem;
+    padding: 1rem;
+    border-radius: var(--radius-lg);
     background: var(--app-surface);
     color: var(--app-label);
     box-shadow: var(--shadow-float);
-    animation: app-update-in 320ms var(--ease-move) both;
+    animation: app-update-in var(--duration-slow) var(--ease-move) both;
 }
 .app-update-banner--hub {
     bottom: calc(env(safe-area-inset-bottom, 0px) + 6.5rem);
@@ -1769,7 +1787,7 @@ html[data-app-platform] ::selection {
     grid-area: icon;
     width: 2.5rem;
     height: 2.5rem;
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1782,17 +1800,17 @@ html[data-app-platform] ::selection {
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 0.15rem;
+    gap: 0.125rem;
 }
 .app-update-banner__title {
     margin: 0;
-    font-size: 0.9375rem;
+    font-size: var(--app-type-subhead);
     font-weight: 600;
     line-height: 1.25;
 }
 .app-update-banner__meta {
     margin: 0;
-    font-size: 0.75rem;
+    font-size: var(--app-type-caption);
     line-height: 1.3;
     color: var(--app-label-2);
 }
@@ -1805,11 +1823,11 @@ html[data-app-platform] ::selection {
 .app-update-banner__later,
 .app-update-banner__now {
     min-height: 2.25rem;
-    padding: 0 0.95rem;
+    padding: 0 1rem;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     font: inherit;
-    font-size: 0.875rem;
+    font-size: var(--app-type-subhead);
     font-weight: 600;
 }
 .app-update-banner__later {
@@ -1856,7 +1874,7 @@ html[data-app-platform] ::selection {
     flex: 0 0 auto;
     display: grid;
     place-items: center;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: var(--tile);
     color: var(--app-on-tint);
 }
@@ -1883,9 +1901,9 @@ html[data-app-platform] ::selection {
 .app-row-meta {
     display: inline-flex;
     align-items: center;
-    gap: 0.3rem;
+    gap: 0.25rem;
     color: var(--app-label-2);
-    font-size: 15px;
+    font-size: var(--app-type-subhead);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
@@ -1940,7 +1958,7 @@ html[data-app-platform] ::selection {
     margin: 0;
     min-width: 0;
     text-align: center;
-    font-size: 17px;
+    font-size: var(--app-type-headline);
     font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--app-label);
@@ -1961,7 +1979,7 @@ html[data-app-platform] ::selection {
     box-shadow: none;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
-    transition: transform 180ms var(--ease-move), opacity 180ms var(--ease-move), background-color 180ms var(--ease-move);
+    transition: transform var(--duration-base) var(--ease-move), opacity var(--duration-base) var(--ease-move), background-color var(--duration-base) var(--ease-move);
 }
 .app-sheet-bar__btn:active:not(:disabled) {
     transform: scale(0.92);
@@ -2003,7 +2021,7 @@ html[data-app-platform] ::selection {
     height: 44px;
     padding: 0;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--app-shape-full);
     background: transparent;
     color: var(--app-label-2);
 }
@@ -2019,7 +2037,7 @@ html[data-app-platform] ::selection {
     min-width: 0;
     margin: 0;
     padding: 0.25rem 0.5rem 0.25rem;
-    font-size: 22px;
+    font-size: var(--app-type-title);
     font-weight: 400;
     line-height: 28px;
     color: var(--app-label);
@@ -2033,7 +2051,7 @@ html[data-app-platform] ::selection {
     border-radius: 50%;
     border: 2px solid var(--app-label-2);
     box-sizing: border-box;
-    transition: border-color 180ms var(--ease-out);
+    transition: border-color var(--duration-base) var(--ease-out);
 }
 .app-radio::after {
     content: '';
@@ -2043,7 +2061,7 @@ html[data-app-platform] ::selection {
     border-radius: inherit;
     background: var(--app-tint);
     transform: scale(0);
-    transition: transform 180ms var(--ease-move);
+    transition: transform var(--duration-base) var(--ease-move);
 }
 .app-radio--on {
     border-color: var(--app-tint);
@@ -2065,7 +2083,7 @@ html[data-app-platform] ::selection {
 .app-upload-wrapper .dropzone {
     border: 0 !important;
     gap: 0.25rem;
-    transition: background-color 180ms var(--ease-move), transform 180ms var(--ease-move);
+    transition: background-color var(--duration-base) var(--ease-move), transform var(--duration-base) var(--ease-move);
 }
 .app-upload-wrapper .dropzone:active {
     transform: scale(0.985);
@@ -2079,17 +2097,17 @@ html[data-app-platform] ::selection {
     margin-bottom: 0.5rem;
     display: grid;
     place-items: center;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: var(--app-tint-container);
     color: var(--app-on-tint-container);
 }
 .app-upload-wrapper .dropzone__title {
-    font-size: 17px;
+    font-size: var(--app-type-headline);
     font-weight: 600;
     color: var(--app-tint);
 }
 .app-upload-wrapper .dropzone__hint {
-    font-size: 13px;
+    font-size: var(--app-type-footnote);
     color: var(--app-label-2);
 }
 .app-upload-wrapper .dropzone--active {
@@ -2102,18 +2120,18 @@ html[data-app-platform] ::selection {
     margin: 0 auto 0.75rem;
     display: grid;
     place-items: center;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: var(--app-tint-container);
     color: var(--app-on-tint-container);
 }
 :root[data-app-platform] :is(.chat-center, .wb-center) .text-base.font-bold {
-    font-size: 20px;
+    font-size: 1.25rem;
     line-height: 1.25;
     letter-spacing: -0.01em;
 }
 :root[data-app-platform] :is(.chat-center, .wb-center) .btn {
     min-height: 50px;
-    font-size: 17px;
+    font-size: var(--app-type-headline);
 }
 .app-toast__pill {
     display: block;
@@ -2123,13 +2141,13 @@ html[data-app-platform] ::selection {
     background: transparent;
     color: inherit;
     font: inherit;
-    font-size: 15px;
+    font-size: var(--app-type-subhead);
     font-weight: 600;
     line-height: 1.3;
     text-align: center;
 }
 .app-toast__text {
-    font-size: 14px;
+    font-size: var(--app-type-subhead);
     line-height: 20px;
     letter-spacing: 0.016em;
     padding-block: 0.5rem;
@@ -2140,7 +2158,7 @@ html[data-app-platform] ::selection {
     display: grid;
     place-items: center;
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     background: transparent;
     color: var(--app-inverse-on-surface);
 }
@@ -2184,7 +2202,7 @@ html[data-app-platform] ::selection {
 }
 .app-lock__title {
     margin: 0;
-    font-size: 22px;
+    font-size: var(--app-type-title);
     font-weight: 600;
     line-height: 1.25;
     letter-spacing: -0.01em;
@@ -2192,14 +2210,14 @@ html[data-app-platform] ::selection {
 .app-lock__hint {
     margin: 0;
     max-width: 20rem;
-    font-size: 15px;
+    font-size: var(--app-type-subhead);
     line-height: 1.4;
     color: var(--app-label-2);
 }
 .app-lock__error {
     margin: 0;
     max-width: 20rem;
-    font-size: 14px;
+    font-size: var(--app-type-subhead);
     color: var(--app-error);
 }
 .app-lock__btn {
@@ -2213,14 +2231,14 @@ html[data-app-platform] ::selection {
     margin-bottom: 1rem;
 }
 .app-invite-sheet .invite-card__title {
-    font-size: 20px;
-    font-weight: 700;
+    font-size: var(--app-type-title);
+    font-weight: 600;
     letter-spacing: -0.01em;
     word-break: break-all;
 }
 .app-invite-sheet .invite-card__warn {
     margin-top: 0.375rem;
-    font-size: 14px;
+    font-size: var(--app-type-subhead);
     font-weight: 400;
     line-height: 1.4;
     color: var(--app-label-2);
@@ -2233,13 +2251,13 @@ html[data-app-platform] ::selection {
 }
 .app-invite-sheet .invite-card__label {
     min-width: 4.75rem;
-    font-size: 15px;
+    font-size: var(--app-type-subhead);
     color: var(--app-label-2);
 }
 .app-invite-sheet .invite-card__value {
-    font-size: 13px;
+    font-size: var(--app-type-footnote);
     padding: 0.5rem 0.625rem;
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
 }
 .app-invite-sheet .invite-card__share {
     margin-top: 1rem;
@@ -2334,13 +2352,13 @@ html[data-app-platform] ::selection {
     align-items: center;
     gap: 6px;
     padding: 5px 5px 5px 6px;
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     background: var(--app-bar, var(--app-surface));
     border: 1px solid var(--app-separator);
     box-shadow: var(--shadow-float);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
-    animation: app-call-return-in 320ms var(--ease-move);
+    animation: app-call-return-in var(--duration-slow) var(--ease-move);
 }
 @keyframes app-call-return-in {
     from { opacity: 0; transform: translateY(8px); }
@@ -2355,7 +2373,7 @@ html[data-app-platform] ::selection {
     gap: 10px;
     padding: 0 8px;
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     background: none;
     color: var(--app-label);
     text-align: start;
@@ -2375,14 +2393,14 @@ html[data-app-platform] ::selection {
     display: grid;
 }
 .app-call-return__title {
-    font-size: 15px;
+    font-size: var(--app-type-subhead);
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 .app-call-return__sub {
-    font-size: 13px;
+    font-size: var(--app-type-footnote);
     color: var(--app-label-2);
 }
 .app-call-return__end {
@@ -2430,7 +2448,7 @@ html[data-app-platform] ::selection {
 }
 @media (max-width: 380px) {
     .app-filter button {
-        font-size: 14px;
+        font-size: var(--app-type-subhead);
     }
 }
 @media (max-height: 700px) {
@@ -2503,7 +2521,7 @@ html[data-app-platform] ::selection {
     height: 48px;
     margin-top: 14px;
     border: 1px solid var(--app-separator);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     background: var(--app-fill);
     overflow: hidden;
     touch-action: pan-y;
@@ -2523,7 +2541,7 @@ html[data-app-platform] ::selection {
     flex: 1;
     padding-inline: calc(var(--slide-thumb) + 10px) 12px;
     text-align: center;
-    font-size: 14px;
+    font-size: var(--app-type-subhead);
     font-weight: 500;
     color: var(--app-label-2);
     opacity: max(0, calc(1 - var(--slide-p) * 1.2));
@@ -2541,7 +2559,7 @@ html[data-app-platform] ::selection {
     place-items: center;
     width: var(--slide-thumb);
     height: var(--slide-thumb);
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: var(--app-error);
     color: var(--app-on-error);
     cursor: grab;
@@ -2556,13 +2574,13 @@ html[data-app-platform] ::selection {
     cursor: grabbing;
 }
 .app-slide:not(.app-slide--dragging) .app-slide__thumb {
-    transition: left 180ms var(--ease-out);
+    transition: left var(--duration-base) var(--ease-out);
 }
 .app-slide:not(.app-slide--dragging) .app-slide__fill {
-    transition: width 180ms var(--ease-out);
+    transition: width var(--duration-base) var(--ease-out);
 }
 .app-slide:not(.app-slide--dragging) .app-slide__label {
-    transition: opacity 180ms var(--ease-out), clip-path 180ms var(--ease-out);
+    transition: opacity var(--duration-base) var(--ease-out), clip-path var(--duration-base) var(--ease-out);
 }
 .app-slide--confirmed .app-slide__label {
     opacity: 0;
@@ -2590,7 +2608,7 @@ html[data-app-platform] ::selection {
 :root[data-app-platform] .k-navbar.app-room-bar .app-nav-title:focus-visible {
     outline: 2px solid var(--app-tint);
     outline-offset: -2px;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
 }
 .app-settings .k-list-item .font-semibold {
     font-weight: inherit;
@@ -2608,7 +2626,7 @@ html[data-app-platform] ::selection {
 label:has(> input[role="switch"]:focus-visible) {
     outline: 2px solid var(--app-tint);
     outline-offset: 2px;
-    border-radius: 999px;
+    border-radius: var(--app-shape-full);
 }
 .app-room-heading {
     margin: 0;

@@ -20,6 +20,7 @@
     --font-sans: "Roboto Flex", Roboto, "Noto Sans", system-ui, sans-serif;
     --font-mono: "Roboto Mono", "Commit Mono", ui-monospace, monospace;
 
+    --md-shape-2xs: 2px;
     --md-shape-xs: 4px;
     --md-shape-sm: 8px;
     --md-shape-md: 12px;
@@ -1057,10 +1058,10 @@
     justify-content: center;
     border-radius: var(--md-shape-full);
     color: var(--md-sys-color-on-surface-variant);
-    transition: background 180ms var(--ease-out), color 180ms var(--ease-out);
+    transition: background var(--duration-base) var(--ease-out), color var(--duration-base) var(--ease-out);
 }
 :root[data-app-platform="material"] .chat-input .chat-attach-btn svg {
-    transition: transform 320ms var(--ease-move);
+    transition: transform var(--duration-slow) var(--ease-move);
 }
 :root[data-app-platform="material"] .chat-input .chat-attach-btn[aria-expanded="true"] svg {
     transform: rotate(45deg);
@@ -1113,7 +1114,7 @@
     letter-spacing: 0.1px;
     color: var(--app-label);
     text-align: left;
-    transition: background 100ms var(--ease-out);
+    transition: background var(--duration-fast) var(--ease-out);
 }
 @media (hover: hover) {
     :root[data-app-platform="material"] .chat-attach-option:hover { background: color-mix(in srgb, var(--app-label) var(--md-state-hover), transparent); }
@@ -1141,8 +1142,8 @@
     box-shadow: none;
     transition:
         border-radius var(--md-motion-fast-spatial-duration) var(--md-motion-fast-spatial),
-        background 180ms var(--ease-move),
-        color 180ms var(--ease-move);
+        background var(--duration-base) var(--ease-move),
+        color var(--duration-base) var(--ease-move);
 }
 :root[data-app-platform="material"] .chat-input .chat-send-btn.chat-send-btn--ready:not(:disabled) {
     background: var(--app-tint);
@@ -1368,7 +1369,7 @@
     }
     .chat-messages {
         scrollbar-width: none;
-        padding: 0.9rem 0.75rem 0.75rem;
+        padding: 0.875rem 0.75rem 0.75rem;
         gap: 0;
     }
     .chat-messages::-webkit-scrollbar {
@@ -1419,7 +1420,7 @@
         left: calc(100% + 6px);
         z-index: 3;
         opacity: 0;
-        transition: opacity 180ms var(--ease-out);
+        transition: opacity var(--duration-base) var(--ease-out);
     }
     .chat-kmsg--mine .chat-kmsg-actions {
         left: auto;
@@ -1491,7 +1492,7 @@
         flex: none;
         width: 8px;
         height: 8px;
-        border-radius: 9999px;
+        border-radius: var(--md-shape-full);
         background: var(--sender-color, var(--app-label-2));
     }
     .chat-kmsg--mine .chat-sender::before {
@@ -1619,7 +1620,7 @@
         background: transparent;
         border: 1.5px solid color-mix(in srgb, var(--app-tint) 28%, transparent);
         border-top-color: var(--app-tint);
-        animation: app-spin 320ms var(--ease-move) infinite;
+        animation: app-spin var(--duration-spin) linear infinite;
         will-change: transform;
         backface-visibility: hidden;
     }
@@ -1673,7 +1674,7 @@
     }
 
     input[type="checkbox"] {
-        border-radius: 2px;
+        border-radius: var(--md-shape-2xs);
         border-width: 2px;
         border-color: var(--app-label-2);
         background: transparent;
@@ -1734,7 +1735,7 @@
 :root[data-app-platform="material"] .msg-reactions__chip {
     border-radius: var(--md-shape-sm);
     padding: 4px 10px;
-    font-size: 13px;
+    font-size: var(--app-type-caption);
     border-color: transparent;
     background: var(--md-sys-color-surface-container-high);
     color: var(--app-label);
@@ -1757,7 +1758,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background 100ms var(--ease-out), color 100ms var(--ease-out);
+    transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 @media (hover: hover) {
     :root[data-app-platform="material"] .msg-actions__trigger:hover { background: color-mix(in srgb, var(--app-label) var(--md-state-hover), transparent); color: var(--app-label); }

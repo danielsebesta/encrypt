@@ -1,4 +1,10 @@
 :root[data-app-platform="ios"] {
+    --ios-shape-sm: 10px;
+    --ios-shape-md: 12px;
+    --ios-shape-lg: 16px;
+    --ios-shape-lg-inc: 20px;
+    --ios-shape-xl: 24px;
+    --ios-shape-2xl: 32px;
     --radius-xl: 0.75rem;
     --radius-2xl: 1rem;
     --radius-3xl: 1.5rem;
@@ -109,7 +115,7 @@
     :root[data-app-platform="ios"] .app-main-tabbar [aria-current="page"] {
         outline: 2px solid Highlight;
         outline-offset: -4px;
-        border-radius: 9999px;
+        border-radius: var(--app-shape-full);
     }
     :root[data-app-platform="ios"] .k-segmented [aria-pressed="true"] {
         outline: 2px solid Highlight;
@@ -126,7 +132,7 @@
     opacity: 1;
 }
 :root[data-app-platform="ios"] .k-navbar > :is(div:nth-child(1), div:nth-child(2)) {
-    transition: opacity 180ms var(--ease-out);
+    transition: opacity var(--duration-base) var(--ease-out);
 }
 :root[data-app-platform="ios"] .app-scroll:not(.app-scroll--scrolled) .k-navbar > :is(div:nth-child(1), div:nth-child(2)) {
     opacity: 0;
@@ -138,9 +144,9 @@
 :root[data-app-platform="ios"] .k-navbar .k-glass {
     min-width: 44px;
     height: 44px;
-    border-radius: 9999px;
+    border-radius: var(--app-shape-full);
     color: var(--app-label);
-    transition: transform 180ms var(--ease-move);
+    transition: transform var(--duration-base) var(--ease-move);
 }
 :root[data-app-platform="ios"] .k-navbar .k-glass :is(.k-navbar-back-link, .k-link, button) {
     height: 100%;
@@ -174,8 +180,8 @@
     width: 44px;
     height: 44px;
     flex: 0 0 auto;
-    border-radius: 9999px;
-    transition: background-color 180ms var(--ease-out);
+    border-radius: var(--app-shape-full);
+    transition: background-color var(--duration-base) var(--ease-out);
 }
 :root[data-app-platform="ios"] .k-navbar .k-glass button.app-nav-btn:active:not(:disabled) {
     background: color-mix(in srgb, var(--app-label) 14%, transparent);
@@ -207,7 +213,7 @@
 }
 :root[data-app-platform="ios"] .app-skel-hub__list {
     margin-inline: 1rem;
-    border-radius: 12px;
+    border-radius: var(--ios-shape-md);
     overflow: hidden;
     background: var(--app-surface);
 }
@@ -221,7 +227,7 @@
 }
 :root[data-app-platform="ios"] .app-skel--search {
     height: 2.25rem;
-    border-radius: 10px;
+    border-radius: var(--ios-shape-sm);
 }
 :root[data-app-platform="ios"] .app-skel-hub__filter {
     display: none;
@@ -248,12 +254,12 @@
     margin-top: calc(-1 * var(--app-room-bar-h));
 }
 :root[data-app-platform="ios"] .app-room-wrapper .chat-container:not(:has(> .chat-share-banner, > .chat-call-banner)) > .chat-body:not(.chat-body--call) .chat-messages {
-    padding-top: calc(var(--app-room-bar-h) + 1.4rem);
+    padding-top: calc(var(--app-room-bar-h) + 1.375rem);
     scroll-padding-top: var(--app-room-bar-h);
 }
 
 :root[data-app-platform="ios"] .app-call-return {
-    border-radius: 9999px;
+    border-radius: var(--app-shape-full);
 }
 
 :root[data-app-platform="ios"] .k-popover > div.pointer-events-none {
@@ -298,7 +304,7 @@
 :root[data-app-platform="ios"] .app-main-tabbar .k-link:focus-visible {
     outline: 2px solid var(--app-tint);
     outline-offset: -4px;
-    border-radius: 9999px;
+    border-radius: var(--app-shape-full);
 }
 :root[data-app-platform="ios"] .app-scroll {
     padding-bottom: calc(8.25rem + env(safe-area-inset-bottom, 0px));
@@ -316,7 +322,7 @@
 }
 
 :root[data-app-platform="ios"] .k-toolbar .k-link {
-    transition: transform 180ms var(--ease-move);
+    transition: transform var(--duration-base) var(--ease-move);
 }
 :root[data-app-platform="ios"] .k-toolbar .k-link:active {
     transform: scale(0.94);
@@ -378,10 +384,10 @@
     .btn-secondary,
     .btn-outline,
     .btn-ghost {
-        border-radius: 9999px;
+        border-radius: var(--app-shape-full);
     }
     .btn-sm {
-        border-radius: 9999px;
+        border-radius: var(--app-shape-full);
         min-height: 34px;
     }
     .btn-icon {
@@ -393,10 +399,10 @@
     .input {
         background: var(--app-fill);
         border: none;
-        border-radius: 12px;
+        border-radius: var(--ios-shape-md);
         min-height: 38px;
         color: var(--app-label);
-        font-size: 16px;
+        font-size: var(--app-type-body);
     }
     .input::placeholder {
         color: var(--app-label-3);
@@ -409,12 +415,12 @@
         box-shadow: 0 0 0 1.5px var(--app-error);
     }
     textarea.input {
-        border-radius: 12px;
+        border-radius: var(--ios-shape-md);
     }
     .passphrase,
     .composer {
         border: 0;
-        border-radius: 12px;
+        border-radius: var(--ios-shape-md);
     }
     .passphrase:has(.input:focus),
     .composer:has(.composer__text:focus) {
@@ -442,21 +448,21 @@
     .label {
         color: var(--app-label);
         font-weight: 600;
-        font-size: 15px;
+        font-size: var(--app-type-subhead);
     }
 
     .panel,
     .card {
         background: var(--app-surface);
         border: none;
-        border-radius: 1rem;
+        border-radius: var(--ios-shape-lg);
         box-shadow: none;
     }
 
     .dropzone {
         background: var(--app-fill);
         border: 1.5px dashed var(--app-outline);
-        border-radius: 1rem;
+        border-radius: var(--ios-shape-lg);
         color: var(--app-label-2);
     }
     .dropzone--dragging {
@@ -470,7 +476,7 @@
 
     .status {
         border: none;
-        border-radius: 12px;
+        border-radius: var(--ios-shape-md);
         background: var(--app-fill);
         color: var(--app-label-2);
     }
@@ -491,7 +497,7 @@
     .msg-actions__menu,
     .chat-profile__pop,
     .save-room {
-        border-radius: 1.5rem;
+        border-radius: var(--ios-shape-xl);
     }
     .chat-members {
         background: var(--app-surface);
@@ -500,7 +506,7 @@
         box-shadow: none;
     }
     .menu__item {
-        border-radius: 0.75rem;
+        border-radius: var(--ios-shape-md);
         color: var(--app-label);
         font-weight: 500;
     }
@@ -539,7 +545,7 @@
     }
     .chat-messages {
         scrollbar-width: none;
-        padding: 1.4rem 0.75rem 0.75rem;
+        padding: 1.375rem 0.75rem 0.75rem;
     }
     .chat-messages::-webkit-scrollbar {
         display: none;
@@ -576,11 +582,11 @@
         }
     }
     .chat-kmsg > .flex-col > .break-words {
-        border-radius: 18px 18px 18px 6px;
+        border-radius: var(--app-shape-bubble) var(--app-shape-bubble) var(--app-shape-bubble) var(--radius-md);
         position: relative;
     }
     .chat-kmsg--mine > .flex-col > .break-words {
-        border-radius: 18px 18px 6px 18px;
+        border-radius: var(--app-shape-bubble) var(--app-shape-bubble) var(--radius-md) var(--app-shape-bubble);
     }
     .chat-kmsg-actions {
         position: absolute;
@@ -589,7 +595,7 @@
         left: calc(100% + 6px);
         z-index: 3;
         opacity: 0;
-        transition: opacity 180ms var(--ease-out);
+        transition: opacity var(--duration-base) var(--ease-out);
     }
     .chat-kmsg--mine .chat-kmsg-actions {
         left: auto;
@@ -646,7 +652,7 @@
     }
     .chat-system {
         color: var(--app-label-2);
-        font-size: 12px;
+        font-size: var(--app-type-caption);
     }
     .chat-avatar {
         box-shadow: none;
@@ -664,7 +670,7 @@
         flex: none;
         width: 8px;
         height: 8px;
-        border-radius: 9999px;
+        border-radius: var(--app-shape-full);
         background: var(--sender-color, var(--app-label-2));
     }
     .chat-kmsg--mine .chat-sender::before {
@@ -672,10 +678,10 @@
     }
     .chat-mode-badge {
         border: none;
-        border-radius: 9999px;
+        border-radius: var(--app-shape-full);
         background: var(--app-tint-container);
         color: var(--app-on-tint-container);
-        font-size: 11px;
+        font-size: var(--app-type-caption);
         font-weight: 600;
         min-height: 24px;
     }
@@ -686,13 +692,13 @@
     .chat-call-accept {
         background: var(--app-tint);
         color: var(--app-on-tint);
-        border-radius: 9999px;
+        border-radius: var(--app-shape-full);
         font-weight: 600;
     }
     .chat-call-decline {
         background: var(--app-fill);
         color: var(--app-label);
-        border-radius: 9999px;
+        border-radius: var(--app-shape-full);
     }
     .chat-key-warn {
         background: var(--app-warn-weak);
@@ -700,7 +706,7 @@
     }
     .chat-jump-latest {
         color: var(--app-label);
-        border-radius: 9999px;
+        border-radius: var(--app-shape-full);
     }
     .chat-jump-latest__count {
         background: var(--app-error);
@@ -709,7 +715,7 @@
     .chat-file {
         background: var(--app-fill);
         border: none;
-        border-radius: 1rem;
+        border-radius: var(--ios-shape-lg);
         color: var(--app-tint);
     }
     .chat-kmsg--mine .chat-file {
@@ -724,16 +730,16 @@
     .chat-whiteboard-card {
         border: none;
         background: var(--app-fill);
-        border-radius: 1rem;
+        border-radius: var(--ios-shape-lg);
     }
     .chat-whiteboard-card__icon {
         background: var(--app-tint-container);
         color: var(--app-on-tint-container);
-        border-radius: 10px;
+        border-radius: var(--ios-shape-sm);
     }
     .chat-whiteboard-card__btn {
         border: none;
-        border-radius: 9999px;
+        border-radius: var(--app-shape-full);
         background: var(--app-fill-2);
         color: var(--app-label);
     }
@@ -743,7 +749,7 @@
     }
     .chat-preview-text {
         border-color: var(--app-separator);
-        border-radius: 1rem;
+        border-radius: var(--ios-shape-lg);
     }
     .chat-preview-expand {
         background: var(--app-fill);
@@ -752,7 +758,7 @@
     }
     .chat-once-reveal {
         border: 1px dashed var(--app-outline);
-        border-radius: 1rem;
+        border-radius: var(--ios-shape-lg);
         background: var(--app-fill);
     }
     .chat-once-reveal__label {
@@ -761,12 +767,12 @@
     .chat-once-badge {
         background: var(--app-tint-container);
         color: var(--app-on-tint-container);
-        border-radius: 9999px;
+        border-radius: var(--app-shape-full);
     }
     .chat-schedule-item {
         background: var(--app-fill);
         border: none;
-        border-radius: 12px;
+        border-radius: var(--ios-shape-md);
     }
     .chat-schedule-item__when {
         color: var(--app-tint);
@@ -781,7 +787,7 @@
         color: var(--app-error);
     }
     .chat-upload-progress .status {
-        border-radius: 12px;
+        border-radius: var(--ios-shape-md);
     }
     .chat-thread--drop {
         outline-color: var(--app-tint);
@@ -790,7 +796,7 @@
         background: transparent;
         border: 1.5px solid color-mix(in srgb, var(--app-tint) 28%, transparent);
         border-top-color: var(--app-tint);
-        animation: app-spin 320ms var(--ease-move) infinite;
+        animation: app-spin var(--duration-spin) linear infinite;
         will-change: transform;
         backface-visibility: hidden;
     }
@@ -809,7 +815,7 @@
     .wb-pill {
         background: transparent;
         border: none;
-        border-radius: 9999px;
+        border-radius: var(--app-shape-full);
         position: relative;
         isolation: isolate;
     }
@@ -851,11 +857,11 @@
     .wb-chat {
         background: var(--app-surface) !important;
         border: 1px solid var(--app-separator) !important;
-        border-radius: 1.5rem !important;
+        border-radius: var(--ios-shape-xl) !important;
     }
 
     input[type="checkbox"] {
-        border-radius: 6px;
+        border-radius: var(--radius-md);
         border-color: var(--app-label-3);
         background: transparent;
     }
@@ -899,7 +905,7 @@
     min-width: 0;
     min-height: 38px;
     background: var(--app-fill);
-    border-radius: 1.25rem;
+    border-radius: var(--ios-shape-lg-inc);
     padding: 0 14px;
     display: flex;
     align-items: center;
@@ -933,10 +939,10 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     color: var(--app-label);
-    transition: transform 320ms var(--ease-move), background 180ms var(--ease-move), color 180ms var(--ease-move);
+    transition: transform var(--duration-slow) var(--ease-move), background var(--duration-base) var(--ease-move), color var(--duration-base) var(--ease-move);
 }
 :root[data-app-platform="ios"] .chat-input .chat-attach-btn svg {
-    transition: transform 320ms var(--ease-move);
+    transition: transform var(--duration-slow) var(--ease-move);
 }
 :root[data-app-platform="ios"] .chat-input .chat-attach-btn[aria-expanded="true"] svg {
     transform: rotate(45deg);
@@ -989,7 +995,7 @@
     color: var(--app-label-3);
     opacity: 1;
     box-shadow: none;
-    transition: transform 320ms var(--ease-move), background 180ms var(--ease-move), color 180ms var(--ease-move), box-shadow 180ms var(--ease-move);
+    transition: transform var(--duration-slow) var(--ease-move), background var(--duration-base) var(--ease-move), color var(--duration-base) var(--ease-move), box-shadow var(--duration-base) var(--ease-move);
 }
 :root[data-app-platform="ios"] .chat-input .chat-send-btn.chat-send-btn--ready:not(:disabled) {
     background: var(--app-tint);
@@ -1020,7 +1026,7 @@
 }
 
 :root[data-app-platform="ios"] .msg-quote {
-    border-radius: 12px;
+    border-radius: var(--ios-shape-md);
     background: color-mix(in srgb, var(--app-on-bubble) 9%, transparent);
     border-left: 2.5px solid var(--app-tint);
     overflow: hidden;
@@ -1037,9 +1043,9 @@
 }
 
 :root[data-app-platform="ios"] .msg-reactions__chip {
-    border-radius: 9999px;
+    border-radius: var(--app-shape-full);
     padding: 2px 8px;
-    font-size: 13px;
+    font-size: var(--app-type-footnote);
     border-color: var(--app-outline);
     background: var(--app-surface);
     box-shadow: none;
@@ -1060,21 +1066,21 @@
     width: 24px;
     height: 24px;
     padding: 0;
-    border-radius: 9999px;
+    border-radius: var(--app-shape-full);
     color: var(--app-label-2);
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background 100ms var(--ease-out), color 100ms var(--ease-out);
+    transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 @media (hover: hover) {
     :root[data-app-platform="ios"] .msg-actions__trigger:hover { background: var(--app-fill); color: var(--app-label); }
 }
 
-:root[data-app-platform="ios"] .chat-typing { color: var(--app-label-2); font-size: 13px; }
+:root[data-app-platform="ios"] .chat-typing { color: var(--app-label-2); font-size: var(--app-type-footnote); }
 
 :root[data-app-platform="ios"] .chat-once-reveal {
-    border-radius: 1rem;
+    border-radius: var(--ios-shape-lg);
     background: var(--app-fill);
 }
 :root[data-app-platform="ios"] .chat-kmsg--mine .chat-once-reveal {
@@ -1087,7 +1093,7 @@
 
 :root[data-app-platform="ios"] .chat-preview-text {
     background: color-mix(in srgb, var(--app-on-bubble) 7%, transparent);
-    border-radius: 1rem;
+    border-radius: var(--ios-shape-lg);
 }
 :root[data-app-platform="ios"] .chat-kmsg--mine .chat-preview-text {
     background: color-mix(in srgb, var(--app-on-bubble-mine) 14%, transparent);
@@ -1143,7 +1149,7 @@
 :root[data-app-platform="ios"] .app-slide,
 :root[data-app-platform="ios"] .app-slide__fill,
 :root[data-app-platform="ios"] .app-slide__thumb {
-    border-radius: 9999px;
+    border-radius: var(--app-shape-full);
 }
 :root[data-app-platform="ios"] .app-slide {
     border-color: transparent;
@@ -1199,7 +1205,7 @@
     gap: 0.25rem;
     margin: 0.5rem auto calc(0.75rem + env(safe-area-inset-bottom, 0px));
     padding: 0.375rem;
-    border-radius: 9999px;
+    border-radius: var(--app-shape-full);
 }
 :root[data-app-platform="ios"] .call__btn {
     width: 48px;
@@ -1258,20 +1264,20 @@
     left: 50%;
     right: auto;
     transform: translateX(-50%);
-    border-radius: 1.5rem;
+    border-radius: var(--ios-shape-xl);
     color: var(--app-label);
 }
 :root[data-app-platform="ios"] .app-update-banner {
-    border-radius: 1.5rem;
+    border-radius: var(--ios-shape-xl);
 }
 :root[data-app-platform="ios"] .app-update-banner__icon {
-    border-radius: 0.625rem;
+    border-radius: var(--ios-shape-sm);
 }
 
 :root[data-app-platform="ios"] .app-content .k-searchbar .k-glass {
     background: var(--app-fill);
     box-shadow: none;
-    border-radius: 9999px;
+    border-radius: var(--app-shape-full);
 }
 :root[data-app-platform="ios"] .app-content .k-searchbar .k-glass::before,
 :root[data-app-platform="ios"] .app-content .k-searchbar .k-glass::after {
@@ -1288,7 +1294,7 @@
 :root[data-app-platform="ios"] .k-segmented,
 :root[data-app-platform="ios"] .k-segmented > span,
 :root[data-app-platform="ios"] .k-segmented .k-button {
-    border-radius: 9999px;
+    border-radius: var(--app-shape-full);
 }
 :root[data-app-platform="ios"] .k-segmented {
     background: var(--app-fill);
@@ -1301,11 +1307,11 @@
     color: var(--app-label);
 }
 :root[data-app-platform="ios"] .k-list-item [class="text-sm"] {
-    font-size: 15px;
+    font-size: var(--app-type-subhead);
     margin-top: 1px;
 }
 :root[data-app-platform="ios"] .app-settings .k-list-item [class="text-sm"] {
-    font-size: 13px;
+    font-size: var(--app-type-footnote);
 }
 
 :root[data-app-platform="ios"][data-app-scheme="dark"] .k-sheet .k-list ul,
@@ -1320,7 +1326,7 @@
     visibility: hidden;
 }
 :root[data-app-platform="ios"] .k-sheet.app-sheet {
-    border-radius: 2rem 2rem 0 0;
+    border-radius: var(--ios-shape-2xl) var(--ios-shape-2xl) 0 0;
     transition-timing-function: var(--ease-move);
 }
 :root[data-app-platform="ios"] .k-sheet.app-sheet:not(.app-sheet--tall) {
@@ -1329,7 +1335,7 @@
     max-width: 40rem;
     margin-inline: auto;
     padding-bottom: 0;
-    border-radius: 2rem;
+    border-radius: var(--ios-shape-2xl);
 }
 :root[data-app-platform="ios"] .k-sheet.app-sheet:not(.app-sheet--tall)[class*="-translate-y-full"] {
     translate: 0 calc(-100% - 0.5rem - env(safe-area-inset-bottom, 0px));
@@ -1377,17 +1383,17 @@
     background: var(--app-scrim);
 }
 :root[data-app-platform="ios"] .app-row-menu .k-list-item button {
-    font-size: 17px;
+    font-size: var(--app-type-headline);
 }
 :root[data-app-platform="ios"] .app-upload-wrapper .label {
-    font-size: 17px;
+    font-size: var(--app-type-headline);
     font-weight: 600;
     color: var(--app-label-2);
     padding-inline: 1rem;
 }
 :root[data-app-platform="ios"] .app-upload-wrapper :is(.input, .dropzone) {
     background: var(--app-surface);
-    border-radius: 12px;
+    border-radius: var(--ios-shape-md);
 }
 :root[data-app-platform="ios"] .app-upload-wrapper {
     --field: var(--app-surface);
@@ -1400,17 +1406,17 @@
 }
 :root[data-app-platform="ios"] .app-upload-wrapper textarea.input {
     padding: 0.75rem 1rem;
-    font-size: 17px;
+    font-size: var(--app-type-headline);
 }
 :root[data-app-platform="ios"] :is(.chat-center, .wb-center) .input {
     background: var(--app-surface);
     min-height: 50px;
-    border-radius: 12px;
+    border-radius: var(--ios-shape-md);
     padding-inline: 1rem;
-    font-size: 17px;
+    font-size: var(--app-type-headline);
 }
 :root[data-app-platform="ios"] .app-toast > div {
-    border-radius: 1.375rem;
+    border-radius: var(--ios-shape-xl);
     color: var(--app-label);
 }
 :root[data-app-platform="ios"] .app-toast > div > div {
@@ -1418,7 +1424,7 @@
 }
 :root[data-app-platform="ios"] { --app-switch-w: 4rem; }
 :root[data-app-platform="ios"] .call-mini {
-    border-radius: 9999px;
+    border-radius: var(--app-shape-full);
     padding: 5px 6px;
 }
 :root[data-app-platform="ios"] .app-tonal-btn {
@@ -1430,13 +1436,13 @@
 @media (max-width: 360px) {
     :root[data-app-platform="ios"] .app-filter button {
         padding-inline: 2px;
-        font-size: 13px;
+        font-size: var(--app-type-footnote);
         letter-spacing: -0.01em;
     }
 }
 :root[data-app-platform="ios"] .k-searchbar > button[style*="margin-right: -"] {
     visibility: hidden;
-    transition: all 320ms var(--ease-out), visibility 0s 320ms;
+    transition: all var(--duration-slow) var(--ease-out), visibility 0s var(--duration-slow);
 }
 
 :root[data-app-platform="ios"] .app-value-row div:has(> div > div.ms-auto) {

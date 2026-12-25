@@ -184,6 +184,8 @@ html.dark {
     --duration-sheet: 240ms;
     --duration-sheet-out: 160ms;
     --duration-spin: 900ms;
+    --duration-reel: 210ms;
+    --duration-shimmer: 1600ms;
     --radius-xs: 4px;
     --radius-sm: 6px;
     --radius-md: 6px;
@@ -263,6 +265,10 @@ html.dark {
         font-style: normal;
         letter-spacing: -0.02em;
         text-wrap: balance;
+    }
+
+    b, strong {
+        font-weight: 600;
     }
 
     code, kbd, samp, pre {
@@ -630,7 +636,7 @@ html.dark {
     }
 
     .label {
-        @apply text-sm font-medium leading-snug text-text select-none;
+        @apply text-sm font-medium leading-5 text-text select-none;
     }
 
     .field:has(:is(input, select, textarea):disabled) .label {
@@ -642,7 +648,7 @@ html.dark {
     }
 
     .hint {
-        @apply text-sm leading-snug text-muted;
+        @apply text-sm leading-5 text-muted;
     }
 
     /* Every field is required unless its label says otherwise. */
@@ -651,7 +657,7 @@ html.dark {
     }
 
     .field-error {
-        @apply flex items-start gap-1.5 text-sm font-medium leading-snug text-danger;
+        @apply flex items-start gap-1.5 text-sm font-medium leading-5 text-danger;
         animation: error-in var(--duration-base) var(--ease-out);
     }
 
@@ -956,19 +962,19 @@ html.dark {
     /* --fill (0 to 1) is where the thumb stands; the track is coloured up to its middle. Firefox has ::-moz-range-progress. */
     input[type="range"]::-webkit-slider-runnable-track {
         height: 6px;
-        border-radius: 3px;
+        border-radius: var(--radius-xs);
         background: linear-gradient(to right, var(--accent) calc(0.5rem + var(--fill, 0) * (100% - 1rem)), var(--line) 0);
     }
 
     input[type="range"]::-moz-range-track {
         height: 6px;
-        border-radius: 3px;
+        border-radius: var(--radius-xs);
         background: var(--line);
     }
 
     input[type="range"]::-moz-range-progress {
         height: 6px;
-        border-radius: 3px;
+        border-radius: var(--radius-xs);
         background: var(--accent);
     }
 
@@ -978,7 +984,7 @@ html.dark {
         height: 16px;
         margin-top: -5px;
         border: 1px solid var(--accent);
-        border-radius: 999px;
+        border-radius: 50%;
         background: var(--bg);
         transition: box-shadow var(--duration-fast) var(--ease-out);
     }
@@ -988,7 +994,7 @@ html.dark {
         width: 16px;
         height: 16px;
         border: 1px solid var(--accent);
-        border-radius: 999px;
+        border-radius: 50%;
         background: var(--bg);
         transition: box-shadow var(--duration-fast) var(--ease-out);
     }
@@ -1438,7 +1444,7 @@ html.dark {
     }
 
     .composer__drop {
-        @apply hidden min-w-0 text-sm leading-tight text-muted;
+        @apply hidden min-w-0 text-sm leading-5 text-muted;
     }
 
     @media (hover: hover) and (pointer: fine) {
@@ -1679,7 +1685,7 @@ html.dark {
     }
 
     .tab {
-        @apply relative -mb-px flex min-h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-t-md border-b-2 border-transparent px-3 text-center text-sm font-medium leading-tight text-muted;
+        @apply relative -mb-px flex min-h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-t-md border-b-2 border-transparent px-3 text-center text-sm font-medium leading-5 text-muted;
         transition: background-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out), border-color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
@@ -1775,7 +1781,7 @@ html.dark {
     }
 
     .status {
-        @apply flex items-start gap-2.5 rounded-lg bg-surface-2 px-3.5 py-3 text-sm leading-snug text-text;
+        @apply flex items-start gap-3 rounded-lg bg-surface-2 p-3 text-sm leading-5 text-text;
     }
 
     .status svg {
@@ -1915,7 +1921,7 @@ html.dark {
     }
 
     .output {
-        @apply block w-full rounded-md border border-line-soft bg-surface p-4 font-mono text-sm leading-relaxed text-text whitespace-pre-wrap break-all select-text;
+        @apply block w-full rounded-md border border-line-soft bg-surface p-4 font-mono text-sm leading-5 text-text whitespace-pre-wrap break-all select-text;
     }
 
     .output--ok {
@@ -1936,7 +1942,7 @@ html.dark {
     }
 
     .output--prose {
-        @apply rounded-lg border-line bg-surface font-sans text-base leading-[1.625] text-text;
+        @apply rounded-lg border-line bg-surface font-sans text-base leading-relaxed text-text;
         overflow-wrap: anywhere;
         word-break: normal;
     }
@@ -1999,7 +2005,7 @@ html.dark {
 
     .reel__strip {
         @apply absolute inset-x-0 top-0 grid justify-items-center text-text;
-        animation: reel-spin 210ms cubic-bezier(0.2, 0.7, 0.3, 1.04) var(--delay) backwards;
+        animation: reel-spin var(--duration-reel) cubic-bezier(0.2, 0.7, 0.3, 1.04) var(--delay) backwards;
     }
 
     @keyframes reel-spin {
@@ -2308,7 +2314,7 @@ html.dark {
     }
 
     .toast {
-        @apply fixed left-1/2 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2.5 rounded-lg px-4 py-3 text-sm leading-snug text-text;
+        @apply fixed left-1/2 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-lg px-4 py-3 text-sm leading-5 text-text;
         bottom: calc(1rem + env(safe-area-inset-bottom));
         border: 1px solid var(--line);
         background: var(--surface);
@@ -2393,12 +2399,12 @@ html.dark {
     }
 
     .steps {
-        @apply grid list-none gap-2.5 p-0 text-sm leading-snug text-muted;
+        @apply grid list-none gap-3 p-0 text-sm leading-5 text-muted;
         counter-reset: step;
     }
 
     .steps li {
-        @apply flex items-start gap-2.5;
+        @apply flex items-start gap-3;
         counter-increment: step;
     }
 
@@ -2679,7 +2685,7 @@ html.dark {
 
     .menu__item {
         @apply relative flex min-h-10 items-center justify-start gap-2.5 rounded-md px-3 py-1.5 text-left text-sm font-medium text-text;
-        line-height: 1.35;
+        line-height: 1.25rem;
         text-wrap: pretty;
         transition: background-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
@@ -2797,7 +2803,7 @@ html.dark {
             @apply absolute inset-x-0 top-full mt-2 flex flex-col gap-0.5 overflow-y-auto p-3;
             max-height: calc(100dvh - 6rem);
             border: 1px solid var(--line);
-            border-radius: 8px;
+            border-radius: var(--radius-lg);
             background: var(--surface);
             box-shadow: var(--shadow-float);
         }
@@ -2873,12 +2879,12 @@ html.dark {
 
     .app-shot--xs {
         @apply hidden w-[3.15rem] sm:block;
-        border-radius: 4px;
+        border-radius: var(--radius-xs);
     }
 
     .app-shot--sm {
         width: 4.35rem;
-        border-radius: 6px;
+        border-radius: var(--radius-md);
     }
 
     .pwa-promo {
@@ -2903,7 +2909,7 @@ html.dark {
 
     .pwa-promo__text,
     .pwa-promo__hint {
-        @apply text-sm leading-relaxed text-muted;
+        @apply text-sm leading-5 text-muted;
     }
 
     .pwa-promo__actions {
@@ -2911,7 +2917,7 @@ html.dark {
     }
 
     .pwa-notice {
-        @apply mx-auto flex w-full max-w-6xl items-center gap-3 border-b border-line bg-surface px-4 py-3.5 text-sm text-text;
+        @apply mx-auto flex w-full max-w-6xl items-center gap-3 border-b border-line bg-surface px-4 py-3 text-sm text-text;
     }
 
     .pwa-notice__body {
@@ -3155,14 +3161,13 @@ html.dark {
 
     .home-hero .page-title {
         @apply leading-[1.1];
-        font-size: clamp(2rem, 1.2rem + 3vw, 2.875rem);
-        font-weight: 560;
-        letter-spacing: -0.025em;
+        font-size: clamp(1.75rem, 1.1rem + 3vw, 2.75rem);
+        letter-spacing: -0.02em;
     }
 
     @media (min-width: 1024px) {
         .home-hero .page-title {
-            font-size: clamp(2.125rem, 0.4rem + 2.75vw, 2.875rem);
+            font-size: clamp(2.125rem, 0.4rem + 2.6vw, 2.75rem);
         }
     }
 
@@ -3184,9 +3189,7 @@ html.dark {
     }
 
     .home-title {
-        @apply m-0 font-semibold text-text;
-        font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem);
-        line-height: 1.2;
+        @apply m-0 text-2xl font-semibold text-text;
         letter-spacing: -0.02em;
         text-wrap: balance;
     }
@@ -3204,7 +3207,7 @@ html.dark {
     }
 
     .home-limits dt {
-        @apply flex items-center gap-2.5 font-semibold text-text;
+        @apply flex items-center gap-3 font-semibold text-text;
     }
 
     .home-limits dd {
@@ -3345,7 +3348,7 @@ html.dark {
     }
 
     .install-now__head {
-        @apply flex items-start gap-3.5;
+        @apply flex items-start gap-3;
     }
 
     .install-now__ready {
@@ -3376,7 +3379,7 @@ html.dark {
         padding: 0;
         overflow: hidden;
         border: 1px solid var(--line);
-        border-radius: 8px;
+        border-radius: var(--radius-lg);
         background: var(--surface);
         color: var(--text);
         text-align: left;
@@ -3458,6 +3461,7 @@ html.dark {
         margin: 0;
         font-family: var(--font-mono);
         font-size: 0.75rem;
+        line-height: 1rem;
         color: var(--muted);
     }
     .modal__title-row {
@@ -3467,14 +3471,14 @@ html.dark {
         margin: 0;
         font-size: 1.125rem;
         font-weight: 600;
-        line-height: 1.35;
+        line-height: 1.75rem;
         color: var(--text);
         overflow-wrap: anywhere;
     }
     .modal__description {
         margin: 0;
         font-size: 0.875rem;
-        line-height: 1.5;
+        line-height: 1.25rem;
         color: var(--muted);
     }
     .modal__icon {
@@ -3483,7 +3487,7 @@ html.dark {
         place-items: center;
         width: 2.25rem;
         height: 2.25rem;
-        border-radius: 6px;
+        border-radius: var(--radius-md);
         background: var(--surface-2);
         color: var(--text);
     }
@@ -3513,12 +3517,12 @@ html.dark {
         display: grid;
         gap: 1rem;
         min-height: 0;
-        padding: 0.1875rem 1.25rem 0;
+        padding: 0.25rem 1.25rem 0;
         overflow-y: auto;
         overscroll-behavior: contain;
     }
     .modal__body:not(:last-child) {
-        padding-bottom: 0.4375rem;
+        padding-bottom: 0.5rem;
     }
 
     .modal__footer {
@@ -3619,7 +3623,7 @@ html.dark {
     }
 
     .article li + li {
-        @apply mt-1.5;
+        @apply mt-2;
     }
 
     .sec-glance,
@@ -3688,7 +3692,7 @@ html.dark {
     }
 
     .choice {
-        @apply flex cursor-pointer items-start gap-3 rounded-md border border-control-line bg-surface px-3.5 py-3;
+        @apply flex cursor-pointer items-start gap-3 rounded-md border border-control-line bg-surface p-3;
         transition: border-color var(--tint-out) var(--ease-out), background-color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
@@ -3711,7 +3715,7 @@ html.dark {
     }
 
     .choice__hint {
-        @apply mt-0.5 block text-sm leading-snug text-muted;
+        @apply mt-0.5 block text-sm leading-5 text-muted;
     }
 
     .share-qr {
@@ -3731,7 +3735,7 @@ html.dark {
     }
 
     .burn-notice__link {
-        @apply pointer-events-none absolute inset-y-0 right-3.5 left-10 flex items-center overflow-hidden font-mono whitespace-pre;
+        @apply pointer-events-none absolute inset-y-0 right-3 left-10 flex items-center overflow-hidden font-mono whitespace-pre;
     }
 
     .share-seal {
@@ -3791,7 +3795,7 @@ html.dark {
     }
 
     .integrity-alert__message {
-        @apply mt-0.5 text-xs leading-5;
+        @apply mt-0.5 text-xs leading-4;
     }
 
     .integrity-alert__links {
@@ -3856,45 +3860,43 @@ html.dark {
     }
 
     .chat-md :is(h1, h2, h3) {
-        margin: 0.4em 0 0.15em;
+        margin: 0.25rem 0 0;
         font-family: inherit;
-        font-weight: 700;
-        line-height: 1.25;
+        font-size: 1em;
+        font-weight: 600;
+        line-height: 1.5rem;
         letter-spacing: normal;
         color: inherit;
         text-wrap: pretty;
     }
 
     .chat-md h1 {
-        font-size: 1.35em;
+        font-size: 1.25rem;
+        line-height: 1.75rem;
     }
 
     .chat-md h2 {
-        font-size: 1.2em;
-    }
-
-    .chat-md h3 {
-        font-size: 1.05em;
+        font-size: 1.125rem;
+        line-height: 1.75rem;
     }
 
     .chat-md .chat-subtext {
         display: block;
-        font-size: max(0.75rem, 0.8em);
-        line-height: 1.4;
+        font-size: 0.75rem;
+        line-height: 1rem;
         color: var(--muted);
     }
 
     .chat-md .chat-quote {
-        margin: 0.2em 0;
-        padding-inline-start: 0.65em;
+        margin: 0.25rem 0;
+        padding-inline-start: 0.625rem;
         border-inline-start: 4px solid var(--line);
-        border-radius: 2px;
         color: inherit;
     }
 
     .chat-md :is(ul, ol) {
-        margin: 0.2em 0;
-        padding-inline-start: 1.35em;
+        margin: 0.25rem 0;
+        padding-inline-start: 1.25rem;
     }
 
     .chat-md ul {
@@ -3918,27 +3920,27 @@ html.dark {
     }
 
     .chat-md .chat-code-inline {
-        padding: 0.1em 0.35em;
+        padding: 0 0.25rem;
         border: 1px solid var(--line);
-        border-radius: 0.3em;
+        border-radius: var(--radius-xs);
         background: var(--surface-2);
         font-family: var(--font-mono);
-        font-size: max(0.75rem, 0.85em);
+        font-size: 0.875rem;
         overflow-wrap: anywhere;
     }
 
     .chat-md .chat-code-block {
         display: block;
         max-width: 100%;
-        margin: 0.3em 0;
-        padding: 0.5em 0.7em;
+        margin: 0.25rem 0;
+        padding: 0.5rem 0.75rem;
         overflow-x: auto;
         border: 1px solid var(--line);
-        border-radius: 0.5rem;
+        border-radius: var(--radius-md);
         background: var(--surface-2);
         font-family: var(--font-mono);
-        font-size: max(0.75rem, 0.8125em);
-        line-height: 1.5;
+        font-size: 0.875rem;
+        line-height: 1.25rem;
         white-space: pre;
         word-break: normal;
         overflow-wrap: normal;
@@ -3953,10 +3955,10 @@ html.dark {
 
     .chat-md .chat-code-lang {
         display: block;
-        margin-bottom: 0.25em;
+        margin-bottom: 0.25rem;
         font-family: var(--font-sans);
         font-size: 0.75rem;
-        font-weight: 700;
+        font-weight: 600;
         color: var(--muted);
         user-select: none;
     }
@@ -3974,8 +3976,8 @@ html.dark {
     }
 
     .chat-md .chat-spoiler {
-        padding: 0 3px;
-        border-radius: 3px;
+        padding: 0 0.25rem;
+        border-radius: var(--radius-xs);
         background: var(--line);
         color: transparent;
         cursor: pointer;
@@ -4003,7 +4005,7 @@ html.dark {
 
     .chat-md .chat-jumbo {
         display: inline-block;
-        font-size: 2.4em;
+        font-size: 2.5rem;
         line-height: 1.1;
     }
 
