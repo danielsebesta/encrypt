@@ -264,6 +264,11 @@
     .room-head__face:nth-last-child(3) { display: none; }
     .room-head__people--alarm .room-head__face:nth-last-child(2) { display: none; }
   }
+  /* The narrowest phones: the whole name of the room before a second face. */
+  @container chat-body (max-width: 359px) {
+    .room-head__name { font-size: 0.875rem; line-height: 1.25rem; }
+    .room-head__people:not(.room-head__people--alarm) .room-head__face:last-child:not(:first-child) { display: none; }
+  }
   /* The lock takes the place of the dot, and its touch area reaches the edge of the room. */
   @container chat-body (max-width: 479px) {
     .room-head--locked .room-head__state,

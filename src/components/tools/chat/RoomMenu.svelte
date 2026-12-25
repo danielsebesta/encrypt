@@ -99,4 +99,7 @@
   @container chat-body (min-width: 640px) {
     .room-menu__invite { display: none; }
   }
+  @container chat-body (max-width: 639px) {
+    .room-menu { right: 0.5rem; }
+  }
 </style>

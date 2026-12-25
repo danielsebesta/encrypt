@@ -111,7 +111,7 @@
   .settings__people { display: grid; gap: 0.25rem; }
   .settings__person {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(4rem, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(4rem, 0.5fr) auto;
     align-items: center;
     gap: 0.75rem;
     min-height: 2.75rem;
