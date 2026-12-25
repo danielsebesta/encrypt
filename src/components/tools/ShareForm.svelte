@@ -1161,11 +1161,7 @@
 
 <div class="text-left" bind:this={rootEl}>
   {#if step === 'result'}
-    <div class="stack">
-      <p class="share-result__ready" role="status"><Icon name="check" size={20} />{t(dict, 'tools.shareForm.result.readyTitle')}</p>
-      {@render ready()}
-      <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" on:click={reset}>{t(dict, 'tools.shareForm.encryptAnother')}</button>
-    </div>
+    {@render ready()}
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <form class="stack" bind:this={formEl} method="dialog" novalidate on:submit|preventDefault={handleEncrypt} on:paste={handlePaste} on:keydown={handleKeydown}>

@@ -4699,10 +4699,6 @@ html.dark {
         @apply border-accent;
     }
 
-    .share-result__ready {
-        @apply flex items-center gap-2 text-base font-semibold text-accent;
-    }
-
     .decrypt-entry {
         @apply grid gap-3 sm:grid-cols-3;
     }
