@@ -328,6 +328,8 @@ test('pathological input renders quickly', () => {
   timed('urls', 'https://a.co/('.repeat(14_000));
   timed('backticks', '`'.repeat(100_000));
   timed('backtick runs', '`a``b```c'.repeat(20_000));
+  timed('blank lines before a block', `${'\n'.repeat(120_000)}x\n# h`);
+  timed('blank lines inside', `${'a' + '\n'.repeat(60_000)}x\n# h`);
   timed('fences', '```a\n'.repeat(40_000));
   timed('escapes', '\\'.repeat(200_000));
   timed('lists', '- a\n  - b\n'.repeat(20_000));

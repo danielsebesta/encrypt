@@ -521,7 +521,11 @@ class Blocks {
     let { para } = this;
     this.para = '';
     if (this.afterBlock) para = para.replace(/^\n+/, '');
-    if (beforeBlock) para = para.replace(/\n+$/, '');
+    if (beforeBlock) {
+      let end = para.length;
+      while (end && para[end - 1] === '\n') end--;
+      para = para.slice(0, end);
+    }
     if (!para) return;
     this.out += inline(para, this.o);
     this.afterBlock = false;
