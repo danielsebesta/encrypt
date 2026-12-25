@@ -3791,21 +3791,21 @@ html.dark {
     }
 
     /* The icon already says it: no tile inside the box. */
-    .passphrase > button.btn-ghost[aria-pressed="true"] {
+    :is(.passphrase, .two-step__secret) > button.btn-ghost[aria-pressed="true"] {
         --btn-fg: var(--muted);
         border-color: transparent;
         background: transparent;
     }
 
     @media (hover: hover) and (pointer: fine) {
-        .passphrase > button.btn-ghost[aria-pressed="true"]:hover {
+        :is(.passphrase, .two-step__secret) > button.btn-ghost[aria-pressed="true"]:hover {
             --btn-fg: var(--text);
             border-color: transparent;
             background: var(--hover);
         }
     }
 
-    .passphrase > button.btn-ghost[aria-pressed="true"]:active {
+    :is(.passphrase, .two-step__secret) > button.btn-ghost[aria-pressed="true"]:active {
         --btn-fg: var(--text);
         border-color: transparent;
         background: var(--press);
