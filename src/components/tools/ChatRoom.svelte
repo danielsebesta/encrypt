@@ -4593,6 +4593,7 @@
       uploadSnap = uploadMeter.report(0, encrypted.length);
 
       const uploadUrls: string[] = [];
+      let calledOff = false;
       if (once) await membersKnown();
       const burn = once && soleRecipient();
       const onProgress = (loaded: number, total: number) => {
@@ -4603,7 +4604,7 @@
         try {
           uploadMeter.reset();
           if (svc === 'eclk') {
-            const uploaded = await uploadFirstParty(body, dict, { onProgress, burn });
+            const uploaded = await uploadFirstParty(body, dict, { onProgress, burn, onCalledOff: () => { calledOff = true; } });
             return uploaded?.url ?? null;
           }
 
@@ -4617,7 +4618,7 @@
       const firstPartyUrl = encrypted.length <= FIRST_PARTY_ENVELOPE_LIMIT ? await tryHost('eclk', encrypted) : null;
       if (firstPartyUrl) uploadUrls.push(firstPartyUrl);
 
-      if (uploadUrls.length === 0 && encrypted.length <= SEND_ENVELOPE_LIMIT) try {
+      if (uploadUrls.length === 0 && !calledOff && encrypted.length <= SEND_ENVELOPE_LIMIT) try {
         const prepared = await prepareSendUpload(encrypted, 'share.bin', 'application/octet-stream');
         const sendUrl = await tryHost('send', prepared.encryptedBytes, {
           'X-Send-Metadata': prepared.metadataB64,

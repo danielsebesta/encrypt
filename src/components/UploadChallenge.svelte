@@ -2,14 +2,9 @@
   import { onMount } from 'svelte';
   import Modal from './Modal.svelte';
   import { t } from '../lib/t';
-  import { solvePow } from '../lib/pow';
-  import type { PowChallenge } from '../server/pow';
+  import { proveUpload, type UploadCheckHandlers } from '../lib/uploadCheck';
 
-  let { dict, onpass, oncancel }: {
-    dict: Record<string, string>;
-    onpass: (pass: string, expires: number) => void;
-    oncancel: () => void;
-  } = $props();
+  let { dict, onpass, oncancel }: { dict: Record<string, string> } & UploadCheckHandlers = $props();
 
   let open = $state(true);
   let progress = $state(0);
@@ -28,18 +23,11 @@
     failed = false;
     progress = 0;
     try {
-      const issued = await fetch('/upload/challenge', { cache: 'no-store' });
-      if (!issued.ok) throw new Error();
-      const challenge = (await issued.json()) as PowChallenge;
-      const solution = await solvePow(challenge, (share) => { progress = share; }, abort.signal);
-      if (abort.signal.aborted) return;
-      if (!solution) throw new Error();
-      const res = await fetch('/upload/pass', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ solution }) });
-      const data = (await res.json()) as { pass?: unknown; expires?: unknown };
-      if (!res.ok || typeof data.pass !== 'string' || !Number.isSafeInteger(data.expires)) throw new Error();
+      const pass = await proveUpload((share) => { progress = share; }, abort.signal);
+      if (!pass) return;
       passed = true;
       open = false;
-      onpass(data.pass, data.expires as number);
+      onpass(pass);
     } catch {
       if (!abort.signal.aborted) failed = true;
     }

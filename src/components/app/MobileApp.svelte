@@ -29,6 +29,7 @@
 
   import UiIcon from '../Icon.svelte';
   import AppIcons, { type IconName } from './AppIcons.svelte';
+  import AppUploadCheck from './AppUploadCheck.svelte';
   import ChatRoom from '../tools/ChatRoom.svelte';
   import Whiteboard from '../tools/Whiteboard.svelte';
   import ShareForm from '../tools/ShareForm.svelte';
@@ -99,6 +100,7 @@
   import { hapticTap } from '../../lib/hapticTap';
   import { clearLock, enableLock, lockSupported, confirmPresence, prepareLockScreen, shouldLock, storedLock, unlock } from '../../lib/appLock';
   import { installViewportSync } from '../../lib/viewportSync';
+  import { drawUploadCheckWith, type UploadCheckHandlers } from '../../lib/uploadCheck';
   import { CURRENT_VERSION, isDevBuild, fetchLatestVersion, describeVersion, type AppVersion } from '../../lib/appVersion';
   import {
     applyTheme,
@@ -233,6 +235,9 @@
   let renameValue = $state('');
   let renameInput = $state<HTMLInputElement | null>(null);
   let deleteDialogOpen = $state(false);
+  let uploadCheck = $state.raw<UploadCheckHandlers | null>(null);
+  // It keeps working under the lock screen, so locking cannot lose a transfer.
+  const uploadCheckOpen = $derived(uploadCheck !== null && !locked);
   let lpTimer: ReturnType<typeof setTimeout> | undefined;
   let lpFired = false;
   let lastRowFocus: HTMLElement | null = null;
@@ -350,6 +355,7 @@
       actions: actionsRoom !== null,
       rename: renameDialogOpen,
       del: deleteDialogOpen,
+      uploadCheck: uploadCheckOpen,
       child: childOverlay,
     };
     const opened = Object.keys(now).filter((key) => now[key] && !openOverlays[key]);
@@ -373,6 +379,7 @@
     if (keep !== 'actions') actionsRoom = null;
     if (keep !== 'rename') renameDialogOpen = false;
     if (keep !== 'del') deleteDialogOpen = false;
+    if (keep !== 'uploadCheck') dropUploadCheck();
     if (keep !== 'child' && childOverlay) closeChildOverlay();
     openOverlays = { [keep]: true };
     toastOpen = false;
@@ -392,6 +399,7 @@
       : clearBoardDialogOpen ? 'clearBoard'
       : renameDialogOpen ? 'rename'
       : deleteDialogOpen ? 'del'
+      : uploadCheckOpen ? 'uploadCheck'
       : actionsRoom ? 'actions'
       : null,
   );
@@ -994,6 +1002,7 @@
     if (actionsRoom) { closeRowActions(); return; }
     if (renameDialogOpen) { renameDialogOpen = false; endRowInteraction(); consumeOverlayGuard(); return; }
     if (deleteDialogOpen) { deleteDialogOpen = false; endRowInteraction(); consumeOverlayGuard(); return; }
+    if (uploadCheckOpen) { dropUploadCheck(); consumeOverlayGuard(); return; }
     if (childOverlay) closeChildOverlay();
   }
 
@@ -1804,6 +1813,22 @@
     if (!shotsMode) void noted.then(() => persistRoom(kind, roomId, roomId));
   }
 
+  function showUploadCheck(_: Record<string, string>, handlers: UploadCheckHandlers): () => void {
+    uploadCheck = handlers;
+    return () => {
+      if (uploadCheck !== handlers) return;
+      const guarded = uploadCheckOpen;
+      uploadCheck = null;
+      if (guarded) consumeOverlayGuard();
+    };
+  }
+
+  function dropUploadCheck() {
+    const check = uploadCheck;
+    uploadCheck = null;
+    check?.oncancel();
+  }
+
   function dismissOverlays() {
     closeNewRoomSheet(false);
     closeJoinRoomSheet(false);
@@ -2340,6 +2365,7 @@
       }
       if (guardHasLeft()) return;
       overlayGuard = false;
+      dropUploadCheck();
       dismissOverlays();
       const state = e.state as { view?: ViewState; roomId?: string; kind?: string; label?: string; tab?: TabId; overlay?: boolean } | null;
       if (state) {
@@ -2399,7 +2425,9 @@
 
     const removeSheetSwipe = installSheetSwipe();
     const removeViewportSync = installViewportSync();
+    const removeUploadCheck = drawUploadCheckWith(showUploadCheck);
     return () => {
+      removeUploadCheck();
       removeSheetSwipe();
       removeViewportSync();
       window.removeEventListener('keydown', onKeydown);
@@ -3390,6 +3418,8 @@
         {/if}
       </div>
     </Sheet>
+
+    <AppUploadCheck {dict} check={uploadCheck} opened={uploadCheckOpen} header={sheetHeader} />
 
     {#if updateToastOpen && !toastOpen}
       <div

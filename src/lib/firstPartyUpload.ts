@@ -2,6 +2,7 @@ import { mount, unmount } from 'svelte';
 import { prependEclkMagic } from './fileCrypto';
 import { xhrRequest, type ByteProgress } from './httpProgress';
 import { BLOB_ID_RE, BURN_HEADER, RETENTION_HEADER, type Retention } from './retention';
+import { uploadCheckView, type UploadCheckView, type UploadPass } from './uploadCheck';
 import { PASS_HEADER } from './uploadPass';
 
 type Dict = Record<string, string>;
@@ -12,7 +13,7 @@ const CONFIRM_RETRIES = 4;
 const CLOSING_MARGIN_MS = 60_000;
 const PACE_SAMPLE_MS = 120_000;
 
-let held: { pass: string; expires: number } | null = null;
+let held: UploadPass | null = null;
 let challenging: Promise<string | null> | null = null;
 
 export function isTransientUploadStatus(status: number): boolean {
@@ -25,24 +26,28 @@ function heldPass(): string | null {
   return null;
 }
 
+async function websiteCheck(): Promise<UploadCheckView> {
+  const { default: UploadChallenge } = await import('../components/UploadChallenge.svelte');
+  return (dict, handlers) => {
+    const component = mount(UploadChallenge, { target: document.body, props: { dict, ...handlers } });
+    return () => { void unmount(component); };
+  };
+}
+
 async function solveChallenge(dict: Dict): Promise<string | null> {
   try {
-    const { default: UploadChallenge } = await import('../components/UploadChallenge.svelte');
+    const show = uploadCheckView() ?? await websiteCheck();
     return await new Promise<string | null>(resolve => {
       let settled = false;
       const finish = (pass: string | null) => {
         if (settled) return;
         settled = true;
-        void unmount(component);
+        remove();
         resolve(pass);
       };
-      const component = mount(UploadChallenge, {
-        target: document.body,
-        props: {
-          dict,
-          onpass: (pass: string, expires: number) => { held = { pass, expires }; finish(pass); },
-          oncancel: () => finish(null),
-        },
+      const remove = show(dict, {
+        onpass: (next) => { held = next; finish(next.pass); },
+        oncancel: () => finish(null),
       });
     });
   } catch {
@@ -175,6 +180,8 @@ export type UploadOptions = {
   burn?: boolean;
   onProgress?: ByteProgress;
   onWait?: (ms: number) => void;
+  /** The person closed the check. Another way of uploading would only ask them again. */
+  onCalledOff?: () => void;
 };
 
 export type FirstPartyUpload = { id: string; url: string; expires: number | null; burn: boolean };
@@ -198,6 +205,10 @@ export async function uploadFirstParty(body: Uint8Array, dict: Dict, options?: U
       }, dict, undefined, options?.onWait);
 
       if (directRes.status === 507) return null;
+      if (directRes.status === 428) {
+        options?.onCalledOff?.();
+        return null;
+      }
       if (directRes.ok) {
         const grant = await directRes.json().catch(() => null);
         if (isDirectGrant(grant) && await putDirect(grant, payload, options?.onProgress)) {
@@ -219,6 +230,7 @@ export async function uploadFirstParty(body: Uint8Array, dict: Dict, options?: U
       },
       body: payload as BodyInit,
     }, dict, options?.onProgress, options?.onWait);
+    if (res.status === 428) options?.onCalledOff?.();
     if (!res.ok) return null;
     const data = await res.json().catch(() => null) as any;
     if (!data?.success || typeof data.id !== 'string' || !BLOB_ID_RE.test(data.id)) return null;
