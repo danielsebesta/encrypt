@@ -2576,7 +2576,7 @@ html[data-app-platform] ::selection {
     }
 }
 
-.app-room-wrapper .empty-room + .chat-system {
+:root[data-app-platform] .chat-messages > .empty-room ~ .chat-system {
     margin-top: 0.75rem;
 }
 
