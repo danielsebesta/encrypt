@@ -161,7 +161,7 @@
   export let onRoomSaved: (() => void) | undefined = undefined;
   export let appAway = false;
   export let onNotice: ((message: string) => void) | undefined = undefined;
-  export let onConnStatus: ((status: 'connected' | 'connecting' | 'loading' | 'offline') => void) | undefined = undefined;
+  export let onConnStatus: ((status: 'connected' | 'connecting' | 'loading' | 'offline' | 'asking') => void) | undefined = undefined;
   export let requestReconnect = () => {};
   export let requestCall: () => void = () => {};
   export let requestHangup: () => void = () => {};
@@ -465,11 +465,13 @@
   function reportConn() {
     const st = netOffline
       ? 'offline'
-      : connected || needsPassword || (gate && gate !== 'opening')
-        ? 'connected'
-        : (cryptoKey && !checkingRoom && !(verifying && !everVerified))
-          ? 'connecting'
-          : 'loading';
+      : needsPassword || (gate && gate !== 'opening' && gate !== 'entered')
+        ? 'asking'
+        : connected || gate === 'entered'
+          ? 'connected'
+          : (cryptoKey && !checkingRoom && !(verifying && !everVerified))
+            ? 'connecting'
+            : 'loading';
     if (st !== lastConnStatus) { lastConnStatus = st; onConnStatus?.(st); }
   }
   $: if (connected !== undefined || netOffline !== undefined || cryptoKey || needsPassword || checkingRoom || verifying || everVerified || gate) reportConn();
@@ -480,7 +482,9 @@
   requestHangup = () => { if (callActive) void endCall(true); };
   requestRoomMenu = () => { headerMenuOpen = !headerMenuOpen; membersOpen = false; burnConfirmMsg = null; };
   requestRoomInfo = () => { if (membersOpen) membersOpen = false; else openPeople(); headerMenuOpen = false; };
+  let closeSaveSheet: (() => void) | null = null;
   closeOverlay = () => {
+    if (closeSaveSheet) { closeSaveSheet(); return true; }
     if (burnConfirmMsg) { burnConfirmMsg = null; return true; }
     if (lightbox) { closeLightbox(); return true; }
     if (emojiTarget) { closeEmoji(); return true; }
@@ -1163,7 +1167,7 @@
   let openOverlays: Record<string, boolean> = {};
   $: syncOverlays({ emoji: emojiTarget !== null, header: headerMenuOpen, composer: composerMenuOpen, action: actionMenuFor !== null, call: callSettingsOpen, members: membersOpen, invite: inviteOpen });
   $: if (!composerMenuOpen) scheduleMenuOpen = false;
-  $: if (appMode) onOverlayChange?.(Object.values(openOverlays).some(Boolean) || Boolean(lightbox) || Boolean(burnConfirmMsg) || Boolean(activeCallNotice && !callActive));
+  $: if (appMode) onOverlayChange?.(Object.values(openOverlays).some(Boolean) || Boolean(lightbox) || Boolean(burnConfirmMsg) || Boolean(closeSaveSheet) || Boolean(activeCallNotice && !callActive));
   function syncOverlays(now: Record<string, boolean>) {
     const opened = Object.keys(now).filter((key) => now[key] && !openOverlays[key]);
     if (opened.length) {
@@ -7047,7 +7051,7 @@
               <Icon name="share-2" size={20} />
             {/snippet}
           </MenuListItem>
-          <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="konsta" away={blurWhenAway && blurred} onopen={closeHeaderMenu} onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
+          <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="konsta" away={blurWhenAway && blurred} onsheet={(close) => { closeSaveSheet = close; }} onopen={closeHeaderMenu} onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
           {#if shouldKeepParticipantHistory()}
             <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: !verified }} title={exportFlash ? t(dict, 'chat.exportDownloaded') : t(dict, 'chat.exportHistory')} onClick={() => { closeHeaderMenu(); exportHistory(); }}>
               {#snippet media()}

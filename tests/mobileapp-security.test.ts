@@ -88,7 +88,7 @@ function app(overrides: Sandbox = {}) {
     boardReturnRoom: null, roomEnteredViaPush: false, chatConn: 'connected', chatReconnect: null, boardConn: 'connected', boardReconnect: null,
     callRoom: null, roomCallState: { ready: false, joining: false, active: false }, roomHangup: log('hangup'),
     scroller: null, tabScroll: {}, overlayGuard: false, guardLeaving: false, entryAfterBack: null, shotsMode: false, rooms: [],
-    openOverlays: {}, childOverlay: false, childGuardTimer: undefined, closeChildOverlay: () => false,
+    openOverlays: {}, childOverlay: false, childGuardTimer: undefined, closeChildOverlay: () => false, keysSheetOpen: false, leaveHeldView: () => false, dropUploadCheck: () => {},
     newRoomSheetOpen: false, joinRoomSheetOpen: false, actionsRoom: null, actionTarget: null, lastRowFocus: null,
     removing: null, renameValue: '', rememberNeedsConfirm: false, vaultExportWeakOk: false, rememberOfferOpen: false, rememberOfferDue: false, rememberPasswords: true, pendingClearBoard: null,
     newRoomName: '', newRoomPassword: '', newRoomKind: 'chat', newRoomMode: 'live', newRoomAttempted: false, newRoomWeakOk: false, retentionSeconds: 3600,
@@ -472,6 +472,25 @@ test('Back empties every sheet it closes, and neither a lock nor a wipe leaves t
   secrets();
   s.wipeLocalSecrets(false);
   assert.deepEqual([s.removing, s.renameValue], [null, '']);
+});
+
+test('Back leaves a question inside the key sheet before the sheet itself', () => {
+  let asking = true;
+  const { s, calls } = app({ activeTab: 'settings', keysSheetOpen: true, overlayGuard: true, leaveHeldView: () => asking });
+  s.handlePopState({ state: { view: 'hub', tab: 'settings' } });
+  assert.deepEqual([s.keysSheetOpen, s.overlayGuard, calls.filter((c) => c === 'push').length], [true, true, 1]);
+  asking = false;
+  s.handlePopState({ state: { view: 'hub', tab: 'settings' } });
+  assert.deepEqual([s.keysSheetOpen, s.overlayGuard], [false, false]);
+});
+
+test('a board opened from the list keeps a running call, another chat ends it', () => {
+  const call = { id: 'talk', label: 'Talk' };
+  const { s } = app({ callRoom: call, roomCallState: { ready: true, joining: false, active: true } });
+  s.enterRoom('board-1', 'whiteboard');
+  assert.deepEqual([s.callRoom, s.roomCallState.active, s.chatConn, s.boardConn], [call, true, 'connected', 'loading']);
+  s.enterRoom('other', 'chat');
+  assert.deepEqual([s.callRoom, s.roomCallState.active], [null, false]);
 });
 
 test('a chat behind a board and the board keep their own connection state', async () => {

@@ -34,6 +34,19 @@ export function inAppShell(): boolean {
   return typeof document !== 'undefined' && !!document.documentElement.dataset.appPlatform;
 }
 
+let leaveView: (() => void) | null = null;
+
+/** A question open inside the key sheet of the app. Back leaves it first, and only then the sheet. */
+export function holdView(leave: () => void): () => void {
+  leaveView = leave;
+  return () => { if (leaveView === leave) leaveView = null; };
+}
+
+export function leaveHeldView(): boolean {
+  leaveView?.();
+  return leaveView !== null;
+}
+
 /** Puts the caret back into a field whose answer was wrong and lets it say no. */
 export function refuseField(id: string): void {
   const input = document.getElementById(id) as HTMLInputElement | null;

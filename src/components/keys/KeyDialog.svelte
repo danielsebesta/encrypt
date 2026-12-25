@@ -4,7 +4,7 @@
   import { t } from '../../lib/t';
   import Modal from '../Modal.svelte';
   import Button from '../ui/Button.svelte';
-  import { inAppShell } from './keysUi';
+  import { holdView, inAppShell } from './keysUi';
 
   /** A question about a key: a dialog on the site, and in /app, which has its own sheets, a view inside the open one. */
   interface Props {
@@ -41,6 +41,10 @@
         ((initialFocus && view?.querySelector<HTMLElement>(initialFocus)) || view?.querySelector<HTMLElement>('input, textarea, .tick') || view)?.focus({ preventScroll: true });
       });
     });
+  });
+
+  $effect(() => {
+    if (shell && open) return holdView(() => { if (!busy) onclose(); });
   });
 
   function submit(event: SubmitEvent) {

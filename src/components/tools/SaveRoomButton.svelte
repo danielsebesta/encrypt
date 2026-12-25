@@ -24,6 +24,7 @@
     onopen,
     onforget,
     onsaved,
+    onsheet,
   }: {
     dict: Record<string, string>;
     kind: RoomKind;
@@ -39,6 +40,8 @@
     onforget?: () => unknown;
     /** Runs when the room is saved, and when forgetting it failed, so an open one stores its data (again). */
     onsaved?: () => unknown;
+    /** The sheet of the app is open and this closes it, or it is closed again. */
+    onsheet?: (close: (() => void) | null) => void;
   } = $props();
 
   let entry = $state<RoomEntry | null>(null);
@@ -99,6 +102,7 @@
 
   async function raise() {
     sheet?.showModal();
+    onsheet?.(lower);
     await tick();
     requestAnimationFrame(() => { raised = true; });
   }
@@ -107,6 +111,7 @@
   function lower() {
     if (busy || !raised) return;
     raised = false;
+    onsheet?.(null);
     setTimeout(() => { if (!raised) sheet?.close(); }, prefersReducedMotion() ? 0 : SHEET_OUT_MS);
   }
 

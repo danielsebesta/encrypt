@@ -1,5 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { drawUploadCheckWith } from '../src/lib/uploadCheck';
 import { isTransientUploadStatus, sendWithUploadPass, uploadFirstParty } from '../src/lib/firstPartyUpload';
 
 test('transient upload statuses cover rate limits and gateway blips', () => {
@@ -233,4 +234,27 @@ test('full storage ends an upload at once, without waiting or sending the file',
     assert.equal(await uploadFirstParty(new Uint8Array(64), {}), null);
     assert.deepEqual(seen.map(({ url }) => url), ['/upload/direct']);
   });
+});
+
+test('closing the check ends the upload instead of asking again for the next way', async () => {
+  const original = globalThis.fetch;
+  const paths: string[] = [];
+  let shown = 0;
+  let calledOff = 0;
+  globalThis.fetch = (async (url: string) => {
+    paths.push(url);
+    return Response.json({ challenge: 'pow' }, { status: 428 });
+  }) as typeof fetch;
+  const forget = drawUploadCheckWith((_, { oncancel }) => {
+    shown++;
+    queueMicrotask(oncancel);
+    return () => {};
+  });
+  try {
+    assert.equal(await uploadFirstParty(new Uint8Array(8), {}, { onCalledOff: () => { calledOff++; } }), null);
+    assert.deepEqual([paths, shown, calledOff], [['/upload/direct'], 1, 1]);
+  } finally {
+    forget();
+    globalThis.fetch = original;
+  }
 });

@@ -355,13 +355,16 @@
   let themeId: 'light' | 'dark' = 'light';
   let styleOpen = false;
   let menuOpen = false;
-  $: if (appMode) onOverlayChange?.(menuOpen || styleOpen || inviteOpen || backupOpen || peopleOpen);
+  let closeSaveSheet: (() => void) | null = null;
+  $: if (appMode) onOverlayChange?.(menuOpen || styleOpen || inviteOpen || backupOpen || peopleOpen || chatOpen || Boolean(closeSaveSheet));
   closeOverlay = () => {
+    if (closeSaveSheet) { closeSaveSheet(); return true; }
     if (backupOpen) { if (!backupBusy) backupOpen = false; return true; }
     if (peopleOpen) { peopleOpen = false; return true; }
     if (inviteOpen) { inviteOpen = false; return true; }
     if (menuOpen) { menuOpen = false; return true; }
     if (styleOpen) { styleOpen = false; return true; }
+    if (chatOpen) { chatOpen = false; return true; }
     return false;
   };
   let wbMenuEl: HTMLButtonElement | undefined = undefined;
@@ -2317,7 +2320,7 @@
             }}
           >
             {#snippet saveRoom(variant)}
-              <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} {variant} onopen={() => { menuOpen = false; }} onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
+              <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} {variant} onsheet={(close) => { closeSaveSheet = close; }} onopen={() => { menuOpen = false; }} onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
             {/snippet}
           </BoardMenu>
         </div>

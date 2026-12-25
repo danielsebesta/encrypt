@@ -100,6 +100,7 @@
   import { hapticTap } from '../../lib/hapticTap';
   import { clearLock, enableLock, lockSupported, confirmPresence, prepareLockScreen, shouldLock, storedLock, unlock } from '../../lib/appLock';
   import { installViewportSync } from '../../lib/viewportSync';
+  import { leaveHeldView } from '../keys/keysUi';
   import { drawUploadCheckWith, type UploadCheckHandlers } from '../../lib/uploadCheck';
   import { CURRENT_VERSION, isDevBuild, fetchLatestVersion, describeVersion, type AppVersion } from '../../lib/appVersion';
   import {
@@ -646,7 +647,8 @@
     }
     if (scroller) tabScroll[activeTab] = scroller.scrollTop;
     const keepCall = callRoom?.id === id && kind === 'chat';
-    if (callRoom && !keepCall) {
+    // A board opens beside the call; only another chat takes its place.
+    if (callRoom && kind === 'chat' && !keepCall) {
       callRoom = null;
       roomCallState = { ready: false, joining: false, active: false };
     }
@@ -996,7 +998,12 @@
     if (wipeIssueOpen) { wipeIssueOpen = false; consumeOverlayGuard(); return; }
     if (vaultExportOpen) { vaultExportOpen = false; vaultExportPw = ''; vaultExportAttempted = false; consumeOverlayGuard(); return; }
     if (vaultImportOpen) { closeVaultImport(); return; }
-    if (keysSheetOpen) { keysSheetOpen = false; consumeOverlayGuard(); return; }
+    if (keysSheetOpen) {
+      if (leaveHeldView()) return;
+      keysSheetOpen = false;
+      consumeOverlayGuard();
+      return;
+    }
     if (clearBoardDialogOpen) { clearBoardDialogOpen = false; pendingClearBoard = null; consumeOverlayGuard(); return; }
     if (rememberOfferOpen) { dismissRemember(); return; }
     if (actionsRoom) { closeRowActions(); return; }
@@ -2280,8 +2287,9 @@
     void checkForUpdate(false);
     const updateTimer = setInterval(() => void checkForUpdate(false), 30 * 60_000);
 
-    const onOffline = () => showToast(t(dict, 'app.offline'), false);
-    const onOnline = () => showToast(t(dict, 'app.backOnline'), false);
+    // The title bar of a room says it by itself.
+    const onOffline = () => { if (activeView === 'hub') showToast(t(dict, 'app.offline'), false); };
+    const onOnline = () => { if (activeView === 'hub') showToast(t(dict, 'app.backOnline'), false); };
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
 
@@ -2365,6 +2373,10 @@
       }
       if (guardHasLeft()) return;
       overlayGuard = false;
+      if (keysSheetOpen && leaveHeldView()) {
+        pushOverlayGuard();
+        return;
+      }
       dropUploadCheck();
       dismissOverlays();
       const state = e.state as { view?: ViewState; roomId?: string; kind?: string; label?: string; tab?: TabId; overlay?: boolean } | null;
@@ -2686,7 +2698,8 @@
         <button
           type="button"
           class="app-conn-status"
-          class:app-conn-status--idle={roomConn === 'asking' || (roomConn === 'connected' && !roomSealed)}
+          class:app-conn-status--idle={roomConn === 'connected' && !roomSealed}
+          hidden={roomConn === 'asking'}
           onclick={() => {
             if (roomConn === 'connecting') roomReconnect?.();
           }}
@@ -3451,7 +3464,7 @@
       aria-live="polite"
       class="app-toast"
       button={platform === 'material' ? toastDismiss : undefined}
-      style="bottom: calc(env(safe-area-inset-bottom, 0px) + {activeView === 'hub' ? '6.5rem' : '4.75rem'})"
+      style="bottom: calc({activeView === 'hub' ? 'env(safe-area-inset-bottom, 0px) + 6.5rem' : `max(env(safe-area-inset-bottom, 0px), 1.75rem) + ${activeView === 'board' ? '10.5rem' : '4.5rem'}`})"
     >
       {#if platform === 'ios'}
         {#if toastMessage}
