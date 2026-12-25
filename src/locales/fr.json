@@ -11,8 +11,6 @@
   "og.capsule.description": "Elle s’ouvre dans votre navigateur, mais seulement à l’heure choisie.",
   "common.working": "Traitement…",
   "common.error.message": "Écrivez d’abord un message.",
-  "common.error.picture": "Choisissez d’abord une image.",
-  "common.error.sound": "Choisissez d’abord un fichier .wav.",
   "common.error.file": "Choisissez d’abord un fichier.",
   "common.error.chatText": "Collez d’abord le texte de la discussion.",
   "common.error.password": "Saisissez le mot de passe.",

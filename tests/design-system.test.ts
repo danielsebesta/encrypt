@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { BUTTON_MODIFIERS, BUTTON_VARIANTS } from '../src/components/ui/button';
-import { assertPending } from './pending';
+import { assertNone } from './guard';
 
 const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 const css = readFileSync(join(root, 'src/styles/global.css'), 'utf8');
@@ -135,7 +135,7 @@ test('every <button> uses a canonical class or a primitive', () => {
     if (cls.includes('buttonClass(')) continue;
     (found[b.path] ??= []).push(`${b.line} class=${cls || '(none)'}`);
   }
-  assertPending('button-class', found, `use .btn / .btn-secondary / .btn-ghost / .btn-danger / .btn-link (+ .btn-sm, .btn-icon, .btn-block), ${CONTROL_CLASSES.join(', ')} or src/components/ui/Button.svelte`);
+  assertNone(found, `use .btn / .btn-secondary / .btn-ghost / .btn-danger / .btn-link (+ .btn-sm, .btn-icon, .btn-block), ${CONTROL_CLASSES.join(', ')} or src/components/ui/Button.svelte`);
 });
 
 test('btn-* classes are canonical, with exactly one variant', () => {
@@ -277,7 +277,7 @@ test('passwords and files are asked for through the shared fields', () => {
       if (/\stype=(?:"password"|'password'|\{[^}]*(['"`])password\1)/.test(tag) || (/type="file"/.test(tag) && literalsOf(classValue(tag) ?? '""').flatMap(tokens).includes('input'))) (found[file.path] ??= []).push(`${lineOf(file.text, m.index!)} ${tag.replace(/\s+/g, ' ').slice(0, 100)}`);
     }
   }
-  assertPending('plain-field', found, 'use PassphraseField (mode="enter" for an existing password) and ui/FileField.svelte');
+  assertNone(found, 'use PassphraseField (mode="enter" for an existing password) and ui/FileField.svelte');
 });
 
 test('a refused password is explained in the strength line, not above it as well', () => {
@@ -288,5 +288,5 @@ test('a refused password is explained in the strength line, not above it as well
       if (!/\sreason=|\{reason\}/.test(tag)) (found[file.path] ??= []).push(`${lineOf(file.text, m.index!)} ${tag.match(/id="[^"]*"/)?.[0]}`);
     }
   }
-  assertPending('password-reason', found, 'pass the error as reason={…} to PasswordChecklist and draw no field-error of your own');
+  assertNone(found, 'pass the error as reason={…} to PasswordChecklist and draw no field-error of your own');
 });

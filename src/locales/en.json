@@ -11,8 +11,6 @@
   "og.capsule.description": "It opens in your browser, but only once the chosen time comes.",
   "common.working": "Working…",
   "common.error.message": "Write a message first.",
-  "common.error.picture": "Choose a picture first.",
-  "common.error.sound": "Choose a .wav file first.",
   "common.error.file": "Choose a file first.",
   "common.error.chatText": "Paste the chat text first.",
   "common.error.password": "Enter the password.",

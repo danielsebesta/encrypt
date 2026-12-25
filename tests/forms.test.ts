@@ -101,7 +101,6 @@ test('field errors are visible, sit under their control and are linked to it', (
   assert.match(field, /'aria-invalid': error \? 'true' : undefined/);
   assert.match(field, /\[error && errorId, showHint && hintId\]/);
   assert.match(field, /showHint = \$derived\(!!hint && \(!error \|\| keepHint\)\)/, 'the error takes the place of the hint');
-  assert.doesNotMatch(field, /label__required/, 'only optional fields are marked');
 });
 
 test('validation forms re-check live after the first submit instead of on the first keystroke', () => {

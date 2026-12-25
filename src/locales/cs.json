@@ -11,8 +11,6 @@
   "og.capsule.description": "Otevře se v prohlížeči, ale až ve zvolený čas.",
   "common.working": "Pracuji…",
   "common.error.message": "Nejdřív napiš zprávu.",
-  "common.error.picture": "Nejdřív vyber obrázek.",
-  "common.error.sound": "Nejdřív vyber soubor .wav.",
   "common.error.file": "Nejdřív vyber soubor.",
   "common.error.chatText": "Nejdřív vlož text chatu.",
   "common.error.password": "Zadej heslo.",

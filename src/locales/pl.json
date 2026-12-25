@@ -11,8 +11,6 @@
   "og.capsule.description": "Otwiera się w przeglądarce, ale dopiero o wybranej porze.",
   "common.working": "Pracuję…",
   "common.error.message": "Najpierw napisz wiadomość.",
-  "common.error.picture": "Najpierw wybierz obraz.",
-  "common.error.sound": "Najpierw wybierz plik .wav.",
   "common.error.file": "Najpierw wybierz plik.",
   "common.error.chatText": "Najpierw wklej tekst czatu.",
   "common.error.password": "Wpisz hasło.",

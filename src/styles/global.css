@@ -659,11 +659,6 @@ html.dark {
         @apply text-sm leading-5 text-muted;
     }
 
-    /* Every field is required unless its label says otherwise. */
-    .label__required {
-        display: none;
-    }
-
     .field-error {
         @apply flex items-start gap-1.5 text-sm font-medium leading-5 text-danger;
         animation: error-in var(--duration-base) var(--ease-out);

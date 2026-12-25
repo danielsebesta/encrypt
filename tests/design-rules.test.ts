@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, sep } from 'node:path';
-import { GUARDS, SHARED_FILES, assertPending, pending } from './pending';
+import { assertNone } from './guard';
 
 const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
@@ -117,19 +117,19 @@ const TYPE_SCALE = [12, 14, 16, 18, 20, 24];
 const OWN_SIZE: Record<string, RegExp> = { 'src/styles/global.css': /^(?:clamp\((?:1\.75|2\.125)rem, .*, 2\.75rem\)|2\.5rem|1em|0|calc\(var\(--cell\) \* 0\.75\))$/ };
 
 test('text has the sizes of the type scale', () => {
-  assertPending('font-size', scan(/(?<![\w-])font-size:\s*([^;}"\n]+)|\btext-\[(-?[\d.]+(?:px|rem|em))\]|(?<![\w-])text-([3-9]xl)(?![\w-])|\btext-\[length:([^\]]+)\]|(?<![\w-])style:font-size=["'{]*([^"'}]+)/g, (m, path) => {
+  assertNone(scan(/(?<![\w-])font-size:\s*([^;}"\n]+)|\btext-\[(-?[\d.]+(?:px|rem|em))\]|(?<![\w-])text-([3-9]xl)(?![\w-])|\btext-\[length:([^\]]+)\]|(?<![\w-])style:font-size=["'{]*([^"'}]+)/g, (m, path) => {
     const value = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]).trim();
     return !/^(?:inherit|var\(--[\w-]+\))$/.test(value) && !TYPE_SCALE.includes(px(value) ?? 0) && !OWN_SIZE[path]?.test(value);
   }), 'use 12, 14, 16, 18, 20 or 24 px (text-xs to text-2xl); in /app also var(--app-type-…)');
 });
 
 test('the font shorthand brings no size or weight of its own', () => {
-  assertPending('font-shorthand', scan(/(?<![\w-])font:\s*([^;}"\n]+)|(?<![\w-])style:font=["'{]*([^"'}]+)/g, (m) => /\d/.test((m[1] ?? m[2]).replace(/var\([^()]*\)/g, ''))), 'write font-size and font-weight from the scale, or font: inherit; in /app also font: var(--md-type-…)');
+  assertNone(scan(/(?<![\w-])font:\s*([^;}"\n]+)|(?<![\w-])style:font=["'{]*([^"'}]+)/g, (m) => /\d/.test((m[1] ?? m[2]).replace(/var\([^()]*\)/g, ''))), 'write font-size and font-weight from the scale, or font: inherit; in /app also font: var(--md-type-…)');
 });
 
 test('type is 400, 500 or 600; 700 is only for <strong> in a message', () => {
   const ruleOf = (m: RegExpMatchArray) => m.input!.slice(0, m.index).match(/([^{}]*)\{[^{}]*$/)?.[1] ?? '';
-  assertPending('font-weight', scan(/(?<![\w-])font-weight:\s*([^;}"\n]+)|(?<![\w.-])font-(?:thin|light|bold|extrabold|black)(?![\w-])|(?<![\w-])font-\[(?:weight:)?(\d+)\]|(?<![\w-])style:font-weight=["'{]*([^"'}]+)/g, (m) => {
+  assertNone(scan(/(?<![\w-])font-weight:\s*([^;}"\n]+)|(?<![\w.-])font-(?:thin|light|bold|extrabold|black)(?![\w-])|(?<![\w-])font-\[(?:weight:)?(\d+)\]|(?<![\w-])style:font-weight=["'{]*([^"'}]+)/g, (m) => {
     const value = m[1] ?? m[2] ?? m[3];
     if (!value) return true;
     return !/^(?:400|500|600|inherit)$/.test(value.trim()) && !/@font-face|\.chat-md strong/.test(ruleOf(m));
@@ -137,7 +137,7 @@ test('type is 400, 500 or 600; 700 is only for <strong> in a message', () => {
 });
 
 test('corners come from the radius tokens', () => {
-  assertPending('radius', scan(/border(?:-[a-z]+)*-radius:\s*([^;}"\n]+)|\brounded(?:-[a-z]+)?-\[[^\]]+\]/g, (m, path) => {
+  assertNone(scan(/border(?:-[a-z]+)*-radius:\s*([^;}"\n]+)|\brounded(?:-[a-z]+)?-\[[^\]]+\]/g, (m, path) => {
     const value = (m[1] ?? m[0]).replace(/!important/, '').trim();
     if (path === 'src/components/PasswordChecklist.svelte' && value === '2px') return false;
     return !value.split(/\s+(?![^(]*\))/).every((part) => /^(?:0|50%|inherit|var\(--[\w-]+\)|calc\(var\(--[\w-]+\) [+-] [12]px\))$/.test(part));
@@ -145,15 +145,15 @@ test('corners come from the radius tokens', () => {
 });
 
 test('gaps, paddings and margins sit on whole pixels', () => {
-  assertPending('spacing', scan(/(?<![\w-])(?:(?:row-|column-)?gap|(?:padding|margin)(?:-[a-z]+)*):\s*([^;}"\n]+)/g, (m) => [...m[1].matchAll(/(?<![\w.-])-?\d*\.?\d+(?:px|rem)\b/g)].some(([v]) => Math.abs(px(v)! - Math.round(px(v)!)) > 0.01)), 'round to the 4 px grid, or 6 and 10 px inside a control');
+  assertNone(scan(/(?<![\w-])(?:(?:row-|column-)?gap|(?:padding|margin)(?:-[a-z]+)*):\s*([^;}"\n]+)/g, (m) => [...m[1].matchAll(/(?<![\w.-])-?\d*\.?\d+(?:px|rem)\b/g)].some(([v]) => Math.abs(px(v)! - Math.round(px(v)!)) > 0.01)), 'round to the 4 px grid, or 6 and 10 px inside a control');
 });
 
 test('transitions and animations take their time from the motion tokens', () => {
-  assertPending('duration', scan(/(?<![\w-])(?:transition|animation)(?:-duration)?:\s*([^;}]+)/g, (m) => [...m[1].replace(/var\([^()]*\)|\* \d+ms/g, '').matchAll(/(?<![\w.-])(\d*\.?\d+)m?s\b/g)].some(([, n]) => Number(n) > 0.01)), 'use var(--duration-fast), -base, -spring, … from global.css');
+  assertNone(scan(/(?<![\w-])(?:transition|animation)(?:-duration)?:\s*([^;}]+)/g, (m) => [...m[1].replace(/var\([^()]*\)|\* \d+ms/g, '').matchAll(/(?<![\w.-])(\d*\.?\d+)m?s\b/g)].some(([, n]) => Number(n) > 0.01)), 'use var(--duration-fast), -base, -spring, … from global.css');
 });
 
 test('nobody asks for reduced motion on their own', () => {
-  assertPending('reduced-motion', scan(/matchMedia\(\s*['"`]\(prefers-reduced-motion/g, (_, path) => path !== 'src/lib/appPrefs.ts'), 'call prefersReducedMotion() from lib/appPrefs.ts, which also knows the switch in /app');
+  assertNone(scan(/matchMedia\(\s*['"`]\(prefers-reduced-motion/g, (_, path) => path !== 'src/lib/appPrefs.ts'), 'call prefersReducedMotion() from lib/appPrefs.ts, which also knows the switch in /app');
 });
 
 /** The selectors of a stylesheet that answer hover outside a hover media query, with their place in the text. */
@@ -202,28 +202,9 @@ test('component styles answer hover only where a pointer can hover', () => {
       for (const m of text.matchAll(/\[&[^\]\s]*:hover[^\]\s]*\]:/g)) add(m.index, m[0]);
     }
   }
-  assertPending('hover', found, 'put :hover into @media (hover: hover) and (pointer: fine)');
-});
-
-test('a missing value is named, not called "this field"', () => {
-  assertPending('generic-error', scan(/common\.fieldRequired/g), 'use common.error.message, .picture, .sound, .file, .chatText, .password or .newPassword');
-});
-
-test('required fields carry no mark', () => {
-  assertPending('required-mark', scan(/label__required/g, (_, path) => path !== 'src/styles/global.css'), 'delete the span; a field that may stay empty says so with optional={…} on Field');
+  assertNone(found, 'put :hover into @media (hover: hover) and (pointer: fine)');
 });
 
 test('user-facing text in the source uses the ellipsis character', () => {
-  assertPending('ellipsis', scan(/^(?!\s*(?:\/\/|\*)).*(?:[\p{L}\p{N}} ]\.\.\.(?=['"`<])|[\p{L}\p{N}]\.\.\.(?=\s+\p{L}|\s*$)).*$/gmu), 'write … instead of three dots');
-});
-
-test('the waiting list is sorted, names guards that exist and holds no shared file', () => {
-  const keys = Object.keys(pending);
-  assert.deepEqual(keys, [...keys].sort(), 'sort tests/pending.json by key');
-  for (const key of keys) {
-    const [guard, path, ...rest] = key.split(' ');
-    assert.ok(GUARDS.includes(guard), `${key}: there is no guard called ${guard}`);
-    assert.ok(path && !rest.length && Number.isInteger(pending[key]) && pending[key] > 0, `${key}: "<guard> <path>": <count above zero>`);
-    assert.doesNotMatch(path, SHARED_FILES, `${key}: a shared file may not wait`);
-  }
+  assertNone(scan(/^(?!\s*(?:\/\/|\*)).*(?:[\p{L}\p{N}} ]\.\.\.(?=['"`<])|[\p{L}\p{N}]\.\.\.(?=\s+\p{L}|\s*$)).*$/gmu), 'write … instead of three dots');
 });
