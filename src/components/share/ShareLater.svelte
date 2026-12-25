@@ -93,7 +93,7 @@
 {#if pick === 'own'}
   <Field id="share-unlock" label={t(dict, 'tools.shareForm.options.unlockAfter')} {error} required>
     {#snippet children(control)}
-      <input type="datetime-local" class="input" bind:value={unlockAt} oninput={() => { typed = true; }} min={now ? localInput(now + 60_000) : undefined} max={upload && now ? localInput(latestUploadUnlock(now)) : undefined} {...control} />
+      <input type="datetime-local" class="input" bind:value={() => unlockAt, (next) => { typed = true; unlockAt = next; }} min={now ? localInput(now + 60_000) : undefined} max={upload && now ? localInput(latestUploadUnlock(now)) : undefined} {...control} />
     {/snippet}
   </Field>
 {/if}

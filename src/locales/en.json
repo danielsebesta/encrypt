@@ -318,6 +318,7 @@
   "tools.decryptForm.sealed.now": "It’s time",
   "tools.decryptForm.sealed.keyed": "The key is in your link",
   "tools.decryptForm.sealed.once": "Opens once. Have a place ready to save it.",
+  "tools.decryptForm.sealed.overdue": "By your clock this ended on {time}. It may still open.",
   "tools.decryptForm.empty.title": "What did you get?",
   "tools.decryptForm.empty.scanTitle": "A QR code",
   "tools.decryptForm.empty.scanHint": "With the camera, or from a picture",

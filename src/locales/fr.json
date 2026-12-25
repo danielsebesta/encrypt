@@ -318,6 +318,7 @@
   "tools.decryptForm.sealed.now": "C’est l’heure",
   "tools.decryptForm.sealed.keyed": "La clé est dans votre lien",
   "tools.decryptForm.sealed.once": "S’ouvre une seule fois. Prévoyez où l’enregistrer.",
+  "tools.decryptForm.sealed.overdue": "D’après votre horloge, c’était valable jusqu’au {time}. Le lien s’ouvrira peut-être encore.",
   "tools.decryptForm.empty.title": "Qu’avez-vous reçu ?",
   "tools.decryptForm.empty.scanTitle": "Un code QR",
   "tools.decryptForm.empty.scanHint": "Avec la caméra ou depuis une image",

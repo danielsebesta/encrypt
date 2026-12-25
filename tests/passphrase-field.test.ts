@@ -63,7 +63,6 @@ test('a field never uncovers a password it does not know to be generated, howeve
   for (const [name, component, props] of [['without an id', app.WithoutId, {}], ['with a fixed id', app.PassphraseField, { id: 'pw' }]] as const) {
     for (let times = 0; times < 2; times++) {
       assert.equal(mount(component, { ...props, value: 'my own password' }), 'hidden', name);
-      assert.equal(mount(component, { ...props, value: 'my own password', revealed: true }), 'hidden', `${name}, although the caller remembers it as uncovered`);
     }
   }
   const source = read('src/components/PassphraseField.svelte');
@@ -82,38 +81,24 @@ test('a generated password is readable on every mount until somebody covers it o
   }
 });
 
-test('a field that shows typed passwords on purpose stops as soon as the person has covered one', () => {
-  for (const [name, component, props] of [['without an id', app.WithoutId, {}], ['with a fixed id', app.PassphraseField, { id: 'pw' }]] as const) {
-    assert.equal(mount(component, { ...props, plain: true, value: 'my own password', revealed: true }), 'readable', name);
-    assert.equal(mount(component, { ...props, plain: true, value: 'my own password', revealed: false }), 'hidden', name);
-    const made = app.generatePassphrase() as string;
-    assert.equal(mount(component, { ...props, plain: true, value: made, revealed: false }), 'readable', `${name}: a new generated one after an old one was covered`);
-    app.madePassword(made).hidden = true;
-    assert.equal(mount(component, { ...props, plain: true, value: made, revealed: true }), 'hidden', name);
-  }
-  const components = (readdirSync(join(root, 'src/components'), { recursive: true, encoding: 'utf8' })).filter((file) => file.endsWith('.svelte'));
-  let callers = 0;
-  for (const file of components) {
-    const text = read(join('src/components', file));
-    for (const [tag] of text.matchAll(/<PassphraseField\b[^\n]*/g)) {
-      if (!/\splain[\s=]/.test(tag)) continue;
-      callers++;
-      const name = tag.match(/bind:revealed=\{(\w+)\}/)?.[1];
-      assert.ok(name && new RegExp(`let ${name} = (?:\\$state\\()?true`).test(text), `${file}: plain needs bind:revealed, starting at true, to remember that the person covered the password`);
-    }
-  }
-  assert.ok(callers >= 1);
+test('no caller can uncover a password, and a readable one is never ordinary form text to the browser', () => {
+  const source = read('src/components/PassphraseField.svelte');
+  assert.doesNotMatch(source.match(/interface Props \{[\s\S]*?\n  \}/)![0], /revealed|plain/);
+  assert.match(source.match(/<textarea[\s\S]*?><\/textarea>/)![0], /autocomplete="off"/, 'browsers write other values into their session files');
+  assert.doesNotMatch(source.match(/<textarea[\s\S]*?><\/textarea>/)![0], /\{autocomplete\}/);
+  assert.match(source.match(/<input[\s\S]*?\/>/)![0], /\{autocomplete\}/);
+  const line = read('src/components/share/SecretLine.svelte');
+  assert.match(line, /return open && !!made && !made\.hidden;/, 'a typed password starts covered on every result');
 });
 
 test('one rule decides on mount and when a parent hands over a value, and a covered generated password obeys it', () => {
   const made = app.generatePassphrase() as string;
-  const field = { value: made, mode: 'new', plain: false, revealed: false };
-  assert.equal(app.startsReadable(field), true);
-  assert.equal(app.startsReadable({ ...field, mode: 'enter', plain: true, revealed: true }), false);
+  assert.equal(app.startsReadable(made, 'new'), true);
+  assert.equal(app.startsReadable(made, 'enter'), false);
   app.madePassword(made).hidden = true;
-  assert.equal(app.startsReadable({ ...field, revealed: true }), false);
-  assert.equal(app.startsReadable({ ...field, value: '', revealed: true }), false);
-  assert.equal(read('src/components/PassphraseField.svelte').match(/startsReadable\(\{/g)?.length, 2);
+  assert.equal(app.startsReadable(made, 'new'), false);
+  assert.equal(app.startsReadable('', 'new'), false);
+  assert.equal(read('src/components/PassphraseField.svelte').match(/startsReadable\((?:value|next), mode\)/g)?.length, 2);
 });
 
 test('holding the eye changes nothing that is remembered, and a button that is taken away stays silent', async (t) => {
@@ -179,11 +164,10 @@ test('every generator marks what it makes', () => {
 });
 
 test('text composed over a readable password is masked at once and swapped for a password field at the end', () => {
-  const field = { readable: true, composing: true, shownByUser: false, plain: false };
+  const field = { readable: true, composing: true, shownByUser: false };
   assert.equal(afterTyping(field), 'mask');
   assert.equal(afterTyping({ ...field, composing: false }), 'hide');
   assert.equal(afterTyping({ ...field, shownByUser: true }), 'keep');
-  assert.equal(afterTyping({ ...field, plain: true }), 'keep');
   assert.equal(afterTyping({ ...field, readable: false }), 'keep');
   const source = read('src/components/PassphraseField.svelte');
   assert.match(source, /oninput=\{typed\}\s*oncompositionend=\{typed\}/);

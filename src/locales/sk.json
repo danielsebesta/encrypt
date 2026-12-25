@@ -318,6 +318,7 @@
   "tools.decryptForm.sealed.now": "Je čas",
   "tools.decryptForm.sealed.keyed": "Kľúč máš v odkaze",
   "tools.decryptForm.sealed.once": "Otvorí sa raz. Priprav si, kam to uložíš.",
+  "tools.decryptForm.sealed.overdue": "Podľa tvojich hodín to skončilo {time}. Ešte sa to však môže dať otvoriť.",
   "tools.decryptForm.empty.title": "Čo ti prišlo?",
   "tools.decryptForm.empty.scanTitle": "QR kód",
   "tools.decryptForm.empty.scanHint": "Fotoaparátom, alebo z obrázka",

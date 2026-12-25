@@ -1,3 +1,5 @@
+import { trimTrailing } from './trailing';
+
 const MAX_DEPTH = 10;
 const MAX_URL = 2048;
 const MAX_LANG = 32;
@@ -521,11 +523,7 @@ class Blocks {
     let { para } = this;
     this.para = '';
     if (this.afterBlock) para = para.replace(/^\n+/, '');
-    if (beforeBlock) {
-      let end = para.length;
-      while (end && para[end - 1] === '\n') end--;
-      para = para.slice(0, end);
-    }
+    if (beforeBlock) para = trimTrailing(para, '\n');
     if (!para) return;
     this.out += inline(para, this.o);
     this.afterBlock = false;

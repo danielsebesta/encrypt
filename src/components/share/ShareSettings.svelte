@@ -41,7 +41,8 @@
     separate: boolean;
     protection: 'password' | 'contacts';
     password: string;
-    passwordRevealed: boolean;
+    /** What was picked under Open later. An own date that is still empty has to stop the form as well. */
+    laterPick: LaterPick;
     passwordRules: { ok: boolean; label: string }[];
     passwordError: string;
     weakOk: boolean;
@@ -74,7 +75,7 @@
     separate = $bindable(),
     protection = $bindable(),
     password = $bindable(),
-    passwordRevealed = $bindable(),
+    laterPick: pick = $bindable(),
     passwordRules,
     passwordError,
     weakOk = $bindable(),
@@ -94,7 +95,6 @@
   const NAMES_SHOWN = 2;
   const UNFOLD_MS = 200;
   let section = $state<Section>('');
-  let pick = $state<LaterPick>('now');
   let checked = $state(false);
   let root = $state<HTMLElement>();
   let unfolding: ReturnType<typeof setTimeout> | undefined;
@@ -229,7 +229,6 @@
           {dict}
           id="share-pass"
           bind:value={password}
-          bind:revealed={passwordRevealed}
           describedby="share-pass-rules"
           invalid={!!passwordReason}
           required

@@ -622,9 +622,11 @@ test('a time lock is refused, never dropped, when the file is too large for a li
     retentionForUnlock: () => null,
   }, "files = [1], password = 'p', pendingForRecipients = false, pendingLock = { secret: 1 }");
   const later = Date.now() + 3600_000;
-  assert.equal(page.unlockProblem('2030-01-01T00:00', later, 'local', '7'), 'tools.shareForm.options.unlockLocal');
-  assert.equal(page.unlockProblem('', null, 'local', '7'), '');
-  assert.equal(page.unlockProblem('2030-01-01T00:00', later, 'link', '7'), '');
+  assert.equal(page.unlockProblem('2030-01-01T00:00', later, 'local', '7', 'own'), 'tools.shareForm.options.unlockLocal');
+  assert.equal(page.unlockProblem('', null, 'local', '7', 'now'), '');
+  assert.equal(page.unlockProblem('', null, 'link', '7', 'own'), 'tools.shareForm.options.unlockMissing', 'a date that was asked for and left empty is not a share without a lock');
+  assert.match(source('../share/ShareLater'), /bind:value=\{\(\) => unlockAt, \(next\) => \{ typed = true; unlockAt = next; \}\}/, 'the field stays while its date is being changed');
+  assert.equal(page.unlockProblem('2030-01-01T00:00', later, 'link', '7', 'own'), '');
   await assert.rejects(page.encryptLocal(), /options\.unlockLocal/);
 
   const settings = source('../share/ShareSettings');

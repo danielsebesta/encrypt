@@ -48,7 +48,7 @@ test('a cover text is shown as messages of a few sentences, with every word in i
   assert.ok(coverBubbles(rambling).every((bubble) => bubble.length <= 60 || !bubble.slice(0, 60).includes(' ')), 'no message is a wall of text');
   assert.deepEqual(coverBubbles(''), []);
   const tool = read('src/components/tools/ChatCipher.svelte');
-  assert.match(tool, /<TwoStepCopy \{dict\} shown=\{passwordRevealed\} link=\{chat\}/, 'what is copied is the cover itself, and a covered password stays covered');
+  assert.match(tool, /<TwoStepCopy \{dict\} shown link=\{chat\}/, 'what is copied is the cover itself, and a covered password stays covered');
 });
 
 test('whoever opens a capsule link never sees the page of a sender first', () => {

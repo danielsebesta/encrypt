@@ -271,6 +271,11 @@ html.dark {
         font-weight: 600;
     }
 
+    code, kbd, samp, pre, output, textarea, .font-mono, .output {
+        /* Commit Mono moves letters by their neighbours, and a very long run of one character then takes seconds to lay out. */
+        font-variant-ligatures: none;
+    }
+
     code, kbd, samp, pre {
         font-family: var(--font-mono);
     }

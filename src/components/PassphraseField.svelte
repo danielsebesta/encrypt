@@ -22,21 +22,19 @@
     disabled?: boolean;
     autocomplete?: AutoFill;
     generate?: () => string;
-    /** Stays readable, also while someone types their own. The eye still hides it: bind `revealed` as well, starting at
-        true, or the field forgets that when it is mounted again. */
-    plain?: boolean;
-    revealed?: boolean;
     /** Enter. Without it, Enter sends the form the field stands in. */
     onsubmit?: () => void;
   }
 
   let {
     dict, id, value = $bindable(''), mode = 'new', placeholder = '', describedby, invalid = false, required = false, disabled = false,
-    autocomplete = 'off', generate, plain = false, revealed = $bindable(plain), onsubmit,
+    autocomplete = 'off', generate, onsubmit,
   }: Props = $props();
 
   const SPIN_MS = 280;
   let control = $state<HTMLInputElement | HTMLTextAreaElement>();
+  // A field that appears uncovers only what this page has generated itself.
+  let revealed = $state(untrack(() => startsReadable(value, mode)));
   let copied = $state(false);
   let rolling = $state(false);
   let masked = $state(false);
@@ -50,12 +48,6 @@
 
   const readable = $derived(peeking || (revealed && !masked));
   const open = $derived(peeking || revealed);
-
-  // Whatever the page around it remembers, a field that appears uncovers only what this page has generated itself.
-  untrack(() => {
-    const start = startsReadable({ value, mode, plain, revealed });
-    if (revealed !== start) revealed = start;
-  });
 
   const privacy = $derived(mode === 'new' ? { 'data-lpignore': 'true', 'data-1p-ignore': true, 'data-bwignore': 'true' } : {});
 
@@ -89,7 +81,7 @@
       stopRoll();
       if (byHand) return;
       shownByUser = masked = false;
-      revealed = startsReadable({ value: next, mode, plain, revealed });
+      revealed = startsReadable(next, mode);
       rollOnce();
     });
   });
@@ -149,7 +141,7 @@
     stopRoll();
     const composing = (event as InputEvent).isComposing === true;
     if (!composing && control && control.value !== value) control.value = value;
-    const next = mode === 'new' ? afterTyping({ readable: revealed, composing, shownByUser, plain }) : 'keep';
+    const next = mode === 'new' ? afterTyping({ readable: revealed, composing, shownByUser }) : 'keep';
     if (next === 'mask') masked = true;
     else if (next === 'hide') void show(false);
   }
@@ -192,8 +184,10 @@
 <div class="passphrase" class:passphrase--rolling={rolling} class:passphrase--masked={masked && !peeking}>
   <div class="passphrase__field">
     {#if open}
+      <!-- Browsers write ordinary form text into their session files, so a readable password never says what it is. -->
       <textarea
-        {id} {placeholder} {disabled} {autocomplete}
+        {id} {placeholder} {disabled}
+        autocomplete="off"
         class="input"
         rows="1"
         bind:this={control}

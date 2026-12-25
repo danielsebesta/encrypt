@@ -50,5 +50,7 @@ export function splitLinks(message: string): MessagePart[] {
 /** A password, a key, a code: one piece without spaces that is not a plain word or an address. */
 export function isSecretValue(message: string): boolean {
   const value = message.trim();
-  return value.length > 0 && !/\s/.test(value) && !/^https?:\/\//i.test(value) && /[^\p{L}\p{M}]/u.test(value.replace(/[.,!?…]+$/u, '')) && /[\p{L}\p{N}]/u.test(value);
+  let end = value.length;
+  while (end && '.,!?…'.includes(value[end - 1])) end--;
+  return value.length > 0 && !/\s/.test(value) && !/^https?:\/\//i.test(value) && /[^\p{L}\p{M}]/u.test(value.slice(0, end)) && /[\p{L}\p{N}]/u.test(value);
 }

@@ -53,7 +53,6 @@
   let reading = $state(false);
   let message = $state('');
   let password = $state('');
-  let passwordRevealed = $state(true);
   let passwordOpen = $state(false);
   let weakOk = $state(false);
   let attempted = $state(false);
@@ -347,7 +346,7 @@
             <Disclosure title={t(dict, 'tools.picture.password')} value={passwordValue} bind:open={passwordOpen}>
               <Field id="{base}-password" label={t(dict, 'tools.picture.password')} hideLabel required>
                 {#snippet children(control)}
-                  <PassphraseField {dict} plain id={control.id} bind:value={password} bind:revealed={passwordRevealed} describedby="{base}-password-rules" invalid={!!passwordError} required generate={generatePassphrase} />
+                  <PassphraseField {dict} id={control.id} bind:value={password} describedby="{base}-password-rules" invalid={!!passwordError} required generate={generatePassphrase} />
                 {/snippet}
                 {#snippet below()}
                   <PasswordChecklist id="{base}-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} reason={passwordError} filled={!!password} {password} bind:weakOk />
@@ -367,7 +366,7 @@
               {dict}
               {password}
               bind:this={handover}
-              bind:shown={passwordRevealed}
+              shown
               first={{ icon: 'download', text: batch ? t(dict, 'tools.picture.downloadAgain') : t(dict, saved ? `${prefix}.downloaded` : `${prefix}.download`), done: saved, ticked: saved && !batch, run: save }}
               doneNote={t(dict, 'tools.picture.done')}
             />

@@ -318,6 +318,7 @@
   "tools.decryptForm.sealed.now": "Es ist so weit",
   "tools.decryptForm.sealed.keyed": "Der Schlüssel steckt in deinem Link",
   "tools.decryptForm.sealed.once": "Öffnet sich einmal. Überleg dir vorher, wo du es speicherst.",
+  "tools.decryptForm.sealed.overdue": "Nach deiner Uhr endete das {time}. Vielleicht geht es noch auf.",
   "tools.decryptForm.empty.title": "Was hast du bekommen?",
   "tools.decryptForm.empty.scanTitle": "Ein QR-Code",
   "tools.decryptForm.empty.scanHint": "Mit der Kamera oder aus einem Bild",

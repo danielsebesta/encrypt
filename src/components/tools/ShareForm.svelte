@@ -33,6 +33,8 @@
   import { haptic } from '../../lib/haptics';
   import { tick } from 'svelte';
   import { takeSharedContent } from '../../lib/shareTarget';
+  import SecretLine from '../share/SecretLine.svelte';
+  import type { LaterPick } from '../share/ShareLater.svelte';
   import ShareSettings from '../share/ShareSettings.svelte';
   import ShareResult from '../share/ShareResult.svelte';
   import { DEFAULT_RETENTION, retentionForUnlock, type Retention } from '../../lib/retention';
@@ -87,6 +89,7 @@
   let resultExpires: number | undefined;
   let resultBurn = false;
   let unlockAt = '';
+  let laterPick: LaterPick = 'now';
   let pendingLock: { secret: Uint8Array; lock: TimeLock } | null = null;
   let resultUnlock: number | undefined;
   let dropUrl = '';
@@ -107,6 +110,7 @@
   $: if (forContacts) {
     burn = false;
     unlockAt = '';
+    laterPick = 'now';
   }
   $: recipientCount = recipientIds.length + (pickerOwn && includeSelf ? 1 : 0);
   $: unlockMs = unlockAt && Number.isFinite(new Date(unlockAt).getTime()) ? new Date(unlockAt).getTime() : null;
@@ -145,11 +149,8 @@
     return `encrypted-${tag}.enc`;
   }
 
-  let passwordRevealed = false;
-
   function useGeneratedPassphrase() {
     password = generatePassphrase();
-    passwordRevealed = true;
   }
 
   const SHOWN_FILES = 4;
@@ -381,7 +382,8 @@
 
   $: transferLine = transferSnap ? formatTransferLine(dict, t, transferSnap, locale) : '';
   $: transferBar = transferRatio(transferSnap);
-  $: busy = step === 'processing';
+  let unlocking = false;
+  $: busy = unlocking || step === 'processing';
   const inPercent = (share: number) => new Intl.NumberFormat(locale, { style: 'percent' }).format(share);
   $: percent = transferBar === null ? '' : inPercent(transferBar);
   $: spokenPercent = transferBar !== null && transferBar >= 0.25 ? ` ${inPercent(Math.floor(transferBar * 4) / 4)}` : '';
@@ -496,8 +498,8 @@
     return '';
   }
 
-  function unlockProblem(at: string, ms: number | null, mode: typeof deliveryMode, keep: Retention): string {
-    if (!at) return '';
+  function unlockProblem(at: string, ms: number | null, mode: typeof deliveryMode, keep: Retention, pick: LaterPick): string {
+    if (!at) return pick === 'own' ? t(dict, 'tools.shareForm.options.unlockMissing') : '';
     if (mode === 'local') return t(dict, 'tools.shareForm.options.unlockLocal');
     if (ms === null || ms <= Date.now() + 5000) return t(dict, 'tools.shareForm.options.unlockPast');
     if (mode === 'upload' && !retentionForUnlock(keep, ms)) return t(dict, 'tools.shareForm.options.unlockTooFar');
@@ -512,7 +514,7 @@
   let keyError = '';
   $: clearKeyError(keyPassword);
   $: recipientError = attempted ? recipientProblem(protection, recipientCount) || keyError : '';
-  $: unlockError = attempted ? unlockProblem(unlockAt, unlockMs, deliveryMode, retention) : '';
+  $: unlockError = attempted ? unlockProblem(unlockAt, unlockMs, deliveryMode, retention, laterPick) : '';
 
   function clearKeyError(_typed: string) {
     keyError = '';
@@ -549,7 +551,7 @@
       (target ?? document.getElementById('share-text'))?.focus();
       return;
     }
-    const unlock = !passwordProblem(password, passwordChecks, weakOk) && !!unlockProblem(unlockAt, unlockMs, deliveryMode, retention);
+    const unlock = !passwordProblem(password, passwordChecks, weakOk) && !!unlockProblem(unlockAt, unlockMs, deliveryMode, retention, laterPick);
     optionsOpen = true;
     moreOptionsOpen = true;
     await tick();
@@ -611,13 +613,15 @@
         await focusEncryptError();
         return;
       }
-      if (!(await prepareRecipients())) {
+      unlocking = true;
+      const prepared = await prepareRecipients().finally(() => { unlocking = false; });
+      if (!prepared) {
         // Only a mistyped key password has a field to go back to.
         if (keyError) await focusEncryptError();
         else await focusAction();
         return;
       }
-    } else if (passwordProblem(password, passwordChecks, weakOk) || unlockProblem(unlockAt, unlockMs, deliveryMode, retention)) {
+    } else if (passwordProblem(password, passwordChecks, weakOk) || unlockProblem(unlockAt, unlockMs, deliveryMode, retention, laterPick)) {
       pushDebug('Validation failed');
       await focusEncryptError();
       return;
@@ -1140,7 +1144,7 @@
 {/snippet}
 
 {#snippet sealedPassword()}
-  {#if resultPassword}<ToolResult {dict} id="share-local-password" label={t(dict, 'tools.shareForm.passwordLabel')} text={resultPassword} />{/if}
+  {#if resultPassword}<ToolResult {dict} id="share-local-password" label={t(dict, 'tools.shareForm.passwordLabel')} text={resultPassword}>{#snippet output()}<SecretLine {dict} value={resultPassword} open />{/snippet}</ToolResult>{/if}
 {/snippet}
 
 {#snippet download(variant: 'btn' | 'btn-secondary')}
@@ -1313,7 +1317,7 @@
     bind:separate={sendSeparately}
     bind:protection
     bind:password
-    bind:passwordRevealed
+    bind:laterPick
     {passwordRules}
     {passwordError}
     bind:weakOk

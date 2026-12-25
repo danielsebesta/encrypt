@@ -612,9 +612,13 @@
   /** The hidden link in a picture can carry its password, like any other link. */
   let fileKeyed = false;
   $: carriedKey = linkCarriedKey || fileKeyed;
+  const CLOCK_DOUBT_MS = 24 * 60 * 60 * 1000;
+  let overdue = false;
   $: expiresAt = hasHash && shareLink?.expires ? shareLink.expires * 1000 : 0;
   $: fault = hasHash ? linkFault(hashPayload) : null;
-  $: ending = ended ?? (loading ? null : fault ?? (expiresAt && expiresAt <= now ? 'expired' as const : null));
+  // The clock of this device may be wrong, so around the end only the server knows whether the file is still there.
+  $: overdue = expiresAt > 0 && expiresAt <= now;
+  $: ending = ended ?? (loading ? null : fault ?? (overdue && expiresAt + CLOCK_DOUBT_MS <= now ? 'expired' as const : null));
   $: waiting = hasHash && unlockTime !== undefined && unlockTime > now;
   $: if (waiting) waited = true;
   $: if (!hasHash) waited = false;
@@ -1418,7 +1422,7 @@
       onFailure: (url, reason) => pushDebug(`Source ${url} failed: ${reason}`),
     });
     if (!source) {
-      if (answers.length === urls.length && answers.every((status) => status === 404)) throw new Final('gone');
+      if (answers.length === urls.length && answers.every((status) => status === 404)) throw new Final(expiresAt && expiresAt <= Date.now() ? 'expired' : 'gone');
       throw new Notice(t(dict, 'tools.decryptForm.errorAllSourcesFailed'));
     }
     setProgress('unlock');
@@ -1557,7 +1561,8 @@
         <div class="sealed__cipher" aria-hidden="true" bind:this={cipherEl}><p>{sealed.cipher}</p></div>
       {/if}
       <div class="sealed__facts">
-        <ShareLinkFacts {dict} {locale} expires={sealed.expires} unlock={waiting ? sealed.unlock : undefined} />
+        {#if overdue}<p class="facts"><span class="facts__item--warn"><Icon name="clock" />{t(dict, 'tools.decryptForm.sealed.overdue').replace('{time}', formatMoment(expiresAt, locale, now, 'short'))}</span></p>{/if}
+        <ShareLinkFacts {dict} {locale} expires={overdue ? undefined : sealed.expires} unlock={waiting ? sealed.unlock : undefined} />
         {#if sealed.keyed && !sealed.byKey}<p class="facts"><span><Icon name="key" />{t(dict, 'tools.decryptForm.sealed.keyed')}</span></p>{/if}
         {#if sealed.burn}<p class="facts"><span class="facts__item--warn sealed__once"><Icon name="flame" />{t(dict, 'tools.decryptForm.sealed.once')}</span></p>{/if}
       </div>

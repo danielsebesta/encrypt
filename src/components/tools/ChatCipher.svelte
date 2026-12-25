@@ -53,7 +53,6 @@
   let sampling = false;
   let sampleRun = 0;
   let password = '';
-  let passwordRevealed = true;
   let passwordOpen = false;
   let attempted = false;
   let secretTooLong = '';
@@ -291,7 +290,7 @@
             <Disclosure title={t(dict, 'tools.chatCipher.password')} value={passwordValue} bind:open={passwordOpen}>
               <Field label={t(dict, 'tools.chatCipher.password')} hideLabel required>
                 {#snippet children(control)}
-                  <PassphraseField {dict} plain id={control.id} bind:value={password} bind:revealed={passwordRevealed} describedby="chat-cipher-password-rules" invalid={!!passwordError} required generate={generatePassphrase} />
+                  <PassphraseField {dict} id={control.id} bind:value={password} describedby="chat-cipher-password-rules" invalid={!!passwordError} required generate={generatePassphrase} />
                 {/snippet}
                 {#snippet below()}
                   <PasswordChecklist id="chat-cipher-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} reason={passwordError} filled={!!password} {password} bind:weakOk />
@@ -301,7 +300,7 @@
             {@render failure()}
           {:else}
             <CoverStream text={chat} label={t(dict, 'tools.chatCipher.coverText')} />
-            <TwoStepCopy {dict} shown={passwordRevealed} link={chat} {password} firstLabel={t(dict, 'tools.chatCipher.copyChat')} doneNote={t(dict, 'tools.chatCipher.copiedBoth')} />
+            <TwoStepCopy {dict} shown link={chat} {password} firstLabel={t(dict, 'tools.chatCipher.copyChat')} doneNote={t(dict, 'tools.chatCipher.copiedBoth')} />
             <div class="tool-foot">
               <button type="button" class="btn-ghost btn-sm" on:click={seeItTurnBack}><Icon name="undo-2" />{t(dict, 'tools.chatCipher.seeBack')}</button>
               <button type="button" class="btn-ghost btn-sm" on:click={hideAnother}><Icon name="plus" />{t(dict, 'tools.chatCipher.again')}</button>
