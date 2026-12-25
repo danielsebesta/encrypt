@@ -912,7 +912,7 @@
   }
 
   .ep--material .ep__tab {
-    flex: 1 0 2.25rem;
+    flex: 1 0 1.875rem;
     height: 3rem;
     color: var(--app-label-2);
   }
@@ -943,7 +943,7 @@
   }
 
   .ep--ios .ep__tab {
-    flex: 1 0 2rem;
+    flex: 1 0 1.875rem;
     height: 2.75rem;
     color: var(--app-label-2);
   }

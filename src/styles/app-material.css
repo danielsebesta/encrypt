@@ -63,7 +63,7 @@
 
     --md-focus-ring: var(--md-sys-color-secondary);
     --app-hit: 48px;
-    --app-switch-w: 3.25rem;
+    --app-switch-w: 52px;
 }
 
 :root[data-app-platform="material"][data-app-scheme="light"] {
@@ -347,7 +347,7 @@
 /* With a second line below it and a picture beside it, the name of a room is a step smaller, so more of it fits. */
 :root[data-app-platform="material"] .k-navbar .app-room-title {
     font: var(--md-type-title-medium);
-    font-size: 1.125rem;
+    font-size: var(--app-type-room);
     letter-spacing: 0;
 }
 :root[data-app-platform="material"] .k-navbar.app-room-bar > div:first-child {
@@ -738,6 +738,10 @@
 }
 :root[data-app-platform="material"] .app-sheet-fields {
     gap: 16px;
+}
+:root[data-app-platform="material"] .app-keys .panel {
+    background: var(--md-sys-color-surface-container);
+    border-radius: var(--md-shape-lg);
 }
 :root[data-app-platform="material"] .app-sheet-field {
     column-gap: 16px;
@@ -1444,6 +1448,8 @@
     .passphrase .input.input {
         min-height: 56px;
         padding-block: 16px;
+        font-family: var(--font-mono);
+        letter-spacing: 0;
         border: 0;
         background: transparent;
         outline: none;

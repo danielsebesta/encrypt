@@ -18,6 +18,7 @@ const ALLOW_SAME_AS_EN = new Set([
   'app.settings.designIos',
   'app.settings.designMaterial',
   'app.tab.chats',
+  'app.tab.boards',
   'chat.about.2.title',
   'chat.alias.format',
   'chat.callMicrophone',

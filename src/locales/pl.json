@@ -1748,7 +1748,7 @@
   "app.settings.wipe": "Awaryjne wymazanie",
   "app.settings.wipeHint": "Wymazuje wszystkie pokoje i klucze na tym urządzeniu",
   "app.settings.wipeBody": "Zniknie wszystko, co encrypt.click trzyma na tym telefonie: pokoje, hasła, klucze i kontakty. Nie da się tego cofnąć.",
-  "app.settings.wipeSlide": "Przesuń, aby wymazać wszystko",
+  "app.settings.wipeSlide": "Przesuń i wymaż wszystko",
   "app.settings.wipeSlideHint": "Przeciągnij uchwyt do końca, stuknij go cztery razy lub naciśnij End.",
   "app.settings.wipeDone": "Wszystko na tym urządzeniu zostało wymazane",
   "app.wipe.nothing": "Nic tu jeszcze nie zapisano.",

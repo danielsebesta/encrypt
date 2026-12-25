@@ -1748,7 +1748,7 @@
   "app.settings.wipe": "Núdzové vymazanie",
   "app.settings.wipeHint": "Vymaže všetky miestnosti a kľúče v tomto zariadení",
   "app.settings.wipeBody": "Vymaže sa všetko, čo má encrypt.click v tomto telefóne: miestnosti, heslá, kľúče aj kontakty. Nedá sa to vrátiť.",
-  "app.settings.wipeSlide": "Posuň na vymazanie všetkého",
+  "app.settings.wipeSlide": "Posuň a vymaž všetko",
   "app.settings.wipeSlideHint": "Potiahni úchyt až na koniec, štyrikrát naň ťukni alebo stlač End.",
   "app.settings.wipeDone": "Všetko na tomto zariadení bolo vymazané",
   "app.wipe.nothing": "Zatiaľ tu nie je nič uložené.",

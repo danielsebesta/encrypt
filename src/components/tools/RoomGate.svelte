@@ -191,7 +191,7 @@
             <Icon size={20} name={asks ? 'key' : view === 'full' ? 'users' : view === 'missing' ? 'search' : 'triangle-exclamation-point'} />
           {/if}
         </span>
-        {#if room}<p class="room-gate__room">{room}</p>{/if}
+        {#if room && !appMode}<p class="room-gate__room">{room}</p>{/if}
       </div>
 
       {#if asks}

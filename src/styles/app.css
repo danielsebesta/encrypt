@@ -6,6 +6,8 @@
 /* The two platforms have their own type: Apple's text styles and the M3 type scale. Every size in the app is one of these or a step of the site. */
 :root {
     --app-type-large: 1.75rem;
+    --app-type-hub: min(1.75rem, 34px);
+    --app-type-room: min(1.125rem, 22px);
     --app-type-title: 1.375rem;
     --app-type-headline: 1.0625rem;
     --app-type-body: 1rem;
@@ -250,6 +252,10 @@ html[data-app-platform] .k-app {
     min-height: 100vh;
     min-height: 100dvh;
 }
+/* The bars keep their height when the text grows, as the system's own bars do. */
+.k-toggle {
+    --spacing: 4px;
+}
 .app-room-title {
     display: flex;
     flex-direction: column;
@@ -266,7 +272,7 @@ html[data-app-platform] .k-app {
     left: 50% !important;
     right: auto !important;
     width: auto !important;
-    max-width: calc(100% - 14.5rem) !important;
+    max-width: calc(100% - 232px) !important;
     box-sizing: border-box;
     padding: 0;
     margin: 0 !important;
@@ -278,7 +284,7 @@ html[data-app-platform] .k-app {
     z-index: 1;
 }
 :root[data-app-platform="ios"] .k-navbar.app-room-bar:not(:has(.app-nav-btn:nth-of-type(2))) .app-room-title {
-    max-width: calc(100% - 9rem) !important;
+    max-width: calc(100% - 144px) !important;
 }
 :root[data-app-platform] .k-navbar.app-room-bar .app-room-title .app-nav-title,
 :root[data-app-platform] .k-navbar.app-room-bar .app-room-title > * {
@@ -467,6 +473,7 @@ html[data-app-platform] ::selection {
     width: min(100vw, 28rem);
 }
 .k-popover {
+    max-width: calc(100vw - 1rem);
     max-height: calc(100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 1rem);
     max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 1rem);
 }
@@ -881,6 +888,9 @@ html[data-app-platform] ::selection {
 }
 .app-conn-status--idle {
     visibility: hidden;
+}
+.app-conn-status[hidden] {
+    display: none;
 }
 
 .app-skel {
@@ -2066,10 +2076,10 @@ html[data-app-platform] ::selection {
 }
 .app-update-banner__later,
 .app-update-banner__now {
-    min-height: 2.25rem;
+    min-height: 44px;
     padding: 0 1rem;
     border: 0;
-    border-radius: var(--radius-md);
+    border-radius: var(--app-shape-full);
     font: inherit;
     font-size: var(--app-type-subhead);
     font-weight: 600;
@@ -2261,8 +2271,12 @@ html[data-app-platform] ::selection {
     overflow: visible;
     padding: 0.5rem 1rem 1rem;
 }
+.k-sheet.app-sheet--tall {
+    padding-bottom: 0;
+}
 .app-keys {
     min-height: 0;
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
     overflow-y: auto;
     overscroll-behavior: contain;
 }
@@ -2548,6 +2562,10 @@ html[data-app-platform] ::selection {
 /* A row that opens has its arrow at the end, like every other row of the app. */
 .app-upload-wrapper .more--value > summary > .icon {
     order: 1;
+}
+
+.app-room-wrapper .empty-room + .chat-system {
+    margin-top: 0.75rem;
 }
 
 /* A sheet clips what hangs over its edge, but a field that takes the focus would still scroll it sideways. */
