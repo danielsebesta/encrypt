@@ -32,7 +32,8 @@ test('every form that creates a password shows the live PasswordChecklist', () =
   }
   const app = read('src/components/app/MobileApp.svelte');
   assert.match(app, /<PasswordChecklist id="app-new-pw-rules"[^>]*invalid=\{newPwInvalid\}/, '/app new room shows the checklist');
-  assert.match(app, /aria-describedby=\{newPwInvalid \? 'app-new-pw-error app-new-pw-rules' : 'app-new-pw-rules'\}/);
+  assert.match(app, /<PassphraseField [^>]*id="app-new-pw"[^>]*describedby=\{newPwMade \? undefined : 'app-new-pw-rules'\} invalid=\{newPwInvalid\}/, 'a password the app made needs no meter');
+  assert.match(app, /\{#if !newPwMade\}[^]{0,200}<PasswordChecklist id="app-new-pw-rules"[^>]*reason=\{newPwReason\}/, 'the reason stands in the strength line');
   assert.match(read('src/components/tools/board/BoardFiles.svelte'), /<PasswordChecklist id="wb-backup-pw-rules"[^>]*\{rules\}[^>]*invalid=\{!!passwordError\}[^>]*reason=\{passwordError\}/, 'a board saved with a password shows the password rules');
   assert.match(read('src/components/tools/Whiteboard.svelte'), /<BoardFiles\b[^]*?rules=\{backupPasswordRules\}\s*passwordError=\{backupPasswordError\}/);
   assert.match(app, /<PasswordChecklist id="app-vault-export-rules"[^>]*invalid=\{!!vaultExportPwError\}/, 'saved rooms export shows the password rules');

@@ -44,7 +44,7 @@
       {@render saveRoom('konsta')}
       <MenuListItem class="board-menu-app__next" role="none" link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'menuitemcheckbox', 'aria-checked': gridOn }} title={t(dict, 'whiteboard.grid')} onClick={commands.toggleGrid}>
         {#snippet media()}<Icon name="grid-3x3" size={20} />{/snippet}
-        {#snippet after()}{#if gridOn}<Icon name="check" size={20} />{/if}{/snippet}
+        {#snippet after()}<span class="menu__switch" aria-hidden="true"></span>{/snippet}
       </MenuListItem>
       {#if fullscreenSupported}
         <MenuListItem role="none" link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'menuitem' }} title={t(dict, isFullscreen ? 'whiteboard.exitFullscreen' : 'whiteboard.fullscreen')} onClick={commands.toggleFullscreen}>

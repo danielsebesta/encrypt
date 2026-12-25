@@ -7,6 +7,8 @@ import { PANIC_FLAG, beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, is
 import { RETENTION_CHOICES, acceptWeakBoard, roomPasswordOk, weakBoardAccepted } from '../src/lib/chatRoomSettings';
 import { dropPasswordFromLink, handOffPassword, passwordFromLink, vouchForPassword } from '../src/lib/roomVault';
 import { genRoomPassphrase } from '../src/lib/roomPassphrase';
+import { readInvite } from '../src/lib/inviteLink';
+import { withRoomKey } from '../src/lib/roomLinkKey';
 
 const component = readFileSync(new URL('../src/components/app/MobileApp.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const script = component.slice(component.indexOf('<script lang="ts">') + '<script lang="ts">'.length, component.indexOf('\n</script>'));
@@ -23,10 +25,10 @@ function block(name: string): string {
 }
 
 const FUNCTIONS = [
-  'tabForKind', 'normalizeRoomId', 'labelForRoom', 'withShots', 'markForgotten', 'withoutForgottenMark', 'leaveForgottenEntry', 'pushOverlayGuard', 'pushViewState', 'consumeOverlayGuard', 'endRowInteraction',
+  'tabForKind', 'normalizeRoomId', 'labelForRoom', 'withShots', 'markForgotten', 'withoutForgottenMark', 'leaveForgottenEntry', 'pushEntry', 'guardHasLeft', 'pushOverlayGuard', 'pushViewState', 'consumeOverlayGuard', 'endRowInteraction',
   'closeNewRoomSheet', 'closeJoinRoomSheet', 'openNewRoom', 'boardSessionPassword', 'handOffSavedBoard', 'enterRoom', 'openSavedRoom',
   'savedRoomPassword', 'openBoardInvite', 'confirmDelete', 'handleCreateRoom', 'syncRoomMode',
-  'persistRoom', 'noteRoomPassword', 'noteForgotten', 'noteSavedAgain', 'flushPendingSecrets', 'handleJoinRoom', 'saveLastView', 'showHub', 'endActiveCall', 'showRoom',
+  'persistRoom', 'noteRoomPassword', 'noteForgotten', 'noteSavedAgain', 'flushPendingSecrets', 'takeInvite', 'handleJoinRoom', 'saveLastView', 'showHub', 'endActiveCall', 'showRoom',
   'reopenRoom', 'openLinkedRoom', 'dismissOverlays', 'engageLock', 'tryUnlock', 'wipeLocalSecrets', 'handlePanic',
   'handlePopState', 'onSwMessage', 'onWipedElsewhere',
 ];
@@ -85,12 +87,12 @@ function app(overrides: Sandbox = {}) {
     activeView: 'hub', activeRoomId: '', activeRoomLabel: '', activeTab: 'chats', searchQuery: '', chatFilter: 'all',
     boardReturnRoom: null, roomEnteredViaPush: false, roomConn: 'connected', roomReconnect: null,
     callRoom: null, roomCallState: { ready: false, joining: false, active: false }, roomHangup: log('hangup'),
-    scroller: null, tabScroll: {}, overlayGuard: false, shotsMode: false, rooms: [],
+    scroller: null, tabScroll: {}, overlayGuard: false, guardLeaving: false, entryAfterBack: null, shotsMode: false, rooms: [],
     openOverlays: {}, childOverlay: false, childGuardTimer: undefined, closeChildOverlay: () => false,
     newRoomSheetOpen: false, joinRoomSheetOpen: false, actionsRoom: null, actionTarget: null, lastRowFocus: null,
     rememberOfferOpen: false, rememberOfferDue: false, rememberPasswords: true, pendingClearBoard: null,
     newRoomName: '', newRoomPassword: '', newRoomKind: 'chat', newRoomMode: 'live', newRoomAttempted: false, newRoomWeakOk: false, retentionSeconds: 3600,
-    defaultRoomMode: 'live', creatingRoom: false, joiningRoom: false, joinRoomId: '', joinRoomPassword: '', joinAttempted: false,
+    defaultRoomMode: 'live', creatingRoom: false, joiningRoom: false, joinRoomId: '', joinRoomPassword: '', joinAttempted: false, joinInvite: null, joinElsewhere: false, joinCard: null, platform: 'material', readInvite, pulse: () => {},
     reportedModes: new Map(), pendingSecrets: new Map(), savedSecretIds: new Set(),
 
     forgottenRooms: new Set(), tick: async () => {},
@@ -340,6 +342,83 @@ test('a board invite never replaces the password or borrows the name of a board 
   assert.equal(unknown.s.pendingSecrets.size, 0, 'and its password is not saved into the entry');
   await unknown.s.openSavedRoom({ ...saved, secret: undefined });
   assert.equal(unknown.session.getItem('wb-pw:gamma'), null, 'the saved board asks for its own password');
+});
+
+/** Like a browser: back() lands a moment after it is called, on the entry below the one that is there by then. */
+function realHistory() {
+  const entries: any[] = [{ view: 'hub', tab: 'chats' }];
+  let at = 0;
+  const history = {
+    get state() { return entries[at]; },
+    get entries() { return entries; },
+    pushState(state: unknown) { entries.splice(++at, entries.length, state); },
+    replaceState(state: unknown) { entries[at] = state; },
+    back() { this.go(-1); },
+    go(steps: number) { setTimeout(() => { at = Math.max(0, at + steps); history.onpop({ state: entries[at] }); }, 5); },
+    onpop: (_: { state: unknown }) => {},
+  };
+  return history;
+}
+const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('a board made from the sheet of a chat stays open while the step back of the sheet is still on its way', async () => {
+  const history = realHistory();
+  const { s } = app();
+  s.window.history = history;
+  history.onpop = s.handlePopState;
+  s.enterRoom('alpha', 'chat', 'alpha');
+  s.pushOverlayGuard();
+  s.consumeOverlayGuard();
+  await s.openBoardInvite('sunny-pier-24', 'secret');
+  await later(20);
+  assert.equal(s.activeView, 'board');
+  assert.equal(s.activeRoomId, 'sunny-pier-24');
+  assert.deepEqual(history.entries.map((entry: any) => `${entry.view} ${entry.roomId ?? ''}`.trim()), ['hub', 'room alpha', 'board sunny-pier-24']);
+  history.back();
+  await later(20);
+  assert.equal(s.activeView, 'room', 'back leads to the chat');
+  history.back();
+  await later(20);
+  assert.equal(s.activeView, 'hub');
+});
+
+test('a sheet that opens while another one is stepping back gets its own step, and gives it back', async () => {
+  const history = realHistory();
+  const { s } = app();
+  s.window.history = history;
+  history.onpop = s.handlePopState;
+  s.pushOverlayGuard();
+  s.consumeOverlayGuard();
+  s.pushOverlayGuard();
+  await later(20);
+  assert.equal(history.entries.length, 2);
+  assert.equal(s.overlayGuard, true);
+  s.consumeOverlayGuard();
+  s.pushOverlayGuard();
+  s.consumeOverlayGuard();
+  await later(20);
+  assert.equal(history.state.overlay, undefined, 'a guard that was dropped before it was written leaves nothing behind');
+  assert.equal(s.overlayGuard, false);
+});
+
+test('a pasted invite opens the room it names under its own password, and never stands in the field', async () => {
+  const { s, session } = app({ joinRoomSheetOpen: true });
+  s.window.location.host = 'app.test';
+  assert.equal(s.takeInvite(withRoomKey('https://app.test/chat/sunny-pier-24', 'from link')), true);
+  assert.equal(s.joinRoomId + s.joinRoomPassword, '');
+  s.handleJoinRoom();
+  await settle();
+  assert.equal(session.getItem('chat-pw:sunny-pier-24'), 'from link');
+  assert.equal(s.activeRoomId, 'sunny-pier-24');
+  assert.equal(s.joinInvite, null, 'the sheet lets go of the password');
+
+  const other = app({ joinRoomSheetOpen: true });
+  other.s.window.location.host = 'app.test';
+  other.s.takeInvite(withRoomKey('https://elsewhere.test/chat/sunny-pier-24', 'theirs'));
+  assert.equal(other.s.joinRoomId, 'https://elsewhere.test/chat/sunny-pier-24');
+  other.s.handleJoinRoom();
+  assert.deepEqual(keys(other.session), [], 'a link to another site opens nothing here');
+  assert.equal(other.s.activeView, 'hub');
 });
 
 test('a second tap or a lock while the saved boards are checked opens nothing', async () => {

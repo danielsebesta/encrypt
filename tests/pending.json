@@ -1,7 +1,1 @@
-{
-  "button-class src/components/tools/ChatRoom.svelte": 14,
-  "font-size src/components/app/MobileApp.svelte": 6,
-  "hover src/components/tools/ChatRoom.svelte": 8,
-  "plain-field src/components/app/MobileApp.svelte": 3,
-  "radius src/components/tools/ChatRoom.svelte": 22
-}
+{}

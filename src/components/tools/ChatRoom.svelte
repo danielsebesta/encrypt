@@ -66,6 +66,8 @@
     type TransferSnapshot,
   } from '../../lib/transferProgress';
   import { t, tApp } from '../../lib/t';
+  import { identiconBackground } from '../../lib/identicon';
+  import { suggestRoomName } from '../../lib/roomSuggestion';
   import Icon from '../Icon.svelte';
   import { menu } from '../ui/menu';
   import Modal from '../Modal.svelte';
@@ -168,7 +170,6 @@
   export let onRoomMode: ((mode: ChatMode) => void) | undefined = undefined;
   export let requestRoomMenu: () => void = () => {};
   export let requestRoomInfo: () => void = () => {};
-  export let onShareApp: (() => void) | undefined = undefined;
   export let appCallState = { ready: false, joining: false, active: false };
   export let onOverlayChange: ((open: boolean) => void) | undefined = undefined;
   export let closeOverlay: () => boolean = () => false;
@@ -478,7 +479,7 @@
   requestCall = () => { closeHeaderMenu(); void startCall(); };
   requestHangup = () => { if (callActive) void endCall(true); };
   requestRoomMenu = () => { headerMenuOpen = !headerMenuOpen; membersOpen = false; burnConfirmMsg = null; };
-  requestRoomInfo = () => { membersOpen = !membersOpen; burnConfirmMsg = null; headerMenuOpen = false; };
+  requestRoomInfo = () => { if (membersOpen) membersOpen = false; else openPeople(); headerMenuOpen = false; };
   closeOverlay = () => {
     if (lightbox) { closeLightbox(); return true; }
     if (emojiTarget) { closeEmoji(); return true; }
@@ -2448,7 +2449,7 @@
     const child = appMode ? null : window.open('about:blank', '_blank');
 
     const invite: WhiteboardInvite = {
-      roomId: genWhiteboardRoomId(),
+      roomId: appMode ? suggestRoomName() : genWhiteboardRoomId(),
       password: genAutoPassword(),
       sender: identity.name,
       color: identity.color,
@@ -4189,10 +4190,6 @@
     removeBurnedMessage(msg.id);
     if (!sent) noteBurnWaiting();
     if (!appMode) inputEl?.focus();
-  }
-
-  function burnDialogClass(): string {
-    return document.documentElement.dataset.appPlatform === 'ios' ? 'app-dialog--stack' : '';
   }
 
   function clearScheduleTimer(id: string) {
@@ -6056,7 +6053,7 @@
     }
     if (event.key === 'Escape' && appMode && emojiTarget) { closeEmoji(); return; }
     if (event.key === 'Escape' && appMode && actionMenuFor) { actionMenuFor = null; return; }
-    if (event.key === 'Escape' && appMode && membersOpen) { membersOpen = false; nameEditing = false; return; }
+    if (event.key === 'Escape' && appMode && membersOpen) { closePeopleApp(); return; }
     if (event.key === 'Escape' && callFullscreenTarget) closeCallFullscreen();
   }
 
@@ -6595,13 +6592,6 @@
     if (!nickError) nameEditing = false;
   }
 
-  async function quickReroll() {
-    nickInput = nickname || '';
-    previewAlias = { ...alias, h: newAlias().h };
-    nickError = '';
-    await applyProfile();
-  }
-
   function closeHeaderMenu() {
     headerMenuOpen = false;
   }
@@ -6612,11 +6602,25 @@
     headerMenuOpen = false;
   }
 
+  function closePeopleApp() {
+    membersOpen = false;
+    nameEditing = false;
+  }
+  $: if (appMode && !membersOpen) comparePk = '';
+
   function openInvite() {
     closeHeaderMenu();
     if (!appMode && document.activeElement?.closest('#chat-room-menu')) document.getElementById('chat-room-menu-trigger')?.focus({ preventScroll: true });
     inviteOpen = true;
   }
+
+  /** A switch in the menu of the app shows where it went before the menu leaves. */
+  let menuAnswerTimer: ReturnType<typeof setTimeout> | undefined;
+  function menuAnswered() {
+    clearTimeout(menuAnswerTimer);
+    menuAnswerTimer = setTimeout(closeHeaderMenu, 700);
+  }
+  $: if (!headerMenuOpen) clearTimeout(menuAnswerTimer);
 
   function closeHeaderMenuOnEscape(event: KeyboardEvent) {
     if (event.key !== 'Escape' || !headerMenuOpen) return;
@@ -6927,41 +6931,7 @@
 </script>
 
 {#snippet identityCard()}
-  {#if appMode}
-    <section class="chat-me" aria-label={t(dict, 'chat.yourProfile')}>
-      <div class="chat-me__row">
-        <span class="chat-avatar chat-me__avatar" use:hop={aliasKey(alias)} style="background: {aliasGradient(alias, identity.name)}" aria-hidden="true"></span>
-        <div class="chat-me__text">
-          <p class="chat-me__label">{t(dict, 'chat.youAppearAs')}</p>
-          <p class="chat-me__name"><Reel text={identity.name} /></p>
-          {#if myKeyCode}<p class="chat-me__code" title={t(dict, 'chat.safetyNumberHint')}>{t(dict, 'chat.keyCode')} <span>{myKeyCode}</span></p>{/if}
-        </div>
-      </div>
-      {#if nameEditing}
-        <form class="chat-me__form" on:submit|preventDefault={saveName}>
-          <input id="chat-me-input" class="app-dialog-input" bind:this={nameInputEl} bind:value={nickInput} maxlength="24" placeholder={t(dict, 'common.ifEmpty').replace('{name}', aliasName(dict, alias))} aria-label={t(dict, 'chat.yourName')} autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-invalid={nickError ? 'true' : undefined} aria-describedby="chat-me-hint" on:keydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); cancelNameEdit(); } }} />
-          <div class="chat-me__actions">
-            <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary'} on:click={cancelNameEdit}>{t(dict, 'chat.cancel')}</button>
-            <button type="submit" class={appMode ? 'app-sheet-btn' : 'btn'}>{t(dict, 'chat.nicknameSave')}</button>
-          </div>
-          <p id="chat-me-hint" class="chat-me__hint" class:chat-me__hint--error={Boolean(nickError)} role={nickError ? 'alert' : undefined}>{nickError || t(dict, 'chat.nicknameHint')}</p>
-        </form>
-      {:else}
-        <div class="chat-me__actions">
-          <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary'} on:click={startNameEdit}>
-            <Icon name="pencil" />
-            {t(dict, 'chat.changeName')}
-          </button>
-          <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary'} on:click={quickReroll}>
-            <Icon name="dices" />
-            {t(dict, 'chat.rerollAvatar')}
-          </button>
-        </div>
-      {/if}
-    </section>
-  {:else}
-    <RoomMe {dict} name={identity.name} {alias} draft={previewAlias} code={myKeyCode} editing={nameEditing} bind:value={nickInput} error={nickError} bind:input={nameInputEl} onedit={startNameEdit} oncancel={cancelNameEdit} onsave={saveName} onroll={rollAvatar} />
-  {/if}
+  <RoomMe {dict} name={identity.name} {alias} draft={previewAlias} code={myKeyCode} editing={nameEditing} bind:value={nickInput} error={nickError} bind:input={nameInputEl} onedit={startNameEdit} oncancel={cancelNameEdit} onsave={saveName} onroll={rollAvatar} />
 {/snippet}
 
 <svelte:window on:paste={handlePaste} on:pointerdown|capture={(e) => { closeCallSettingsOnOutside(e); closeHeaderMenuOnOutside(e); closeMenusOnOutside(e); onEmojiOutside(e); }} on:keydown={(e) => { closeCallSettingsOnEscape(e); closeHeaderMenuOnEscape(e); }} />
@@ -7069,50 +7039,32 @@
               <Icon name="share-2" size={20} />
             {/snippet}
           </MenuListItem>
-          {#if onShareApp}
-            <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button' }} title={t(dict, 'common.shareLink')} onClick={() => { closeHeaderMenu(); if (roomLocked) openInvite(); else onShareApp(); }}>
-              {#snippet media()}
-                <Icon name="share-2" size={20} />
-              {/snippet}
-            </MenuListItem>
-          {/if}
-          <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button' }} title={shareCopiedLink ? t(dict, 'common.copied') : t(dict, 'chat.inviteCard.copyInvite')} onClick={() => { closeHeaderMenu(); copyShareLink(); }}>
-            {#snippet media()}
-              <Icon name="link" size={20} />
-            {/snippet}
-          </MenuListItem>
           <SaveRoomButton {dict} kind="chat" {roomId} mode={roomConfig.mode} password={passwordInput} ready={verified} variant="konsta" away={blurWhenAway && blurred} onopen={closeHeaderMenu} onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
-          <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'switch', 'aria-checked': roomLocked, disabled: !connected || !verified }} title={t(dict, 'common.roomLock.lock')} onClick={() => { toggleRoomLock(); closeHeaderMenu(); }}>
-            {#snippet media()}
-              <LockIcon locked={roomLocked} size={20} />
-            {/snippet}
-            {#snippet after()}{#if roomLocked}
-              <Icon name="check" size={20} />
-            {/if}{/snippet}
-          </MenuListItem>
-          <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'switch', 'aria-checked': blurWhenAway }} title={t(dict, 'chat.blurWhenAway')} onClick={() => { setBlurWhenAway(!blurWhenAway); closeHeaderMenu(); }}>
-            {#snippet media()}
-              <Icon name="eye" size={20} />
-            {/snippet}
-            {#snippet after()}{#if blurWhenAway}
-              <Icon name="check" size={20} />
-            {/if}{/snippet}
-          </MenuListItem>
-          {#if notifySupported}
-            <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'switch', 'aria-checked': notifyOn }} title={t(dict, 'chat.notifications')} onClick={() => { void toggleNotifications(); closeHeaderMenu(); }}>
-              {#snippet media()}
-                <Icon name="bell" size={20} />
-              {/snippet}
-              {#snippet after()}{#if notifyOn}
-                <Icon name="check" size={20} />
-              {/if}{/snippet}
-            </MenuListItem>
-          {/if}
           {#if shouldKeepParticipantHistory()}
             <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: !verified }} title={exportFlash ? t(dict, 'chat.exportDownloaded') : t(dict, 'chat.exportHistory')} onClick={() => { closeHeaderMenu(); exportHistory(); }}>
               {#snippet media()}
                 <Icon name="download" size={20} />
               {/snippet}
+            </MenuListItem>
+          {/if}
+          <MenuListItem class="app-menu-start" link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'switch', 'aria-checked': roomLocked, disabled: !connected || !verified }} title={t(dict, 'common.roomLock.lock')} onClick={() => { toggleRoomLock(); menuAnswered(); }}>
+            {#snippet media()}
+              <LockIcon locked={roomLocked} size={20} />
+            {/snippet}
+            {#snippet after()}<span class="menu__switch" aria-hidden="true"></span>{/snippet}
+          </MenuListItem>
+          <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'switch', 'aria-checked': blurWhenAway }} title={tApp(dict, 'chat.blurWhenAway', true)} onClick={() => { setBlurWhenAway(!blurWhenAway); menuAnswered(); }}>
+            {#snippet media()}
+              <Icon name="eye" size={20} />
+            {/snippet}
+            {#snippet after()}<span class="menu__switch" aria-hidden="true"></span>{/snippet}
+          </MenuListItem>
+          {#if notifySupported}
+            <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'switch', 'aria-checked': notifyOn }} title={tApp(dict, 'chat.notifications', true)} onClick={() => { void toggleNotifications(); menuAnswered(); }}>
+              {#snippet media()}
+                <Icon name="bell" size={20} />
+              {/snippet}
+              {#snippet after()}<span class="menu__switch" aria-hidden="true"></span>{/snippet}
             </MenuListItem>
           {/if}
         </MenuList>
@@ -7128,7 +7080,7 @@
             {#each REACTION_EMOJI as emoji}
               <button
                 type="button"
-                class="chat-react-btn"
+                class="btn-ghost btn-icon chat-react-btn"
                 class:chat-react-btn--on={picked.includes(emoji)}
                 aria-pressed={picked.includes(emoji)}
                 aria-label={t(dict, 'chat.reactWith').replace('{emoji}', emoji)}
@@ -7137,7 +7089,7 @@
             {/each}
             <button
               type="button"
-              class="chat-react-btn chat-react-btn--more"
+              class="btn-ghost btn-icon chat-react-btn chat-react-btn--more"
               aria-label={t(dict, 'chat.reactMore')}
               on:click={() => { const target = sheetMsg; actionMenuFor = null; if (target) openEmoji({ kind: 'react', msg: target }); }}
             ><Icon name="smile-plus" size={20} /></button>
@@ -7178,12 +7130,16 @@
     {#if burnConfirmMsg}
       {#if appMode}
         <Dialog
-          class={burnDialogClass()}
+          class="app-dialog--stack"
           opened={Boolean(burnConfirmMsg)}
           onBackdropClick={() => { burnConfirmMsg = null; }}
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="app-burn-title"
+          aria-describedby="app-burn-text"
         >
-          {#snippet title()}{t(dict, 'chat.burnForEveryone')}{/snippet}
-          {t(dict, 'chat.burnConfirm')}
+          {#snippet title()}<span id="app-burn-title">{t(dict, 'chat.burnTitle')}</span>{/snippet}
+          <span id="app-burn-text">{t(dict, 'chat.burnConfirm')}</span>
           {#snippet buttons()}
             <DialogButton class="app-dialog-cancel" onClick={() => { burnConfirmMsg = null; }}>{t(dict, 'chat.burnConfirmNo')}</DialogButton>
             <DialogButton class="app-dialog-destructive" onClick={() => { void confirmBurnOwnMessage(); }}>{t(dict, 'chat.burnConfirmYes')}</DialogButton>
@@ -7221,28 +7177,39 @@
     {/if}
 
     {#if appMode}
-      <Sheet opened={membersOpen} inert={!membersOpen} onBackdropClick={() => { membersOpen = false; nameEditing = false; }} class="app-sheet app-members-sheet pb-safe" role="dialog" aria-modal="true" aria-label={t(dict, 'chat.members')} onkeydown={(e) => trapOverlayTab(e, e.currentTarget as HTMLElement)}>
+      <Sheet opened={membersOpen} inert={!membersOpen} onBackdropClick={closePeopleApp} class="app-sheet app-members-sheet pb-safe" role="dialog" aria-modal="true" aria-labelledby="app-people-title" onkeydown={(e) => trapOverlayTab(e, e.currentTarget as HTMLElement)}>
         <div class="app-sheet__handle"></div>
         <div class="app-room-info">
-          <p class="app-room-info__title">{roomLabel || roomId}</p>
-          <p class="app-room-info__meta">{t(dict, 'chat.chip.online').replace('{n}', String(Math.max(0, serverPresence)))} · {getRoomModeLabel()}</p>
+          <div class="app-sheet-bar">
+            <span class="app-sheet-bar__btn app-sheet-bar__btn--spacer" aria-hidden="true"></span>
+            <h3 id="app-people-title" class="app-sheet-bar__title">{t(dict, 'chat.members')}</h3>
+            <button type="button" class="btn-ghost app-sheet-bar__btn" on:click={closePeopleApp} aria-label={t(dict, 'common.close')}><Icon name="x" size={20} /></button>
+          </div>
+          <div class="app-room-info__room">
+            <span class="app-room-face" style="background: {identiconBackground(roomId)}" aria-hidden="true"></span>
+            <div>
+              <p class="app-room-info__title">{roomLabel || roomId}</p>
+              <p class="app-room-info__meta">{t(dict, 'chat.chip.online').replace('{n}', String(Math.max(0, serverPresence)))} · {getRoomModeLabel()}</p>
+              <p class="app-room-info__meta">{t(dict, 'chat.encryptedFull')}</p>
+            </div>
+          </div>
           <div class="chat-members">
             {@render identityCard()}
-            <ChatMembers {dict} appMode members={memberList} online={onlinePks} verified={verifiedPks} self={mySignerId} ontrust={trustKey} onverify={setVerified} />
+            <ChatMembers {dict} appMode members={memberList} online={onlinePks} verified={verifiedPks} differing={differingPks} self={mySignerId} focus={comparePk} ontrust={trustKey} onverify={setVerified} ondiffer={setDiffering} oninvite={() => { membersOpen = false; openInvite(); }} />
           </div>
         </div>
       </Sheet>
     {/if}
 
     {#if appMode}
-      <Sheet opened={inviteOpen} inert={!inviteOpen} onBackdropClick={() => { inviteOpen = false; }} class="app-sheet pb-safe">
+      <Sheet opened={inviteOpen} inert={!inviteOpen} onBackdropClick={() => { inviteOpen = false; }} class="app-sheet pb-safe" role="dialog" aria-modal="true" aria-label={t(dict, 'chat.invite')} onkeydown={(e) => trapOverlayTab(e, e.currentTarget as HTMLElement)}>
         <div class="app-sheet__handle"></div>
         <div class="app-invite-sheet">
           <RoomInviteCard
             {dict}
             kind={inviteKind}
             {appMode}
-            title={roomId}
+            title={t(dict, 'chat.invite')}
             url={shareUrl}
             password={invitePassword}
             onUnlock={roomLocked ? toggleRoomLock : null}
@@ -7384,31 +7351,30 @@
       {#if rowsDropped}<p class="chat-system">{t(dict, 'chat.rowsDropped')}</p>{/if}
       {#each messages as msg, i (msg.id)}
         {@const spot = thread[i]}
-        {#if !appMode && !timed && spot?.day}
+        {#if !timed && spot?.day}
           <p class="chat-day"><time datetime={new Date(msg.time).toISOString()}>{dayLabel(msg.time, locale, clock)}</time></p>
         {/if}
-        {#if !appMode && spot?.fresh}
+        {#if spot?.fresh}
           <p class="chat-day chat-day--fresh">{t(dict, 'chat.newLine')}</p>
         {/if}
         {#if spot?.hidden}
         {:else if !msg.sender}
           <Notice {dict} {locale} text={msg.text} kind={msg.notice?.kind} people={spot?.notices.flatMap((row) => row.about ?? []) ?? []} warn={Boolean(msg.notice && noticeFlagged(msg.notice, memberList))} shared={(name) => nameShared(name, msg.notice?.who ?? '', identity.name, memberList, onlinePks)} live={entersNow(msg)} oncompare={msg.notice ? () => openPeople(msg.notice?.who) : undefined} />
         {:else if appMode}
-        {@const groupStart = !messages[i - 1]?.sender || messages[i - 1]?.sender !== msg.sender}
-        {@const groupEnd = !messages[i + 1] || messages[i + 1]?.sender !== msg.sender}
+        {@const groupStart = spot?.start ?? true}
+        {@const groupEnd = spot?.end ?? true}
+        {@const state = sendState(msg, link === 'on')}
+        {@const ownFoot = Boolean(msg.file && (msg.pending || msg.failed))}
         {#snippet bubbleAvatar()}
           <div class="chat-avatar" role="img" style="background: {gradientFor(msg.alias, msg.sender)}" title={msg.sender} aria-label={msg.sender}></div>
         {/snippet}
         {#snippet bubbleMeta()}
           <div class="chat-sender-row">
-            {#if !msg.mine && groupStart}
+            {#if named && !msg.mine && groupStart}
               <span class="chat-sender" style="--sender-color: {safeColor(msg.color)}">{msg.sender}</span>
             {/if}
-            {#if msg.once}
-              <span class="chat-once-badge" title={t(dict, 'chat.onceHint')}>{t(dict, 'chat.onceBadge')}</span>
-            {/if}
             {#if msg.keyWarning}
-              <button type="button" class="chat-key-warn" title={t(dict, 'chat.keyNewHint')} on:click={() => { openPeople(msg.pk); headerMenuOpen = false; }}>{t(dict, 'chat.keyNew')}</button>
+              <button type="button" class="badge badge--warn chat-key-warn" class:badge--danger={differingPks.has(msg.pk ?? '')} title={t(dict, 'chat.keyNewHint')} on:click={() => { openPeople(msg.pk); headerMenuOpen = false; }}>{t(dict, differingPks.has(msg.pk ?? '') ? 'chat.verifyMismatchShort' : 'chat.keyNew')}</button>
             {/if}
           </div>
         {/snippet}
@@ -7420,14 +7386,16 @@
           id={`chat-msg-${msg.id}`}
           use:longPress={() => { if (verified) actionMenuFor = msg.id; }}
           use:swipeReply={{ onreply: () => startReply(msg), enabled: verified && !msg.pending }}
+          use:enterRow={{ live: entersNow(msg), mine: msg.mine }}
+          out:eraseRow|global={{ timed: !gate && msg.ttl > 0 && msg.remaining <= 1 }}
           on:contextmenu|preventDefault={() => { if (verified) actionMenuFor = msg.id; }}
         >
           <Message
             type={msg.mine ? 'sent' : 'received'}
             colors={kmsgColors}
-            class={`${msg.mine ? 'chat-kmsg chat-kmsg--mine' : 'chat-kmsg'}${(msg.pending || msg.unacked) && msg.slow ? ' chat-kmsg--pending' : ''}${!msg.mine && !groupEnd ? ' chat-kmsg--gutter' : ''}${msg.preview?.type === 'image' && msg.previewState === 'ready' && !msg.text ? ' chat-kmsg--photo' : ''}`}
+            class={`${msg.mine ? 'chat-kmsg chat-kmsg--mine' : 'chat-kmsg'}${state === 'waiting' ? ' chat-kmsg--pending' : ''}${!msg.mine && !groupEnd ? ' chat-kmsg--gutter' : ''}${msg.preview?.type === 'image' && msg.previewState === 'ready' && !msg.text ? ' chat-kmsg--photo' : ''}`}
             avatar={msg.mine || !groupEnd ? undefined : bubbleAvatar}
-            name={(!msg.mine && groupStart) || msg.once || msg.keyWarning ? bubbleMeta : undefined}
+            name={(named && !msg.mine && groupStart) || msg.keyWarning ? bubbleMeta : undefined}
           >
             {#snippet text()}
               {#if msg.replyTo}
@@ -7435,10 +7403,7 @@
                 <ChatQuote {dict} {appMode} name={quote.name} color={quote.color} text={quote.text} onjump={quote.name ? () => jumpTo(msg.replyTo) : undefined} />
               {/if}
               {#if sealedOnce(msg)}
-                <button type="button" class="chat-once-reveal" on:click={() => revealOnce(msg)}>
-                  <span class="chat-once-reveal__blur" aria-hidden="true">{msg.file?.voice ? t(dict, 'chat.onceBlurVoice') : msg.file ? t(dict, 'chat.onceBlurFile') : t(dict, 'chat.onceBlurText')}</span>
-                  <span class="chat-once-reveal__label">{t(dict, 'chat.onceReveal')}</span>
-                </button>
+                <OnceSeal {dict} {locale} seconds={ONCE_CLEAR_MS / 1000} onopen={() => revealOnce(msg)} />
               {:else}
               {#if msg.file}{@render fileBody(msg)}{/if}
               {#if msg.whiteboard}<BoardInvite {dict} {appMode} onopen={() => openWhiteboardNewTab(msg.whiteboard!)} />{/if}
@@ -7446,14 +7411,14 @@
                 <div class="chat-text chat-md">{@html messageHtml(msg)}</div>
               {/if}
               {#if msg.once && !msg.mine && msg.revealed}
-                <p class="chat-once-note">{t(dict, 'chat.onceBurned')}</p>
+                <OnceClock {dict} seconds={Math.min(ONCE_CLEAR_MS / 1000, msg.remaining || Infinity)} />
               {/if}
               {/if}
               {#if verified}
                 <div class="chat-kmsg-actions">
                   <button
                     type="button"
-                    class="chat-kmsg-actions__btn"
+                    class="btn-secondary btn-sm btn-icon"
                     aria-haspopup="dialog"
                     aria-expanded={actionMenuFor === msg.id}
                     aria-label={t(dict, 'chat.messageActions')}
@@ -7467,21 +7432,11 @@
             {/snippet}
             {#snippet footer()}
               <div class="chat-kmsg-meta">
-                {#if (msg.pending || msg.unacked) && msg.slow}
-                  <span class="chat-kmsg-pending" role="status">
-                    <Icon name="clock" />
-                    {t(dict, 'chat.queued')}
-                  </span>
-                {:else if msg.failed && !msg.file}
-                  <button type="button" class="chat-kmsg-pending chat-kmsg-pending--failed" on:click={() => retryQueued(msg)}>
-                    <Icon name="rotate-ccw-clock" />
-                    {t(dict, 'chat.tryAgain')}
-                  </button>
-                {/if}
                 <ChatReactions {dict} {appMode} items={reactionsOf(msg.id, reactionTick, memberList)} ontoggle={(emoji) => toggleReaction(msg, emoji)} />
-                {#if msg.ttl > 0}
+                {#if msg.ttl > 0 && !(msg.once && !msg.mine && msg.revealed)}
                   <TimeLeft {dict} {locale} remaining={msg.remaining} ttl={msg.ttl} />
                 {/if}
+                <MessageFoot {dict} {locale} state={ownFoot ? 'sent' : state} time={!timed && groupEnd && !ownFoot ? msg.time : undefined} once={Boolean(msg.once && msg.mine)} onretry={() => retryQueued(msg)} />
               </div>
             {/snippet}
           </Message>
@@ -7666,9 +7621,10 @@
     <div class="chat-lightbox__stage" use:zoomPan={{ onDismiss: closeLightbox }}>
       <img src={lightbox.url} alt={lightbox.name} class="chat-lightbox__img" draggable="false" />
     </div>
+    <p class="chat-lightbox__name" aria-hidden="true">{lightbox.name}</p>
     <button
       type="button"
-      class="chat-lightbox__close"
+      class="btn-ghost btn-icon chat-lightbox__close"
       on:click={closeLightbox}
       aria-label={t(dict, 'app.lightbox.close')}
     >
@@ -7676,7 +7632,7 @@
     </button>
     <button
       type="button"
-      class="chat-lightbox__close chat-lightbox__save"
+      class="btn-ghost btn-icon chat-lightbox__close chat-lightbox__save"
       on:click={saveLightboxImage}
       aria-label={t(dict, 'chat.downloadFile')}
     >
@@ -7968,54 +7924,6 @@
     margin-bottom: 2px;
   }
   .chat-sender { font-size: 0.75rem; font-weight: 600; display: block; overflow-wrap: anywhere; }
-  .chat-once-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 1px 0.375rem;
-    border-radius: var(--radius-md);
-    font-size: 0.75rem;
-    font-weight: 600;
-    color: var(--accent-strong);
-    background: var(--accent-weak);
-  }
-  .chat-once-reveal {
-    position: relative;
-    display: block;
-    width: 100%;
-    margin-top: 2px;
-    padding: 0.625rem 0.75rem;
-    border-radius: var(--radius-lg);
-    border: 1px dashed var(--control-line);
-    background: var(--surface-2);
-    text-align: left;
-    overflow: hidden;
-  }
-  .chat-once-reveal__blur {
-    display: block;
-    user-select: none;
-    color: transparent;
-    background: color-mix(in srgb, var(--text) 14%, var(--surface-2));
-    border-radius: var(--radius-md);
-    font-size: 0.875rem;
-    line-height: 1.4;
-    max-height: 3.2em;
-    overflow: hidden;
-  }
-  .chat-once-reveal__label {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.75rem;
-    font-weight: 600;
-    color: var(--accent-strong);
-  }
-  .chat-once-note {
-    margin-top: 0.375rem;
-    font-size: 0.75rem;
-    color: var(--muted);
-  }
   .chat-text {
     font-size: 1rem; line-height: 1.5rem; color: var(--text); overflow-wrap: anywhere;
   }
@@ -8060,24 +7968,5 @@
     margin: 0.5rem var(--chat-pad) 0;
     padding-block: 0.25rem;
     padding-inline-end: 0.25rem;
-  }
-  .chat-kmsg-actions__btn {
-    display: grid;
-    place-items: center;
-    width: 2rem;
-    height: 2rem;
-    border-radius: 6px;
-    color: var(--muted);
-    background: var(--surface);
-    border: 1px solid var(--line-soft);
-    transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
-  }
-  .chat-kmsg-actions__btn:hover,
-  .chat-kmsg-actions__btn:focus-visible {
-    background: var(--surface-2);
-    color: var(--text);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .chat-kmsg-actions__btn { transition: none; }
   }
 </style>

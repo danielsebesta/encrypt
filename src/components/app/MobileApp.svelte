@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { slide } from 'svelte/transition';
   import {
     App,
     Page,
@@ -12,7 +13,6 @@
     BlockTitle,
     List,
     ListItem,
-    ListInput,
     Button,
     Searchbar,
     Sheet,
@@ -35,6 +35,7 @@
   import PassphraseField from '../PassphraseField.svelte';
   import LockIcon from '../ui/LockIcon.svelte';
   import Odometer from '../ui/Odometer.svelte';
+  import Reel from '../ui/Reel.svelte';
   import { glide } from '../ui/glide';
 
   import {
@@ -77,20 +78,20 @@
   import { forgetContacts, listContacts } from '../../lib/contacts';
   import KeysPanel from '../keys/KeysPanel.svelte';
   import { PANIC_FLAG, beginWipeEpoch, clearRoomPasswordHandoffs, endWipeEpoch, isWipeInProgress, renewDeviceMark, watchDeviceWipe, wipeRoomStorage, type WipeStage } from '../../lib/appWipe';
-  import { inviteIntro, inviteText } from '../../lib/inviteText';
+  import { readInvite, type RoomInvite } from '../../lib/inviteLink';
   import { takeRoomKeyFromHash } from '../../lib/roomLinkKey';
-  import { asButton, asFieldError, asMenu, asSlider, asSwitch } from '../../lib/konstaA11y';
+  import { asButton, asMenu, asSlider, asSwitch } from '../../lib/konstaA11y';
   import { identiconBackground } from '../../lib/identicon';
-  import { copyText } from '../../lib/clipboard';
   import { acceptWeakBoard, checkRoomPassword, roomPasswordOk, RETENTION_CHOICES, chatModeTtlSeconds, formatDuration, type ChatMode } from '../../lib/chatRoomSettings';
   import PasswordChecklist, { type PasswordRule } from '../PasswordChecklist.svelte';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
+  import { madePassword, markMade } from '../../lib/madePassword';
   import { genRoomPassphrase } from '../../lib/roomPassphrase';
   import { suggestRoomName } from '../../lib/roomSuggestion';
   import { languages, locales, type Locale } from '../../lib/languages';
   import { t } from '../../lib/t';
   import { plural } from '../../lib/plural';
-  import { refuse } from '../../lib/motion';
+  import { hop, pulse, refuse } from '../../lib/motion';
   import { formatBytes } from '../../lib/transferProgress';
   import { installSheetSwipe } from '../../lib/sheetSwipe';
   import SlideToConfirm from './SlideToConfirm.svelte';
@@ -201,6 +202,7 @@
   let vaultImportFile = $state<File | null>(null);
   let vaultImportError = $state<{ at: 'file' | 'password'; text: string } | null>(null);
   let clearBoardDialogOpen = $state(false);
+  let clearBoardText = $state('');
   let pendingClearBoard = $state<(() => void) | null>(null);
   let actionsRoom = $state<RoomEntry | null>(null);
   let actionTarget = $state<RoomEntry | null>(null);
@@ -224,7 +226,6 @@
   let renameDialogOpen = $state(false);
   let renameValue = $state('');
   let renameInput = $state<HTMLInputElement | null>(null);
-  let newPwInput = $state<HTMLInputElement | null>(null);
   let deleteDialogOpen = $state(false);
   let lpTimer: ReturnType<typeof setTimeout> | undefined;
   let lpFired = false;
@@ -240,6 +241,10 @@
   const newRoomNameError = $derived(newRoomAttempted && !normalizeRoomId(newRoomName));
   const newPwInvalid = $derived(newRoomAttempted && !roomPasswordOk(newRoomPassword.trim(), normalizeRoomId(newRoomName)) && !(newRoomWeakOk && newRoomPassword.trim()));
   const newPwChecks = $derived(checkRoomPassword(newRoomPassword, normalizeRoomId(newRoomName)));
+  const newPwReason = $derived(!newPwInvalid ? '' : t(dict, !newRoomPassword.trim() ? 'common.error.newPassword' : newPwChecks.length ? 'common.passwordWeak' : 'common.passwordTooShort'));
+  const newPwAccepted = $derived(roomPasswordOk(newRoomPassword.trim(), normalizeRoomId(newRoomName)) || (newRoomWeakOk && !!newRoomPassword.trim()));
+  /** A password the app made itself needs no praise, so the meter comes with the first letter someone types. */
+  const newPwMade = $derived(!!madePassword(newRoomPassword));
   const newPwRules = $derived<PasswordRule[]>([
     { ok: newPwChecks.length, label: t(dict, 'common.passwordRuleLength') },
     { ok: newPwChecks.variety, label: t(dict, 'common.passwordRuleVariety') },
@@ -253,19 +258,18 @@
     { ok: vaultExportChecks.variety, label: t(dict, 'common.passwordRuleVariety') },
     { ok: vaultExportChecks.strength, label: t(dict, 'common.passwordRuleStrength') },
   ]);
-  const fieldColors = { errorText: 'app-danger-text', errorBorder: 'border-[var(--app-error)]' };
   let newRoomMode = $state<'live' | 'ttl'>('live');
   let retentionIndex = $state(RETENTION_CHOICES.indexOf(3600));
-  let showNewPw = $state(false);
-  let newPwShownByUser = $state(false);
-  let newPwCopied = $state(false);
-  let newPwCopiedTimer: ReturnType<typeof setTimeout> | undefined;
   const retentionSeconds = $derived(RETENTION_CHOICES[retentionIndex] ?? 3600);
-  const retentionLabel = $derived(t(dict, 'chat.retentionTtl').replace('{time}', formatDuration(retentionSeconds, locale)));
   let joinRoomId = $state('');
   let joinRoomPassword = $state('');
   let joinAttempted = $state(false);
-  const joinIdError = $derived(joinAttempted && !normalizeRoomId(joinRoomId));
+  let joinInvite = $state<RoomInvite | null>(null);
+  let joinElsewhere = $state(false);
+  let joinCard = $state<HTMLElement | null>(null);
+  const joinIdError = $derived(joinAttempted && !joinInvite && !normalizeRoomId(joinRoomId));
+  const joinProblem = $derived(joinElsewhere ? t(dict, 'app.join.elsewhere') : joinIdError ? t(dict, 'app.join.idRequired') : '');
+  const canPaste = typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function';
   let roomEnteredViaPush = $state(false);
   let overlayGuard = $state(false);
   let scroller = $state<HTMLElement | null>(null);
@@ -402,7 +406,8 @@
         sib.inert = true;
       }
     }
-    const target =
+    // These two are read first, and a keyboard would hide half of them.
+    const target = key === 'keys' || key === 'newRoom' ? overlay :
       overlay.querySelector<HTMLElement>('input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])') ??
       overlay.querySelector<HTMLElement>('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])') ??
       overlay;
@@ -481,6 +486,23 @@
     return tab;
   }
 
+  // history.back() lands a moment after it is called. An entry written before that would be the one it steps off.
+  let guardLeaving = false;
+  let entryAfterBack: { entry: HistoryEntry; url: string } | null = null;
+
+  function pushEntry(entry: HistoryEntry, url: string) {
+    if (guardLeaving) entryAfterBack = { entry, url };
+    else window.history.pushState(entry, '', url);
+  }
+
+  function guardHasLeft(): boolean {
+    const next = entryAfterBack;
+    guardLeaving = false;
+    entryAfterBack = null;
+    if (next) window.history.pushState(next.entry, '', next.url);
+    return next !== null;
+  }
+
   function pushOverlayGuard() {
     if (overlayGuard) return;
     overlayGuard = true;
@@ -488,23 +510,25 @@
       activeView === 'hub'
         ? { view: 'hub', tab: activeTab, overlay: true }
         : { view: activeView, roomId: activeRoomId, kind: activeView === 'board' ? 'whiteboard' : 'chat', label: activeRoomLabel, overlay: true };
-    window.history.pushState(markForgotten(entry), '', window.location.href);
+    pushEntry(markForgotten(entry), window.location.href);
   }
 
   function consumeOverlayGuard() {
     if (!overlayGuard) return;
     overlayGuard = false;
+    if (entryAfterBack) {
+      entryAfterBack = null;
+      return;
+    }
+    guardLeaving = true;
     window.history.back();
   }
 
   function pushViewState(view: Record<string, string | boolean>, url: string) {
     const entry = markForgotten(view);
-    if (overlayGuard) {
-      overlayGuard = false;
-      window.history.replaceState(entry, '', url);
-    } else {
-      window.history.pushState(entry, '', url);
-    }
+    if (overlayGuard && !entryAfterBack) window.history.replaceState(entry, '', url);
+    else pushEntry(entry, url);
+    overlayGuard = false;
   }
 
   async function loadRooms() {
@@ -588,6 +612,8 @@
     window.addEventListener('resize', measure);
     return () => { cancelAnimationFrame(raf); window.removeEventListener('resize', measure); };
   });
+  /** The padlock in the title bar shuts only for a room this phone is really inside. */
+  const roomSealed = $derived(roomConn === 'connected' && (activeView === 'board' || roomCallState.ready || roomCallState.joining || roomCallState.active));
   const mountedRoomId = $derived(activeView === 'room' ? activeRoomId : (callRoom?.id ?? ''));
   let roomAway = $state(false);
   $effect(() => {
@@ -721,8 +747,6 @@
     newRoomAttempted = false;
     newRoomWeakOk = false;
     newRoomMode = defaultRoomMode;
-    showNewPw = false;
-    newPwShownByUser = false;
     retentionIndex = RETENTION_CHOICES.indexOf(3600);
     creatingRoom = false;
     if (popGuard) consumeOverlayGuard();
@@ -947,6 +971,8 @@
     joinRoomSheetOpen = false;
     joinRoomId = '';
     joinRoomPassword = '';
+    joinInvite = null;
+    joinElsewhere = false;
     joinAttempted = false;
     joiningRoom = false;
     if (popGuard) consumeOverlayGuard();
@@ -1045,26 +1071,6 @@
     if (pendingActionsHaptic) {
       pendingActionsHaptic = false;
       triggerHaptic('medium');
-    }
-  }
-
-  async function shareRoom() {
-    const url = window.location.href.split('#')[0];
-    const title = activeRoomLabel || activeRoomId;
-    const kind = roomCallState.active ? 'call' : 'chat';
-    if (typeof navigator !== 'undefined' && 'share' in navigator) {
-      try {
-        await navigator.share({ title, text: inviteIntro(dict, kind, true), url });
-        return;
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(inviteText(dict, kind, url, true));
-      showToast(`${t(dict, 'common.shareLink')} – ${t(dict, 'common.copied')}`, 'success');
-    } catch {
-      showToast(t(dict, 'app.error'));
     }
   }
 
@@ -1301,20 +1307,57 @@
     creatingRoom = false;
   }
 
-  function generateNewRoomPassphrase() {
-    newRoomPassword = genRoomPassphrase();
-    showNewPw = true;
-    newPwShownByUser = false;
-    triggerHaptic('light');
+  // The rules refuse a password that contains the room name, and a name can happen to be one of its words.
+  function makeRoomPassword(): string {
+    const id = normalizeRoomId(newRoomName);
+    let phrase = genRoomPassphrase();
+    for (let tries = 0; tries < 20 && !roomPasswordOk(phrase, id); tries++) phrase = genRoomPassphrase();
+    return markMade(phrase);
   }
 
-  async function copyNewRoomPassphrase() {
-    if (!newRoomPassword) return;
-    newPwCopied = await copyText(newRoomPassword);
-    if (newPwCopied) triggerHaptic('light');
-    clearTimeout(newPwCopiedTimer);
-    newPwCopiedTimer = setTimeout(() => { newPwCopied = false; }, 1500);
+  $effect(() => {
+    if (!newPwMade || roomPasswordOk(newRoomPassword, normalizeRoomId(newRoomName))) return;
+    const next = makeRoomPassword();
+    if (roomPasswordOk(next, normalizeRoomId(newRoomName))) newRoomPassword = next;
+  });
+
+  const ROLL_MS = 280;
+  let nameRolling = $state(false);
+  let nameRollTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function rollRoomName(change: boolean) {
+    if (change) {
+      newRoomName = suggestRoomName();
+      triggerHaptic('light');
+    }
+    clearTimeout(nameRollTimer);
+    faceKey = normalizeRoomId(newRoomName);
+    if (prefersReducedMotion()) return;
+    nameRolling = true;
+    nameRollTimer = setTimeout(() => { nameRolling = false; }, ROLL_MS);
   }
+
+  /** The picture follows every letter, but it jumps only once the hand rests. */
+  let faceKey = $state('');
+  $effect(() => {
+    const seed = newRoomSheetOpen ? normalizeRoomId(newRoomName) : joinInvite?.roomId ?? normalizeRoomId(joinRoomId);
+    const timer = setTimeout(() => { faceKey = seed; }, 180);
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
+    if (!newRoomSheetOpen) return;
+    const timer = setTimeout(() => rollRoomName(false), 240);
+    return () => clearTimeout(timer);
+  });
+
+  function goneAt(seconds: number): string {
+    const now = Date.now();
+    const time = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', second: seconds < 60 ? '2-digit' : undefined });
+    return t(dict, seconds === 86400 ? 'chat.start.exampleDay' : 'chat.start.example').replace('{from}', time.format(now)).replace('{to}', time.format(now + seconds * 1000));
+  }
+
+  const slideMs = () => (prefersReducedMotion() ? 0 : 180);
 
   // Existing entries keep their label, pin and any passkey-wrapped secret —
   // only touched (optionally renamed); fresh ones are stored without secret.
@@ -1491,10 +1534,49 @@
     if (!rememberPasswords) rememberToggleKey++;
   }
 
+  /** Takes a link out of the field at once, so the part after # is never on the screen. Returns whether there was one. */
+  function takeInvite(text: string): boolean {
+    const found = readInvite(text, window.location.host);
+    joinElsewhere = found === 'elsewhere';
+    if (!found) return false;
+    if (found === 'elsewhere') {
+      joinRoomId = text.replace(/#.*/s, '').trim();
+      triggerHaptic('warning');
+      return true;
+    }
+    joinInvite = found;
+    joinRoomId = '';
+    joinRoomPassword = '';
+    joinAttempted = false;
+    triggerHaptic('success');
+    void tick().then(() => {
+      pulse(platform === 'ios' ? joinCard : joinCard?.querySelector('.app-sheet-field'));
+      document.querySelector<HTMLElement>(found.password ? '.app-sheet-field__clear' : '#app-join-pw')?.focus({ preventScroll: true });
+    });
+    return true;
+  }
+
+  async function pasteInvite() {
+    const field = document.querySelector<HTMLInputElement>('#app-join-id');
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!joinRoomSheetOpen || locked) return;
+      if (text && !takeInvite(text)) joinRoomId = text.slice(0, 64);
+    } catch {}
+    if (!joinInvite) field?.focus();
+  }
+
+  function dropInvite() {
+    joinInvite = null;
+    void tick().then(() => document.querySelector<HTMLElement>('#app-join-id')?.focus());
+  }
+
   let joiningRoom = false;
   function handleJoinRoom() {
     if (joiningRoom || locked) return;
-    const id = normalizeRoomId(joinRoomId);
+    const invite = joinInvite;
+    const kind = invite?.kind ?? 'chat';
+    const id = invite?.roomId ?? (joinElsewhere ? '' : normalizeRoomId(joinRoomId));
     joinAttempted = true;
     if (!id) {
       triggerHaptic('warning');
@@ -1503,16 +1585,22 @@
     }
     triggerHaptic('medium');
     joiningRoom = true;
+    if (invite?.password) {
+      closeJoinRoomSheet(false);
+      forgottenRooms.delete(`${kind}:${id}`);
+      void openLinkedRoom(kind, id, invite.password);
+      return;
+    }
     if (joinRoomPassword) {
       try {
         sessionStorage.removeItem('chat-room-config');
-        handOffPassword('chat', id, joinRoomPassword);
+        handOffPassword(kind, id, joinRoomPassword);
       } catch {}
-    } else dropPasswordFromLink('chat', id);
+    } else dropPasswordFromLink(kind, id);
     closeJoinRoomSheet(false);
-    forgottenRooms.delete(`chat:${id}`);
-    persistRoom('chat', id, id);
-    enterRoom(id, 'chat', labelForRoom(id, id, 'chat'), false);
+    forgottenRooms.delete(`${kind}:${id}`);
+    persistRoom(kind, id, id);
+    enterRoom(id, kind, labelForRoom(id, id, kind), false);
     joiningRoom = false;
   }
 
@@ -2218,6 +2306,7 @@
         skipNextPop = false;
         return;
       }
+      if (guardHasLeft()) return;
       overlayGuard = false;
       dismissOverlays();
       const state = e.state as { view?: ViewState; roomId?: string; kind?: string; label?: string; tab?: TabId; overlay?: boolean } | null;
@@ -2363,13 +2452,9 @@
   </ListItem>
 {/snippet}
 
-{#snippet newNameLabel()}<label for="app-new-name">{t(dict, 'app.new.name')}</label>{/snippet}
-{#snippet newPwLabel()}<label for="app-new-pw">{t(dict, 'app.new.password')}</label>{/snippet}
-{#snippet joinIdLabel()}<label for="app-join-id">{t(dict, 'app.join.id')}</label>{/snippet}
-{#snippet joinPwLabel()}<label for="app-join-pw">{t(dict, 'app.join.password')}</label>{/snippet}
-{#snippet newNameError()}<span id="app-new-name-error">{t(dict, 'chat.roomNameRequired')}</span>{/snippet}
-{#snippet joinIdErrorText()}<span id="app-join-id-error">{t(dict, 'app.join.idRequired')}</span>{/snippet}
-{#snippet newPwError()}<span id="app-new-pw-error">{t(dict, newPwChecks.length ? 'app.new.passwordWeak' : 'app.new.passwordShort')}</span>{/snippet}
+{#snippet roomFace(seed: string, icon: IconName, hopping = false)}
+  <span class="app-room-face" class:app-room-face--empty={!seed} style={seed ? `background: ${identiconBackground(seed)}` : undefined} use:hop={hopping ? faceKey : ''} aria-hidden="true">{#if !seed}<AppIcons name={icon} size={20} />{/if}</span>
+{/snippet}
 
 {#snippet toastDismiss()}
   <button type="button" class="app-toast__close" tabindex={toastOpen ? 0 : -1} onclick={() => (toastOpen = false)} aria-label={t(dict, 'app.close')}>
@@ -2399,9 +2484,9 @@
       {/if}
     </div>
   {:else}
-    <div class="app-sheet-headline-row">
-      <h3 id={id} class="app-sheet-headline">{title}</h3>
-      <button type="button" class="app-sheet-headline__close" onclick={onClose} aria-label={t(dict, confirm ? 'app.cancel' : 'app.sheet.close')}>
+    <div class="app-sheet-bar">
+      <h3 id={id} class="app-sheet-bar__title">{title}</h3>
+      <button type="button" class="app-sheet-bar__btn" onclick={onClose} aria-label={t(dict, confirm ? 'app.cancel' : 'app.sheet.close')}>
         <AppIcons name="close" size={20} />
       </button>
     </div>
@@ -2507,25 +2592,23 @@
   <Navbar
     class="app-room-bar {platform === 'material' ? 'app-bar ' : ''}{activeView === 'room' && roomAway ? 'chat-away ' : ''}z-40"
     role="banner"
-    centerTitle={true}
+    centerTitle={platform === 'ios'}
     titleClass="app-room-title"
   >
     {#snippet left()}
       <NavbarBackLink component="button" type="button" {@attach asButton} text={backLabel} showText={false} iconOnly onClick={leaveRoom} aria-label={`${t(dict, 'common.back')}: ${backLabel}`} />
     {/snippet}
     {#snippet title()}
+      {@const name = activeRoomLabel || activeRoomId}
+      {@const [head, tail] = nameParts(name)}
+      {#if platform === 'material'}{@render roomFace(activeRoomId, 'hash')}{/if}
       <h1 class="app-room-heading">
         {#if activeView === 'room'}
-          <button
-            type="button"
-            class="app-nav-title block truncate w-full text-center"
-            onclick={() => roomInfo?.()}
-            aria-label={`${activeRoomLabel || activeRoomId}, ${t(dict, 'chat.members')}`}
-          >
-            {activeRoomLabel || activeRoomId}
+          <button type="button" class="app-nav-title app-room-name" onclick={() => roomInfo?.()} aria-label={`${name}, ${t(dict, 'chat.members')}`}>
+            <span>{head}</span>{#if tail}<span>{tail}</span>{/if}
           </button>
         {:else}
-          <span class="block truncate w-full text-center">{activeRoomLabel || activeRoomId}</span>
+          <span class="sr-only">{name}</span><span class="app-room-name" aria-hidden="true"><span>{head}</span>{#if tail}<span>{tail}</span>{/if}</span>
         {/if}
       </h1>
     {/snippet}
@@ -2539,35 +2622,30 @@
         >
           {t(dict, 'app.offline')}
         </button>
-      {:else if roomConn === 'connecting' || roomConn === 'loading'}
+      {:else}
         <button
           type="button"
           class="app-conn-status"
+          class:app-conn-status--idle={roomConn === 'connected' && !roomSealed}
           onclick={() => {
             if (roomConn === 'connecting') roomReconnect?.();
           }}
-          aria-label={roomConn === 'connecting'
-            ? `${t(dict, 'chat.connecting')} – ${t(dict, 'app.room.reconnect')}`
-            : t(dict, 'common.working')}
-          disabled={roomConn === 'loading'}
+          aria-label={roomSealed ? t(dict, 'chat.encryptedFull') : roomConn === 'connecting' ? `${t(dict, 'chat.connecting')} – ${t(dict, 'app.room.reconnect')}` : t(dict, 'chat.connecting')}
+          disabled={roomConn !== 'connecting'}
         >
-          <span class="app-spinner" aria-hidden="true"></span>
+          <LockIcon locked={roomSealed} />
+          <span>{t(dict, roomSealed ? 'app.room.encrypted' : 'chat.connecting')}</span>
         </button>
-      {:else}
-        <span class="flex items-center justify-center gap-1 min-w-0 text-[var(--app-label-2)] leading-tight">
-          <AppIcons name="lock" size={10} />
-          <span class="truncate">{t(dict, 'app.room.encrypted')}</span>
-        </span>
       {/if}
     {/snippet}
     {#snippet right()}
-      {#if activeView === 'room'}
+      {#if activeView === 'room' && !roomCallState.active}
         <button
           type="button"
           class="app-nav-btn shrink-0 w-11 h-11 flex items-center justify-center {platform === 'ios' ? 'rounded-full' : 'text-primary rounded-lg'}"
           onclick={() => roomCall?.()}
-          aria-label={roomCallState.active ? t(dict, 'chat.callInProgress') : t(dict, 'chat.callStart')}
-          disabled={!roomCallState.ready && !roomCallState.active}
+          aria-label={t(dict, 'chat.callStart')}
+          disabled={!roomCallState.ready}
           aria-busy={roomCallState.joining}
         >
           {#if roomCallState.joining}<span class="app-spinner" aria-hidden="true"></span>{:else}<AppIcons name="call" size={20} />{/if}
@@ -2660,8 +2738,9 @@
             bind:requestInvite={boardInvite}
             onOverlayChange={onChildOverlay}
             bind:closeOverlay={closeChildOverlay}
-            onClearRequest={(doClear) => {
+            onClearRequest={(doClear, text) => {
               pendingClearBoard = doClear;
+              clearBoardText = text;
               clearBoardDialogOpen = true;
             }}
           />
@@ -2986,7 +3065,6 @@
             onNotice={showToast}
             onConnStatus={(s) => (roomConn = s)}
             bind:requestReconnect={roomReconnect}
-            onShareApp={shareRoom}
             bind:requestCall={roomCall}
             bind:requestHangup={roomHangup}
             bind:requestRoomMenu={roomMenu}
@@ -3006,7 +3084,7 @@
       opened={newRoomSheetOpen}
       inert={!newRoomSheetOpen}
       onBackdropClick={() => closeNewRoomSheet()}
-      class="app-sheet {platform === 'ios' ? '' : 'app-sheet--tall '}pb-[env(safe-area-inset-bottom)]"
+      class="app-sheet app-sheet--form pb-[env(safe-area-inset-bottom)]"
       data-app-overlay="newRoom"
       role="dialog"
       aria-modal="true"
@@ -3021,172 +3099,82 @@
           { label: t(dict, 'app.new.open'), disabled: false, run: handleCreateRoom },
           'app-new-title',
         )}
-        <List strong inset class="m-0! app-form">
-          <ListInput
-            type="text"
-            inputId="app-new-name"
-            label={newNameLabel}
-            placeholder={t(dict, newRoomKind === 'whiteboard' ? 'whiteboard.customRoomIdPlaceholder' : 'chat.customRoomIdPlaceholder')}
-            bind:value={newRoomName}
-            maxlength={64}
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck={false}
-            error={newRoomNameError ? newNameError : undefined}
-            colors={fieldColors}
-            {@attach asFieldError(newRoomNameError ? 'app-new-name-error' : null)}
-            enterkeyhint="next"
-            onkeydown={(e: KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); newPwInput?.focus(); } }}
-          >
-            {#snippet media()}
-              <span class="text-[var(--app-label-3)]"><AppIcons name="hash" size={18} /></span>
-            {/snippet}
-          </ListInput>
-          <ListInput
-            class="app-pass-row"
-            label={newPwLabel}
-            error={newPwInvalid ? newPwError : undefined}
-            colors={fieldColors}
-          >
-            {#snippet media()}
-              <span class="text-[var(--app-label-3)]"><AppIcons name="lock" size={18} /></span>
-            {/snippet}
-            {#snippet input()}
-              <div class="app-passphrase">
+        <div class="app-sheet-fields">
+          <div class="app-sheet-cell">
+            <div class="app-sheet-field" class:app-sheet-field--invalid={newRoomNameError}>
+              {@render roomFace(normalizeRoomId(newRoomName), 'hash', true)}
+              <label for="app-new-name">{t(dict, 'app.new.name')}</label>
+              <span class="app-sheet-field__value" class:app-sheet-field__value--rolling={nameRolling}>
                 <input
-                  bind:this={newPwInput}
-                  id="app-new-pw"
-                  class="app-passphrase__input"
-                  enterkeyhint="go"
-                  type={showNewPw ? 'text' : 'password'}
-                  placeholder={t(dict, 'app.new.passwordPlaceholder')}
-                  bind:value={newRoomPassword}
-                  autocomplete="new-password"
+                  type="text"
+                  id="app-new-name"
+                  placeholder={t(dict, newRoomKind === 'whiteboard' ? 'whiteboard.customRoomIdPlaceholder' : 'chat.customRoomIdPlaceholder')}
+                  bind:value={newRoomName}
+                  maxlength={64}
+                  autocomplete="off"
                   autocapitalize="off"
-                  spellcheck="false"
-                  data-lpignore="true"
-                  data-1p-ignore
-                  data-bwignore="true"
-                  aria-invalid={newPwInvalid ? 'true' : undefined}
-                  aria-describedby={newPwInvalid ? 'app-new-pw-error app-new-pw-rules' : 'app-new-pw-rules'}
-                  oninput={() => {
-                    if (!newPwShownByUser) showNewPw = false;
-                  }}
-                  onkeydown={(e: KeyboardEvent) => { if (e.key === 'Enter') handleCreateRoom(); }}
+                  spellcheck={false}
+                  aria-invalid={newRoomNameError ? 'true' : undefined}
+                  aria-describedby={newRoomNameError ? 'app-new-name-error' : undefined}
+                  enterkeyhint="go"
+                  oninput={() => { nameRolling = false; }}
+                  onkeydown={(e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); void handleCreateRoom(); } }}
                 />
-                <button
-                  type="button"
-                  class="app-passphrase__btn"
-                  aria-label={t(dict, showNewPw ? 'common.hidePassword' : 'common.showPassword')}
-                  aria-pressed={showNewPw}
-                  title={t(dict, showNewPw ? 'common.hidePassword' : 'common.showPassword')}
-                  onclick={() => {
-                    showNewPw = !showNewPw;
-                    newPwShownByUser = showNewPw;
-                  }}
-                >
-                  <AppIcons name={showNewPw ? 'eye-off' : 'eye'} size={18} />
-                </button>
-                <button
-                  type="button"
-                  class="app-passphrase__btn"
-                  disabled={!newRoomPassword}
-                  aria-label={t(dict, newPwCopied ? 'common.copied' : 'common.copy')}
-                  title={t(dict, newPwCopied ? 'common.copied' : 'common.copy')}
-                  onclick={copyNewRoomPassphrase}
-                >
-                  <AppIcons name={newPwCopied ? 'check' : 'copy'} size={18} />
-                </button>
-                <button
-                  type="button"
-                  class="app-passphrase__btn"
-                  aria-label={t(dict, 'common.generatePassphrase')}
-                  title={t(dict, 'common.generatePassphrase')}
-                  onclick={generateNewRoomPassphrase}
-                >
-                  <AppIcons name="dices" size={18} />
-                </button>
+                {#if nameRolling}{#key newRoomName}<span class="app-sheet-field__roll" aria-hidden="true"><Reel text={newRoomName} onmount /></span>{/key}{/if}
+              </span>
+              <button type="button" class="app-sheet-field__btn" aria-label={t(dict, 'chat.start.anotherRoom')} title={t(dict, 'chat.start.anotherRoom')} onclick={() => rollRoomName(true)}>
+                <AppIcons name="dices" size={20} />
+              </button>
+            </div>
+            {#if newRoomNameError}<p id="app-new-name-error" class="field-error">{t(dict, 'chat.roomNameRequired')}</p>{/if}
+          </div>
+          <div class="app-sheet-cell">
+            <div class="app-sheet-field app-pass" class:app-sheet-field--invalid={newPwInvalid}>
+              <span class="app-room-face app-room-face--lock" class:app-room-face--shut={newPwAccepted} aria-hidden="true"><LockIcon locked={newPwAccepted} size={20} /></span>
+              <label for="app-new-pw">{t(dict, 'app.new.password')}</label>
+              <PassphraseField {dict} id="app-new-pw" bind:value={newRoomPassword} describedby={newPwMade ? undefined : 'app-new-pw-rules'} invalid={newPwInvalid} required autocomplete="new-password" generate={makeRoomPassword} onsubmit={() => void handleCreateRoom()} />
+            </div>
+            {#if !newPwMade}
+              <div class="app-pass-rules" transition:slide={{ duration: slideMs() }}>
+                <PasswordChecklist id="app-new-pw-rules" label={t(dict, 'common.passwordRules')} rules={newPwRules} {dict} invalid={newPwInvalid} reason={newPwReason} filled={!!newRoomPassword.trim()} password={newRoomPassword} bind:weakOk={newRoomWeakOk} room />
               </div>
-            {/snippet}
-          </ListInput>
-        </List>
-        <div class="app-pass-rules">
-          <PasswordChecklist id="app-new-pw-rules" label={t(dict, 'common.passwordRules')} rules={newPwRules} {dict} invalid={newPwInvalid} filled={!!newRoomPassword.trim()} password={newRoomPassword} bind:weakOk={newRoomWeakOk} room />
+            {/if}
+          </div>
         </div>
         {#if newRoomKind === 'chat'}
-          <List strong inset class="m-0! app-choices" role="radiogroup" aria-label={t(dict, 'chat.retention')} onkeydown={onNewRoomModeKeys}>
-            <ListItem
-              link
-              chevron={false}
-              linkComponent="button"
-              linkProps={{ type: 'button', role: 'radio', 'aria-checked': newRoomMode === 'live', tabindex: newRoomMode === 'live' ? 0 : -1 }}
-              title={t(dict, 'chat.modeLiveTitle')}
-              text={t(dict, 'chat.modeLiveHint')}
-              onClick={() => pickNewRoomMode('live')}
-            >
-              {#snippet media()}
-                <span class="text-[var(--app-tint)]"><AppIcons name="history" size={20} /></span>
-              {/snippet}
-              {#snippet after()}
-                {#if platform === 'material'}
-                  <span class="app-radio" class:app-radio--on={newRoomMode === 'live'} aria-hidden="true"></span>
-                {:else if newRoomMode === 'live'}
-                  <AppIcons name="check" size={20} class="text-[var(--app-tint)]" />
-                {/if}
-              {/snippet}
-            </ListItem>
-            <ListItem
-              link
-              chevron={false}
-              linkComponent="button"
-              linkProps={{ type: 'button', role: 'radio', 'aria-checked': newRoomMode === 'ttl', tabindex: newRoomMode === 'ttl' ? 0 : -1 }}
-              title={t(dict, 'chat.modeTtlTitle')}
-              text={t(dict, 'chat.modeTtlHint')}
-              onClick={() => pickNewRoomMode('ttl')}
-            >
-              {#snippet media()}
-                <span class="text-[var(--app-tint)]"><AppIcons name="timer" size={20} /></span>
-              {/snippet}
-              {#snippet after()}
-                {#if platform === 'material'}
-                  <span class="app-radio" class:app-radio--on={newRoomMode === 'ttl'} aria-hidden="true"></span>
-                {:else if newRoomMode === 'ttl'}
-                  <AppIcons name="check" size={20} class="text-[var(--app-tint)]" />
-                {/if}
-              {/snippet}
-            </ListItem>
-          </List>
-          {#if newRoomMode === 'ttl'}
-            <List strong inset class="m-0! app-choices">
-              <ListItem>
-                <div class="app-retention">
-                  <div class="flex items-baseline justify-between gap-3">
-                    <label for="app-retention" class="text-[13px] text-[var(--app-label-2)]">{t(dict, 'chat.retention')}</label>
-                    <span class="text-[15px] font-semibold text-[var(--app-label)] tabular-nums">{retentionLabel}</span>
-                  </div>
-                  <Range
-                    min={0}
-                    max={RETENTION_CHOICES.length - 1}
-                    step={1}
-                    bind:value={retentionIndex}
-                    inputId="app-retention"
-                    {@attach asSlider(retentionLabel)}
-                  />
-                  <div class="flex justify-between text-[12px] text-[var(--app-label-2)]" aria-hidden="true">
-                    <span>{formatDuration(RETENTION_CHOICES[0], locale, 'short')}</span>
-                    <span>{formatDuration(RETENTION_CHOICES[RETENTION_CHOICES.length - 1], locale, 'short')}</span>
-                  </div>
-                </div>
-              </ListItem>
+          <div class="app-sheet-modes">
+            <List strong inset class="app-group app-choices m-0!" role="radiogroup" aria-label={t(dict, 'app.new.messages')} onkeydown={onNewRoomModeKeys}>
+              {@render choiceRow(roomModeLabel('live'), newRoomMode === 'live', () => pickNewRoomMode('live'), t(dict, 'chat.modeLiveHint'), newRoomMode === 'live' ? 0 : -1)}
+              {@render choiceRow(roomModeLabel('ttl'), newRoomMode === 'ttl', () => pickNewRoomMode('ttl'), t(dict, 'chat.modeTtlHint'), newRoomMode === 'ttl' ? 0 : -1)}
             </List>
-          {/if}
+            {#if newRoomMode === 'ttl'}
+              <div class="app-retention" transition:slide={{ duration: slideMs() }} onintroend={(e) => e.currentTarget.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })}>
+                <div class="app-retention__row">
+                  <label for="app-retention">{t(dict, 'chat.retention')}</label>
+                  <span class="app-retention__value"><Odometer text={formatDuration(retentionSeconds, locale)} /></span>
+                </div>
+                <Range
+                  min={0}
+                  max={RETENTION_CHOICES.length - 1}
+                  step={1}
+                  bind:value={retentionIndex}
+                  inputId="app-retention"
+                  onInput={() => triggerHaptic('light')}
+                  {@attach asSlider(formatDuration(retentionSeconds, locale))}
+                />
+                <p class="app-retention__note">{goneAt(retentionSeconds)}</p>
+              </div>
+            {/if}
+          </div>
         {/if}
-        {#if platform === 'material'}
+      </div>
+      {#if platform === 'material'}
+        <div class="app-sheet-foot">
           <Button large rounded class="w-full" onClick={handleCreateRoom}>
             {t(dict, 'app.new.open')}
           </Button>
-        {/if}
-      </div>
+        </div>
+      {/if}
     </Sheet>
 
     <Sheet
@@ -3213,7 +3201,7 @@
       opened={joinRoomSheetOpen}
       inert={!joinRoomSheetOpen}
       onBackdropClick={() => closeJoinRoomSheet()}
-      class="app-sheet {platform === 'ios' ? '' : 'app-sheet--tall '}pb-[env(safe-area-inset-bottom)]"
+      class="app-sheet app-sheet--form pb-[env(safe-area-inset-bottom)]"
       data-app-overlay="join"
       role="dialog"
       aria-modal="true"
@@ -3227,48 +3215,64 @@
           disabled: false,
           run: handleJoinRoom,
         }, 'app-join-title')}
-        <List strong inset class="m-0! app-form">
-          <ListInput
-            type="text"
-            inputId="app-join-id"
-            label={joinIdLabel}
-            placeholder={t(dict, 'app.join.idPlaceholder')}
-            bind:value={joinRoomId}
-            error={joinIdError ? joinIdErrorText : undefined}
-            colors={fieldColors}
-            {@attach asFieldError(joinIdError ? 'app-join-id-error' : null)}
-            autocapitalize="none"
-            autocorrect="off"
-            spellcheck={false}
-            enterkeyhint="next"
-            onkeydown={(e: KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); document.querySelector<HTMLInputElement>('.app-join-pw input')?.focus(); } }}
-          >
-            {#snippet media()}
-              <span class="text-[var(--app-label-3)]"><AppIcons name="hash" size={18} /></span>
-            {/snippet}
-          </ListInput>
-          <ListInput
-            class="app-join-pw"
-            type="password"
-            inputId="app-join-pw"
-            label={joinPwLabel}
-            placeholder={t(dict, 'app.join.passwordPlaceholder')}
-            bind:value={joinRoomPassword}
-            autocomplete="current-password"
-            enterkeyhint="go"
-            onkeydown={(e: KeyboardEvent) => { if (e.key === 'Enter') handleJoinRoom(); }}
-          >
-            {#snippet media()}
-              <span class="text-[var(--app-label-3)]"><AppIcons name="lock" size={18} /></span>
-            {/snippet}
-          </ListInput>
-        </List>
-        {#if platform === 'material'}
+        <div class="app-sheet-fields" bind:this={joinCard}>
+          <div class="app-sheet-cell">
+            {#if joinInvite}
+              <div class="app-sheet-field">
+                {@render roomFace(joinInvite.roomId, 'hash', true)}
+                <span class="app-sheet-field__label" role="status">{t(dict, joinInvite.kind === 'whiteboard' ? 'nav.whiteboard' : 'nav.chat')}{#if joinInvite.password}, {t(dict, 'app.join.withPassword')}{/if}</span>
+                <span class="app-sheet-field__value app-room-name"><span>{nameParts(joinInvite.roomId)[0]}</span><span>{nameParts(joinInvite.roomId)[1]}</span></span>
+                <button type="button" class="app-sheet-field__btn app-sheet-field__clear" onclick={dropInvite} aria-label={t(dict, 'app.join.other')} title={t(dict, 'app.join.other')}>
+                  <AppIcons name="close" size={20} />
+                </button>
+              </div>
+            {:else}
+              <div class="app-sheet-field" class:app-sheet-field--invalid={!!joinProblem}>
+                {@render roomFace(joinElsewhere ? '' : normalizeRoomId(joinRoomId), 'join', true)}
+                <label for="app-join-id">{t(dict, 'app.join.id')}</label>
+                <span class="app-sheet-field__value">
+                  <input
+                    type="text"
+                    id="app-join-id"
+                    placeholder={t(dict, 'app.join.idPlaceholder')}
+                    bind:value={joinRoomId}
+                    autocomplete="off"
+                    autocapitalize="none"
+                    autocorrect="off"
+                    spellcheck={false}
+                    aria-invalid={joinProblem ? 'true' : undefined}
+                    aria-describedby={joinProblem ? 'app-join-id-error' : undefined}
+                    enterkeyhint="next"
+                    onpaste={(e) => { if (takeInvite(e.clipboardData?.getData('text') ?? '')) e.preventDefault(); }}
+                    oninput={(e) => { takeInvite(e.currentTarget.value); }}
+                    onkeydown={(e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); document.querySelector<HTMLElement>('#app-join-pw')?.focus(); } }}
+                  />
+                </span>
+                {#if canPaste && !joinRoomId}
+                  <button type="button" class="app-sheet-field__paste" onclick={() => void pasteInvite()}>{t(dict, 'app.join.paste')}</button>
+                {/if}
+              </div>
+              {#if joinProblem}<p id="app-join-id-error" class="field-error" role={joinElsewhere ? 'alert' : undefined}>{joinProblem}</p>{/if}
+            {/if}
+          </div>
+          {#if !joinInvite?.password}
+            <div class="app-sheet-cell" transition:slide={{ duration: slideMs() }}>
+              <div class="app-sheet-field app-pass app-pass--enter">
+                <span class="app-room-face app-room-face--lock" aria-hidden="true"><LockIcon locked size={20} /></span>
+                <label for="app-join-pw">{t(dict, 'app.join.password')} <span class="label__optional">{t(dict, 'common.optional')}</span></label>
+                <PassphraseField {dict} mode="enter" id="app-join-pw" bind:value={joinRoomPassword} autocomplete="current-password" onsubmit={handleJoinRoom} />
+              </div>
+            </div>
+          {/if}
+        </div>
+      </div>
+      {#if platform === 'material'}
+        <div class="app-sheet-foot">
           <Button large rounded class="w-full" onClick={handleJoinRoom}>
             {t(dict, 'app.join.connect')}
           </Button>
-        {/if}
-      </div>
+        </div>
+      {/if}
     </Sheet>
 
     <Sheet
@@ -3472,9 +3476,9 @@
       {/snippet}
     </Dialog>
 
-    <Dialog class={dialogStack(t(dict, 'app.cancel'), t(dict, 'whiteboard.delete'))} opened={clearBoardDialogOpen} inert={!clearBoardDialogOpen} onBackdropClick={() => { clearBoardDialogOpen = false; consumeOverlayGuard(); }} data-app-overlay="clearBoard" data-restore="#wb-menu-trigger" role="alertdialog" aria-modal="true" aria-labelledby="app-clear-board-title" tabindex="-1">
-      {#snippet title()}<span id="app-clear-board-title">{t(dict, 'whiteboard.delete')}</span>{/snippet}
-      {t(dict, 'whiteboard.clearConfirm')}
+    <Dialog class={dialogStack(t(dict, 'app.cancel'), t(dict, 'whiteboard.clear.confirm'))} opened={clearBoardDialogOpen} inert={!clearBoardDialogOpen} onBackdropClick={() => { clearBoardDialogOpen = false; consumeOverlayGuard(); }} data-app-overlay="clearBoard" data-restore="#wb-menu-trigger" role="alertdialog" aria-modal="true" aria-labelledby="app-clear-board-title" aria-describedby="app-clear-board-text" tabindex="-1">
+      {#snippet title()}<span id="app-clear-board-title">{t(dict, 'whiteboard.clear.title')}</span>{/snippet}
+      <span id="app-clear-board-text">{clearBoardText}</span>
       {#snippet buttons()}
         <DialogButton class="app-dialog-cancel" onClick={() => { clearBoardDialogOpen = false; consumeOverlayGuard(); }}>{t(dict, 'app.cancel')}</DialogButton>
         <DialogButton
@@ -3487,7 +3491,7 @@
           }}
           class="app-dialog-destructive"
         >
-          {t(dict, 'whiteboard.delete')}
+          {t(dict, 'whiteboard.clear.confirm')}
         </DialogButton>
       {/snippet}
     </Dialog>

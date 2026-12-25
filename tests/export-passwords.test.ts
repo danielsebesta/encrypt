@@ -90,17 +90,6 @@ test('the board link that asks for the password never carries one from the addre
   }
 });
 
-test('sharing a room from the app never adds a password from the address bar', async () => {
-  const room = 'https://x.test/app?room=team&kind=chat';
-  const shared: string[] = [];
-  const scope = {
-    window: { location: new URL(withRoomKey(room, 'secret')) }, navigator: { share: async ({ url }: { url: string }) => { shared.push(url); } },
-    activeRoomLabel: 'team', activeRoomId: 'team', roomCallState: { active: false }, inviteIntro: () => '', dict: {},
-  };
-  await functions('app/MobileApp.svelte', ['shareRoom'], scope).shareRoom();
-  assert.deepEqual(shared, [room]);
-});
-
 test('a board key pasted into an open tab leaves the address bar and is asked about unless the open board is known to be the right one', () => {
   const paste = (state: Record<string, unknown>, content = false) => withAddress(withRoomKey('https://x.test/whiteboard/team', 'from link'), (address) => {
     const notices: string[] = [];

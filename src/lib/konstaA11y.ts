@@ -23,17 +23,3 @@ export function asSlider(valueText: string): Attachment<HTMLElement> {
     node.querySelector('input[type="range"]')?.setAttribute('aria-valuetext', valueText);
   };
 }
-
-export function asFieldError(errorId: string | null): Attachment<HTMLElement> {
-  return (node) => {
-    const input = node.querySelector('input, textarea');
-    if (!input) return;
-    if (errorId) {
-      input.setAttribute('aria-invalid', 'true');
-      input.setAttribute('aria-describedby', errorId);
-    } else {
-      input.removeAttribute('aria-invalid');
-      input.removeAttribute('aria-describedby');
-    }
-  };
-}

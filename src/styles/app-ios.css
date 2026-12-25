@@ -65,7 +65,6 @@
     .app-toast > div,
     .menu,
     .msg-actions__menu,
-    .chat-profile__pop,
     .save-room,
     .app-update-banner,
     .app-call-return,
@@ -80,7 +79,7 @@
     -webkit-backdrop-filter: var(--app-glass-blur);
     backdrop-filter: var(--app-glass-blur);
 }
-:root[data-app-platform="ios"] :is(.k-popover > .k-glass, .k-dialog, .k-actions .k-actions-group, .k-sheet.app-sheet:not(.app-sheet--tall), .app-toast > div, .menu, .msg-actions__menu, .chat-profile__pop, .save-room, .app-update-banner) {
+:root[data-app-platform="ios"] :is(.k-popover > .k-glass, .k-dialog, .k-actions .k-actions-group, .k-sheet.app-sheet:not(.app-sheet--tall), .app-toast > div, .menu, .msg-actions__menu, .save-room, .app-update-banner) {
     background-color: var(--app-glass-fill-strong);
 }
 @media (forced-colors: active) {
@@ -105,7 +104,7 @@
     backdrop-filter: none;
 }
 @media (forced-colors: active) {
-    :root[data-app-platform="ios"] :is(.k-navbar .k-glass, .app-main-tabbar .k-toolbar-pane, .k-popover > .k-glass, .k-dialog, .k-actions .k-actions-group, .k-sheet.app-sheet:not(.app-sheet--tall), .k-sheet.app-sheet--tall, .app-toast > div, .menu, .msg-actions__menu, .chat-profile__pop, .save-room, .app-update-banner, .app-call-return, .chat-jump-latest, .call-mini, .call__bar) {
+    :root[data-app-platform="ios"] :is(.k-navbar .k-glass, .app-main-tabbar .k-toolbar-pane, .k-popover > .k-glass, .k-dialog, .k-actions .k-actions-group, .k-sheet.app-sheet:not(.app-sheet--tall), .k-sheet.app-sheet--tall, .app-toast > div, .menu, .msg-actions__menu, .save-room, .app-update-banner, .app-call-return, .chat-jump-latest, .call-mini, .call__bar) {
         background: Canvas;
         border: 1px solid CanvasText;
         -webkit-backdrop-filter: none;
@@ -242,7 +241,8 @@
     padding-inline: 2px;
 }
 
-:root[data-app-platform="ios"] {
+/* On :root the inset of the notch is still 0; Konsta sets it on its own root. */
+:root[data-app-platform="ios"] .k-app {
     --app-room-bar-h: calc(max(6px, var(--k-safe-area-top, 0px)) + 2.75rem);
 }
 :root[data-app-platform="ios"] .k-navbar.app-room-bar:has(+ .app-room-wrapper) {
@@ -337,7 +337,8 @@
 :root[data-app-platform="ios"] .attach-badge { color: var(--app-on-tint); }
 :root[data-app-platform="ios"] .attach-badge--file { background: var(--app-tint); }
 :root[data-app-platform="ios"] .attach-badge--board { background: var(--app-tint-strong); }
-:root[data-app-platform="ios"] .attach-badge--once { background: var(--app-warn); }
+:root[data-app-platform="ios"] .attach-badge--once { background: var(--app-fill); color: var(--app-label); }
+:root[data-app-platform="ios"] [aria-checked="true"] .attach-badge--once { background: var(--app-tint); color: var(--app-on-tint); }
 :root[data-app-platform="ios"] .attach-badge--schedule { background: var(--app-fill); color: var(--app-label); }
 
 :root[data-app-platform="ios"] {
@@ -418,6 +419,10 @@
     .input::placeholder {
         color: var(--app-label-3);
     }
+    .input.input:focus {
+        border: none;
+        box-shadow: none;
+    }
     .input:focus-visible {
         outline: 1.5px solid var(--app-tint);
         outline-offset: 0;
@@ -443,7 +448,11 @@
         outline: 1.5px solid var(--app-tint);
         box-shadow: none;
     }
-    .passphrase:has([aria-invalid="true"]) {
+    .input[aria-invalid="true"]:focus-visible {
+        outline-color: var(--app-error);
+    }
+    .passphrase:has(.input[aria-invalid="true"]),
+    .passphrase:has(.input[aria-invalid="true"]:focus) {
         outline: 1.5px solid var(--app-error);
         box-shadow: none;
     }
@@ -511,7 +520,6 @@
 
     .menu,
     .msg-actions__menu,
-    .chat-profile__pop,
     .save-room {
         border-radius: var(--ios-shape-xl);
     }
@@ -536,22 +544,6 @@
             color: var(--app-label);
         }
     }
-    .chat-header {
-        background: transparent;
-        border-bottom: none;
-        position: relative;
-        isolation: isolate;
-        z-index: 40;
-    }
-    .chat-header::before {
-        content: '';
-        position: absolute;
-        inset: 0;
-        z-index: -1;
-        background: var(--app-bg);
-        box-shadow: none;
-    }
-    .chat-share-banner,
     .chat-call-banner {
         background: var(--app-surface);
         border-bottom: 1px solid var(--app-outline);
@@ -636,9 +628,6 @@
         gap: 6px;
     }
     .chat-kmsg--mine .chat-text,
-    .chat-kmsg--mine .chat-file__name,
-    .chat-kmsg--mine .chat-once-note,
-    .chat-kmsg--mine .chat-preview-code,
     .chat-kmsg--mine .chat-sender,
     .chat-kmsg--mine .chat-timer__ring,
     .chat-kmsg--mine .chat-timer__num,
@@ -658,10 +647,6 @@
             background: color-mix(in srgb, var(--app-on-bubble-mine) 18%, transparent);
             color: var(--app-on-bubble-mine) !important;
         }
-    }
-    .chat-kmsg--mine .chat-once-badge {
-        background: color-mix(in srgb, var(--app-on-bubble-mine) 18%, transparent);
-        color: var(--app-on-bubble-mine) !important;
     }
     .chat-text {
         color: var(--app-on-bubble);
@@ -692,30 +677,6 @@
     .chat-kmsg--mine .chat-sender::before {
         display: none;
     }
-    .chat-mode-badge {
-        border: none;
-        border-radius: var(--app-shape-full);
-        background: var(--app-tint-container);
-        color: var(--app-on-tint-container);
-        font-size: var(--app-type-caption);
-        font-weight: 600;
-        min-height: 24px;
-    }
-    .chat-mode-badge--soft {
-        background: var(--app-fill);
-        color: var(--app-label-2);
-    }
-    .chat-call-accept {
-        background: var(--app-tint);
-        color: var(--app-on-tint);
-        border-radius: var(--app-shape-full);
-        font-weight: 600;
-    }
-    .chat-call-decline {
-        background: var(--app-fill);
-        color: var(--app-label);
-        border-radius: var(--app-shape-full);
-    }
     .chat-key-warn {
         background: var(--app-warn-weak);
         color: var(--app-on-warn-weak);
@@ -728,34 +689,6 @@
         background: var(--app-error);
         color: var(--app-on-error);
     }
-    .chat-file {
-        background: var(--app-fill);
-        border: none;
-        border-radius: var(--ios-shape-lg);
-        color: var(--app-tint);
-    }
-    .app-room-wrapper .chat-file__name {
-        font-size: var(--app-type-footnote);
-    }
-    .chat-kmsg--mine .chat-file {
-        background: color-mix(in srgb, var(--app-on-bubble-mine) 12%, transparent);
-        color: var(--app-on-bubble-mine);
-    }
-    @media (hover: hover) {
-        .chat-file__dl:hover {
-            background: var(--app-fill-2);
-        }
-    }
-    .chat-whiteboard-card {
-        border: none;
-        background: var(--app-fill);
-        border-radius: var(--ios-shape-lg);
-    }
-    .chat-whiteboard-card__icon {
-        background: var(--app-tint-container);
-        color: var(--app-on-tint-container);
-        border-radius: var(--ios-shape-sm);
-    }
     .chat-whiteboard-card__btn {
         border: none;
         border-radius: var(--app-shape-full);
@@ -765,28 +698,6 @@
     .chat-whiteboard-card__btn--primary {
         background: var(--app-tint);
         color: var(--app-on-tint);
-    }
-    .chat-preview-text {
-        border-color: var(--app-separator);
-        border-radius: var(--ios-shape-lg);
-    }
-    .chat-preview-expand {
-        background: var(--app-fill);
-        color: var(--app-tint);
-        border-top-color: var(--app-separator);
-    }
-    .chat-once-reveal {
-        border: 1px dashed var(--app-outline);
-        border-radius: var(--ios-shape-lg);
-        background: var(--app-fill);
-    }
-    .chat-once-reveal__label {
-        color: var(--app-tint);
-    }
-    .chat-once-badge {
-        background: var(--app-tint-container);
-        color: var(--app-on-tint-container);
-        border-radius: var(--app-shape-full);
     }
     .chat-schedule-item {
         background: var(--app-fill);
@@ -800,35 +711,9 @@
     .chat-schedule-list {
         background: var(--app-bg);
     }
-    .chat-wrong-password,
     .chat-file-error {
         background: var(--app-error-weak);
         color: var(--app-error);
-    }
-    .chat-upload-progress .status {
-        border-radius: var(--ios-shape-md);
-    }
-    .chat-thread--drop {
-        outline-color: var(--app-tint);
-    }
-    .chat-status {
-        background: transparent;
-        border: 1.5px solid color-mix(in srgb, var(--app-tint) 28%, transparent);
-        border-top-color: var(--app-tint);
-        animation: app-spin var(--duration-spin) linear infinite;
-        will-change: transform;
-        backface-visibility: hidden;
-    }
-    .chat-status--connected {
-        border: 0;
-        background: var(--app-tint);
-        box-shadow: none;
-        animation: none;
-        will-change: auto;
-    }
-    .chat-loader {
-        border-color: color-mix(in srgb, var(--app-tint) 25%, transparent);
-        border-top-color: var(--app-tint);
     }
 
     .wb-pill {
@@ -858,6 +743,37 @@
     .wb-pill > .glide-thumb {
         border-radius: var(--app-shape-full);
     }
+    .wb-colors > .glide-thumb {
+        border: 0;
+        background: none;
+    }
+    .wb-colors > .glide-thumb::before {
+        content: '';
+        position: absolute;
+        inset: 50% auto auto 50%;
+        width: 32px;
+        height: 32px;
+        translate: -50% -50%;
+        border: 2px solid var(--app-tint);
+        border-radius: 50%;
+    }
+    .wb-color[aria-pressed="true"]::before {
+        scale: 1;
+    }
+    .wb-color[aria-pressed="true"]::after {
+        content: '';
+        position: absolute;
+        width: 5px;
+        height: 10px;
+        margin-top: -2px;
+        border: solid var(--app-bg);
+        border-width: 0 2px 2px 0;
+        rotate: 45deg;
+    }
+    .wb-seg > .glide-thumb {
+        border-color: transparent;
+        border-radius: var(--app-shape-full);
+    }
     .wb-notice {
         background: var(--app-surface);
     }
@@ -880,10 +796,6 @@
     }
     .wb-btn[aria-pressed="true"] {
         color: var(--app-tint);
-    }
-    .wb-share-banner {
-        background: var(--app-surface);
-        border-bottom: 1px solid var(--app-separator);
     }
     .wb-chat {
         background: var(--app-surface) !important;
@@ -914,7 +826,7 @@
         box-shadow: none;
     }
 
-    input[type="range"]::-webkit-slider-runnable-track {
+    input[type="range"]:not(.k-range input)::-webkit-slider-runnable-track {
         background: var(--app-fill-2);
     }
     input[type="range"]::-webkit-slider-thumb {
@@ -987,7 +899,7 @@
     outline: 2px solid var(--app-tint);
     outline-offset: 2px;
 }
-:root[data-app-platform="ios"] .chat-input .chat-attach-btn--active {
+:root[data-app-platform="ios"] .chat-input .chat-attach-btn--active:not([aria-expanded="true"]) {
     background: var(--app-tint);
     color: var(--app-on-tint);
     box-shadow: none;
@@ -1112,36 +1024,9 @@
 
 :root[data-app-platform="ios"] .chat-typing { color: var(--app-label-2); font-size: var(--app-type-footnote); }
 
-:root[data-app-platform="ios"] .chat-once-reveal {
-    border-radius: var(--ios-shape-lg);
-    background: var(--app-fill);
-}
-:root[data-app-platform="ios"] .chat-kmsg--mine .chat-once-reveal {
-    background: color-mix(in srgb, var(--app-on-bubble-mine) 14%, transparent);
-}
-:root[data-app-platform="ios"] .chat-once-reveal__label {
-    color: var(--app-tint);
-    font-weight: 600;
-}
 
-:root[data-app-platform="ios"] .chat-preview-text {
-    background: color-mix(in srgb, var(--app-on-bubble) 7%, transparent);
-    border-radius: var(--ios-shape-lg);
-}
-:root[data-app-platform="ios"] .chat-kmsg--mine .chat-preview-text {
-    background: color-mix(in srgb, var(--app-on-bubble-mine) 14%, transparent);
-}
-:root[data-app-platform="ios"] .chat-kmsg--mine .chat-file__size,
-:root[data-app-platform="ios"] .chat-kmsg--mine .chat-whiteboard-card__meta,
-:root[data-app-platform="ios"] .chat-kmsg--mine .chat-preview-expand,
-:root[data-app-platform="ios"] .chat-kmsg--mine .chat-once-note {
-    color: color-mix(in srgb, var(--app-on-bubble-mine) 75%, transparent);
-}
-:root[data-app-platform="ios"] .chat-kmsg--mine .chat-whiteboard-card {
-    background: color-mix(in srgb, var(--app-on-bubble-mine) 14%, transparent);
-}
-:root[data-app-platform="ios"] .chat-kmsg--mine .chat-whiteboard-card__title {
-    color: var(--app-on-bubble-mine);
+:root[data-app-platform="ios"] .chat-preview-expand {
+    color: inherit;
 }
 :root[data-app-platform="ios"] .chat-kmsg--mine .chat-whiteboard-card__btn--primary {
     background: var(--app-on-bubble-mine);
@@ -1386,10 +1271,10 @@
 :root[data-app-platform="ios"] .k-sheet.app-sheet:not(.app-sheet--tall)[class*="-translate-y-full"] {
     translate: 0 calc(-100% - 0.5rem - env(safe-area-inset-bottom, 0px));
 }
-:root[data-app-platform="ios"] .k-sheet.app-sheet:not(.app-sheet--tall) .app-sheet-bar {
+:root[data-app-platform="ios"] .k-sheet.app-sheet:not(.app-sheet--tall) :is(.app-sheet-bar, .invite-card__head) {
     background: transparent;
 }
-:root[data-app-platform="ios"] .app-sheet-bar__btn {
+:root[data-app-platform="ios"] :is(.app-sheet-bar__btn, .invite-card__head .app-icon-btn) {
     background: var(--app-glass-fill);
     box-shadow: var(--app-glass-rim);
     -webkit-backdrop-filter: var(--app-glass-blur);
@@ -1398,11 +1283,96 @@
 :root[data-app-platform="ios"] .app-sheet-bar__btn--confirm:not(:disabled) {
     background: var(--app-tint);
     color: var(--app-on-tint);
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+:root[data-app-platform="ios"] .k-navbar.app-room-bar .app-room-title > div {
+    font-size: var(--app-type-footnote);
+    font-weight: 400;
+    line-height: 1rem;
+    opacity: 1;
+    color: var(--app-label-2);
+}
+:root[data-app-platform="ios"] .app-sheet-fields {
+    overflow: hidden;
+    border-radius: var(--ios-shape-xl);
+    background: var(--app-surface);
+}
+:root[data-app-platform="ios"][data-app-scheme="dark"] .app-sheet-fields {
+    background: var(--app-surface-2);
+}
+:root[data-app-platform="ios"] .app-sheet-cell + .app-sheet-cell {
+    border-top: 0.5px solid var(--app-separator);
+}
+:root[data-app-platform="ios"] .app-sheet-field:has(:is(input, textarea):focus) {
+    border-radius: var(--ios-shape-xl);
+    box-shadow: inset 0 0 0 1.5px var(--app-tint);
+}
+:root[data-app-platform="ios"] .app-sheet-fields .app-sheet-field.app-sheet-field--invalid {
+    border-radius: var(--ios-shape-xl);
+    box-shadow: inset 0 0 0 1.5px var(--app-error);
+}
+:root[data-app-platform="ios"] .app-sheet-cell > .field-error {
+    padding: 8px 16px 12px;
+    color: var(--app-on-error-weak);
+}
+:root[data-app-platform="ios"][data-app-scheme="dark"] .app-sheet-cell > .field-error {
+    color: color-mix(in srgb, var(--app-on-error-weak) 80%, var(--app-label));
+}
+:root[data-app-platform="ios"] .app-pass-rules {
+    padding: 0 16px 12px;
+}
+:root[data-app-platform="ios"] .app-sheet-modes:has(> .app-retention) > .k-list {
+    border-end-start-radius: 0 !important;
+    border-end-end-radius: 0 !important;
+}
+:root[data-app-platform="ios"] .app-retention {
+    border-top: 0.5px solid var(--app-separator);
+    border-radius: 0 0 var(--ios-shape-xl) var(--ios-shape-xl);
+    background: var(--app-surface);
+}
+:root[data-app-platform="ios"][data-app-scheme="dark"] .app-retention {
+    background: var(--app-surface-2);
+}
+:root[data-app-platform="ios"] .app-emoji-sheet .ep__search {
+    height: 44px;
+    border-radius: var(--app-shape-full);
+}
+:root[data-app-platform="ios"] .app-emoji-sheet .ep__tabs {
+    padding-bottom: 12px;
+}
+:root[data-app-platform="ios"] .chat-lightbox .chat-lightbox__close {
+    left: 16px;
+    width: 44px;
+    height: 44px;
+    background: var(--app-fill);
+}
+:root[data-app-platform="ios"] .chat-lightbox .chat-lightbox__save {
+    left: auto;
+    right: 16px;
+}
+:root[data-app-platform="ios"] .chat-lightbox__name {
+    inset-inline: 72px;
+    line-height: 44px;
+    font-weight: 600;
+    text-align: center;
+}
+:root[data-app-platform="ios"] .wb-bar--start {
+    left: 16px;
+}
+:root[data-app-platform="ios"] .wb-bar--end {
+    right: 16px;
+}
+@media (min-width: 360px) {
+    :root[data-app-platform="ios"] .wb-dock-wrap {
+        inset-inline: 16px;
+    }
 }
 :root[data-app-platform="ios"] .app-sheet-bar__btn--confirm:disabled {
     color: var(--app-label-3);
 }
-:root[data-app-platform="ios"] .k-sheet.app-sheet:not(.app-sheet--tall) .app-sheet-bar__btn:not(.app-sheet-bar__btn--confirm:enabled) {
+:root[data-app-platform="ios"] .k-sheet.app-sheet:not(.app-sheet--tall) :is(.app-sheet-bar__btn:not(.app-sheet-bar__btn--confirm:enabled), .invite-card__head .app-icon-btn) {
     background: var(--app-fill);
     box-shadow: none;
     -webkit-backdrop-filter: none;
@@ -1422,13 +1392,13 @@
     box-shadow: none;
 }
 
-:root[data-app-platform="ios"] .board-people :is(.board-people__me, .chat-members__list),
+:root[data-app-platform="ios"] .app-room-info :is(.chat-me, .board-people__me, .chat-members__list),
 :root[data-app-platform="ios"] .board-files--app :is(.board-files__list, .board-files__file) {
     border-color: transparent;
     border-radius: var(--ios-shape-lg);
     background: var(--app-surface);
 }
-:root[data-app-platform="ios"][data-app-scheme="dark"] .board-people :is(.board-people__me, .chat-members__list),
+:root[data-app-platform="ios"][data-app-scheme="dark"] .app-room-info :is(.chat-me, .board-people__me, .chat-members__list),
 :root[data-app-platform="ios"][data-app-scheme="dark"] .board-files--app :is(.board-files__list, .board-files__file) {
     background: var(--app-fill);
 }

@@ -1448,11 +1448,9 @@ test('an unopened view-once message cannot be copied and its text is not in the 
   await copyMessageText({ ...msg, mine: true });
   assert.equal(copied.length, 2);
   assert.match(component, /\{#if sheetMsg\.text && !sealedOnce\(sheetMsg\)\}/);
-  const veils = [...component.matchAll(/<span class="chat-once-reveal__blur"[^>]*>(.*)<\/span>/g)];
-  assert.equal(veils.length, 1);
-  assert.match(component, /<OnceSeal \{dict\} \{locale\} seconds=\{ONCE_CLEAR_MS \/ 1000\} onopen=\{\(\) => revealOnce\(msg\)\} \/>/, 'the seal on the site is not given the message');
+  assert.doesNotMatch(component, /chat-once-reveal/);
+  assert.equal(component.match(/<OnceSeal \{dict\} \{locale\} seconds=\{ONCE_CLEAR_MS \/ 1000\} onopen=\{\(\) => revealOnce\(msg\)\} \/>/g)?.length, 2, 'neither seal, on the site or in the app, is given the message');
   assert.match(component, /text=\{sealedOnce\(msg\) \? '' : msg\.text\}/, 'and neither is its menu');
-  for (const veil of veils) assert.doesNotMatch(veil[1], /msg\.text/);
 });
 
 function uploader() {
