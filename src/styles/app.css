@@ -2504,7 +2504,7 @@ html[data-app-platform] ::selection {
     background: var(--app-tint-container);
     color: var(--app-on-tint-container);
 }
-.room-gate--app :is(.room-gate__detail, .hint, .room-gate__room) {
+.room-gate--app :is(.room-gate__detail, .hint) {
     color: var(--app-label-2);
 }
 .room-gate--app .btn-secondary {
