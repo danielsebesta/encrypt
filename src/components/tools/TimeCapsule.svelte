@@ -635,13 +635,13 @@
               copyLabel={t(dict, 'tools.timeCapsule.copyLink')}
               note={t(dict, 'tools.timeCapsule.linkHint')}
             />
+            <Disclosure title={t(dict, 'tools.timeCapsule.raw')}>
+              <ToolResult {dict} id="tc-output" label={t(dict, 'tools.timeCapsule.ciphertext')} text={ciphertext} class="output--scroll" />
+            </Disclosure>
             <div class="tool-foot">
               {@render calendar(sealedAt)}
               <button type="button" class="btn-ghost btn-sm" on:click={again}><Icon name="plus" />{t(dict, 'tools.timeCapsule.again')}</button>
               {#if calendarNote}<p class="hint tool-foot__note swap-in" role="status">{t(dict, 'tools.timeCapsule.calendar.note')}</p>{/if}
-              <Disclosure title={t(dict, 'tools.timeCapsule.raw')} class="tool-foot__raw">
-                <ToolResult {dict} id="tc-output" label={t(dict, 'tools.timeCapsule.ciphertext')} text={ciphertext} class="output--scroll" />
-              </Disclosure>
             </div>
           {/if}
         {/snippet}

@@ -4,6 +4,7 @@
   import Disclosure from '../ui/Disclosure.svelte';
   import Button from '../ui/Button.svelte';
   import Field from '../ui/Field.svelte';
+  import LockIcon from '../ui/LockIcon.svelte';
   import Settle from '../ui/Settle.svelte';
   import Tabs from '../ui/Tabs.svelte';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
@@ -39,6 +40,7 @@
 
   const SAMPLE_BYTES = 32;
   const SAMPLE_BUBBLES = 3;
+  const LOCK_MS = 140;
 
   let mode: 'encrypt' | 'decrypt' = 'encrypt';
   let panelEl: HTMLElement;
@@ -67,6 +69,7 @@
   let opened = '';
   let openedLang: CoverLang | null = null;
   let openedTitle: HTMLElement;
+  let shut = true;
 
   $: secretError = attempted && !secret ? t(dict, 'common.error.message') : secretTooLong;
   $: passwordError = !attempted ? '' : !password ? t(dict, 'common.error.newPassword') : !weakOk && !passwordLongEnough(password) ? t(dict, 'common.passwordTooShort') : '';
@@ -182,6 +185,7 @@
       return;
     }
     await run(async () => {
+      shut = true;
       if (openLang === 'auto') {
         const found = await decryptFromChatAuto(cover, openPassword, undefined, coverLang);
         openedLang = found.lang;
@@ -194,6 +198,7 @@
       await tick();
       openedTitle?.focus({ preventScroll: true });
       openedTitle?.scrollIntoView({ block: 'nearest' });
+      setTimeout(() => { shut = false; }, LOCK_MS);
     }, reveal);
   }
 
@@ -300,7 +305,7 @@
             {@render failure()}
           {:else}
             <CoverStream text={chat} label={t(dict, 'tools.chatCipher.coverText')} />
-            <TwoStepCopy {dict} shown link={chat} {password} firstLabel={t(dict, 'tools.chatCipher.copyChat')} doneNote={t(dict, 'tools.chatCipher.copiedBoth')} />
+            <TwoStepCopy {dict} shown link={chat} {password} firstLabel={t(dict, 'tools.chatCipher.copyChat')} firstDoneLabel={t(dict, 'tools.chatCipher.chatCopied')} doneNote={t(dict, 'tools.chatCipher.copiedBoth')} />
             <div class="tool-foot">
               <button type="button" class="btn-ghost btn-sm" on:click={seeItTurnBack}><Icon name="undo-2" />{t(dict, 'tools.chatCipher.seeBack')}</button>
               <button type="button" class="btn-ghost btn-sm" on:click={hideAnother}><Icon name="plus" />{t(dict, 'tools.chatCipher.again')}</button>
@@ -310,7 +315,7 @@
       </Steps>
     {:else if opened}
       <div class="grid gap-1">
-        <h2 class="wizard__title" tabindex="-1" bind:this={openedTitle}>{t(dict, 'tools.chatCipher.opened.title')}</h2>
+        <h2 class="wizard__title" tabindex="-1" bind:this={openedTitle}><span class="wizard__seal"><LockIcon locked={shut} size={20} /></span>{t(dict, 'tools.chatCipher.opened.title')}</h2>
         {#if openedLang}<p class="wizard__sub">{t(dict, 'tools.chatCipher.coverLang')}: {languages[openedLang].name}</p>{/if}
       </div>
       <ToolResult {dict} id="chat-cipher-out" label={t(dict, 'tools.chatCipher.inputText')} text={opened}>
@@ -328,7 +333,7 @@
             <textarea {...control} bind:value={cover} placeholder={t(dict, 'tools.chatCipher.decryptPlaceholder')} class="input" spellcheck="false" autocomplete="off" autocapitalize="off" disabled={busy}></textarea>
           {/snippet}
         </Field>
-        <Field id="chat-cipher-open-password" label={t(dict, 'tools.chatCipher.password')} error={openPasswordError} required>
+        <Field id="chat-cipher-open-password" label={t(dict, 'tools.chatCipher.password')} hint={t(dict, 'tools.chatCipher.passwordHint')} error={openPasswordError} required>
           {#snippet children(control)}
             <PassphraseField {dict} mode="enter" id={control.id} bind:value={openPassword} describedby={control['aria-describedby']} invalid={!!openPasswordError} required disabled={busy} autocomplete="current-password" />
           {/snippet}

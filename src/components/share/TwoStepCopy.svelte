@@ -14,6 +14,7 @@
     password: string;
     appMode?: boolean;
     firstLabel?: string;
+    firstDoneLabel?: string;
     /** What stands under the buttons before anything is copied. */
     startNote?: string;
     doneNote?: string;
@@ -23,7 +24,7 @@
     oncopied?: () => void;
   }
 
-  let { dict, link = '', first, password, appMode = false, firstLabel = '', startNote = '', doneNote = '', shown = false, oncopied }: Props = $props();
+  let { dict, link = '', first, password, appMode = false, firstLabel = '', firstDoneLabel = '', startNote = '', doneNote = '', shown = false, oncopied }: Props = $props();
 
   let linkDone = $state(false);
   let passwordDone = $state(false);
@@ -59,7 +60,7 @@
   }
 
   const onPassword = $derived(firstDone && !passwordDone);
-  const firstText = $derived(first?.text || firstLabel || t(dict, linkDone ? 'common.send.step1Done' : 'common.send.step1'));
+  const firstText = $derived(first?.text || (linkDone ? firstDoneLabel : firstLabel) || t(dict, linkDone ? 'common.send.step1Done' : 'common.send.step1'));
   const secondText = $derived(t(dict, passwordDone ? 'common.send.step2Done' : 'common.send.step2'));
   const note = $derived(firstDone && passwordDone ? doneNote || t(dict, 'common.send.done') : firstDone ? t(dict, 'common.send.next') : startNote);
 </script>

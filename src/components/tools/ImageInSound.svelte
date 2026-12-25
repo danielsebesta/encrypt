@@ -383,8 +383,8 @@
         {:else}
           <div class="sound-result" use:dropFiles={{ page: true }}>
             <div class="flex flex-col gap-1">
-              <h2 class="wizard__title" id="sound-made" tabindex="-1">{t(dict, 'tools.imageInSound.made.title')}</h2>
-              <p class="wizard__sub" role="status">{t(dict, making || stuck === 'encode' ? 'tools.imageInSound.making' : 'tools.imageInSound.made.sub')}</p>
+              <h2 class="wizard__title" id="sound-made" tabindex="-1">{t(dict, making || stuck === 'encode' ? 'tools.imageInSound.wait.title' : 'tools.imageInSound.made.title')}</h2>
+              <p class="wizard__sub" role="status">{t(dict, making ? 'tools.imageInSound.making' : stuck === 'encode' ? 'tools.imageInSound.wait.sub' : 'tools.imageInSound.made.sub')}</p>
             </div>
             {#key photo}
               <SoundPlayer bind:this={madePlayer} {dict} tones={madeTones} src={soundUrl} seconds={(551 * FRAME) / RATE} span={(SIDE * FRAME) / RATE} {rows} {photo} {done} facts={soundSize ? `WAV ${formatBytes(soundSize)}` : ''} />
