@@ -26,11 +26,13 @@
     sealFrom?: string;
     /** The last letter of the link has settled. */
     onsealed?: () => void;
+    /** The link is on the clipboard, with the password in it or without. */
+    oncopied?: () => void;
     appMode?: boolean;
     startQr?: boolean;
   }
 
-  let { dict, id, one, plain, password = '', separate = $bindable(false), copyLabel, note = '', intro, sealFrom = '', onsealed, appMode = false, startQr = false }: Props = $props();
+  let { dict, id, one, plain, password = '', separate = $bindable(false), copyLabel, note = '', intro, sealFrom = '', onsealed, oncopied, appMode = false, startQr = false }: Props = $props();
 
   // Bytes a code holds with 57 modules at level M, and with 113 at level L. Anything finer is hard to read from a screen.
   const QR_EASY = 213;
@@ -88,6 +90,7 @@
     clearTimeout(copyTimer);
     copied = true;
     copyTimer = setTimeout(() => { copied = false; }, 1500);
+    oncopied?.();
   }
 
   async function share() {
@@ -127,7 +130,7 @@
   {/if}
 
   {#if twoSteps}
-    <TwoStepCopy {dict} {appMode} link={withWords} {password} startNote={t(dict, 'common.send.separateNote')} />
+    <TwoStepCopy {dict} {appMode} link={withWords} {password} startNote={t(dict, 'common.send.separateNote')} {oncopied} />
   {:else}
     <div class:handoff__main={compact}>
       <button type="button" class={appMode ? 'app-sheet-btn w-full' : 'btn btn-block'} data-handoff-copy disabled={!url} onclick={copy}>

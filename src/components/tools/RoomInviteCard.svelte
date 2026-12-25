@@ -15,6 +15,8 @@
   /** Set while the room is locked: nobody could use the link, so unlocking comes first. */
   export let onUnlock: (() => void) | null = null;
   export let kind: InviteKind = 'chat';
+  /** Called each time the link has really been copied, with the password in it or without. */
+  export let oncopied: (() => void) | undefined = undefined;
 </script>
 
 <div class="invite-card" class:invite-card--app={appMode}>
@@ -45,6 +47,7 @@
       {startQr}
       note={t(dict, password ? 'common.invite.anyone' : 'chat.inviteNoPassword')}
       intro={(passwordFollows) => inviteIntro(dict, kind, passwordFollows)}
+      {oncopied}
     />
   {/if}
 </div>

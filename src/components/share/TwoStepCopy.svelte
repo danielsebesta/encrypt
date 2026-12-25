@@ -17,9 +17,11 @@
     doneNote?: string;
     /** Shows the password from the start instead of waiting for the eye. */
     shown?: boolean;
+    /** The link is on the clipboard. Not called for the password. */
+    oncopied?: () => void;
   }
 
-  let { dict, link, password, appMode = false, firstLabel = '', startNote = '', doneNote = '', shown = false }: Props = $props();
+  let { dict, link, password, appMode = false, firstLabel = '', startNote = '', doneNote = '', shown = false, oncopied }: Props = $props();
 
   const DOTS = '•'.repeat(16);
 
@@ -40,6 +42,7 @@
     linkDone = true;
     haptic('light');
     passwordButton?.focus();
+    oncopied?.();
   }
 
   async function copyPassword() {
