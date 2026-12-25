@@ -1114,7 +1114,7 @@
     {locale}
     {appMode}
     urls={{ one: shareUrlOne, plain: plainUrl, short: shortUrl, full: fullUrl }}
-    password={resultPass}
+    password={resultRecipients.length ? '' : resultPass}
     recipients={resultRecipients}
     bind:separate={sendSeparately}
     {sealFrom}
