@@ -1879,10 +1879,12 @@
     letter-spacing: 0.15px;
     color: var(--app-label);
 }
+:root[data-app-platform="material"] .room-gate__title,
 :root[data-app-platform="material"] :is(.chat-center, .wb-center) .text-base.font-bold {
     font: var(--md-type-title-large);
     letter-spacing: 0;
 }
+:root[data-app-platform="material"] .room-gate--app .btn-secondary,
 :root[data-app-platform="material"] :is(.chat-center, .wb-center) .btn {
     min-height: 48px;
 }

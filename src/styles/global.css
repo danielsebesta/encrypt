@@ -1167,6 +1167,187 @@ html.dark {
         @apply text-current;
     }
 
+    .my-rooms {
+        @apply grid gap-4 border-t border-line-soft pt-5;
+    }
+
+    .my-rooms__head {
+        @apply flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1;
+    }
+
+    .my-rooms__where {
+        @apply m-0 text-xs text-muted;
+    }
+
+    /* Not clipped, so that the menu of a row can hang over the edge. */
+    .my-rooms__list {
+        @apply m-0 list-none rounded-lg border border-line p-0;
+    }
+
+    .my-rooms__list > li:first-child > .person {
+        @apply rounded-t-lg;
+    }
+
+    .my-rooms__list > li:last-child > .person {
+        @apply rounded-b-lg;
+    }
+
+    .my-rooms__row {
+        @apply gap-2 pr-2 pl-4;
+    }
+
+    .my-rooms__row:has([aria-expanded="true"]) {
+        z-index: 1;
+    }
+
+    .my-rooms__row .person__text > * {
+        @apply block;
+    }
+
+    .my-rooms__facts::first-letter {
+        text-transform: uppercase;
+    }
+
+    .my-rooms__pin {
+        @apply mr-1.5 inline-flex align-[-0.15em] text-accent-strong;
+    }
+
+    .my-rooms__go {
+        @apply shrink-0 text-muted max-sm:hidden;
+        transition: transform var(--duration-spring) var(--ease-spring), color var(--tint-out) var(--ease-out);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .my-rooms__row:hover .my-rooms__go {
+            @apply text-text;
+            transform: translateX(3px);
+        }
+    }
+
+    .my-rooms__rename {
+        @apply grid gap-3 p-4;
+    }
+
+    .my-rooms__list > li + li > .my-rooms__rename {
+        @apply border-t border-line-soft;
+    }
+
+    .my-rooms__vault {
+        @apply flex flex-col gap-3 text-sm text-muted sm:flex-row sm:items-center sm:justify-between;
+    }
+
+    .my-rooms__vault > p {
+        @apply m-0 flex items-start gap-2;
+    }
+
+    .my-rooms__vault .icon {
+        @apply mt-0.5 shrink-0;
+    }
+
+    .my-rooms__search {
+        @apply relative;
+    }
+
+    .my-rooms__search > .icon {
+        @apply pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted;
+    }
+
+    .my-rooms__search > .input {
+        padding-left: 2.25rem;
+    }
+
+    .my-rooms__search ::-webkit-search-cancel-button {
+        appearance: none;
+        width: 1rem;
+        height: 1rem;
+        margin: 0 0 0 0.5rem;
+        background: var(--muted);
+        clip-path: polygon(20% 9%, 50% 39%, 80% 9%, 91% 20%, 61% 50%, 91% 80%, 80% 91%, 50% 61%, 20% 91%, 9% 80%, 39% 50%, 9% 20%);
+        cursor: pointer;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .my-rooms__search ::-webkit-search-cancel-button:hover {
+            background: var(--text);
+        }
+    }
+
+    .save-room__row {
+        @apply rounded-lg border border-line pr-4 pl-4;
+    }
+
+    .save-room .modal__icon {
+        @apply border border-accent-line bg-accent-weak text-accent-strong;
+    }
+
+    /* What stands outside a room: one card for the password, the steps of opening, a locked or a full room. */
+    .room-gate__card {
+        @apply grid w-full gap-5 rounded-lg border border-line bg-surface p-4 sm:p-6;
+        max-width: 24rem;
+    }
+
+    .room-gate__head {
+        @apply flex min-w-0 items-center gap-3;
+    }
+
+    .room-gate__room {
+        @apply m-0 min-w-0 font-mono text-sm text-muted;
+        overflow-wrap: anywhere;
+    }
+
+    .room-gate__tile {
+        transition: color var(--duration-base) var(--ease-out), border-color var(--duration-base) var(--ease-out), background-color var(--duration-base) var(--ease-out);
+    }
+
+    .room-gate__says {
+        @apply grid gap-1;
+    }
+
+    /* A room that opens at once shows only its lock. The words wait for the ones that take longer. */
+    .room-gate__steps {
+        min-height: 5.25rem;
+        animation: room-gate-late var(--duration-base) var(--ease-out) var(--duration-slow) both;
+    }
+
+    @keyframes room-gate-late {
+        from {
+            opacity: 0;
+        }
+    }
+
+    .room-gate__title {
+        @apply m-0 text-2xl font-semibold text-text;
+        letter-spacing: -0.02em;
+        text-wrap: balance;
+    }
+
+    .room-gate__detail {
+        @apply m-0 text-base text-muted;
+        text-wrap: pretty;
+    }
+
+    .room-gate__form,
+    .room-gate__acts,
+    .room-gate__else {
+        @apply grid gap-3;
+    }
+
+    .room-gate__form {
+        @apply gap-5;
+    }
+
+    .room-gate__else {
+        @apply border-t border-line-soft pt-4;
+    }
+
+    .room-gate :is(.room-gate__acts, .room-gate__else) > .btn-link {
+        justify-self: start;
+    }
+
+    .room-gate__answer:empty {
+        margin-top: -0.75rem;
+    }
+
     /* True, short, and quiet: when it ends, how often it opens, when it unlocks. */
     .facts {
         @apply m-0 flex list-none flex-wrap items-center gap-x-4 gap-y-1 p-0 text-sm text-muted;

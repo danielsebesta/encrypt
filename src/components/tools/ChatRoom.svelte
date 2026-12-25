@@ -3,7 +3,7 @@
   import Reel from '../ui/Reel.svelte';
   import { hop, pixelReveal, pulse } from '../../lib/motion';
   import { haptic } from '../../lib/haptics';
-  import { Button, Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Progressbar, Sheet } from 'konsta/svelte';
+  import { Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Progressbar, Sheet } from 'konsta/svelte';
   import {
     CLOCK_SKEW_MS, PREVIEW_MEMORY, PreviewBudget, ROW_MEMORY, SEND_PREVIEW_REQUESTS, MESSAGE_MAX_AGE_MS, LIVE_SYNC_BURNS, LIVE_SYNC_MESSAGES, PREVIEW_BACKLOG, AnswerQueue, BurnedIds, ConnectionClients, JoinChallenge, LiveSyncInbox, LiveSyncScheduler, RelayBudget, type AnswerLane,
     autoPreviewAllowed, claimedClient, isContent, liveExpiry, messageTime, messageTtl, planSyncBatches, previewTransferBytes, previewableImage, relayedContentOk, rowCost,
@@ -71,10 +71,10 @@
   import Modal from '../Modal.svelte';
   import ProgressPulse from '../ProgressPulse.svelte';
   import SaveRoomButton from './SaveRoomButton.svelte';
-  import RoomGate, { type GateState } from './RoomGate.svelte';
+  import RoomGate, { growFrom, type GateState } from './RoomGate.svelte';
+  import EmptyRoom from './EmptyRoom.svelte';
   import RoomInviteCard from './RoomInviteCard.svelte';
   import { inviteText } from '../../lib/inviteText';
-  import CopyButton from '../CopyButton.svelte';
   import { takeRoomKeyFromHash, withRoomKey } from '../../lib/roomLinkKey';
   import { normalizeChatMode, chatModeTtlSeconds, chatModeKeepsHistory, formatDuration, parseBurnSuffix, roomPasswordOk, configStamp, roomLookup, type ChatMode } from '../../lib/chatRoomSettings';
   import { parseMarkdown, plainSnippet, revealSpoilers } from '../../lib/chatMarkdown';
@@ -433,14 +433,14 @@
   function reportConn() {
     const st = netOffline
       ? 'offline'
-      : connected || needsPassword
+      : connected || needsPassword || (gate && gate !== 'opening')
         ? 'connected'
         : (cryptoKey && !checkingRoom && !(verifying && !everVerified))
           ? 'connecting'
           : 'loading';
     if (st !== lastConnStatus) { lastConnStatus = st; onConnStatus?.(st); }
   }
-  $: if (connected !== undefined || netOffline !== undefined || cryptoKey || needsPassword || checkingRoom || verifying || everVerified) reportConn();
+  $: if (connected !== undefined || netOffline !== undefined || cryptoKey || needsPassword || checkingRoom || verifying || everVerified || gate) reportConn();
   requestReconnect = () => {
     try { ws?.reconnect(); } catch {}
   };
@@ -506,7 +506,6 @@
     return { name, color, alias: al, nick, initials: getInitials(name), key };
   }
   let messages: Message[] = [];
-  $: youAre = t(dict, 'chat.empty.you').split('{name}');
   $: threadEmpty = !messages.some((m) => m.sender);
   let inputText = '';
   let connected = false;
@@ -693,8 +692,25 @@
     : roomMissing ? 'missing'
     : checkingRoom ? 'opening'
     : needsPassword ? 'password'
-    : verifying && !everVerified ? 'opening'
+    : !everVerified || askingAgain ? 'opening'
     : null;
+  let askingAgain = false;
+  $: if (askingAgain && (lockedOut || roomFull || joinedRoom)) askingAgain = false;
+  const DOOR_MS = 300;
+  let atDoor = true;
+  let doorTimer: ReturnType<typeof setTimeout> | undefined;
+  $: if (gate) atDoor = true;
+  else if (atDoor && !doorTimer) doorTimer = setTimeout(stepInside, prefersReducedMotion() ? 0 : DOOR_MS);
+  function stepInside() {
+    doorTimer = undefined;
+    if (gate || destroyed) return;
+    const card = appMode ? undefined : document.querySelector('.room-gate__card')?.getBoundingClientRect();
+    atDoor = false;
+    void settled().then(() => {
+      growFrom(messagesEl?.closest('.chat-container'), card);
+      scrollToBottom(true);
+    });
+  }
   const members = new Map<string, Member>();
   let memberList: Member[] = [];
   let mySignerId = '';
@@ -1281,6 +1297,7 @@
     if (!force && !stickToBottom) return;
     stickToBottom = true;
     belowCount = 0;
+    if (!messages.some((m) => m.sender)) return;
     pinning = true;
     void settled().then(() => {
       if (messagesEl && pinning) messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -2863,6 +2880,15 @@
     if (!passwordInput.trim()) { passwordError = t(dict, 'chat.errorEnterPassword'); return; }
     vouchForPassword('chat', roomId);
     await enterWithPassword(passwordInput.trim());
+  }
+
+  async function submitAtDoor() {
+    if (roomMissing) {
+      const typed = passwordInput;
+      retryPasswordEntry();
+      passwordInput = typed;
+    }
+    await submitPassword();
   }
 
   function retryPasswordEntry() {
@@ -6810,19 +6836,22 @@
 <svelte:window on:paste={handlePaste} on:pointerdown|capture={(e) => { closeCallSettingsOnOutside(e); closeProfileOnOutside(e); closeHeaderMenuOnOutside(e); closeMenusOnOutside(e); onEmojiOutside(e); }} on:keydown={(e) => { closeCallSettingsOnEscape(e); closeProfileOnEscape(e); closeHeaderMenuOnEscape(e); closeMembersOnEscape(e); }} />
 
 <div class="chat-container" class:chat-away={blurWhenAway && blurred} inert={Boolean(lightbox)}>
-  {#if gate}
+  {#if gate || atDoor}
     <RoomGate
       {dict}
       kind="chat"
-      room={roomId}
-      state={gate}
+      room={dropped ? '' : roomLabel || roomId}
+      state={gate ?? 'entered'}
       {appMode}
       bind:password={passwordInput}
       error={passwordError}
-      note={checkingRoom ? '' : serverPresence > 1 ? t(dict, 'chat.verifyingPassword') : t(dict, 'chat.verifyingAlone')}
-      onsubmit={submitPassword}
-      onpasskey={appMode && onSavedPassword && savedPasswordReady ? () => void usePasskeyPassword(true) : undefined}
-      onretry={gate === 'missing' ? retryPasswordEntry : retryRoom}
+      step={pendingSecret || cryptoKey ? 'knock' : passwordInput ? 'key' : ''}
+      {connected}
+      people={serverPresence > 1}
+      link={invitePassword && shareUrl ? withRoomKey(shareUrl, invitePassword) : shareUrl}
+      onsubmit={submitAtDoor}
+      onpasskey={appMode && onSavedPassword && savedPasswordReady ? async () => { await usePasskeyPassword(true); } : undefined}
+      onretry={gate === 'missing' ? retryPasswordEntry : () => { askingAgain = everVerified; retryRoom(); }}
       onleave={() => onExitApp?.()}
     />
 
@@ -7255,29 +7284,22 @@
         <div class="chat-messages-shell">
         <div class="chat-messages" bind:this={messagesEl} on:scroll={updateStickToBottom} on:wheel={cancelPin} on:touchstart|passive={cancelPin} use:revealSpoilers role="log" aria-live="polite" aria-label={t(dict, 'chat.messagesLabel')} tabindex="0">
       {#if threadEmpty && historyReady}
-        <div class="empty chat-empty">
-          <span class="chat-avatar chat-empty__avatar" use:hop={aliasKey(alias)} style="background: {aliasGradient(alias, identity.name)}" aria-hidden="true"></span>
-          <p class="empty__title">{youAre[0]}<Reel text={identity.name} />{youAre[1] ?? ''}</p>
-          <p class="text-text">{t(dict, serverPresence > 1 ? 'chat.empty.together' : 'chat.empty.alone')}</p>
-          <div class="chat-empty__actions">
-            {#if serverPresence <= 1}
-              {#if appMode}
-                <Button rounded class="app-hit-btn px-5 w-auto! whitespace-nowrap" onClick={openInvite}><span class="app-btn-label"><Icon name="users" />{t(dict, 'chat.invite')}</span></Button>
-              {:else}
-                {#if !roomLocked}<CopyButton text={inviteMessage} label={t(dict, 'chat.inviteCard.copyInvite')} copiedLabel={t(dict, 'chat.inviteCard.copiedInvite')} errorLabel={t(dict, 'common.uploadChallenge.retry')} variant="primary" />{/if}
-                <button type="button" class="btn-secondary" on:click={openInvite}><Icon name="qr-code" />{t(dict, 'chat.inviteCard.more')}</button>
-              {/if}
-            {/if}
-            {#if !nickname}
-              {#if appMode}
-                <Button rounded tonal class="app-hit-btn app-tonal-btn px-5 w-auto! whitespace-nowrap" onClick={rerollName}><span class="app-btn-label"><Icon name="dices" />{t(dict, 'chat.empty.reroll')}</span></Button>
-              {:else}
-                <button type="button" class="btn-ghost" on:click={rerollName}><Icon name="dices" />{t(dict, 'chat.empty.reroll')}</button>
-              {/if}
-            {/if}
-          </div>
-          <p class="hint">{t(dict, roomConfig.mode === 'live' ? 'chat.emptyRoomNotice3' : 'chat.emptyRoomNotice3Ttl')}</p>
-        </div>
+        <EmptyRoom
+          {dict}
+          {locale}
+          {appMode}
+          name={identity.name}
+          face={aliasGradient(alias, identity.name)}
+          guests={serverPresence > 1 ? onlineUsers.map((user) => ({ key: user.key, name: user.name, face: gradientFor(user.alias, user.name) })) : []}
+          count={serverPresence}
+          locked={roomLocked}
+          fresh={messages.length > 0 && messages.every((m) => m.notice?.kind === 'joined' && m.notice.who === mySignerId)}
+          invite={inviteMessage}
+          copied={shareCopiedLink}
+          ttl={chatModeTtlSeconds(roomConfig.mode)}
+          onreroll={nickname ? undefined : rerollName}
+          oninvite={openInvite}
+        />
       {/if}
 
       {#if rowsDropped}<p class="chat-system">{t(dict, 'chat.rowsDropped')}</p>{/if}
@@ -7956,14 +7978,6 @@
   @keyframes chat-emoji-pop-in { from { opacity: 0; transform: translateY(4px) scale(0.98); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) { .chat-emoji-pop { animation: none; } }
   .chat-react-btn--more { color: var(--muted); }
-  .chat-empty { max-width: 24rem; margin: auto; padding-block: 1rem; }
-  .chat-empty .chat-empty__avatar { width: 56px; height: 56px; margin-bottom: 0.25rem; }
-  @media (max-height: 760px) {
-    .chat-empty { padding-block: 0.25rem; gap: 0.25rem; }
-    .chat-empty .chat-empty__avatar { width: 40px; height: 40px; }
-    .chat-empty .chat-empty__actions { margin-block: 0.375rem; }
-  }
-  .chat-empty__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin-block: 0.75rem; }
   .chat-me-pill { max-width: 14rem; padding-block: 0; padding-inline: 0.25rem 0.625rem; }
   .chat-me-pill[aria-expanded="true"] { --btn-fg: var(--text); background: var(--surface-2); }
   .chat-me-pill__name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

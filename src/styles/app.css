@@ -2124,6 +2124,32 @@ html[data-app-platform] ::selection {
     background: var(--app-tint-container);
     color: var(--app-on-tint-container);
 }
+.room-gate--app .room-gate__card {
+    max-width: 22rem;
+    padding: 0;
+    border: 0;
+    background: none;
+}
+.room-gate--app .icon-tile {
+    border: 0;
+    border-radius: 50%;
+    background: var(--app-tint-container);
+    color: var(--app-on-tint-container);
+}
+.room-gate--app :is(.room-gate__detail, .hint, .room-gate__room) {
+    color: var(--app-label-2);
+}
+.room-gate--app .btn-secondary {
+    min-height: 50px;
+    font-size: var(--app-type-headline);
+}
+.app-skel-chat__caption {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+}
+:root[data-app-platform] .room-gate__title,
 :root[data-app-platform] :is(.chat-center, .wb-center) .text-base.font-bold {
     font-size: 1.25rem;
     line-height: 1.25;
