@@ -17,7 +17,6 @@
   "font-weight src/components/tools/ChatReactions.svelte": 1,
   "font-weight src/components/tools/ChatRoom.svelte": 5,
   "font-weight src/components/tools/EmojiPicker.svelte": 1,
-  "generic-error src/components/tools/ImageInSound.svelte": 1,
   "hover src/components/tools/ChatCall.svelte": 12,
   "hover src/components/tools/ChatComposer.svelte": 1,
   "hover src/components/tools/ChatMessageActions.svelte": 1,

@@ -2482,12 +2482,13 @@ html.dark {
 
     /* The quiet ways on, under a line, at the end of a finished tool. */
     .capsule-foot,
-    .cover-chat__foot {
+    .cover-chat__foot,
+    .sound-foot {
         @apply flex flex-wrap items-center justify-between gap-x-4 border-t border-line-soft pt-3;
     }
 
     /* Both labels sit on the edges of the content, also when the second button has to go below the first. */
-    :is(.capsule-foot, .cover-chat__foot) > .btn-ghost {
+    :is(.capsule-foot, .cover-chat__foot, .sound-foot) > .btn-ghost {
         margin-inline: calc(-1 * var(--btn-inset));
     }
 
@@ -2581,6 +2582,183 @@ html.dark {
     .capsule-arriving .page-lead,
     .page:has(.capsule--arrived) .page-lead {
         display: none;
+    }
+
+    .sound-result {
+        --sound-height: clamp(14rem, 40vh, 24rem);
+        @apply grid grid-cols-[minmax(0,1fr)] gap-5;
+    }
+
+    /* A new file over a finished result: the drawing answers, the rest stays as it is. */
+    .sound-result.dropzone--dragging {
+        @apply bg-transparent;
+        transform: none;
+    }
+
+    .sound-result.dropzone--dragging .sound-player,
+    .sound-result.dropzone--dragging .sound-picture > img {
+        @apply border-accent;
+        box-shadow: 0 0 0 3px var(--ring);
+    }
+
+    .dropzone.sound-drop {
+        min-height: min(20rem, 60vh);
+    }
+
+    .sound-drop__turn {
+        @apply mb-3 flex items-center gap-3 text-accent-strong;
+    }
+
+    .sound-drop__turn > * {
+        transition: transform var(--duration-spring) var(--ease-spring);
+    }
+
+    .sound-drop.dropzone--dragging .sound-drop__turn > :first-child {
+        transform: translateX(3px);
+    }
+
+    .sound-drop.dropzone--dragging .sound-drop__turn > :last-child {
+        transform: scale(1.1);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .sound-drop:hover .sound-drop__turn > .icon {
+            transform: translateX(3px);
+        }
+    }
+
+    .sound-drop__busy {
+        @apply flex items-center gap-2;
+    }
+
+    /* The input is hidden from sight only, so its label has to show where the focus is. */
+    .sound-foot__pick:has(input:focus-visible) {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+    }
+
+    .sound-picture > img {
+        @apply mx-auto block h-auto max-w-full rounded-lg border border-line;
+        max-height: var(--sound-height);
+    }
+
+    .sound-player {
+        --quiet: var(--accent-strong);
+        --loud: var(--field);
+        @apply overflow-hidden rounded-lg border border-line bg-field;
+    }
+
+    .dark .sound-player {
+        --quiet: var(--field);
+        --loud: var(--accent-strong);
+    }
+
+    .sound-player:has(.sound-player__seek:focus-visible) {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+    }
+
+    /* Silence has the same tone as the empty stage, so a drawing that is not as wide as the box has no edge. */
+    .sound-player__stage {
+        background: var(--quiet);
+    }
+
+    .sound-player__drawing {
+        @apply relative mx-auto overflow-hidden;
+        width: min(100%, calc(var(--sound-height) * 512 / var(--rows)));
+        aspect-ratio: 512 / var(--rows);
+    }
+
+    .sound-player__drawing > img {
+        @apply absolute max-w-none;
+    }
+
+    .sound-player__drawing > canvas {
+        @apply absolute inset-0 size-full;
+    }
+
+    /* The part nobody has heard yet waits in the dark, and the music draws it again. */
+    .sound-player__ahead {
+        @apply pointer-events-none absolute inset-0 opacity-0;
+        background: color-mix(in srgb, var(--quiet) 72%, transparent);
+        transform-origin: right;
+        transition: opacity var(--duration-base) var(--ease-out);
+    }
+
+    .sound-player--midway .sound-player__ahead {
+        opacity: 1;
+    }
+
+    .sound-player__line {
+        @apply pointer-events-none absolute inset-0 opacity-0;
+        transition: opacity var(--duration-base) var(--ease-out);
+    }
+
+    .sound-player__line::before {
+        @apply absolute inset-y-0 left-0 -ml-px;
+        width: 2px;
+        background: var(--accent);
+        box-shadow: 0 0 0 1px var(--loud);
+        content: "";
+    }
+
+    :is(.sound-player--midway, .sound-player--making) .sound-player__line {
+        opacity: 1;
+    }
+
+    input.sound-player__seek {
+        @apply absolute inset-0 m-0 opacity-0;
+        height: 100%;
+    }
+
+    input.sound-player__seek:disabled {
+        @apply opacity-0;
+    }
+
+    /* As thin as the line it moves, so the sound goes on exactly where the finger is. */
+    input.sound-player__seek::-webkit-slider-runnable-track {
+        height: 100%;
+    }
+
+    input.sound-player__seek::-webkit-slider-thumb {
+        width: 2px;
+        height: 100%;
+        margin-top: 0;
+        border: 0;
+    }
+
+    input.sound-player__seek::-moz-range-thumb {
+        width: 2px;
+        height: 100%;
+        border: 0;
+    }
+
+    .sound-player__bar {
+        @apply flex items-center gap-3 border-t border-line bg-surface p-2;
+    }
+
+    .sound-player__time,
+    .sound-player__facts {
+        @apply font-mono text-sm whitespace-nowrap text-muted tabular-nums;
+    }
+
+    .sound-player__facts {
+        @apply mr-1 ml-auto;
+    }
+
+    /* The slider is as tall as a finger, the track is not. */
+    .sound-mix > input {
+        @apply -my-2 block;
+    }
+
+    @media (max-width: 359px) {
+        .sound-player__facts {
+            display: none;
+        }
+    }
+
+    .sound-mix__ends {
+        @apply flex justify-between gap-4 text-sm font-medium text-text;
     }
 
     .handoff {

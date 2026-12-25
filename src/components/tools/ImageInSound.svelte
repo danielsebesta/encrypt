@@ -1,524 +1,444 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
+  import { prefersReducedMotion } from '../../lib/appPrefs';
+  import { focusFirstInvalid } from '../../lib/focusInvalid';
+  import { pixelReveal } from '../../lib/motion';
+  import { fitBox, fullLevel, ink, openWav, pictureBox, readPicture, soundColumns, soundPicture, wavBlob, FRAME, RATE, SIDE, type Box, type Found, type Sound } from '../../lib/soundPicture';
+  import { t } from '../../lib/t';
+  import { formatBytes } from '../../lib/transferProgress';
+  import Icon from '../Icon.svelte';
+  import type { IconName } from '../../lib/iconManifest';
   import Button from '../ui/Button.svelte';
+  import Disclosure from '../ui/Disclosure.svelte';
   import Field from '../ui/Field.svelte';
   import Tabs from '../ui/Tabs.svelte';
-  import { focusFirstInvalid } from '../../lib/focusInvalid';
-  import { t } from '../../lib/t';
-  import Icon from '../Icon.svelte';
   import { dropFiles } from './dropFiles';
+  import { loadMusic } from './soundMusic';
+  import SoundPlayer from './SoundPlayer.svelte';
   import ToolStatus from './ToolStatus.svelte';
 
-  export let dict: Record<string, string>;
+  let { dict }: { dict: Record<string, string> } = $props();
 
-  let mode: 'encode' | 'decode' = 'encode';
-  let imageUrl: string | null = null;
-  let carrierBuffer: ArrayBuffer | null = null;
-  let carrierLoaded = false;
-  let audioFile: File | null = null;
-  let audioFileName = '';
-  let imageStrength = 1.0;
-  let status = '';
-  let statusTone: 'info' | 'ok' | 'error' = 'info';
-  let processing = false;
-  let attempted = false;
-  let panelEl: HTMLElement;
+  type Mode = 'encode' | 'decode';
 
-  $: sourceError = attempted && !(mode === 'encode' ? imageUrl : audioFile) ? t(dict, 'common.fieldRequired') : '';
+  const SWEEP_MS = 280;
+  const BREATH_MS = 12;
+  const LOWEST = 0.1;
 
-  function say(text: string, tone: 'info' | 'ok' | 'error' = 'info') {
-    status = text;
-    statusTone = tone;
-  }
+  let mode = $state<Mode>('encode');
+  let over = $state(false);
+  let root = $state<HTMLElement>();
 
-  let offscreenCanvas: HTMLCanvasElement;
-  let spectrogramCanvas: HTMLCanvasElement;
+  let photo = $state<{ src: string; box: Box } | null>(null);
+  let making = $state(false);
+  let done = $state(0);
+  let strength = $state(0.8);
+  let soundUrl = $state('');
+  let soundSize = $state(0);
+  let pictureError = $state('');
+  let stuck = $state<Mode | null>(null);
+  const madeTones = new Uint8Array(SIDE * SIDE);
+  let madePlayer = $state<SoundPlayer>();
+  let picture: ReturnType<typeof soundPicture> | null = null;
+  let grey: Uint8Array | null = null;
+  let mixed = -1;
+  let mixTimer: ReturnType<typeof setTimeout> | undefined;
+  let makeRun = 0;
 
-  onMount(async () => {
-    try {
-      const res = await fetch('/encrypt-carrier.wav');
-      if (res.ok) {
-        carrierBuffer = await res.arrayBuffer();
-        carrierLoaded = true;
-      }
-    } catch {}
+  let reading = $state(false);
+  let found = $state<{ kind: Found['kind']; image: string; url: string; seconds: number; span: number } | null>(null);
+  let soundError = $state('');
+  let foundTones = $state.raw(new Uint8Array(SIDE * SIDE));
+  let foundPlayer = $state<SoundPlayer>();
+  let soundFile: File | null = null;
+  let readRun = 0;
+  let soundOpen = $state(false);
+
+  const rows = $derived.by(() => {
+    const height = Math.min(SIDE, Math.max(SIDE / 2, photo?.box.height ?? SIDE));
+    return { top: Math.floor((SIDE - height) / 2), height };
   });
 
-  let wavBlobUrl: string | null = null;
-  let extractedImageUrl: string | null = null;
+  const nextFrame = () => new Promise<void>((go) => {
+    const timer = setTimeout(go, 50);
+    requestAnimationFrame(() => {
+      clearTimeout(timer);
+      go();
+    });
+  });
 
-  const FFT_SIZE = 2048;
-  const HOP_SIZE = FFT_SIZE;
-  const SAMPLE_RATE = 44100;
-  const MIN_FREQ = 300;
-  const MAX_FREQ = 14000;
-  const IMG_HEIGHT = 512;
-  const DEFAULT_WIDTH = 512;
-
-  function fft(re: Float64Array, im: Float64Array) {
-    const n = re.length;
-    if (n <= 1) return;
-    for (let i = 1, j = 0; i < n; i++) {
-      let bit = n >> 1;
-      for (; j & bit; bit >>= 1) j ^= bit;
-      j ^= bit;
-      if (i < j) {
-        [re[i], re[j]] = [re[j], re[i]];
-        [im[i], im[j]] = [im[j], im[i]];
-      }
-    }
-    for (let len = 2; len <= n; len <<= 1) {
-      const half = len >> 1;
-      const angle = -2 * Math.PI / len;
-      const wRe = Math.cos(angle), wIm = Math.sin(angle);
-      for (let i = 0; i < n; i += len) {
-        let curRe = 1, curIm = 0;
-        for (let j = 0; j < half; j++) {
-          const a = i + j, b = a + half;
-          const tRe = curRe * re[b] - curIm * im[b];
-          const tIm = curRe * im[b] + curIm * re[b];
-          re[b] = re[a] - tRe; im[b] = im[a] - tIm;
-          re[a] += tRe; im[a] += tIm;
-          const newCurRe = curRe * wRe - curIm * wIm;
-          curIm = curRe * wIm + curIm * wRe;
-          curRe = newCurRe;
-        }
-      }
-    }
-  }
-
-  function ifft(re: Float64Array, im: Float64Array) {
-    const n = re.length;
-    for (let i = 0; i < n; i++) im[i] = -im[i];
-    fft(re, im);
-    for (let i = 0; i < n; i++) { re[i] /= n; im[i] = -im[i] / n; }
-  }
-
-  function encodeWav(samples: Float32Array, sr: number): Blob {
-    const len = samples.length;
-    const buf = new ArrayBuffer(44 + len * 2);
-    const view = new DataView(buf);
-    const writeStr = (off: number, s: string) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
-    writeStr(0, 'RIFF'); view.setUint32(4, 36 + len * 2, true); writeStr(8, 'WAVE');
-    writeStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
-    view.setUint16(22, 1, true); view.setUint32(24, sr, true);
-    view.setUint32(28, sr * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-    writeStr(36, 'data'); view.setUint32(40, len * 2, true);
-    for (let i = 0; i < len; i++) {
-      const s = Math.max(-1, Math.min(1, samples[i]));
-      view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
-    }
-    return new Blob([buf], { type: 'audio/wav' });
-  }
-
-  function decodeWav(buffer: ArrayBuffer): { samples: Float32Array; sampleRate: number } {
-    const view = new DataView(buffer);
-    const channels = view.getUint16(22, true);
-    const sr = view.getUint32(24, true);
-    const bitsPerSample = view.getUint16(34, true);
-    let dataOffset = 36;
-    while (dataOffset < buffer.byteLength - 8) {
-      const chunkId = String.fromCharCode(view.getUint8(dataOffset), view.getUint8(dataOffset + 1), view.getUint8(dataOffset + 2), view.getUint8(dataOffset + 3));
-      const chunkSize = view.getUint32(dataOffset + 4, true);
-      if (chunkId === 'data') { dataOffset += 8; break; }
-      dataOffset += 8 + chunkSize;
-    }
-    const bytesPerSample = bitsPerSample / 8;
-    const totalSamples = (buffer.byteLength - dataOffset) / bytesPerSample;
-    const framesCount = Math.floor(totalSamples / channels);
-
-    const samples = new Float32Array(framesCount);
-    for (let f = 0; f < framesCount; f++) {
-      let sum = 0;
-      for (let ch = 0; ch < channels; ch++) {
-        const idx = dataOffset + (f * channels + ch) * bytesPerSample;
-        if (bitsPerSample === 16) {
-          sum += view.getInt16(idx, true) / 32768;
-        } else {
-          sum += (view.getUint8(idx) - 128) / 128;
-        }
-      }
-      samples[f] = sum / channels;
-    }
-    return { samples, sampleRate: sr };
-  }
-
-  function freqToBin(freq: number): number {
-    return Math.round(freq * FFT_SIZE / SAMPLE_RATE);
-  }
-
-  async function encodeImage() {
-    attempted = true;
-    if (!imageUrl) { void focusFirstInvalid(panelEl); return; }
-    processing = true;
-    say(t(dict, 'tools.imageInSound.encoding'));
-
-    await new Promise(r => setTimeout(r, 0));
-
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = async () => {
-      try {
-        const ctx = offscreenCanvas.getContext('2d')!;
-        const w = DEFAULT_WIDTH;
-        const h = IMG_HEIGHT;
-        offscreenCanvas.width = w;
-        offscreenCanvas.height = h;
-        ctx.drawImage(img, 0, 0, w, h);
-        const imgData = ctx.getImageData(0, 0, w, h);
-
-        let grayscale = new Uint8Array(w * h);
-        for (let i = 0; i < w * h; i++) {
-          const r = imgData.data[i * 4], g = imgData.data[i * 4 + 1], b = imgData.data[i * 4 + 2];
-          grayscale[i] = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
-        }
-
-        const minBin = freqToBin(MIN_FREQ);
-        const maxBin = freqToBin(MAX_FREQ);
-        const usableBins = maxBin - minBin;
-        const totalSamples = w * HOP_SIZE + FFT_SIZE;
-        const audio = new Float32Array(totalSamples);
-
-        for (let col = 0; col < w; col++) {
-          const re = new Float64Array(FFT_SIZE);
-          const im = new Float64Array(FFT_SIZE);
-
-          for (let row = 0; row < h; row++) {
-            const bin = minBin + Math.round(row * usableBins / h);
-            if (bin >= FFT_SIZE / 2) continue;
-            const amplitude = grayscale[(h - 1 - row) * w + col] / 255;
-            re[bin] = amplitude;
-            im[bin] = 0;
-            if (bin > 0 && bin < FFT_SIZE / 2) {
-              re[FFT_SIZE - bin] = amplitude;
-              im[FFT_SIZE - bin] = 0;
-            }
-          }
-
-          ifft(re, im);
-
-          const offset = col * HOP_SIZE;
-          for (let i = 0; i < FFT_SIZE; i++) {
-            audio[offset + i] += re[i];
-          }
-
-          if (col % 64 === 0) await new Promise(r => setTimeout(r, 0));
-        }
-
-        let maxAmp = 0;
-        for (let i = 0; i < audio.length; i++) maxAmp = Math.max(maxAmp, Math.abs(audio[i]));
-        if (maxAmp > 0) for (let i = 0; i < audio.length; i++) audio[i] /= maxAmp;
-
-        let finalAudio = audio;
-        let finalRate = SAMPLE_RATE;
-        if (carrierBuffer) {
-          const carrier = decodeWav(carrierBuffer.slice(0));
-          finalRate = carrier.sampleRate;
-
-          let imageSignal = audio;
-          if (carrier.sampleRate !== SAMPLE_RATE) {
-            const ratio = carrier.sampleRate / SAMPLE_RATE;
-            const newLen = Math.round(audio.length * ratio);
-            imageSignal = new Float32Array(newLen);
-            for (let i = 0; i < newLen; i++) {
-              const srcIdx = i / ratio;
-              const lo = Math.floor(srcIdx);
-              const hi = Math.min(lo + 1, audio.length - 1);
-              const frac = srcIdx - lo;
-              imageSignal[i] = audio[lo] * (1 - frac) + audio[hi] * frac;
-            }
-          }
-
-          const carrierGain = 1 - imageStrength * 0.7;
-          const imageGain = imageStrength * 3;
-
-          const outLen = Math.max(carrier.samples.length, imageSignal.length);
-          finalAudio = new Float32Array(outLen);
-          for (let i = 0; i < outLen; i++) {
-            const c = i < carrier.samples.length ? carrier.samples[i] * carrierGain : 0;
-            const s = i < imageSignal.length ? imageSignal[i] * imageGain : 0;
-            finalAudio[i] = c + s;
-          }
-
-          let mixMax = 0;
-          for (let i = 0; i < finalAudio.length; i++) mixMax = Math.max(mixMax, Math.abs(finalAudio[i]));
-          if (mixMax > 1) for (let i = 0; i < finalAudio.length; i++) finalAudio[i] /= mixMax;
-        }
-
-        const wavBlob = encodeWav(finalAudio, finalRate);
-        if (wavBlobUrl) URL.revokeObjectURL(wavBlobUrl);
-        wavBlobUrl = URL.createObjectURL(wavBlob);
-
-        renderSpectrogram(finalAudio, finalRate);
-
-        say(t(dict, 'tools.imageInSound.encoded'), 'ok');
-        processing = false;
-      } catch (e) {
-        say(t(dict, 'tools.imageInSound.hideFailed'), 'error');
-        processing = false;
-      }
+  /** Lets the page draw and answer whenever the work has held it for long enough. */
+  function breather() {
+    let since = performance.now();
+    return async () => {
+      if (performance.now() - since < BREATH_MS) return;
+      await nextFrame();
+      since = performance.now();
     };
-    img.onerror = () => {
-      say(t(dict, 'tools.imageInSound.hideFailed'), 'error');
-      processing = false;
-    };
-    img.src = imageUrl;
   }
 
-  function computeSTFT(samples: Float32Array, numFrames: number, minBin: number, usableBins: number, imgH: number, imgW: number): Float32Array {
-    const mags = new Float32Array(imgW * imgH);
-    for (let col = 0; col < numFrames; col++) {
-      const re = new Float64Array(FFT_SIZE);
-      const im = new Float64Array(FFT_SIZE);
-      for (let i = 0; i < FFT_SIZE; i++) {
-        const idx = col * HOP_SIZE + i;
-        re[i] = idx < samples.length ? samples[idx] : 0;
-        im[i] = 0;
-      }
-      fft(re, im);
-      for (let row = 0; row < imgH; row++) {
-        const bin = minBin + Math.round(row * usableBins / imgH);
-        if (bin >= FFT_SIZE / 2) continue;
-        mags[(imgH - 1 - row) * imgW + col] = Math.sqrt(re[bin] * re[bin] + im[bin] * im[bin]);
-      }
-    }
-    return mags;
+  const free = (url: string | undefined) => { if (url) URL.revokeObjectURL(url); };
+
+  async function toTitle(id: string) {
+    await tick();
+    const active = document.activeElement;
+    if (!active || active === document.body) document.getElementById(id)?.focus({ preventScroll: true });
   }
 
-  async function decodeAudio() {
-    attempted = true;
-    if (!audioFile) { void focusFirstInvalid(panelEl); return; }
-    processing = true;
-    say(t(dict, 'tools.imageInSound.decoding'));
-
-    await new Promise(r => setTimeout(r, 0));
-
+  async function loadPhoto(file: File): Promise<{ src: string; box: Box; grey: Uint8Array }> {
+    const src = URL.createObjectURL(file);
     try {
-      const buffer = await audioFile.arrayBuffer();
-      const { samples, sampleRate } = decodeWav(buffer);
-
-      const minBin = freqToBin(MIN_FREQ);
-      const maxBin = freqToBin(MAX_FREQ);
-      const usableBins = maxBin - minBin;
-      const numFrames = Math.floor((samples.length - FFT_SIZE) / HOP_SIZE) + 1;
-      const imgW = numFrames;
-      const imgH = IMG_HEIGHT;
-
-      const mixedMags = computeSTFT(samples, numFrames, minBin, usableBins, imgH, imgW);
-
-      let mags = mixedMags;
-      if (carrierBuffer) {
-        const carrier = decodeWav(carrierBuffer.slice(0));
-        const carrierFrames = Math.floor((carrier.samples.length - FFT_SIZE) / HOP_SIZE) + 1;
-        const carrierW = Math.min(carrierFrames, imgW);
-        const carrierMags = computeSTFT(carrier.samples, carrierW, minBin, usableBins, imgH, carrierW);
-
-        mags = new Float32Array(imgW * imgH);
-        for (let col = 0; col < imgW; col++) {
-          for (let row = 0; row < imgH; row++) {
-            const idx = row * imgW + col;
-            const mixed = mixedMags[idx];
-            const carr = col < carrierW ? carrierMags[row * carrierW + col] : 0;
-            mags[idx] = Math.max(0, mixed - carr);
-          }
-        }
-      }
-
-      let maxMag = 0;
-      for (let i = 0; i < mags.length; i++) if (mags[i] > maxMag) maxMag = mags[i];
-
-      const pixels = new Uint8Array(imgW * imgH);
-      if (maxMag > 0) {
-        for (let i = 0; i < mags.length; i++) {
-          pixels[i] = Math.min(255, Math.round((mags[i] / maxMag) * 255));
-        }
-      }
-
-      renderExtractedImage(pixels, imgW, imgH);
-      renderSpectrogram(samples instanceof Float32Array ? samples : new Float32Array(samples), sampleRate);
-      say(t(dict, 'tools.imageInSound.decoded'), 'ok');
-      processing = false;
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      if (!img.naturalWidth || !img.naturalHeight) throw new Error('No size');
+      const box = fitBox(img.naturalWidth, img.naturalHeight);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = SIDE;
+      const context = canvas.getContext('2d', { willReadFrequently: true })!;
+      const values = (paper: string) => {
+        context.fillStyle = 'black';
+        context.fillRect(0, 0, SIDE, SIDE);
+        context.fillStyle = paper;
+        context.fillRect(box.x, box.y, box.width, box.height);
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(img, box.x, box.y, box.width, box.height);
+        const { data } = context.getImageData(0, 0, SIDE, SIDE);
+        return Uint8Array.from({ length: SIDE * SIDE }, (_, i) => Math.round(0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]));
+      };
+      const light = (list: Uint8Array) => list.some((value) => value > 24);
+      let result = values('black');
+      // Dark ink on a see-through background would be silence, so it gets paper under it.
+      if (!light(result)) result = values('white');
+      if (!light(result)) throw new RangeError('Black');
+      return { src, box, grey: result };
     } catch (e) {
-      say(t(dict, 'tools.imageInSound.decodeFailed'), 'error');
-      processing = false;
+      free(src);
+      throw e;
     }
   }
 
-  function renderSpectrogram(samples: Float32Array, sr: number) {
-    if (!spectrogramCanvas) return;
-    const ctx = spectrogramCanvas.getContext('2d')!;
-    const minBin = freqToBin(MIN_FREQ);
-    const maxBin = freqToBin(MAX_FREQ);
-    const usableBins = maxBin - minBin;
-    const numFrames = Math.floor((samples.length - FFT_SIZE) / HOP_SIZE) + 1;
+  function inkColumn(x: number, out: Float32Array, full: number) {
+    if (!picture) return;
+    picture.hear(x, strength, out);
+    for (let y = 0; y < SIDE; y++) madeTones[y * SIDE + x] = ink(out[y], full);
+  }
 
-    spectrogramCanvas.width = Math.min(numFrames, 800);
-    spectrogramCanvas.height = 300;
-    const scaleX = spectrogramCanvas.width / numFrames;
-    const scaleY = spectrogramCanvas.height / usableBins;
+  async function hide(file: File) {
+    const run = ++makeRun;
+    pictureError = '';
+    let next;
+    try {
+      next = await loadPhoto(file);
+    } catch (e) {
+      if (run !== makeRun) return;
+      pictureError = t(dict, e instanceof RangeError ? 'tools.imageInSound.tooDark' : 'tools.imageInSound.pictureUnreadable');
+      void focusFirstInvalid(root);
+      return;
+    }
+    if (run !== makeRun) return free(next.src);
+    madePlayer?.pause();
+    free(photo?.src);
+    free(soundUrl);
+    clearTimeout(mixTimer);
+    soundUrl = '';
+    photo = { src: next.src, box: next.box };
+    grey = next.grey;
+    void toTitle('sound-made');
+    await make(run);
+  }
 
-    const magGrid: number[][] = [];
-    let maxMag = 0;
-    for (let col = 0; col < numFrames; col++) {
-      const re = new Float64Array(FFT_SIZE);
-      const im = new Float64Array(FFT_SIZE);
-      for (let i = 0; i < FFT_SIZE; i++) {
-        const idx = col * HOP_SIZE + i;
-        re[i] = idx < samples.length ? samples[idx] : 0;
+  async function make(run = ++makeRun) {
+    if (!grey) return;
+    stuck = null;
+    making = true;
+    done = 0;
+    picture = null;
+    try {
+      const music = await loadMusic();
+      if (run !== makeRun) return;
+      picture = soundPicture(grey, music.sound);
+      const column = new Float32Array(SIDE);
+      const full = picture.full(strength);
+      const start = performance.now();
+      let held = start;
+      for (let x = 0; x < SIDE; x++) {
+        const wait = music.column(x);
+        if (wait) await wait;
+        if (run !== makeRun) return;
+        picture.make(x);
+        inkColumn(x, column, full);
+        const now = performance.now();
+        const early = !prefersReducedMotion() && now - start < ((x + 1) / SIDE) * SWEEP_MS;
+        if (!early && now - held < BREATH_MS && x < SIDE - 1) continue;
+        madePlayer?.draw(done, x + 1);
+        done = x + 1;
+        await nextFrame();
+        held = performance.now();
+        if (run !== makeRun) return;
       }
-      fft(re, im);
-      const colMags: number[] = [];
-      for (let b = 0; b < usableBins; b++) {
-        const bin = minBin + b;
-        const mag = Math.sqrt(re[bin] * re[bin] + im[bin] * im[bin]);
-        colMags.push(mag);
-        if (mag > maxMag) maxMag = mag;
+      await music.all;
+      if (run !== makeRun) return;
+      mix();
+    } catch {
+      if (run === makeRun) stuck = 'encode';
+    } finally {
+      if (run === makeRun) making = false;
+    }
+  }
+
+  function mix() {
+    clearTimeout(mixTimer);
+    if (!picture) return;
+    const blob = wavBlob(picture.mix(strength));
+    const last = soundUrl;
+    mixed = strength;
+    soundSize = blob.size;
+    soundUrl = URL.createObjectURL(blob);
+    if (last) setTimeout(() => free(last), 1000);
+  }
+
+  function balance() {
+    if (!picture || making) return;
+    const column = new Float32Array(SIDE);
+    const full = picture.full(strength);
+    for (let x = 0; x < SIDE; x++) inkColumn(x, column, full);
+    madePlayer?.draw();
+    clearTimeout(mixTimer);
+    mixTimer = setTimeout(mix, 180);
+  }
+
+  function save(href: string, name: string) {
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = name;
+    a.click();
+  }
+
+  function saveSound() {
+    if (mixed !== strength) mix();
+    save(soundUrl, 'image-in-sound.wav');
+  }
+
+  async function toImage(values: Uint8Array): Promise<string> {
+    const box = pictureBox(values);
+    const canvas = document.createElement('canvas');
+    canvas.width = box.width;
+    canvas.height = box.height;
+    const context = canvas.getContext('2d')!;
+    const image = context.createImageData(box.width, box.height);
+    for (let y = 0; y < box.height; y++) for (let x = 0; x < box.width; x++) {
+      const o = (y * box.width + x) * 4;
+      image.data[o] = image.data[o + 1] = image.data[o + 2] = values[(box.y + y) * SIDE + box.x + x];
+      image.data[o + 3] = 255;
+    }
+    context.putImageData(image, 0, 0);
+    const blob = await new Promise<Blob | null>((go) => canvas.toBlob(go));
+    if (!blob) throw new Error('No picture');
+    return URL.createObjectURL(blob);
+  }
+
+  async function reveal(file: File) {
+    const run = ++readRun;
+    soundFile = file;
+    soundError = '';
+    stuck = null;
+    let sound: Sound;
+    try {
+      sound = openWav(await file.arrayBuffer());
+    } catch {
+      if (run !== readRun) return;
+      reading = false;
+      soundError = t(dict, 'tools.imageInSound.soundUnreadable');
+      void focusFirstInvalid(root);
+      return;
+    }
+    if (run !== readRun) return;
+    foundPlayer?.pause();
+    reading = true;
+    try {
+      const music = await loadMusic();
+      await music.all;
+      const breathe = breather();
+      const gone = () => { if (run !== readRun) throw new Error('Replaced'); };
+      const result = await readPicture(sound, music.sound, async () => {
+        await breathe();
+        gone();
+      });
+      const framed = result.kind !== 'other';
+      const columns = soundColumns(sound, framed);
+      const heard = new Float32Array(SIDE * SIDE);
+      const column = new Float32Array(SIDE);
+      for (let x = 0; x < SIDE; x++) {
+        columns(x, column);
+        for (let y = 0; y < SIDE; y++) heard[y * SIDE + x] = column[y];
+        await breathe();
+        gone();
       }
-      magGrid.push(colMags);
-    }
-
-    const imgData = ctx.createImageData(spectrogramCanvas.width, spectrogramCanvas.height);
-    for (let col = 0; col < numFrames; col++) {
-      const px = Math.floor(col * scaleX);
-      if (px >= spectrogramCanvas.width) continue;
-      for (let b = 0; b < usableBins; b++) {
-        const val = maxMag > 0 ? Math.min(255, Math.round((magGrid[col][b] / maxMag) * 255)) : 0;
-        const py = spectrogramCanvas.height - 1 - Math.floor(b * scaleY);
-        if (py < 0 || py >= spectrogramCanvas.height) continue;
-        const idx = (py * spectrogramCanvas.width + px) * 4;
-        imgData.data[idx] = Math.round(val * 0.15);
-        imgData.data[idx + 1] = val;
-        imgData.data[idx + 2] = Math.round(val * 0.4);
-        imgData.data[idx + 3] = 255;
-      }
-    }
-    ctx.putImageData(imgData, 0, 0);
-  }
-
-  function renderExtractedImage(pixels: Uint8Array, w: number, h: number) {
-    if (!spectrogramCanvas) return;
-    const ctx = spectrogramCanvas.getContext('2d')!;
-    spectrogramCanvas.width = w;
-    spectrogramCanvas.height = h;
-    const imgData = ctx.createImageData(w, h);
-    for (let i = 0; i < w * h; i++) {
-      const v = pixels[i] || 0;
-      imgData.data[i * 4] = v;
-      imgData.data[i * 4 + 1] = v;
-      imgData.data[i * 4 + 2] = v;
-      imgData.data[i * 4 + 3] = 255;
-    }
-    ctx.putImageData(imgData, 0, 0);
-    extractedImageUrl = spectrogramCanvas.toDataURL('image/png');
-  }
-
-  function handleImageFile(e: Event) {
-    const target = e.target as HTMLInputElement;
-    if (target.files?.[0]) {
-      if (imageUrl) URL.revokeObjectURL(imageUrl);
-      imageUrl = URL.createObjectURL(target.files[0]);
-      wavBlobUrl = null;
-      status = '';
+      const full = fullLevel(heard) * (result.kind === 'picture' ? 1.4 : 1);
+      const tones = Uint8Array.from(heard, (level) => ink(level, full));
+      const image = result.kind === 'picture' ? await toImage(result.grey) : '';
+      gone();
+      free(found?.image);
+      free(found?.url);
+      foundTones = tones;
+      const seconds = sound.length / sound.rate;
+      soundOpen = false;
+      found = { kind: result.kind, image, url: URL.createObjectURL(file), seconds, span: framed ? Math.min(seconds, (SIDE * FRAME) / RATE) : seconds };
+      void toTitle('sound-found');
+    } catch {
+      if (run === readRun) stuck = 'decode';
+    } finally {
+      if (run === readRun) reading = false;
     }
   }
 
-  function setMode(next: 'encode' | 'decode') {
+  function go(next: Mode) {
     mode = next;
-    status = '';
-    attempted = false;
+    madePlayer?.pause();
+    foundPlayer?.pause();
   }
 
-  function handleAudioFile(e: Event) {
-    const target = e.target as HTMLInputElement;
-    if (target.files?.[0]) {
-      audioFile = target.files[0];
-      audioFileName = audioFile.name;
-      extractedImageUrl = null;
-      status = '';
-    }
+  /** Whatever lands here goes to the side it belongs to. */
+  function take(file: File | undefined | null, from: Mode) {
+    if (!file) return;
+    const isSound = file.type.startsWith('audio/') || /\.wav$/i.test(file.name);
+    const side: Mode = isSound ? 'decode' : file.type.startsWith('image/') ? 'encode' : from;
+    if (side !== mode) go(side);
+    void (side === 'encode' ? hide(file) : reveal(file));
   }
 
-  function downloadWav() {
-    if (!wavBlobUrl) return;
-    const a = document.createElement('a');
-    a.href = wavBlobUrl;
-    a.download = 'image-in-sound.wav';
-    a.click();
+  function pick(event: Event, from: Mode) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    take(file, from);
   }
 
-  function downloadImage() {
-    if (!extractedImageUrl) return;
-    const a = document.createElement('a');
-    a.href = extractedImageUrl;
-    a.download = 'image-from-sound.png';
-    a.click();
+  function paste(event: ClipboardEvent) {
+    take([...(event.clipboardData?.files ?? [])].find((file) => /^(image|audio)\//.test(file.type)), mode);
   }
+
+  async function turnBack() {
+    if (mixed !== strength) mix();
+    const blob = await (await fetch(soundUrl)).blob();
+    go('decode');
+    await reveal(new File([blob], 'image-in-sound.wav', { type: 'audio/wav' }));
+  }
+
+  onDestroy(() => {
+    makeRun++;
+    readRun++;
+    clearTimeout(mixTimer);
+    for (const url of [photo?.src, soundUrl, found?.image, found?.url]) free(url);
+  });
 </script>
-<div class="stack" bind:this={panelEl}>
-  <Tabs items={[{ id: 'encode', label: t(dict, 'tools.imageInSound.encode') }, { id: 'decode', label: t(dict, 'tools.imageInSound.decode') }]} value={mode} label={t(dict, 'tools.imageInSound.h1')} idBase="spectral" panelClass="grid items-start gap-6 md:grid-cols-2" onchange={setMode}>
-    <div class="stack">
-      {#if mode === 'encode'}
-        <Field label={t(dict, 'tools.imageInSound.sourceImage')} error={sourceError} required>
-          {#snippet children(control)}
-            <div class="dropzone aspect-video" use:dropFiles class:dropzone--active={!!imageUrl}>
-              {#if imageUrl}
-                <img src={imageUrl} alt={t(dict, 'tools.imageInSound.previewAlt')} />
-              {:else}
-                <Icon name="image" size={20} />
-                <span class="dropzone__title">{t(dict, 'common.dropOrChoose')}</span>
-              {/if}
-              <input {...control} type="file" accept="image/*" on:change={handleImageFile} class="sr-only" />
-              <label class="absolute inset-0 cursor-pointer" for={control.id} aria-hidden="true"></label>
-            </div>
-          {/snippet}
-        </Field>
-      {:else}
-        <Field label={t(dict, 'tools.imageInSound.sourceAudio')} error={sourceError} required>
-          {#snippet children(control)}
-            <div class="dropzone aspect-video" use:dropFiles class:dropzone--active={!!audioFileName}>
-              <Icon name="audio-lines" size={20} />
-              {#if audioFileName}
-                <span class="dropzone__title max-w-full truncate">{audioFileName}</span>
-              {:else}
-                <span class="dropzone__title">{t(dict, 'common.dropOrChoose')}</span>
-                <span>.wav</span>
-              {/if}
-              <input {...control} type="file" accept=".wav,audio/wav" on:change={handleAudioFile} class="sr-only" />
-              <label class="absolute inset-0 cursor-pointer" for={control.id} aria-hidden="true"></label>
-            </div>
-          {/snippet}
-        </Field>
-      {/if}
-      <canvas bind:this={spectrogramCanvas} class="w-full rounded-lg border border-line-soft {wavBlobUrl || extractedImageUrl ? '' : 'hidden'}" style="image-rendering: pixelated" aria-hidden="true"></canvas>
-      {#if status}
-        <ToolStatus tone={processing ? 'busy' : statusTone}>{status}</ToolStatus>
-      {/if}
-    </div>
 
-    <form class="stack" class:tool-side={mode === 'decode'} novalidate on:submit|preventDefault={mode === 'encode' ? encodeImage : decodeAudio}>
-      {#if mode === 'encode'}
-        {#if carrierLoaded}
-          <Field id="sound-strength" label={t(dict, 'tools.imageInSound.imageStrength')} hint={t(dict, 'tools.imageInSound.strengthHint')}>
-            {#snippet aside()}
-              <output class="font-mono text-sm tabular-nums text-text" for="sound-strength">{Math.round(imageStrength * 100)}%</output>
-            {/snippet}
-            {#snippet children(control)}
-              <input {...control} type="range" min="0.1" max="1" step="0.05" aria-valuetext={`${Math.round(imageStrength * 100)}%`} bind:value={imageStrength} style="--fill: {(imageStrength - 0.1) / 0.9}" />
-            {/snippet}
-          </Field>
+<svelte:window onpaste={paste} />
+
+{#snippet empty(side: Mode, from: IconName, to: IconName, accept: string, error: string)}
+  <Field id="sound-{side}" label={t(dict, side === 'encode' ? 'tools.imageInSound.sourceImage' : 'tools.imageInSound.sourceAudio')} {error} hideLabel required>
+    {#snippet children(control)}
+      <div class="dropzone sound-drop" use:dropFiles={{ page: true, onkind: (kind) => { over = !!kind; } }}>
+        <span class="sound-drop__turn" aria-hidden="true">
+          <span class="icon-tile"><Icon name={from} size={20} /></span>
+          <Icon name="arrow-right" />
+          <span class="icon-tile icon-tile--accent"><Icon name={to} size={20} /></span>
+        </span>
+        {#if side === 'decode' && reading}
+          <span class="dropzone__title sound-drop__busy"><span class="spinner" aria-hidden="true"></span>{t(dict, 'tools.imageInSound.reading')}</span>
+        {:else if over}
+          <span class="dropzone__title">{t(dict, 'common.dropNow')}</span>
+        {:else}
+          <span class="dropzone__title dropzone__drop">{t(dict, side === 'encode' ? 'common.dropOrChooseImage' : 'common.dropOrChooseAudio')}</span>
+          <span class="dropzone__title dropzone__choose">{t(dict, side === 'encode' ? 'common.chooseImage' : 'common.chooseAudio')}</span>
         {/if}
-        <Button type="submit" block busy={processing}>{t(dict, 'tools.imageInSound.encodeButton')}</Button>
-        {#if wavBlobUrl}
-          <audio src={wavBlobUrl} controls class="w-full"></audio>
-          <Button variant="secondary" block icon="download" onclick={downloadWav}>{t(dict, 'tools.imageInSound.downloadWav')}</Button>
+        <span>{t(dict, side === 'encode' ? 'tools.imageInSound.hintImage' : 'tools.imageInSound.hintSound')}</span>
+        <input {...control} type="file" {accept} onchange={(event) => pick(event, side)} class="sr-only" />
+        <label class="absolute inset-0 cursor-pointer" for={control.id} aria-hidden="true"></label>
+      </div>
+    {/snippet}
+  </Field>
+{/snippet}
+
+{#snippet another(side: Mode, accept: string, label: string)}
+  <label class="btn-ghost btn-sm sound-foot__pick">
+    <input type="file" {accept} class="sr-only" aria-label={label} onchange={(event) => pick(event, side)} />
+    <Icon name="plus" />{label}
+  </label>
+{/snippet}
+
+{#snippet noMusic(again: () => void)}
+  <ToolStatus tone="error">{t(dict, 'tools.imageInSound.musicFailed')}</ToolStatus>
+  <Button block onclick={again}>{t(dict, 'tools.imageInSound.retry')}</Button>
+{/snippet}
+
+<div class="stack" bind:this={root}>
+  <Tabs items={[{ id: 'encode', label: t(dict, 'tools.imageInSound.encode') }, { id: 'decode', label: t(dict, 'tools.imageInSound.decode') }]} value={mode} label={t(dict, 'tools.imageInSound.h1')} idBase="sound" panelClass="stack" onchange={go}>
+    {#snippet panel(side)}
+      {#if side === 'encode'}
+        {#if !photo}
+          {@render empty('encode', 'image', 'audio-lines', 'image/*', pictureError)}
+        {:else}
+          <div class="sound-result" use:dropFiles={{ page: true }}>
+            <div class="flex flex-col gap-1">
+              <h2 class="wizard__title" id="sound-made" tabindex="-1">{t(dict, 'tools.imageInSound.made.title')}</h2>
+              <p class="wizard__sub" role="status">{t(dict, making || stuck === 'encode' ? 'tools.imageInSound.making' : 'tools.imageInSound.made.sub')}</p>
+            </div>
+            {#key photo}
+              <SoundPlayer bind:this={madePlayer} {dict} tones={madeTones} src={soundUrl} seconds={(551 * FRAME) / RATE} span={(SIDE * FRAME) / RATE} {rows} {photo} {done} facts={soundSize ? `WAV ${formatBytes(soundSize)}` : ''} />
+            {/key}
+            {#if stuck === 'encode'}
+              {@render noMusic(() => void make())}
+            {:else}
+              <div class="sound-mix">
+                <div class="sound-mix__ends" aria-hidden="true"><span>{t(dict, 'tools.imageInSound.moreMusic')}</span><span>{t(dict, 'tools.imageInSound.morePicture')}</span></div>
+                <input type="range" min={LOWEST} max="1" step="0.05" bind:value={strength} oninput={balance} disabled={making} aria-label={t(dict, 'tools.imageInSound.mix')} aria-valuetext="{t(dict, 'tools.imageInSound.morePicture')} {Math.round(strength * 100)} %" style="--fill: {(strength - LOWEST) / (1 - LOWEST)}" />
+              </div>
+              <div class="grid gap-2">
+                <Button block icon="download" disabled={!soundUrl} onclick={saveSound}>{t(dict, 'tools.imageInSound.downloadWav')}</Button>
+                <p class="hint">{t(dict, 'tools.imageInSound.howToSee')}</p>
+              </div>
+            {/if}
+            {#if pictureError}<p class="field-error" role="alert">{pictureError}</p>{/if}
+            <div class="sound-foot">
+              <Button variant="ghost" size="sm" icon="undo-2" disabled={!soundUrl} onclick={turnBack}>{t(dict, 'tools.imageInSound.turnBack')}</Button>
+              {@render another('encode', 'image/*', t(dict, 'tools.imageInSound.anotherImage'))}
+            </div>
+          </div>
+        {/if}
+      {:else if !found || reading || stuck === 'decode'}
+        {#if stuck === 'decode'}
+          {@render noMusic(() => { if (soundFile) void reveal(soundFile); })}
+        {:else}
+          {@render empty('decode', 'audio-lines', 'image', '.wav,audio/wav', soundError)}
         {/if}
       {:else}
-        <Button type="submit" block busy={processing}>{t(dict, 'tools.imageInSound.decodeButton')}</Button>
-        {#if extractedImageUrl}
-          <Button variant="secondary" block icon="download" onclick={downloadImage}>{t(dict, 'tools.imageInSound.downloadImage')}</Button>
-        {/if}
+        {@const name = found.kind === 'picture' ? 'found' : found.kind}
+        {#snippet player()}
+          {#if found}<SoundPlayer bind:this={foundPlayer} {dict} tones={foundTones} src={found.url} seconds={found.seconds} span={found.span} />{/if}
+        {/snippet}
+        <div class="sound-result" use:dropFiles={{ page: true }}>
+          <div class="flex flex-col gap-1">
+            <h2 class="wizard__title" id="sound-found" tabindex="-1">{t(dict, `tools.imageInSound.${name}.title`)}</h2>
+            <p class="wizard__sub" role="status">{t(dict, `tools.imageInSound.${name}.sub`)}</p>
+          </div>
+          {#if found.kind === 'picture'}
+            {#key found.image}<div class="sound-picture"><img src={found.image} alt={t(dict, 'tools.imageInSound.foundAlt')} use:pixelReveal /></div>{/key}
+            <Button block icon="download" onclick={() => { if (found) save(found.image, 'image-from-sound.png'); }}>{t(dict, 'tools.imageInSound.savePicture')}</Button>
+            <Disclosure title={t(dict, 'tools.imageInSound.seeSound')} bind:open={soundOpen}>
+              {#if soundOpen}{@render player()}{/if}
+            </Disclosure>
+          {:else}
+            {@render player()}
+          {/if}
+          {#if soundError}<p class="field-error" role="alert">{soundError}</p>{/if}
+          <div class="sound-foot">
+            <Button variant="ghost" size="sm" icon="image-plus" onclick={() => go('encode')}>{t(dict, 'tools.imageInSound.makeOwn')}</Button>
+            {@render another('decode', '.wav,audio/wav', t(dict, 'tools.imageInSound.anotherSound'))}
+          </div>
+        </div>
       {/if}
-    </form>
+    {/snippet}
   </Tabs>
-  <canvas bind:this={offscreenCanvas} class="hidden"></canvas>
 </div>
