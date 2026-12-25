@@ -2034,7 +2034,8 @@ html[data-app-platform] ::selection {
     margin: 0;
     translate: 0 -50%;
 }
-.app-group .k-list-item:not(.app-room-row) > :is(a, button) > :last-child:has(svg) {
+.app-group .k-list-item:not(.app-room-row) > button > :last-child:has(> div > svg),
+.app-group .k-list-item > a > :last-child {
     padding-inline-end: 2.75rem;
 }
 .app-group-note {

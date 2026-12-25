@@ -442,6 +442,9 @@
 :root[data-app-platform="material"] .k-searchbar input:focus {
     background: var(--md-sys-color-surface-container-highest);
 }
+:root[data-app-platform="material"] .app-content .k-searchbar .k-glass:has(input:focus-visible) {
+    outline: none;
+}
 @media (hover: hover) and (pointer: fine) {
     :root[data-app-platform="material"] .app-content .k-searchbar .k-glass:has(input:focus-visible) {
         outline: 3px solid var(--md-focus-ring);
@@ -898,7 +901,7 @@
 :root[data-app-platform="material"] .k-list.app-group .k-list-item > :is(a, button, label, div):has([class="text-sm"]) {
     min-height: 72px;
 }
-:root[data-app-platform="material"] .k-list.app-group .k-list-item > * > :last-child:not(:has(svg, .k-toggle)) {
+:root[data-app-platform="material"] .k-list.app-group .k-list-item > :is(button, div) > :last-child:not(:has(> div > svg, .k-toggle)) {
     padding-inline-end: 16px;
 }
 :root[data-app-platform="material"] .k-list.app-group .k-list-item [class~="shrink"] {
