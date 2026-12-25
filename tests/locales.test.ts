@@ -96,3 +96,38 @@ test('non-English locales do not leave UI strings as English (allowlist for bran
     assert.deepEqual(leftovers, [], `${locale} still matches English for: ${leftovers.join(', ')}`);
   }
 });
+
+test('texts use the ellipsis character, the curly apostrophe and no dash between clauses', () => {
+  const problems: string[] = [];
+  for (const locale of ['en', ...LOCALES]) {
+    for (const [key, value] of Object.entries(dict(locale))) {
+      for (const [what, pattern] of [['three dots, write …', /\.\.\./], ['straight apostrophe, write ’', /\p{L}'\p{L}/u], ['dash, write a full stop or a comma', /\s[–—]\s/]] as const) {
+        if (pattern.test(value)) problems.push(`${locale} ${key}: ${what}`);
+      }
+    }
+  }
+  assert.deepEqual(problems, []);
+});
+
+const YOU = {
+  cs: /(?<!\p{L})(?:vy|vás|vám|vámi|váš|vaš\p{L}+|(?:js|by|nej)ste|buďte|\p{L}+(?:ejte|ějte|ujte|ajte|něte|ďte|ťte|žte|šte|řte|ste|lte|erte|epte|ápte)|\p{L}+(?:šlete|řete|cete|žete|dete|áte|íte))(?!\p{L})/giu,
+  sk: /(?<!\p{L})(?:vy|vás|vám|vami|váš(?:ho|mu)?|vaš\p{L}+|(?:by|nie )?ste|buďte|\p{L}+(?:ajte|ujte|ejte|nite|lite|čte|íšte|ďte|ťte|žte|úste|erte|orte)|(?:ne)?máte|\p{L}+(?:cete|žete|dete|iate|elate|íte|ržíte))(?!\p{L})/giu,
+};
+/** Here "you" is two people doing something together, or everybody in the room. */
+const SEVERAL = new Set([
+  'chat.about.8', 'chat.safetyNumberHint', 'whiteboard.safetyNumberHint', 'chat.pageSubtitle', 'landing.paths.whiteboard.text', 'whiteboard.meta.createDescription',
+  'whiteboard.pageSubtitle', 'security.recipients.p4', 'keys.me.cardHint', 'keys.about.3', 'keys.me.empty', 'home.features.chat.2',
+]);
+
+test('Czech and Slovak speak to one person as a friend', () => {
+  for (const [locale, formal, casual] of [
+    ['cs', ['Přetáhněte', 'klepněte', 'vyberte', 'stiskněte', 'Zadejte', 'zkuste', 'pošlete', 'můžete', 'otevřete', 'zkontrolujte', 'napište', 'vložte', 'váš', 'vašeho', 'jste', 'Uložte', 'zvolte', 'máte', 'chcete'], ['přečte', 'načte', 'ještě', 'místě', 'účte', 'delete', 'translate', 'tě', 'na světě', 'šestnácte', 'hesle', 'ale']],
+    ['sk', ['Potiahnite', 'ťuknite', 'stlačte', 'vyberte', 'Zadajte', 'skúste', 'pošlite', 'môžete', 'otvorte', 'napíšte', 'váš', 'vášho', 'ste', 'máte', 'chcete'], ['siete', 'ešte', 'karte', 'fronte', 'pamäte', 'univerzite', 'identite', 'formáte', 'chate', 'lište', 'návrate', 'minúte', 'projekte', 'texte', 'fragmente']],
+  ] as const) {
+    const found = (text: string) => text.match(YOU[locale]) ?? [];
+    for (const word of formal) assert.equal(found(word).length, 1, `${locale}: ${word} is formal`);
+    for (const word of casual) assert.equal(found(word).length, 0, `${locale}: ${word} is an ordinary word`);
+    const problems = Object.entries(dict(locale)).filter(([key, value]) => !SEVERAL.has(key) && found(value).length).map(([key, value]) => `${key}: ${found(value).join(', ')}`);
+    assert.deepEqual(problems, [], `${locale}: say "ty", or add the key to SEVERAL when the text means several people`);
+  }
+});

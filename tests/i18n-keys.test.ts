@@ -127,13 +127,57 @@ test('every dynamic key family (template or concatenated prefix) matches at leas
   assert.deepEqual(empty, [], `template keys that match no en.json key:\n  ${empty.join('\n  ')}`);
 });
 
-test('report: en.json keys nothing in src mentions (informative, does not fail)', () => {
-  const unused = enKeys.filter((key) => {
-    if (literalKeys.has(key)) return false;
-    if (templatePatterns.some((pattern) => pattern.test(key))) return false;
-    if (key.endsWith('.app') && literalKeys.has(key.slice(0, -4))) return false;
-    return !quotedSomewhere(key);
-  });
-  console.log(`[i18n] en.json keys: ${enKeys.length}, unused in src: ${unused.length}`);
-  for (const key of unused) console.log(`[i18n] unused: ${key}`);
+/** The fixed pieces of every template literal in a text, nested ones included. */
+function templates(text: string): string[][] {
+  const out: string[][] = [];
+  const read = (start: number): number => {
+    const pieces = [''];
+    let i = start + 1;
+    while (i < text.length) {
+      if (text[i] === '\\') i += 2;
+      else if (text[i] === '`') {
+        out.push(pieces);
+        return i + 1;
+      } else if (text[i] === '$' && text[i + 1] === '{') {
+        let depth = 1;
+        i += 2;
+        while (i < text.length && depth) {
+          if (text[i] === '`') i = read(i);
+          else if (text[i] === "'" || text[i] === '"') i = skipString(text, i) + 1;
+          else {
+            if (text[i] === '{') depth++;
+            else if (text[i] === '}') depth--;
+            i++;
+          }
+        }
+        pieces.push('');
+      } else pieces[pieces.length - 1] += text[i++];
+    }
+    return i;
+  };
+  for (let i = text.indexOf('`'); i >= 0; i = text.indexOf('`', i)) i = read(i);
+  return out;
+}
+
+/** What may stand before a key whose first part is a variable: `${texts}.roomFull`, `${code}.h1`, `${prefix}.about.1`. */
+const NAMESPACE = /^(?:403|404|500|chat|whiteboard|keys|tools\.[a-zA-Z]+)$/;
+/** Texts ready for forms that still say common.fieldRequired, and for the placeholder of a name. */
+const READY = /^common\.(?:error\.[a-zA-Z]+|ifEmpty|optional)$/;
+
+test('every key in en.json is read somewhere', () => {
+  const built = new Map(files.flatMap((f) => templates(f.text)).filter((pieces) => pieces.length > 1 && keyShaped(pieces) && /[a-z]/i.test(pieces.join('')) && pieces.join('').includes('.')).map((pieces) => [pieces.join('${}'), pieces]));
+  const patterns = [...built.values()].map((pieces) => ({ head: pieces[0], tail: pieces.slice(1).map(escapeRe).join('[\\w.-]+'), pattern: new RegExp(`^${pieces.map(escapeRe).join('[\\w-]+')}$`) }));
+  const plurals = [...sourceText.matchAll(/plural\([^'"`\n]*['"`]([\w.]+)['"`]/g)].map((m) => m[1]);
+  const read = (key: string): boolean => {
+    if (quotedSomewhere(key) || READY.test(key)) return true;
+    const form = key.match(/^(.*)\.(?:one|few|many|other)$/)?.[1];
+    if (form && (plurals.includes(form) || read(form))) return true;
+    if (key.endsWith('.app') && read(key.slice(0, -4))) return true;
+    return patterns.some(({ head, tail, pattern }) => {
+      if (head) return pattern.test(key);
+      const end = key.match(new RegExp(`${tail}$`));
+      return !!end && NAMESPACE.test(key.slice(0, end.index));
+    });
+  };
+  assert.deepEqual(enKeys.filter((key) => !read(key)), [], 'delete the key from all seven files; if it is built at run time in a new way, teach this test the pattern');
 });
