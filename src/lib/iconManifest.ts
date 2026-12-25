@@ -88,6 +88,7 @@ export const ICONS = {
   'lock-open': 'lock-open',
   'log-in': 'login',
   menu: 'menu-2',
+  'bubble-text': 'bubble-text',
   'message-circle': 'message-circle',
   'message-square': 'message',
   mic: 'microphone',
@@ -164,11 +165,18 @@ export const ICONS = {
   dices: 'dice',
   'fingerprint-pattern': 'fingerprint',
   'apps': 'apps',
-  highlighter: 'highlight',
+  highlighter: 'marker',
   laser: 'target',
   'pin-off': 'pinned-off',
   'rotate-ccw-key': 'rotate',
   'send-to-back': 'stack-back',
+  'shape-cloud': 'cloud',
+  'shape-diamond': 'square-rotated',
+  'shape-ellipse': 'circle',
+  'shape-hexagon': 'hexagon',
+  'shape-rectangle': 'square',
+  'shape-star': 'star',
+  'shape-triangle': 'triangle',
   slash: 'line',
   'smile-plus': 'mood-plus',
   spline: 'scribble',
@@ -197,4 +205,18 @@ export const OUTLINE: Partial<Record<IconName, string>> = {
     'Line tool. A filled bar would not read as a stroke, and Tabler line has no filled variant.',
   spline:
     'Freehand dash style. scribble has no filled variant, and a filled scribble would be a blob at 20px.',
+  'shape-cloud':
+    'Drawing tools show the mark they make: every shape of the board is drawn as an outline.',
+  'shape-diamond':
+    'Drawing tools show the mark they make: every shape of the board is drawn as an outline.',
+  'shape-ellipse':
+    'Drawing tools show the mark they make: every shape of the board is drawn as an outline.',
+  'shape-hexagon':
+    'Drawing tools show the mark they make: every shape of the board is drawn as an outline.',
+  'shape-rectangle':
+    'Drawing tools show the mark they make: every shape of the board is drawn as an outline.',
+  'shape-star':
+    'Drawing tools show the mark they make: every shape of the board is drawn as an outline.',
+  'shape-triangle':
+    'Drawing tools show the mark they make: every shape of the board is drawn as an outline.',
 };

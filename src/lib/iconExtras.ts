@@ -5,4 +5,7 @@ export const FILLED_EXTRAS: Record<string, { body: string }> = {
   'lock-live-filled': {
     body: '<path class="lock-live__shackle" fill="none" stroke="currentColor" stroke-width="2" d="M8 14V7a4 4 0 0 1 8 0v3.5"/><path fill="currentColor" fill-rule="evenodd" d="M7 10h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3m5 4a2 2 0 1 0 0 4a2 2 0 0 0 0-4"/>',
   },
+  'marker-filled': {
+    body: '<path fill="currentColor" d="M15.59 2.59a2 2 0 0 1 2.82 0l3 3a2 2 0 0 1 0 2.82l-6.7 6.7l-5.82-5.82zM7.47 10.7l5.83 5.83l-1.6 1.18a2 2 0 0 1-1.18.39H5.5a.75.75 0 0 1-.53-1.28l1.03-1.03a2 2 0 0 0 .3-2.46l-.02-.03a1 1 0 0 1 .13-1.23z"/><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M3 21.5h18"/>',
+  },
 };
