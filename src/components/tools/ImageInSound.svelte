@@ -34,6 +34,7 @@
   let done = $state(0);
   let strength = $state(0.8);
   let soundUrl = $state('');
+  let wav: Blob | null = null;
   let soundSize = $state(0);
   let pictureError = $state('');
   let stuck = $state<Mode | null>(null);
@@ -190,11 +191,11 @@
   function mix() {
     clearTimeout(mixTimer);
     if (!picture) return;
-    const blob = wavBlob(picture.mix(strength));
+    wav = wavBlob(picture.mix(strength));
     const last = soundUrl;
     mixed = strength;
-    soundSize = blob.size;
-    soundUrl = URL.createObjectURL(blob);
+    soundSize = wav.size;
+    soundUrl = URL.createObjectURL(wav);
     if (last) setTimeout(() => free(last), 1000);
   }
 
@@ -321,9 +322,9 @@
 
   async function turnBack() {
     if (mixed !== strength) mix();
-    const blob = await (await fetch(soundUrl)).blob();
+    if (!wav) return;
     go('decode');
-    await reveal(new File([blob], 'image-in-sound.wav', { type: 'audio/wav' }));
+    await reveal(new File([wav], 'image-in-sound.wav', { type: 'audio/wav' }));
   }
 
   onDestroy(() => {
