@@ -2,6 +2,7 @@
   import Button from '../ui/Button.svelte';
   import Disclosure from '../ui/Disclosure.svelte';
   import FormActions from '../ui/FormActions.svelte';
+  import LockIcon from '../ui/LockIcon.svelte';
   import Odometer from '../ui/Odometer.svelte';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../../lib/iconManifest';
@@ -26,13 +27,14 @@
     type TransferSnapshot,
   } from '../../lib/transferProgress';
   import { plural } from '../../lib/plural';
-  import { pixelReveal } from '../../lib/motion';
+  import { pixelReveal, showTop } from '../../lib/motion';
   import { t } from '../../lib/t';
   import { checkRoomPassword } from '../../lib/chatRoomSettings';
   import { prefersReducedMotion } from '../../lib/appPrefs';
   import { haptic } from '../../lib/haptics';
   import { tick } from 'svelte';
   import { takeSharedContent } from '../../lib/shareTarget';
+  import Receipt from '../share/Receipt.svelte';
   import SecretLine from '../share/SecretLine.svelte';
   import type { LaterPick } from '../share/ShareLater.svelte';
   import ShareSettings from '../share/ShareSettings.svelte';
@@ -63,6 +65,8 @@
   let shortUrl = '';
   let localFileUrl = '';
   let localFileName = '';
+  let localAt = 0;
+  let localShut = false;
   let error = '';
   let resultPassword = '';
 
@@ -78,7 +82,6 @@
   let progressDetail = '';
   let transferSnap: TransferSnapshot | null = null;
   const transferMeter = new TransferMeter();
-  let debugLog: string[] = [];
   let shortenableUrl = '';
   let shortening = false;
   let shortenFailed = false;
@@ -122,15 +125,10 @@
   const MAX_FILE = MAX_SINGLE_UPLOAD_BYTES;
   const STEGO_THRESHOLD = 500 * 1024;
 
-  interface HostInfo { id: string; name: string; maxBytes: number; }
+  interface HostInfo { id: string; maxBytes: number; }
 
-  $: FIRST_PARTY_HOST = {
-    id: 'eclk',
-    name: t(dict, 'tools.shareForm.firstPartyUpload'),
-    maxBytes: FIRST_PARTY_ENVELOPE_LIMIT,
-  } as HostInfo;
-
-  const SEND_HOST: HostInfo = { id: 'send', name: 'Send network (E2E encrypted)', maxBytes: SEND_ENVELOPE_LIMIT };
+  const FIRST_PARTY_HOST: HostInfo = { id: 'eclk', maxBytes: FIRST_PARTY_ENVELOPE_LIMIT };
+  const SEND_HOST: HostInfo = { id: 'send', maxBytes: SEND_ENVELOPE_LIMIT };
 
   $: totalFileSize = files.reduce((s, f) => s + f.size, 0);
   $: payloadSize = files.length > 0 ? totalFileSize : new TextEncoder().encode(textInput.trim()).byteLength;
@@ -400,11 +398,6 @@
     if (working) tellTimer = setTimeout(() => { telling = true; }, TELL_AFTER_MS);
   }
 
-  function pushDebug(message: string) {
-    const line = `[${new Date().toLocaleTimeString('en-GB', { hour12: false })}] ${message}`;
-    debugLog = [...debugLog, line];
-  }
-
   function base64UrlEncode(bytes: Uint8Array): string {
     let binary = '';
     for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
@@ -430,6 +423,7 @@
     { ok: passwordChecks.variety, label: t(dict, 'common.passwordRuleVariety') },
     { ok: passwordChecks.strength, label: t(dict, 'common.passwordRuleStrength') },
   ];
+  $: shareName = files.length > 1 ? plural(dict, locale, 'common.files', files.length) : files[0]?.name ?? '';
   $: hasContent = files.length > 0 || textInput.trim().length > 0;
   $: sizeText = formatBytes(payloadSize, locale);
   $: void showSize(sizeText, files.length > 0);
@@ -532,7 +526,7 @@
   /** The page moves only as far as it must, so what is being sent stays in view with the answer. */
   async function focusAction() {
     await tick();
-    const action = formEl?.querySelector<HTMLElement>('.form-actions .btn');
+    const action = rootEl?.querySelector<HTMLElement>('.form-actions .btn, .share-result .btn');
     action?.focus({ preventScroll: true });
     action?.scrollIntoView({ block: 'nearest' });
   }
@@ -585,6 +579,7 @@
     tellSealed();
     void settleHeight(rootEl, from);
     rootEl?.querySelector<HTMLElement>('[data-handoff-copy], button')?.focus({ preventScroll: true });
+    showTop(rootEl?.firstElementChild);
   }
 
   async function handleEncrypt() {
@@ -602,15 +597,12 @@
     sendInstance = null;
     failedSendHosts = [];
     setProgress('', '');
-    debugLog = [];
 
-    pushDebug(`Start encrypt: mode=${deliveryMode}, file=${file ? file.name : 'none'}, payloadSize=${payloadSize} bytes`);
     attempted = true;
     resultRecipients = [];
     pendingForRecipients = forContacts;
     if (forContacts) {
       if (recipientProblem(protection, recipientCount)) {
-        pushDebug('Validation failed: no recipients');
         await focusEncryptError();
         return;
       }
@@ -623,7 +615,6 @@
         return;
       }
     } else if (passwordProblem(password, passwordChecks, weakOk) || unlockProblem(unlockAt, unlockMs, deliveryMode, retention, laterPick)) {
-      pushDebug('Validation failed');
       await focusEncryptError();
       return;
     }
@@ -636,7 +627,6 @@
       if (locking && unlockMs !== null) {
         setProgress(t(dict, 'tools.shareForm.progressLockingTitle'), t(dict, 'tools.shareForm.progressDetail'));
         pendingLock = await lockTimeSecret(unlockMs).catch(() => { failure = 'lock'; throw new Error(t(dict, 'tools.shareForm.options.lockFailed')); });
-        pushDebug(`Time lock set to drand round ${pendingLock.lock.round}`);
       }
       if (deliveryMode === 'local') {
         await encryptLocal();
@@ -651,7 +641,6 @@
         await uploadToHosts(firstPartyHosts());
       }
     } catch (e: any) {
-      pushDebug(`Encrypt failed: ${e?.message}`);
       // What the browser says about a file or its memory is in English and helps nobody.
       const own = e instanceof Error && !(e instanceof TypeError) && !(e instanceof RangeError) && e.message;
       error = own || t(dict, 'tools.shareForm.errorEncryptionFailed');
@@ -662,8 +651,13 @@
   }
 
   async function goToConfirm() {
+    const from = rootEl?.offsetHeight;
     step = 'confirm';
     await focusAction();
+    if (deliveryMode !== 'local') return;
+    localShut = true;
+    void settleHeight(rootEl, from);
+    showTop(rootEl?.firstElementChild);
   }
 
   // The passkey prompt has to be the first await after the click, so the key is opened before anything else runs.
@@ -672,6 +666,10 @@
     pendingSigner = null;
     const own = pickerOwn;
     if (own && signFile) {
+      if (own.kind === 'password' && !keyPassword) {
+        keyError = t(dict, 'common.error.password');
+        return false;
+      }
       const unlocked = await unlockIdentity(own.kind === 'password' ? keyPassword : undefined);
       if ('error' in unlocked) {
         const message = keyErrorText(dict, unlocked.error);
@@ -710,9 +708,7 @@
       await uploadAndBuildLink(hosts);
       await showResult();
       return;
-    } catch (e: any) {
-      pushDebug(`Upload failed: ${e?.message}`);
-    }
+    } catch {}
 
     const failedHost = hosts.some(h => h.id === 'send') ? sendInstance?.host : undefined;
     if (failedHost) failedSendHosts = [...failedSendHosts, failedHost];
@@ -733,13 +729,9 @@
       const data = await res.json().catch(() => null) as any;
       if (res.ok && typeof data?.instance?.host === 'string') {
         sendInstance = { host: data.instance.host, country: data.instance.country };
-        pushDebug(`Offering Send instance ${sendInstance.host}`);
         return true;
       }
-      pushDebug(`No Send instance available: ${data?.error || `HTTP ${res.status}`}`);
-    } catch {
-      pushDebug('Send instance lookup failed');
-    }
+    } catch {}
     return false;
   }
 
@@ -773,11 +765,9 @@
 
   async function resolvePayload(): Promise<{ buffer: Uint8Array; filename: string }> {
     if (needsZip) {
-      pushDebug(`Zipping ${files.length} files client-side...`);
       setProgress(t(dict, 'tools.shareForm.progressZipTitle'), t(dict, 'tools.shareForm.progressDetail'));
       const buffer = await buildZip(files);
       const filename = zipName;
-      pushDebug(`ZIP created: ${filename} (${buffer.byteLength} bytes)`);
       return { buffer, filename };
     }
     if (files.length === 1) {
@@ -793,14 +783,14 @@
     const encryptionPassword = pendingForRecipients ? '' : password;
     const { buffer, filename } = await resolvePayload();
     setProgress(t(dict, 'tools.shareForm.progressEncryptingTitle'), t(dict, 'tools.shareForm.progressDetail'));
-    pushDebug(`Local encrypt: ${filename} (${buffer.byteLength} bytes)`);
 
     if (pendingLock) throw new Error(t(dict, 'tools.shareForm.options.unlockLocal'));
     const encrypted = await sealContent(buffer, filename);
-    pushDebug(`Encrypted to ${encrypted.byteLength} bytes`);
 
     const blob = new Blob([encrypted], { type: 'application/octet-stream' });
     localFileName = neutralEncName();
+    localAt = Date.now();
+    localShut = false;
     if (localFileUrl) URL.revokeObjectURL(localFileUrl);
     localFileUrl = URL.createObjectURL(blob);
 
@@ -809,7 +799,6 @@
     pendingPayloadPassword = '';
     resultPassword = encryptionPassword;
     resultHasTemporaryUpload = false;
-    pushDebug(`Local encrypted file ready for download`);
   }
 
   async function encryptInline() {
@@ -820,22 +809,18 @@
       const { buffer: bytes, filename } = await resolvePayload();
       const b64 = btoa(String.fromCharCode(...bytes));
       payload = { v: 2, mode: 'inline', kind: 'file', name: filename, type: 'application/octet-stream', data: b64 };
-      pushDebug(`Inline payload prepared for ${filename} (${bytes.byteLength} bytes)`);
     } else {
       payload = { v: 2, mode: 'inline', kind: 'text', text: textInput.trim() };
-      pushDebug(`Inline payload prepared for text (${textInput.trim().length} chars)`);
     }
 
     setProgress(t(dict, 'tools.shareForm.progressEncryptingTitle'), t(dict, 'tools.shareForm.progressDetail'));
     const json = JSON.stringify(payload);
     const jsonBytes = new TextEncoder().encode(json);
     const compressed = await gzipBytes(jsonBytes);
-    pushDebug(`Inline payload compressed from ${jsonBytes.byteLength} to ${compressed.byteLength} bytes`);
     // The gzip bytes go into the envelope directly; the old v1 path wrapped them in a base64 string first, which
     // cost a third of the fragment for nothing. The receiver tells the layouts apart by the gzip magic.
     const encrypted = await sealPassword(compressed, encryptionPassword, { timeSecret: pendingLock?.secret });
     const encoded = base64UrlEncode(encrypted);
-    pushDebug(`Inline payload encrypted (${encrypted.byteLength} bytes, encoded length ${encoded.length})`);
 
     const fragment = formatShareFragment({ payload: encoded, lock: pendingLock?.lock });
     const urls = buildReceiveUrls(fragment);
@@ -857,11 +842,9 @@
     const { buffer, filename } = files.length > 0
       ? await resolvePayload()
       : { buffer: new TextEncoder().encode(textInput.trim()), filename: 'message.txt' };
-    pushDebug(`Read payload ${filename} (${buffer.byteLength} bytes)`);
 
     setProgress(t(dict, 'tools.shareForm.progressEncryptingTitle'), t(dict, 'tools.shareForm.progressDetail'));
     const encrypted = await sealContent(buffer, filename, pendingLock?.secret);
-    pushDebug(`Encrypted (${encrypted.byteLength} bytes)`);
 
     let usedStego = false;
     if (encrypted.length <= STEGO_THRESHOLD) {
@@ -887,7 +870,6 @@
     const firstPartyEligible = pendingUploadBytes!.length <= FIRST_PARTY_HOST.maxBytes ? [FIRST_PARTY_HOST] : [];
     const sendEligible = pendingUploadBytes!.length <= SEND_HOST.maxBytes ? [SEND_HOST] : [];
     pendingHosts = [...firstPartyEligible, ...sendEligible];
-    pushDebug(`Encrypted file ready. Hosts: ${pendingHosts.map(h => h.name).join(', ')}`);
   }
 
   async function uploadAndBuildLink(hosts: HostInfo[]) {
@@ -907,7 +889,6 @@
 
     async function tryUploadHost(host: HostInfo): Promise<string | null> {
       try {
-        pushDebug(`Uploading to ${host.name}`);
         transferMeter.reset();
         if (host.id === 'eclk') {
           const uploaded = await uploadFirstParty(uploadBytes, dict, {
@@ -916,7 +897,6 @@
             onProgress: onTransferProgress,
             onWait: showServerBusy,
           });
-          if (!uploaded) pushDebug('encrypt.click upload failed');
           if (uploaded?.expires) expires = Math.floor(uploaded.expires / 1000);
           burned = uploaded?.burn ?? false;
           return uploaded?.url ?? null;
@@ -936,7 +916,6 @@
         const data = await res.json().catch(() => null) as any;
         const result = data?.results?.[0];
         if (!res.ok || !result?.url) {
-          pushDebug(`Send network failed: ${result?.details?.join('; ') || data?.error || `HTTP ${res.status}`}`);
           return null;
         }
         return `${result.url}#${prepared.secretB64}`;
@@ -1025,14 +1004,11 @@
           signal: controller.signal,
         });
         const data = (await res.json().catch(() => null)) as { shorturl?: unknown } | null;
-        pushDebug(`Shortener: HTTP ${res.status}`);
         if (res.ok && typeof data?.shorturl === 'string') {
           if (shortenableUrl === url) shortUrl = data.shorturl;
           return;
         }
-      } catch (e: any) {
-        pushDebug(`Shortener: ${e?.name === 'AbortError' ? 'timeout' : e?.message || 'failed'}`);
-      } finally {
+      } catch {} finally {
         clearTimeout(timer);
       }
     }
@@ -1078,7 +1054,6 @@
     if (localFileUrl) URL.revokeObjectURL(localFileUrl);
     localFileUrl = '';
     localFileName = '';
-    debugLog = [];
     await tick();
     document.getElementById('share-text')?.focus();
   }
@@ -1086,6 +1061,12 @@
   onMount(() => {
     if (/Mac|iPhone|iPad/.test(navigator.platform)) modKey = '⌘';
     useGeneratedPassphrase();
+    // Somebody may have been faster than the script.
+    const early = rootEl?.querySelector<HTMLInputElement>('#share-file');
+    if (early?.files?.length) {
+      addFiles(early.files);
+      early.value = '';
+    }
     void takeSharedContent().then((shared) => {
       if (shared?.files.length) addFiles(shared.files);
       else if (shared) textInput = shared.text;
@@ -1149,13 +1130,37 @@
   {#if resultPassword}<ToolResult {dict} id="share-local-password" label={t(dict, 'tools.shareForm.passwordLabel')} text={resultPassword}>{#snippet output()}<SecretLine {dict} value={resultPassword} open />{/snippet}</ToolResult>{/if}
 {/snippet}
 
-{#snippet download(variant: 'btn' | 'btn-secondary')}
+{#snippet sealedLead()}
+  <span class="icon-tile icon-tile--accent"><LockIcon locked={localShut} size={20} /></span>
+{/snippet}
+
+{#snippet sealedFile()}
+  <div class="share-result">
+    <p class="sr-only" role="status">{t(dict, 'tools.shareForm.confirm.title')}</p>
+    <Receipt {dict} {locale} name={shareName} size={payloadSize} at={localAt} state="sealed" lead={sealedLead} />
+    <div class="grid gap-2">
+      {@render download('btn btn-block')}
+      <p class="hint font-mono">{localFileName}</p>
+    </div>
+    <p class="hint">{t(dict, 'tools.shareForm.confirm.subtitle')}</p>
+    {@render sealedPassword()}
+    {@render bySelf()}
+    <div class="share-result__next">
+      <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal w-full' : 'btn-secondary'} on:click={reset}><Icon name="plus" />{t(dict, 'tools.shareForm.encryptAnother')}</button>
+      <button type="button" class="btn-ghost" on:click={edit}><Icon name="pencil" />{t(dict, 'tools.shareForm.edit')}</button>
+    </div>
+  </div>
+{/snippet}
+
+{#snippet download(variant: 'btn btn-block' | 'btn-secondary')}
   <a href={localFileUrl} download={localFileName} class={variant} bind:this={downloadEl}><Icon name="download" />{t(dict, 'tools.shareForm.confirm.downloadBtn')}</a>
 {/snippet}
 
 <div class="text-left" bind:this={rootEl}>
   {#if step === 'result'}
     {@render ready()}
+  {:else if step === 'confirm' && deliveryMode === 'local'}
+    {@render sealedFile()}
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <form class="stack" bind:this={formEl} method="dialog" novalidate on:submit|preventDefault={handleEncrypt} on:paste={handlePaste} on:keydown={handleKeydown}>
@@ -1194,10 +1199,10 @@
               {:else}
                 <button type="button" class="btn-secondary btn-sm shrink-0" on:click={edit}><Icon name="pencil" />{t(dict, 'tools.shareForm.edit')}</button>
               {/if}
-              {#if hasContent}
-                <span class="composer__foot-size"><Odometer text={sizeShown} />{#if sizeNote}<span class="composer__drop">{sizeNote}</span>{/if}</span>
+              {#if hasContent && (sizeNote || files.length !== 1)}
+                <span class="composer__foot-size" class:composer__foot-size--one={files.length === 1}><Odometer text={sizeShown} />{#if sizeNote}<span class="composer__drop">{sizeNote}</span>{/if}</span>
                 {#if step === 'input' && !appMode && !files.length}<kbd class="composer__drop composer__foot-key" aria-hidden="true">{modKey}{modKey === '⌘' ? '' : ' '}Enter</kbd>{/if}
-              {:else}
+              {:else if !hasContent}
                 {#if !asked && !appMode}<span class="composer__drop">{t(dict, 'tools.shareForm.dropHint').replace('{key}', modKey === '⌘' ? '⌘V' : `${modKey}+V`)}</span>{/if}
                 <span id="share-empty-hint" class={asked ? 'composer__foot-answer swap-in' : 'sr-only'}>{t(dict, 'tools.shareForm.errorEnterMessageOrFile')}</span>
               {/if}
@@ -1214,34 +1219,19 @@
       </div>
 
       {#if step === 'confirm'}
-        {#if deliveryMode === 'local'}
-          <div class="status status--ok" role="status">
-            <Icon name="lock" />
-            <div>
-              <p class="status__title">{t(dict, 'tools.shareForm.confirm.title')}</p>
-              <p>{t(dict, 'tools.shareForm.confirm.subtitle')}</p>
-            </div>
+        <div class="status status--error" role="alert">
+          <div>
+            <p class="status__title">{t(dict, 'tools.shareForm.confirm.failedTitle')}</p>
+            <p>{t(dict, localFileUrl ? 'tools.shareForm.confirm.failedText' : 'tools.shareForm.confirm.failedTextLocked')}</p>
           </div>
-          <div class="grid gap-2">
-            <FormActions>{@render download('btn')}</FormActions>
-            <p class="hint font-mono">{localFileName}</p>
-          </div>
-          {@render sealedPassword()}
-        {:else}
-          <div class="status status--error" role="alert">
-            <div>
-              <p class="status__title">{t(dict, 'tools.shareForm.confirm.failedTitle')}</p>
-              <p>{t(dict, localFileUrl ? 'tools.shareForm.confirm.failedText' : 'tools.shareForm.confirm.failedTextLocked')}</p>
-            </div>
-          </div>
-          <div class="grid gap-2">
-            <FormActions>
-              {#if localFileUrl}{@render download('btn-secondary')}{/if}
-              {#if pendingHosts.length > 0}<button class="btn" type="button" on:click={confirmUpload}>{t(dict, 'tools.shareForm.confirm.retryUploadBtn')}</button>{/if}
-            </FormActions>
-            {#if localFileUrl}<p class="hint font-mono">{localFileName}</p>{/if}
-          </div>
-        {/if}
+        </div>
+        <div class="grid gap-2">
+          <FormActions>
+            {#if localFileUrl}{@render download('btn-secondary')}{/if}
+            {#if pendingHosts.length > 0}<button class="btn" type="button" on:click={confirmUpload}>{t(dict, 'tools.shareForm.confirm.retryUploadBtn')}</button>{/if}
+          </FormActions>
+          {#if localFileUrl}<p class="hint font-mono">{localFileName}</p>{/if}
+        </div>
         {@render bySelf()}
 
       {:else if step === 'fallback'}
@@ -1345,7 +1335,7 @@
     recipients={resultRecipients}
     bind:separate={sendSeparately}
     {sealFrom}
-    name={files.length > 1 ? plural(dict, locale, 'common.files', files.length) : files[0]?.name ?? ''}
+    name={shareName}
     size={payloadSize}
     facts={{ expires: resultExpires, burn: resultBurn, unlock: resultUnlock, stored: resultHasTemporaryUpload }}
     drop={{ url: dropUrl, name: dropName }}

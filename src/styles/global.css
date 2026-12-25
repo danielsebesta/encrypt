@@ -1372,11 +1372,11 @@ html.dark {
     }
 
     .facts > * {
-        @apply m-0 inline-flex min-w-0 items-center gap-1.5;
+        @apply m-0 inline-flex min-w-0 items-start gap-1.5;
     }
 
     .facts .icon {
-        @apply size-4 shrink-0;
+        @apply mt-0.5 size-4 shrink-0;
     }
 
     .facts__item--warn .icon {
@@ -1970,6 +1970,11 @@ html.dark {
         @apply ml-auto flex min-w-0 items-baseline gap-1.5 text-right font-mono text-xs leading-4 tabular-nums;
     }
 
+    /* The row of a single file already says how large it is. */
+    .composer__foot-size--one {
+        @apply hidden;
+    }
+
     .composer__foot-size > .composer__drop {
         @apply font-sans;
     }
@@ -1990,6 +1995,10 @@ html.dark {
     @container (min-width: 24rem) {
         .composer__foot-answer {
             @apply static;
+        }
+
+        .composer__foot-size--one {
+            @apply flex;
         }
 
         :is(.composer__foot-size, .composer__foot-transfer) > .composer__drop {
@@ -2846,11 +2855,16 @@ html.dark {
         @apply font-mono text-xs text-muted tabular-nums;
     }
 
-    .share-receipt__line > * {
-        @apply inline-block;
+    /* The dot before the first fact of every line is cut off, so none is left hanging when the facts wrap. */
+    .share-receipt__line,
+    .sealed__line {
+        --dot: calc(1ch + 0.75rem);
+        @apply flex flex-wrap;
+        margin-inline-start: calc(-1 * var(--dot));
+        clip-path: inset(0 0 0 var(--dot));
     }
 
-    .share-receipt__line > :not(:last-child)::after {
+    :is(.share-receipt__line, .sealed__line) > ::before {
         content: "·";
         @apply mx-1.5;
     }
@@ -2861,7 +2875,7 @@ html.dark {
 
     .share-result,
     .opened {
-        @apply grid gap-4 text-left *:min-w-0;
+        @apply grid scroll-mt-4 gap-4 text-left *:min-w-0;
     }
 
     .share-result__facts {
@@ -2886,7 +2900,12 @@ html.dark {
         }
 
         .share-receipt__action {
-            @apply col-auto min-w-32;
+            @apply col-auto min-w-36;
+        }
+
+        /* Wide enough for both words of Copy, so the shorter one can stand in the middle. */
+        .share-receipt__action .swap__hold {
+            display: none;
         }
 
         .share-result__next {
@@ -5544,6 +5563,10 @@ html.dark {
 
     /* What waits at /u: a sealed share, a lock that is still running, a link that has ended. The head has the size and the
        place of the receipt of the opened share, so opening changes the card and never moves it. */
+    .sealed-view {
+        @apply scroll-mt-4;
+    }
+
     .sealed {
         @apply grid gap-4 *:min-w-0;
     }
@@ -5588,16 +5611,7 @@ html.dark {
 
     .sealed__line,
     .sealed__transfer {
-        @apply m-0 font-mono text-xs text-muted tabular-nums;
-    }
-
-    .sealed__line > * {
-        @apply inline-block;
-    }
-
-    .sealed__line > :not(:last-child)::after {
-        content: "·";
-        @apply mx-1.5;
+        @apply my-0 font-mono text-xs text-muted tabular-nums;
     }
 
     /* Two whole lines of the seal itself, where the words will stand. */

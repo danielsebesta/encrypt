@@ -85,17 +85,17 @@
     {#if urls.short && !facts.stored}
       <p class="hint">{shortHint}</p>
     {/if}
-    <ShareLinkFacts {dict} {locale} expires={facts.expires} burn={facts.burn} unlock={facts.unlock} always={!facts.stored && !urls.short} />
+    <ShareLinkFacts {dict} {locale} expires={ends > now ? undefined : facts.expires} burn={facts.burn} unlock={facts.unlock} always={!facts.stored && !urls.short} />
     {#if ends > now}
-      <p class="facts"><span class="tabular-nums"><Icon name="trash" /><span><Odometer text={t(dict, 'tools.shareForm.result.timeLeft').replace('{time}', formatDistance(ends, locale, now))} /></span></span></p>
+      <p class="facts"><span class="tabular-nums"><Icon name="trash" /><span><Odometer text={t(dict, 'tools.shareForm.result.timeLeft').replace('{time}', formatDistance(ends, locale, now))} />{' '}<span class="whitespace-nowrap">({formatMoment(ends, locale, now, 'short')})</span></span></span></p>
     {/if}
     {#if ends - at > DAY_MS * 1.5}
       <p class="hint">{t(dict, 'tools.shareForm.result.storageNote')}</p>
     {/if}
+    {#if facts.unlock}
+      <p class="hint">{t(dict, 'tools.shareForm.options.opensAlone')}</p>
+    {/if}
   </div>
-  {#if facts.unlock}
-    <p class="status">{t(dict, 'tools.shareForm.options.opensAlone').replace('{time}', formatMoment(facts.unlock, locale))}</p>
-  {/if}
   <Disclosure title={t(dict, 'tools.shareForm.result.moreTitle')} bodyClass="share-result__more">
     {#if urls.short}
       <div class="field">

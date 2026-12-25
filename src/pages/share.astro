@@ -21,7 +21,7 @@ export const prerender = true;
       <p class="page-lead">{t(dict, 'landing.paths.share.text')}</p>
     </header>
     <div class="panel share-form">
-      <ShareForm client:idle locale={locale} dict={encryptDict} />
+      <ShareForm client:load locale={locale} dict={encryptDict} />
     </div>
   </div>
 </Layout>

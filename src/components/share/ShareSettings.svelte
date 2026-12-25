@@ -154,7 +154,12 @@
     for (const until = performance.now() + 2 * UNFOLD_MS; performance.now() < until;) {
       const target = root?.querySelector<HTMLElement>(field);
       target?.focus();
-      if (target && document.activeElement === target) return;
+      if (target && document.activeElement === target) {
+        // With the reason under the field, which the bar with Done would cover on a phone.
+        clearTimeout(unfolding);
+        unfolding = setTimeout(() => (target.closest('.field') ?? target).scrollIntoView({ block: 'nearest' }), UNFOLD_MS);
+        return;
+      }
       await new Promise(requestAnimationFrame);
     }
   }

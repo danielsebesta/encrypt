@@ -47,7 +47,6 @@ const ALLOW_SAME_AS_EN = new Set([
   'tools.timeCapsule.message',
   'tools.timeCapsule.utc',
   'tools.shareForm.confirm.swissTransfer',
-  'tools.shareForm.firstPartyUpload',
   'tools.shareForm.messageLabel',
   'whiteboard.canvasRole',
   'whiteboard.chat',

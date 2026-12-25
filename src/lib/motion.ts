@@ -45,6 +45,11 @@ export function arrive(el: Element | null | undefined, { x = 0, y = 0 }: { x?: n
   animate(el, [{ opacity: 0, transform: `translate(${x}px, ${y}px)` }, { opacity: 1, transform: 'none' }], { duration: 180, easing: EASE_OUT });
 }
 
+/** What a press has changed begins at its head, even when the page had been scrolled past it. */
+export function showTop(el: Element | null | undefined) {
+  if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+}
+
 /** One ring of a phone, for a call that has just come in. */
 export function ring(el: Element | null | undefined) {
   animate(el, [0, -14, 12, -9, 6, 0].map((deg) => ({ transform: `rotate(${deg}deg)` })), { duration: 280, easing: 'ease-in-out' });

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy, tick } from 'svelte';
-  import { arrive, burnAway, pulse } from '../../lib/motion';
+  import { arrive, burnAway, pulse, showTop } from '../../lib/motion';
   import { readLimited } from '../../lib/httpLimits';
   import { openPassword } from '../../lib/passwordEnvelope';
   import { decryptData } from '../../lib/fileCrypto';
@@ -59,7 +59,6 @@
   let step: '' | 'time' | 'read' | 'download' | 'unlock' = '';
   let transferSnap: TransferSnapshot | null = null;
   const transferMeter = new TransferMeter();
-  let debugLog: string[] = [];
   const ENDED_ICONS: Record<EndedKind, IconName> = { used: 'flame', usedHere: 'flame', expired: 'clock', gone: 'database-x', damaged: 'link', broken: 'file', newer: 'refresh-cw', otherKey: 'key' };
   $: percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 });
   $: transferLine = transferSnap ? formatTransferLine(dict, t, transferSnap, locale) : '';
@@ -78,7 +77,6 @@
   let openedText = '';
   let openedFileName = '';
   let openedFileUrl = '';
-  let openedFileMime = '';
   let openedFileSize = 0;
   let openedCodeHtml = '';
   let openedCodeLanguage = '';
@@ -451,7 +449,6 @@
   function resetOpenResult() {
     openedText = '';
     openedFileName = '';
-    openedFileMime = '';
     openedFileSize = 0;
     openedCodeHtml = '';
     openedCodeLanguage = '';
@@ -510,7 +507,6 @@
       openedCsvText = previewText;
       openedCsvRows = parseDelimited(previewText, ext === 'tsv' ? '\t' : ',');
       previewType = 'csv';
-      pushDebug(`Prepared ${ext.toUpperCase()} preview (${openedCsvRows.length} rows shown)`);
       return true;
     }
 
@@ -522,7 +518,6 @@
         openedCodeHtml = tokenizeAndHighlight(pretty, 'json');
         previewTruncated ||= truncated;
         previewType = 'code';
-        pushDebug(`Prepared JSON code preview (${pretty.length} chars shown)`);
         return true;
       } catch {
       }
@@ -531,7 +526,6 @@
     if (ext === 'env' || name === '.env' || name.startsWith('.env.')) {
       openedEnvEntries = parseEnvFile(previewText);
       previewType = 'env';
-      pushDebug(`Prepared .env preview (${openedEnvEntries.length} entries)`);
       return true;
     }
 
@@ -539,13 +533,11 @@
       openedCodeLanguage = codeLanguageMap[ext] || 'text';
       openedCodeHtml = tokenizeAndHighlight(previewText, openedCodeLanguage);
       previewType = 'code';
-      pushDebug(`Prepared code preview (${openedCodeLanguage}, ${previewText.length} chars shown)`);
       return true;
     }
 
     openedText = previewText;
     previewType = 'text';
-    pushDebug(`Prepared text preview (${previewText.length} chars shown)`);
     return true;
   }
 
@@ -784,11 +776,6 @@
     if (typeof document !== 'undefined') document.documentElement.removeAttribute('data-share-waiting');
   });
 
-  function pushDebug(message: string) {
-    const line = `[${new Date().toLocaleTimeString('en-GB', { hour12: false })}] ${message}`;
-    debugLog = [...debugLog, line];
-  }
-
   function base64UrlDecode(input: string): Uint8Array {
     const b64 = input.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(input.length / 4) * 4, '=');
     const binary = atob(b64);
@@ -860,16 +847,11 @@
       window.location.replace(`/tools/time-capsule${hash}`);
       return;
     }
-    pushDebug(`Page opened: path=${window.location.pathname}, hashLength=${hash.length}`);
     const queryPayload = new URLSearchParams(window.location.search).get('p');
     if (hash.length > 1) {
       installFragment(receiveFragment(safeDecode(hash), queryPayload && safeDecode(queryPayload)), queryPayload !== null);
-      pushDebug(`Hash payload detected (${hashPayload.length} chars)`);
     } else if (queryPayload) {
       installFragment(safeDecode(queryPayload), true);
-      pushDebug(`Query payload normalized to hash (${hashPayload.length} chars)`);
-    } else {
-      pushDebug('No encrypted payload found in URL on initial load');
     }
     ready = true;
     void focusPassword().then(() => { turned = true; });
@@ -892,7 +874,6 @@
     if (next === hashPayload) return;
     resetReceiveState();
     installFragment(next);
-    pushDebug(`Hash payload replaced (${hashPayload.length} chars)`);
   }
 
   onMount(() => {
@@ -921,7 +902,6 @@
       if ('error' in drop) return false;
       resetReceiveState();
       installFragment(drop.fragment, true);
-      pushDebug(`Offline drop file loaded (${drop.fragment.length} chars)`);
       return true;
     } catch {
       return false;
@@ -961,7 +941,6 @@
     if (!parseShareFragment(decoded)) return false;
     resetReceiveState();
     installFragment(decoded, true);
-    pushDebug(`Manual link accepted (${decoded.length} chars)`);
     return true;
   }
 
@@ -1139,9 +1118,7 @@
     errorField = '';
     resetOpenResult();
     setProgress('');
-    debugLog = [];
 
-    pushDebug(`Decrypt requested: hasHash=${hasHash}, hashLength=${hashPayload.length}, stegoFile=${stegoFile ? `${stegoFile.name} (${stegoFile.size} bytes)` : 'none'}`);
     senderChecked = false;
     openedSender = null;
     if (needsKey) {
@@ -1156,7 +1133,6 @@
       unlocked.identity.pqSecret.fill(0);
       activeKemSecret = unlocked.identity.kemSecret;
     } else if (!password && !fileKeyed) {
-      pushDebug('Validation failed: missing password');
       return refusePassword('password', 'common.error.password', false);
     }
 
@@ -1164,20 +1140,15 @@
     const slowTimer = setTimeout(() => { slow = true; }, SLOW_MS);
     try {
       if (encryptedFile && !hasHash) {
-        pushDebug('Using encrypted file as source');
         await decryptFromEncryptedFile();
       } else if (stegoFile && !hasHash) {
-        pushDebug('Using stego image as source');
         await decryptFromStego();
       } else if (hashPayload) {
-        pushDebug('Using URL payload as source');
         await decryptFromHash();
       } else {
         ended = 'damaged';
-        pushDebug('Validation failed: no payload source available');
       }
     } catch (e: any) {
-      pushDebug(`Decrypt failed: ${e?.message || 'unknown error'}`);
       if (e instanceof Final) {
         if (e.kind === 'used') {
           burning = true;
@@ -1200,6 +1171,7 @@
       clearTimeout(slowTimer);
       loading = slow = burning = false;
       if (error) setProgress('');
+      else void tick().then(() => showTop(rootEl));
     }
   }
 
@@ -1221,13 +1193,10 @@
   async function decryptFromStego() {
     setProgress('read');
     const buffer = new Uint8Array(await stegoFile!.arrayBuffer());
-    pushDebug(`Stego image loaded (${buffer.byteLength} bytes)`);
     const extracted = await extractStego(buffer);
     if (!extracted) {
-      pushDebug('Stego extraction returned no hidden data');
       throw new NothingInside();
     }
-    pushDebug(`Stego extraction succeeded (${extracted.byteLength} bytes)`);
 
     if (looksSealed(extracted)) {
       setProgress('unlock');
@@ -1241,38 +1210,31 @@
     }
     const inner = hiddenFragment(extracted);
     if (!inner) {
-      pushDebug('Stego payload was not a supported URL');
       throw new NothingInside();
     }
     hashPayload = inner.fragment;
     if (inner.password !== null) password = inner.password;
-    pushDebug(`Inner hash payload accepted (${hashPayload.length} chars)`);
     await decryptFromHash();
   }
 
   async function decryptFromEncryptedFile() {
     setProgress('unlock');
     const buffer = new Uint8Array(await encryptedFile!.arrayBuffer());
-    pushDebug(`Encrypted file loaded (${buffer.byteLength} bytes, name=${encryptedFile!.name})`);
 
     let first: Error;
     try {
       const { data: decryptedData, name } = await openEncrypted(buffer);
-      pushDebug(`Decrypted successfully (${decryptedData.byteLength} bytes, original name=${name})`);
       presentFile(decryptedData, name);
       return;
     } catch (e: any) {
       first = failure(e, buffer, 'broken');
       if (looksSealed(buffer) || e instanceof Final || e instanceof Notice) throw first;
-      pushDebug(`decryptData failed: ${e?.message || 'unknown'}, trying stego extraction...`);
     }
 
     const extracted = await extractStego(buffer);
     if (!extracted) throw new NothingInside();
-    pushDebug(`Stego extraction succeeded (${extracted.byteLength} bytes), decrypting inner payload...`);
     try {
       const { data: decryptedData, name } = await openEncrypted(extracted);
-      pushDebug(`Inner payload decrypted (${decryptedData.byteLength} bytes, name=${name})`);
       presentFile(decryptedData, name);
     } catch (e) {
       throw failure(e, extracted, 'broken');
@@ -1281,7 +1243,6 @@
 
   async function decryptFromHash() {
     setProgress('unlock');
-    pushDebug(`Decoding hash payload (${hashPayload.length} chars)`);
     if (await alreadyBurned(hashPayload)) {
       throw new Final('usedHere');
     }
@@ -1304,13 +1265,10 @@
       try {
         timeSecret = await unlockTimeSecret(link.lock);
       } catch (e: any) {
-        pushDebug(`Time lock failed: ${e?.message || 'unknown'}`);
         throw new Notice(t(dict, 'shareLink.beaconFailed'));
       }
-      pushDebug(`Time lock for round ${link.lock.round} opened`);
       setProgress('unlock');
     }
-    pushDebug(`Decoded outer payload to ${bytes.byteLength} bytes`);
     let openedBytes: Uint8Array;
     try { openedBytes = await openPassword(bytes, password, timeSecret); } catch (e) { throw failure(e, bytes, 'damaged'); }
     // v2 links seal the gzip bytes directly; the v1 path wrapped them in a base64 string first. The gzip magic
@@ -1318,19 +1276,14 @@
     let compressed: Uint8Array;
     if (openedBytes.length >= 2 && openedBytes[0] === 0x1f && openedBytes[1] === 0x8b) {
       compressed = openedBytes;
-      pushDebug(`Outer payload holds ${compressed.byteLength} gzip bytes`);
     } else {
       const compressedB64 = new TextDecoder().decode(openedBytes);
-      pushDebug(`Outer payload decrypted to base64 string (${compressedB64.length} chars)`);
       compressed = Uint8Array.from(atob(compressedB64), c => c.charCodeAt(0));
-      pushDebug(`Outer payload base64-decoded to ${compressed.byteLength} bytes`);
     }
 
     const decompressed = await gunzipBytes(compressed);
-    pushDebug(`Outer payload gunzipped to ${decompressed.byteLength} bytes`);
 
     const data = JSON.parse(new TextDecoder().decode(decompressed)) as any;
-    pushDebug(`Outer payload parsed: mode=${data.mode || 'unknown'}, version=${data.v ?? 'unknown'}`);
 
     if (data.v !== 1 && data.v !== 2) {
       throw new Final('newer');
@@ -1360,7 +1313,6 @@
     openedFileName = name;
     openedFileSize = bytes.byteLength;
     const mime = mimeFromName(name);
-    openedFileMime = mime;
     previewType = detectPreview(mime, name);
 
     const copy = new Uint8Array(bytes);
@@ -1373,25 +1325,21 @@
       openedZipEntries = listing.entries;
       zipTree = tree.nodes;
       previewTruncated = listing.truncated || tree.truncated;
-      pushDebug(`ZIP archive: ${openedZipEntries.length} entries parsed`);
     } else if (previewType === 'none') {
       prepareTextualPreview(bytes, name);
     }
 
-    pushDebug(`Prepared output file ${name} (${bytes.byteLength} bytes, mime=${mime}, preview=${previewType})`);
     setProgress('');
   }
 
   async function handleInlinePayload(data: any) {
     if (data.kind === 'text') {
-      pushDebug(`Inline text payload opened (${(data.text || '').length} chars)`);
       setProgress('');
       openedText = data.text || '';
     } else if (data.kind === 'file' && data.data) {
       const binary = atob(data.data);
       const buf = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i++) buf[i] = binary.charCodeAt(i);
-      pushDebug(`Inline file payload opened (${buf.byteLength} bytes, name=${data.name || 'download'})`);
       presentFile(buf, data.name || 'download');
     } else {
       throw new Final('newer');
@@ -1401,7 +1349,6 @@
   async function openUploadedShare(data: any, timeSecret?: Uint8Array, burn = false) {
     const urls = downloadSources(data.urls);
     const isStego: boolean = data.stego ?? false;
-    pushDebug(`Upload payload opened: sources=${urls.length}, stego=${isStego}`);
 
     if (urls.length === 0) throw new Final('broken');
 
@@ -1411,27 +1358,22 @@
         transferMeter.reset();
         transferSnap = null;
         setProgress('download');
-        pushDebug(`Trying download source ${url}`);
       },
       onResponse: (status, url) => {
-        pushDebug(`Proxy fetch response HTTP ${status} for ${url}`);
         answers.push(status);
         if (burn && status === 404) throw new Final('used');
       },
       onProgress: onTransferProgress,
-      onFailure: (url, reason) => pushDebug(`Source ${url} failed: ${reason}`),
     });
     if (!source) {
       if (answers.length === urls.length && answers.every((status) => status === 404)) throw new Final(expiresAt && expiresAt <= Date.now() ? 'expired' : 'gone');
       throw new Notice(t(dict, 'tools.decryptForm.errorAllSourcesFailed'));
     }
     setProgress('unlock');
-    pushDebug(`Downloaded blob (${source.bytes.byteLength} bytes)`);
 
     let fileBytes = source.bytes;
     if (source.sendEncrypted) {
-      pushDebug('Decrypting Send ECE layer client-side...');
-      fileBytes = await decryptSendBlob(fileBytes, source.url, pushDebug);
+      fileBytes = await decryptSendBlob(fileBytes, source.url);
     }
 
     let encrypted = fileBytes;
@@ -1439,9 +1381,6 @@
       const extracted = await extractStego(fileBytes);
       if (!extracted) throw new Final('broken');
       encrypted = extracted;
-      pushDebug(`Extracted encrypted payload from image (${encrypted.byteLength} bytes)`);
-    } else {
-      pushDebug(`Using raw encrypted payload (${encrypted.byteLength} bytes)`);
     }
 
     let inner: { data: Uint8Array; name: string };
@@ -1453,14 +1392,12 @@
     const { data: decryptedData, name } = inner;
     // Kept off the screen until the link has burned.
     burning = burn;
-    pushDebug(`Inner payload decrypted successfully (${decryptedData.byteLength} bytes, name=${name})`);
 
     if (name.endsWith('.txt') && decryptedData.length < 100_000) {
       const text = new TextDecoder().decode(decryptedData);
       const isPrintable = !/[\x00-\x08\x0E-\x1F]/.test(text.slice(0, 200));
       if (isPrintable) {
         openedText = text;
-        pushDebug(`Printable text result detected (${text.length} chars)`);
         setProgress('');
         return;
       }
@@ -1623,7 +1560,7 @@
       {#if elsewhere}
         <div class="status status--warn" role="alert">
           <div class="min-w-0">
-            <p>{t(dict, 'tools.decryptForm.scan.otherLink')}</p>
+            <p class="text-pretty">{t(dict, 'tools.decryptForm.scan.otherLink')}</p>
             <a href={elsewhere} rel="noopener noreferrer" class="link break-all font-medium text-current">{elsewhere}</a>
           </div>
         </div>

@@ -52,6 +52,7 @@
   let { dict, sender, text, sealed = '', file, facts, preview, env = $bindable(), ondownload, onanother }: Props = $props();
 
   const SAVED_MS = 1500;
+  const NAME_TAIL = 9;
   const ICONS: Partial<Record<Props['preview']['type'], IconName>> = { image: 'image', video: 'video', audio: 'audio-lines', zip: 'folder', env: 'file-lock', text: 'file-text', code: 'code' };
 
   const locale = pageLocale();
@@ -226,7 +227,7 @@
             {#each preview.zip.tree as node}
               <li style="padding-left: {16 + node.depth * 16}px">
                 <Icon name={node.isDir ? 'folder' : 'file'} class="shrink-0 text-muted" />
-                <span class="min-w-0 flex-1 truncate" class:font-medium={node.isDir} title={node.label}>{node.label}</span>
+                <span class="file-name" class:font-medium={node.isDir} title={node.label}><span class="file-name__head">{node.label.slice(0, -NAME_TAIL)}</span><span class="file-name__tail">{node.label.slice(-NAME_TAIL)}</span></span>
                 {#if !node.isDir}<span class="shrink-0 text-xs text-muted tabular-nums">{formatBytes(node.size, locale)}</span>{/if}
               </li>
             {/each}
