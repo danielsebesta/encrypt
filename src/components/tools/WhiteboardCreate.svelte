@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { markMade } from '../../lib/madePassword';
   import { randomIndex } from "../../lib/random";
   import { t } from '../../lib/t';
   import { acceptWeakBoard, checkRoomPassword, roomPasswordOk } from '../../lib/chatRoomSettings';
@@ -77,7 +78,7 @@
   function genPassphrase(): string {
     let phrase = drawPassphrase();
     for (let tries = 0; tries < 20 && !roomPasswordOk(phrase, sanitizeRoomId(customRoomId, true)); tries++) phrase = drawPassphrase();
-    return phrase;
+    return markMade(phrase);
   }
 
   function drawPassphrase(): string {

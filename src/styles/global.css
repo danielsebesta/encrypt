@@ -2440,7 +2440,7 @@ html.dark {
        lines on nearly every phone; the box scrolls only for something much longer. */
     .passphrase textarea.input {
         @apply resize-none overflow-y-auto;
-        max-height: calc(5 * 1.5rem + 14px);
+        max-height: calc(6 * 1.5rem + 14px);
         field-sizing: content;
         overflow-wrap: anywhere;
         scrollbar-width: none;
@@ -2459,6 +2459,17 @@ html.dark {
         color: transparent;
         -webkit-text-fill-color: transparent;
         caret-color: transparent;
+    }
+
+    /* Typed through an input method over a readable password: covered at once, swapped for a password field at the end. */
+    .passphrase--masked .input.input {
+        -webkit-text-security: disc;
+    }
+
+    @supports not (-webkit-text-security: disc) {
+        .passphrase--masked .input.input {
+            color: transparent;
+        }
     }
 
     .passphrase > button.btn-ghost {
@@ -2499,7 +2510,7 @@ html.dark {
         }
 
         .passphrase textarea.input {
-            max-height: calc(5 * 1.5rem + 18px);
+            max-height: calc(6 * 1.5rem + 18px);
         }
 
         .passphrase__spin {
@@ -2522,7 +2533,16 @@ html.dark {
         }
     }
 
+    /* On a 320 px phone the three buttons give up a little width, so that all of the password still fits. */
     @container (max-width: 19rem) {
+        @media (pointer: coarse) {
+            .passphrase > button.btn-ghost {
+                @apply w-9;
+            }
+        }
+    }
+
+    @container (max-width: 15rem) {
         .passphrase__copy {
             display: none;
         }

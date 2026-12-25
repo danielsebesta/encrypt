@@ -4,6 +4,7 @@ export interface PeekOptions {
 }
 
 const HOLD_MS = 250;
+const CLICK_MS = 100;
 
 /** Hold to look: the pointer or Space held on a toggle shows it for as long as it is held. A short press stays a click. */
 export function peek(node: HTMLElement, options: PeekOptions) {
@@ -25,7 +26,9 @@ export function peek(node: HTMLElement, options: PeekOptions) {
     clearTimeout(timer);
     if (!shown) return;
     shown = false;
+    // The click that belongs to the release comes at once. One that never comes must not cost the next Enter.
     swallow = true;
+    setTimeout(() => { swallow = false; }, CLICK_MS);
     opts.onpeek(false);
   }
 

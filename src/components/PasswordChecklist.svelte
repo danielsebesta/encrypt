@@ -16,6 +16,7 @@
   import Odometer from './ui/Odometer.svelte';
   import { prefersReducedMotion } from '../lib/appPrefs';
   import { STRENGTH_LEVELS, ignoreRules, rulesIgnored, strengthLevel, strengthStep } from '../lib/passwordStrength';
+  import { checkRoomPassword } from '../lib/chatRoomSettings';
   import { pageLocale, plural } from '../lib/plural';
   import { t } from '../lib/t';
 
@@ -46,7 +47,9 @@
   /** The one thing that would raise the level. Never says anything about the password itself. */
   const next = $derived.by(() => {
     const step = filled ? strengthStep(password) : null;
-    if (!step) return open[0]?.label ?? '';
+    const checks = checkRoomPassword(password, '');
+    const known = !checks.length || !checks.variety || !checks.strength;
+    if (!step || (!known && open.length)) return open[0]?.label ?? '';
     return 'n' in step ? plural(dict, pageLocale(), `common.strength.${step.kind}`, step.n) : t(dict, `common.strength.${step.kind}`);
   });
   let rulesOpen = $state(false);

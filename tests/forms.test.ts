@@ -135,10 +135,9 @@ test('every locale has the checklist strings', () => {
 
 test('a password we made is readable, a typed one is hidden, an existing one starts hidden', () => {
   const field = read('src/components/PassphraseField.svelte');
-  assert.match(field, /const made = !!next && !typing && mode === 'new';/);
   assert.match(field, /function write\(next: string\) \{[^}]*typing = true;/, 'typing is noted before the value changes, not in the later input event');
   assert.match(field, /if \(mode === 'enter'\) revealed = false;/, 'an entered password is hidden again when the form is sent');
-  assert.doesNotMatch(field, /memory\.set\(id, \{[^}]*value[,:} ](?!\))/, 'the module remembers a check number, never the password');
+  assert.match(field, /if \(mode === 'enter'\) void show\(false\);\s*onsubmit\(\);/, 'also when Enter goes to the onsubmit prop');
 });
 
 test('the strength line owns the id the field points at and carries the reason of a refusal', () => {

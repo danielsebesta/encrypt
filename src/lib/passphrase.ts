@@ -1,4 +1,5 @@
 import { PASSPHRASE_WORDS } from './passphraseWords';
+import { markMade } from './madePassword';
 import { randomIndex } from './random';
 
 const WORD_COUNT = 6;
@@ -11,5 +12,5 @@ export function generatePassphrase(): string {
   const words = [...picked].map(capitalize);
   const at = randomIndex(WORD_COUNT);
   words[at] = `${words[at]}${randomIndex(90) + 10}`;
-  return words.join('-');
+  return markMade(words.join('-'));
 }

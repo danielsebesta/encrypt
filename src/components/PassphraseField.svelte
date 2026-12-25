@@ -1,19 +1,8 @@
-<script module lang="ts">
-  // What a field was showing when it was last on screen, so that coming back to a step neither spins the password again
-  // nor uncovers a typed one. Only a short check number of the value is kept, never the value.
-  const memory = new Map<string, { mark: number; hidden: boolean }>();
-
-  function mark(value: string): number {
-    let hash = 0x811c9dc5;
-    for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 0x01000193) >>> 0;
-    return hash & 0xffff;
-  }
-</script>
-
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { copyText } from '../lib/clipboard';
   import { prefersReducedMotion } from '../lib/appPrefs';
+  import { afterTyping, madePassword, markMade } from '../lib/madePassword';
   import { t } from '../lib/t';
   import Icon from './Icon.svelte';
   import MorphIcon from './ui/MorphIcon.svelte';
@@ -49,11 +38,21 @@
   let control = $state<HTMLInputElement | HTMLTextAreaElement>();
   let copied = $state(false);
   let rolling = $state(false);
+  let masked = $state(false);
   let shownByUser = false;
   let typing = false;
   let seen = untrack(() => value);
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
   let rollTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const readable = $derived(revealed && !masked);
+
+  // Whatever the page around it remembers, a field that appears uncovers only what this page has generated itself.
+  untrack(() => {
+    const made = mode === 'new' ? madePassword(value) : undefined;
+    const start = plain || (!!made && !made.hidden);
+    if (revealed !== start) revealed = start;
+  });
 
   const privacy = $derived(mode === 'new' ? { 'data-lpignore': 'true', 'data-1p-ignore': true, 'data-bwignore': 'true' } : {});
 
@@ -69,10 +68,16 @@
     rollTimer = setTimeout(stopRoll, SPIN_MS);
   }
 
+  function rollOnce() {
+    const made = mode === 'new' ? madePassword(value) : undefined;
+    if (!made || made.shown) return;
+    made.shown = true;
+    roll();
+  }
+
   function remember() {
-    if (mode !== 'new') return;
-    if (value) memory.set(id, { mark: mark(value), hidden: !revealed });
-    else memory.delete(id);
+    const made = mode === 'new' ? madePassword(value) : undefined;
+    if (made) made.hidden = !readable;
   }
 
   // What we made is readable; what someone typed is hidden until they press the eye.
@@ -80,28 +85,19 @@
     const next = value;
     if (next === seen) return;
     untrack(() => {
-      const made = !!next && !typing && mode === 'new';
+      const byHand = typing;
       seen = next;
       typing = false;
-      if (made) {
-        shownByUser = false;
-        revealed = true;
-        roll();
-      } else stopRoll();
-      remember();
+      stopRoll();
+      if (byHand) return;
+      shownByUser = masked = false;
+      revealed = plain || (mode === 'new' && !!madePassword(next));
+      rollOnce();
     });
   });
 
   onMount(() => {
-    if (mode === 'new' && value) {
-      const last = memory.get(id);
-      if (last?.mark === mark(value)) revealed = plain || !last.hidden;
-      else {
-        revealed = true;
-        roll();
-      }
-      remember();
-    }
+    if (readable) rollOnce();
     const form = control?.form;
     const hide = () => { if (mode === 'enter') revealed = false; };
     form?.addEventListener('submit', hide);
@@ -115,7 +111,8 @@
 
   // The readable value needs several lines and the hidden one a password field, so the control is swapped under the caret.
   async function show(next: boolean) {
-    if (next === revealed) return;
+    masked = false;
+    if (next === revealed) return remember();
     const focused = !!control && control === document.activeElement;
     const range = focused ? [control!.selectionStart, control!.selectionEnd] : null;
     revealed = next;
@@ -136,15 +133,18 @@
 
   function typed(event: Event) {
     stopRoll();
-    if (control && control.value !== value) control.value = value;
-    if ((event as InputEvent).isComposing || mode !== 'new' || shownByUser || plain) return;
-    void show(false);
+    const composing = (event as InputEvent).isComposing === true;
+    if (!composing && control && control.value !== value) control.value = value;
+    const next = mode === 'new' ? afterTyping({ readable: revealed, composing, shownByUser, plain }) : 'keep';
+    if (next === 'mask') masked = true;
+    else if (next === 'hide') void show(false);
   }
 
   function onkeydown(event: KeyboardEvent) {
     if (event.key !== 'Enter' || event.isComposing || event.ctrlKey || event.metaKey) return;
     if (onsubmit) {
       event.preventDefault();
+      if (mode === 'enter') void show(false);
       onsubmit();
     } else if (revealed) {
       event.preventDefault();
@@ -155,8 +155,8 @@
   }
 
   function toggle() {
-    shownByUser = !revealed;
-    void show(!revealed);
+    shownByUser = !readable;
+    void show(!readable);
   }
 
   async function copyValue() {
@@ -174,7 +174,7 @@
   });
 </script>
 
-<div class="passphrase" class:passphrase--rolling={rolling}>
+<div class="passphrase" class:passphrase--rolling={rolling} class:passphrase--masked={masked}>
   <div class="passphrase__field">
     {#if revealed}
       <textarea
@@ -221,11 +221,11 @@
     use:peek={{ onpeek: (shown) => { shownByUser = shown; void show(shown); } }}
     {disabled}
     aria-label={t(dict, 'common.showPassword')}
-    aria-pressed={revealed}
+    aria-pressed={readable}
     aria-controls={id}
-    title={t(dict, revealed ? 'common.hidePassword' : 'common.peekPassword')}
+    title={t(dict, readable ? 'common.hidePassword' : 'common.peekPassword')}
   >
-    <Icon name={revealed ? 'eye-off' : 'eye'} />
+    <Icon name={readable ? 'eye-off' : 'eye'} />
   </button>
   {#if mode === 'new'}
     <button
@@ -243,7 +243,7 @@
       <button
         type="button"
         class="btn-ghost btn-sm btn-icon"
-        onclick={() => { typing = false; value = generate(); }}
+        onclick={() => { typing = false; value = markMade(generate()); }}
         {disabled}
         aria-label={t(dict, 'common.generatePassphrase')}
         title={t(dict, 'common.generatePassphrase')}
