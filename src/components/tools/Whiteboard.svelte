@@ -1906,13 +1906,9 @@
 
   function onWindowKeydown(e: KeyboardEvent) {
     if (e.key !== 'Escape' || backupOpen || clearConfirmOpen || inviteOpen || peopleOpen) return;
-    if (chatOpen) {
-      chatOpen = false;
-      document.getElementById('wb-chat-trigger')?.focus();
-      return;
-    }
-    if (!styleOpen && !menuOpen) return;
-    const trigger = styleOpen ? 'wb-style-trigger' : 'wb-menu-trigger';
+    if (!styleOpen && !menuOpen && !chatOpen) return;
+    const trigger = styleOpen ? 'wb-style-trigger' : menuOpen ? 'wb-menu-trigger' : 'wb-chat-trigger';
+    if (!styleOpen && !menuOpen) chatOpen = false;
     styleOpen = false;
     menuOpen = false;
     document.getElementById(trigger)?.focus();
@@ -2298,7 +2294,7 @@
             aria-controls="wb-menu"
             aria-label={t(dict, 'whiteboard.menu')}
             title={t(dict, 'whiteboard.menu')}
-            on:click={() => { menuOpen = !menuOpen; styleOpen = false; }}
+            on:click={() => { menuOpen = !menuOpen; styleOpen = chatOpen = false; }}
           >
             <Icon name="ellipsis-vertical" size={20} />
           </button>
@@ -2434,7 +2430,7 @@
 
       <div class="wb-dock-wrap">
         {#if shownNotice}
-          <div class="wb-notice status" class:status--error={shownNotice.error} class:status--ok={!shownNotice.error} role={shownNotice.error ? 'alert' : 'status'}>
+          <div class="wb-notice status" class:status--error={shownNotice.error} class:status--ok={!shownNotice.error} class:invisible={styleOpen} role={shownNotice.error ? 'alert' : 'status'}>
             <span class="wb-notice__text">{shownNotice.text}</span>
             {#if shownNotice.move}
               <button type="button" class="btn-secondary btn-sm wb-notice__act" on:click={moveBoard}>{t(dict, 'whiteboard.moveBoard')}</button>
@@ -2547,7 +2543,7 @@
               aria-label={t(dict, 'whiteboard.style')}
               title={t(dict, 'whiteboard.style')}
               data-wb-style
-              on:click={() => { styleOpen = !styleOpen; menuOpen = false; }}
+              on:click={() => { styleOpen = !styleOpen; menuOpen = false; if (narrow) chatOpen = false; }}
             >
               <span class="wb-swatch" class:wb-swatch--mixed={!activeColor}></span>
               <span class="wb-ink__sample"><StrokeSample size={styles.size} dash={styles.dash} /></span>
@@ -2645,13 +2641,14 @@
     height: max(22rem, calc(100dvh - 5.75rem));
     border-radius: var(--radius-lg);
     overflow: hidden;
-    border: 1px solid var(--line-soft);
+    border: 1px solid var(--line);
     background: var(--surface);
   }
   @media (max-width: 639px) {
     .wb-container {
       height: max(22rem, calc(100dvh - 5rem));
       border-inline: 0;
+      border-block-end: 0;
       border-radius: 0;
     }
   }
@@ -2997,14 +2994,16 @@
     gap: 0.5rem;
     min-width: 0;
     padding: 0.25rem 0.625rem;
+    border: 1px solid var(--line);
     border-radius: var(--radius-lg);
-    background: var(--line-soft);
+    background: var(--surface-2);
     font-size: 0.875rem;
-    line-height: 1.45;
+    line-height: 1.25rem;
     color: var(--text);
     overflow-wrap: anywhere;
   }
   .wb-chat__msg--mine .wb-chat__text {
+    border-color: var(--accent-line);
     background: var(--accent-weak);
   }
   .wb-chat__name {
@@ -3222,7 +3221,7 @@
     padding-block: 0;
     padding-inline: 0.25rem;
   }
-  .wb-people-trigger[aria-expanded="true"] { background: var(--surface-2); }
+  .wb-people-trigger[aria-expanded="true"] { background: var(--hover); }
   .wb-faces { display: flex; }
   .wb-faces > * + * { margin-inline-start: -0.375rem; }
   .wb-faces__more {
