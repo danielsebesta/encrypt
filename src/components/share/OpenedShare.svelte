@@ -28,6 +28,8 @@
     sender: { card: Card; print: string; contact: Contact | null; own: boolean } | null | undefined;
     /** The message, or with a file the text of its preview. */
     text: string;
+    /** The ciphertext that was on the sealed card, for the first line to turn out of. */
+    sealed?: string;
     file: { name: string; url: string; size: number } | null;
     /** What the link said about itself; `null` for a file or picture opened without a link. */
     facts: { expires?: number; burn: boolean; unlock?: number } | null;
@@ -47,7 +49,7 @@
     onanother: () => void;
   }
 
-  let { dict, sender, text, file, facts, preview, env = $bindable(), ondownload, onanother }: Props = $props();
+  let { dict, sender, text, sealed = '', file, facts, preview, env = $bindable(), ondownload, onanother }: Props = $props();
 
   const SAVED_MS = 1500;
   const ICONS: Partial<Record<Props['preview']['type'], IconName>> = { image: 'image', video: 'video', audio: 'audio-lines', zip: 'folder', env: 'file-lock', text: 'file-text', code: 'code' };
@@ -192,7 +194,7 @@
 
     {#if text && !file}
       <div class="output output--prose opened__message" class:opened__message--value={isSecretValue(message)}>
-        {#key message}{#if first.trim()}<Settle from="" to={first} run reverse children={firstLine} />{:else}{first}{/if}{@render words(message.slice(firstEnd))}{/key}
+        {#key message}{#if first.trim()}<Settle from={sealed} to={first} run reverse children={firstLine} />{:else}{first}{/if}{@render words(message.slice(firstEnd))}{/key}
       </div>
     {:else if file}
       {#if preview.type === 'image'}

@@ -634,6 +634,8 @@
     byKey: needsKey,
     typed: entryMode !== 'pick',
   };
+  $: if (sealed.cipher) openedSeal = sealed.cipher;
+  let openedSeal = '';
   let sealed: { name: string; size: number; cipher: string; expires?: number; burn: boolean; unlock?: number; keyed: boolean; byKey: boolean; typed: boolean };
 
   let clock: ReturnType<typeof setInterval> | undefined;
@@ -831,6 +833,7 @@
     entryMode = 'pick';
     senderChecked = false;
     openedSender = null;
+    openedSeal = '';
   }
 
   function installFragment(fragment: string, rewrite = false) {
@@ -1635,6 +1638,7 @@
     <OpenedShare
       {dict}
       sender={senderChecked ? openedSender : undefined}
+      sealed={openedSeal}
       text={openedText}
       file={openedFileName ? { name: openedFileName, url: openedFileUrl, size: openedFileSize } : null}
       facts={shareLink ? { expires: shareLink.expires, burn: !!shareLink.burn, unlock: unlockTime } : null}

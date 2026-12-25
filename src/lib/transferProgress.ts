@@ -26,15 +26,15 @@ export function formatSpeed(bytesPerSec: number, locale = pageLocale()): string 
   return `${formatBytes(bytesPerSec, locale)}/s`;
 }
 
-export function formatEta(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0 || seconds === Infinity) return '—';
+export function formatEta(seconds: number, locale = pageLocale()): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—';
+  const amount = (value: number, unit: string) => new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'narrow' }).format(value);
   const s = Math.ceil(seconds);
-  if (s < 60) return `${s}s`;
+  if (s < 60) return amount(s, 'second');
   const m = Math.floor(s / 60);
   const rem = s % 60;
-  if (m < 60) return rem ? `${m}m ${rem}s` : `${m}m`;
-  const h = Math.floor(m / 60);
-  return `${h}h ${m % 60}m`;
+  if (m < 60) return rem ? `${amount(m, 'minute')} ${amount(rem, 'second')}` : amount(m, 'minute');
+  return `${amount(Math.floor(m / 60), 'hour')} ${amount(m % 60, 'minute')}`;
 }
 
 export function transferRatio(snap: TransferSnapshot | null | undefined): number | null {
@@ -55,7 +55,7 @@ export function formatTransferLine(
     .replace('{loaded}', formatBytes(snap.loaded, locale))
     .replace('{total}', formatBytes(snap.total, locale))
     .replace('{speed}', formatSpeed(snap.speed, locale))
-    .replace('{eta}', formatEta(Math.max(0, snap.total - snap.loaded) / snap.speed));
+    .replace('{eta}', formatEta(Math.max(0, snap.total - snap.loaded) / snap.speed, locale));
   return line + offline;
 }
 

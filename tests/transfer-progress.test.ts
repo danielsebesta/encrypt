@@ -25,6 +25,7 @@ test('formatSpeed and formatEta handle empty and large values', () => {
   assert.equal(formatEta(Infinity), '—');
   assert.equal(formatEta(45), '45s');
   assert.equal(formatEta(125), '2m 5s');
+  assert.equal(formatEta(3, 'cs').replace(/\s/g, ' '), '3 s');
 });
 
 test('transferRatio clamps to the unit interval', () => {

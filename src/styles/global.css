@@ -2518,9 +2518,10 @@ html.dark {
         @apply grid grid-cols-[minmax(0,1fr)] gap-5;
     }
 
-    /* The line that settles needs the width of the box, not of the words under it. */
-    :is(.capsule-open, .output--prose) .settle {
-        display: block;
+    /* The line that settles needs the width of the box, not of the words under it. A block would add an empty line before
+       the second paragraph of a message. */
+    :is(.capsule-open, .output--prose, .sealed-view) .settle {
+        @apply inline-block w-full;
     }
 
     .capsule-open__busy {
@@ -5576,12 +5577,6 @@ html.dark {
         @apply grid gap-4 *:min-w-0;
     }
 
-    /* The settling line needs the width of the box, not of the words under it. A block would add an empty line before the
-       second paragraph of a message. */
-    .sealed-view .settle {
-        @apply inline-block w-full;
-    }
-
     .sealed--arriving,
     html[data-share-waiting] .decrypt-entry {
         display: none;
@@ -5819,10 +5814,6 @@ html.dark {
             @apply gap-6;
             grid-template-columns: 16rem minmax(0, 1fr);
         }
-    }
-
-    button.dropzone {
-        @apply font-sans font-normal;
     }
 
     .decrypt-preview {

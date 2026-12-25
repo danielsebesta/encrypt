@@ -85,8 +85,3 @@ export async function readQr(source: HTMLVideoElement | ImageBitmap, maxSide = 1
   context.drawImage(source, 0, 0, canvas.width, canvas.height);
   return decodePixels(context.getImageData(0, 0, canvas.width, canvas.height));
 }
-
-export function openReceiveLink(href: string): void {
-  history.pushState(null, '', href);
-  location.reload();
-}
