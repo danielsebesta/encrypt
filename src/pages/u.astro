@@ -5,7 +5,7 @@ import { getTranslations, t, pickDict, type Locale } from '../lib/i18n';
 
 const locale = (Astro.currentLocale ?? 'en') as Locale;
 const dict = getTranslations(locale);
-const clientDict = pickDict(dict, ['tools.decryptForm', 'decryptPage', 'shareLink', 'common', 'keys.error', 'keys.contact', 'keys.fingerprint'], ['keys.me.passwordLabel']);
+const clientDict = pickDict(dict, ['tools.decryptForm', 'decryptPage', 'shareLink', 'common', 'keys.error', 'keys.contact', 'keys.fingerprint', 'tools.timeCapsule.mood', 'tools.timeCapsule.timeLeft'], ['keys.me.passwordLabel']);
 
 export const prerender = true;
 ---
@@ -15,13 +15,16 @@ export const prerender = true;
   description={t(dict, 'decryptPage.meta.description')}
   invite="share"
 >
-  <div class="page">
+  <script is:inline>
+    if (location.hash.length > 1 || new URLSearchParams(location.search).has('p')) document.documentElement.setAttribute('data-share-waiting', '');
+  </script>
+  <div class="page page--form">
     <header class="page-head">
       <h1 class="page-title">{t(dict, 'decryptPage.h1')}</h1>
       <p class="page-lead">{t(dict, 'decryptPage.subtitle')}</p>
     </header>
     <div class="panel">
-      <DecryptForm client:idle locale={locale} dict={clientDict} />
+      <DecryptForm client:load locale={locale} dict={clientDict} />
     </div>
   </div>
 </Layout>

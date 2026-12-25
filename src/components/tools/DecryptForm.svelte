@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { refuse } from '../../lib/motion';
-  import { readLimited } from '../../lib/httpLimits';
-  import Icon from '../Icon.svelte';
   import { onMount, onDestroy, tick } from 'svelte';
+  import { arrive, burnAway, pulse } from '../../lib/motion';
+  import { readLimited } from '../../lib/httpLimits';
   import { openPassword } from '../../lib/passwordEnvelope';
   import { decryptData } from '../../lib/fileCrypto';
   import { decryptForRecipient, isRecipientEnvelope } from '../../lib/fileCrypto';
@@ -11,44 +10,60 @@
   import { getWipeEpoch, watchDeviceWipe, wipedSince } from '../../lib/appWipe';
   import { findContact, type Contact } from '../../lib/contacts';
   import { fingerprint, sameKeys, type Card } from '../../lib/identity';
-  import { keyErrorText } from '../keys/keysUi';
+  import { keyErrorText, refuseField } from '../keys/keysUi';
   import { canSniffStego, extractStego, STEGO_SNIFF_BYTES } from '../../lib/pngSteganography';
   import { decryptSendBlob, downloadFirstSource, downloadSources } from '../../lib/sendClient';
-  import {
-    TransferMeter,
-    formatTransferLine,
-    transferRatio,
-    type TransferSnapshot,
-  } from '../../lib/transferProgress';
-  import QrScanner from '../QrScanner.svelte';
-  import ProgressPulse from '../ProgressPulse.svelte';
+  import { formatBytes, TransferMeter, formatTransferLine, transferRatio, type TransferSnapshot } from '../../lib/transferProgress';
   import { t } from '../../lib/t';
-  import { burnFrame, playFrames } from '../../lib/scramble';
-  import { prefersReducedMotion } from '../../lib/appPrefs';
   import { haptic } from '../../lib/haptics';
+  import type { IconName } from '../../lib/iconManifest';
+  import { formatMoment } from '../../lib/when';
+  import CopyButton from '../CopyButton.svelte';
+  import Icon from '../Icon.svelte';
+  import PassphraseField from '../PassphraseField.svelte';
+  import QrScanner from '../QrScanner.svelte';
   import ShareLinkFacts from '../share/ShareLinkFacts.svelte';
   import OpenedShare from '../share/OpenedShare.svelte';
+  import Button from '../ui/Button.svelte';
+  import Field from '../ui/Field.svelte';
+  import FileField from '../ui/FileField.svelte';
+  import FormActions from '../ui/FormActions.svelte';
+  import LockIcon from '../ui/LockIcon.svelte';
+  import CapsuleClock from './CapsuleClock.svelte';
+  import { cipherSample, linkFault, looksSealed, openingFault, payloadBytes, readPastedLink, type EndedKind } from './receiveLink';
   import { isCapsuleFragment, parseShareFragment, receiveFragment, splitShareKey, viewOnceMarker, type ShareLink } from '../../lib/shareLink';
   import { parseShareDrop } from '../../lib/shareDrop';
-  import { loadSharePassword } from '../../lib/sharePasswordVault';
+  import { hasSharePassword, loadSharePassword } from '../../lib/sharePasswordVault';
   import { roundTime, unlockTimeSecret } from '../../lib/timelock';
-  import { classifyQrText, isReceivePath, receivePayload } from '../../lib/qrScan';
 
+  /** Something to say beside the button. Trying again may help. */
   class Notice extends Error {}
+  /** Nothing will help. The card says what happened and offers no way to try. */
+  class Final extends Error {
+    kind: EndedKind;
+    constructor(kind: EndedKind) { super(kind); this.kind = kind; }
+  }
+  class WrongPassword extends Error {}
+  /** The file somebody chose has nothing to open in it. */
+  class NothingInside extends Error {}
 
   export let locale = 'en';
   export let dict: Record<string, string>;
 
   let password = '';
   let error = '';
+  let errorField: 'password' | 'keyPassword' | '' = '';
+  let ended: EndedKind | null = null;
   let loading = false;
-  let progressTitle = '';
-  let progressDetail = '';
+  let slow = false;
+  let step: '' | 'time' | 'read' | 'download' | 'unlock' = '';
   let transferSnap: TransferSnapshot | null = null;
   const transferMeter = new TransferMeter();
   let debugLog: string[] = [];
-  $: transferLine = transferSnap ? formatTransferLine(dict, t, transferSnap) : '';
-  $: transferBar = transferRatio(transferSnap);
+  const ENDED_ICONS: Record<EndedKind, IconName> = { used: 'flame', usedHere: 'flame', expired: 'clock', gone: 'database-x', damaged: 'link', broken: 'file', newer: 'refresh-cw', otherKey: 'key' };
+  $: percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 });
+  $: transferLine = transferSnap ? formatTransferLine(dict, t, transferSnap, locale) : '';
+  $: transferBar = loading && slow && step === 'download' ? transferRatio(transferSnap) : null;
 
   let hashPayload = '';
   let hasHash = false;
@@ -57,9 +72,7 @@
   $: unlockTime = shareLink?.lock ? roundTime(shareLink.lock.round) : undefined;
 
   function lockedMessage(unlock: number): string {
-    let time: string;
-    try { time = new Date(unlock).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }); } catch { time = new Date(unlock).toLocaleString(); }
-    return t(dict, 'shareLink.lockedUntil').replace('{time}', time);
+    return t(dict, 'shareLink.lockedUntil').replace('{time}', formatMoment(unlock, locale, Date.now(), 'short'));
   }
 
   let openedText = '';
@@ -70,6 +83,7 @@
   let openedCodeHtml = '';
   let openedCodeLanguage = '';
   let openedCsvRows: string[][] = [];
+  let openedCsvText = '';
   let openedZipEntries: { name: string; size: number; compressed: number; isDir: boolean }[] = [];
   let openedEnvEntries: { key: string; value: string; visible: boolean; isComment: boolean }[] = [];
 
@@ -213,7 +227,6 @@
     ini: 'ini',
     conf: 'ini',
     env: 'ini',
-    md: 'markdown',
     java: 'java',
     c: 'c',
     h: 'c',
@@ -443,6 +456,7 @@
     openedCodeHtml = '';
     openedCodeLanguage = '';
     openedCsvRows = [];
+    openedCsvText = '';
     openedZipEntries = [];
     zipTree = [];
     openedEnvEntries = [];
@@ -493,6 +507,7 @@
     const previewText = previewTruncated ? normalized.slice(0, TEXT_PREVIEW_LIMIT) : normalized;
 
     if (ext === 'csv' || ext === 'tsv') {
+      openedCsvText = previewText;
       openedCsvRows = parseDelimited(previewText, ext === 'tsv' ? '\t' : ',');
       previewType = 'csv';
       pushDebug(`Prepared ${ext.toUpperCase()} preview (${openedCsvRows.length} rows shown)`);
@@ -559,29 +574,26 @@
   let entryMode: EntryMode = 'pick';
   let linkDraft = '';
   let linkError = '';
+  let elsewhere = '';
+  let fileError = '';
+  let refusedFile: File | null = null;
   let burnedNotice = '';
-  let burnText = '';
-  $: opened = !!(openedText || openedFileName);
-  $: if (opened) haptic('success');
-  let cancelBurn = () => {};
-  $: playBurn(burnedNotice);
-
-  const BURN_MS = 350;
-  const BURN_CHARS = 48;
-
-  function playBurn(notice: string) {
-    cancelBurn();
-    burnText = '';
-    if (!notice || typeof window === 'undefined' || prefersReducedMotion()) return;
-    const link = `${location.host}/u#${hashPayload}`.slice(0, BURN_CHARS);
-    cancelBurn = playFrames(BURN_MS, (progress) => { burnText = burnFrame(link, progress); }, () => { burnText = ''; });
-  }
   let passkeyLoading = false;
-  let pickFileDragging = false;
-  let pickLinkEntry: HTMLButtonElement | undefined;
-  let viewBackButton: HTMLButtonElement | undefined;
+  let savedPassword = false;
+  let rootEl: HTMLElement;
+  let cipherEl: HTMLElement | undefined;
+  let ready = false;
+  let host = '';
+  let canPaste = false;
+  let now = Date.now();
+  let waited = false;
+  /** The link is already destroyed and what it held is ready; the card only shows its last bytes going. */
+  let burning = false;
+  $: opened = !!(openedText || openedFileName);
+  $: if (opened && !burning) haptic('success');
 
   $: hasPayloadSource = hasHash || !!encryptedFile || !!stegoFile;
+  $: chosenFile = encryptedFile ?? stegoFile;
 
   let keyFile = false;
   let keyState: IdentityState | null = null;
@@ -591,7 +603,59 @@
   let openedSender: { card: Card; print: string; contact: Contact | null; own: boolean } | null = null;
   $: needsKey = hasHash ? shareLink?.recipients === true : keyFile;
   $: keyReady = keyState?.state === 'ready' ? keyState : null;
-  $: void sniffKeyFile(encryptedFile ?? stegoFile);
+  $: sniffing = sniffKeyFile(chosenFile);
+  $: void lookBack(hasHash && !loading ? hashPayload : '');
+
+  let sniffing: Promise<void>;
+  /** A file has to say what it is before the card turns to it. */
+  let checking = false;
+  /** The hidden link in a picture can carry its password, like any other link. */
+  let fileKeyed = false;
+  $: carriedKey = linkCarriedKey || fileKeyed;
+  $: expiresAt = hasHash && shareLink?.expires ? shareLink.expires * 1000 : 0;
+  $: fault = hasHash ? linkFault(hashPayload) : null;
+  $: ending = ended ?? (loading ? null : fault ?? (expiresAt && expiresAt <= now ? 'expired' as const : null));
+  $: waiting = hasHash && unlockTime !== undefined && unlockTime > now;
+  $: if (waiting) waited = true;
+  $: if (!hasHash) waited = false;
+  $: face = (burning ? 'sealed' : opened ? 'opened' : ending ? 'ended' : needsKey && keyState && !keyReady ? 'nokey' : hasHash || (hasPayloadSource && !checking) ? 'sealed' : 'entry') as 'sealed' | 'opened' | 'ended' | 'nokey' | 'entry';
+  $: if (ready) document.documentElement.toggleAttribute('data-share-waiting', face !== 'entry');
+  $: setTicking(ready && hasHash && !opened && (waiting || !!expiresAt));
+
+  // The share is forgotten before its last bytes have burned on screen, so the card keeps what it was showing.
+  $: if (!burning) sealed = {
+    name: hasHash ? '' : chosenFile?.name ?? '',
+    size: hasHash ? (expiresAt || shareLink?.recipients || shareLink?.burn ? 0 : payloadBytes(hashPayload)) : chosenFile?.size ?? 0,
+    cipher: hasHash ? cipherSample(hashPayload) : '',
+    expires: shareLink?.expires,
+    burn: !!shareLink?.burn,
+    unlock: unlockTime,
+    keyed: carriedKey,
+    byKey: needsKey,
+    typed: entryMode !== 'pick',
+  };
+  let sealed: { name: string; size: number; cipher: string; expires?: number; burn: boolean; unlock?: number; keyed: boolean; byKey: boolean; typed: boolean };
+
+  let clock: ReturnType<typeof setInterval> | undefined;
+  function setTicking(on: boolean) {
+    clearInterval(clock);
+    if (!on) return;
+    now = Date.now();
+    clock = setInterval(() => { now = Date.now(); }, 1000);
+  }
+
+  /** What this browser remembers about the link: that it was opened here once, or a password saved for it. */
+  async function lookBack(fragment: string) {
+    savedPassword = false;
+    if (!fragment) return;
+    if (await alreadyBurned(fragment)) {
+      if (hashPayload === fragment && !loading) ended = 'usedHere';
+      return;
+    }
+    const saved = await hasSharePassword(fragment);
+    if (hashPayload === fragment) savedPassword = saved;
+  }
+
 
   function dropKeys() {
     dropIdentityCache();
@@ -617,6 +681,8 @@
 
   async function sniffKeyFile(file: File | null) {
     keyFile = false;
+    fileKeyed = false;
+    checking = !!file;
     if (!file) return;
     try {
       const head = new Uint8Array(await file.slice(0, STEGO_SNIFF_BYTES).arrayBuffer());
@@ -624,10 +690,35 @@
         if (file === (encryptedFile ?? stegoFile)) keyFile = true;
         return;
       }
-      if (!canSniffStego(head, file.size)) return;
+      if (looksSealed(head)) return;
+      if (!canSniffStego(head, file.size)) {
+        if (!isLikelyImageFile(file)) refuseFile(file, 'unknown');
+        return;
+      }
       const extracted = await extractStego(new Uint8Array(await file.arrayBuffer()));
-      if (extracted && isRecipientEnvelope(extracted) && file === (encryptedFile ?? stegoFile)) keyFile = true;
-    } catch {}
+      if (!extracted) refuseFile(file, 'nothingHidden');
+      else if (file !== (encryptedFile ?? stegoFile)) return;
+      else if (isRecipientEnvelope(extracted)) keyFile = true;
+      else fileKeyed = hiddenFragment(extracted)?.password != null;
+    } catch {} finally {
+      if (file === (encryptedFile ?? stegoFile)) checking = false;
+    }
+  }
+
+  /** Nobody is asked for a password to a file that has nothing in it. */
+  function refuseFile(file: File, why: 'unknown' | 'nothingHidden') {
+    if (file !== (encryptedFile ?? stegoFile)) return;
+    resetReceiveState();
+    checking = false;
+    refusedFile = file;
+    fileError = t(dict, `tools.decryptForm.file.${why}`);
+  }
+
+  function hiddenFragment(extracted: Uint8Array): { fragment: string; password: string | null } | null {
+    const text = new TextDecoder().decode(extracted);
+    if (!text.startsWith('http')) return null;
+    const hash = new URL(text).hash.slice(1);
+    return hash ? splitShareKey(decodeURIComponent(hash)) : null;
   }
 
   async function showSender(sender: Card | null) {
@@ -648,25 +739,30 @@
       await showSender(opened.sender);
       return opened;
     } catch (e) {
-      if (e instanceof NotForThisKey) throw new Notice(t(dict, 'tools.decryptForm.key.notForYou'));
-      throw e;
+      throw new Final(e instanceof NotForThisKey ? 'otherKey' : 'broken');
     }
   }
-  $: passwordError = [
-    t(dict, 'tools.decryptForm.errorPasswordRequired'),
-    t(dict, 'tools.decryptForm.errorDecryptFailed'),
-    t(dict, 'tools.decryptForm.passkeyMiss'),
-  ].includes(error) ? error : '';
-  $: resultAnnouncement = [
+
+  /** Blames the password only when somebody typed one and it really is the reason. */
+  function failure(e: unknown, bytes: Uint8Array, broken: EndedKind): Error {
+    if (e instanceof Final || e instanceof Notice) return e;
+    const why = openingFault(e, bytes);
+    if (why === 'failed') return new Notice(t(dict, 'keys.error.failed'));
+    return why === 'password' && !carriedKey ? new WrongPassword() : new Final(broken);
+  }
+
+  $: passwordError = errorField === 'password' ? error : '';
+  $: keyPasswordError = errorField === 'keyPassword' ? error : '';
+  $: resultAnnouncement = burning ? '' : [
     openedText && !openedFileName ? t(dict, 'tools.decryptForm.progressReadyText') : '',
     openedFileName ? t(dict, 'tools.decryptForm.progressReadyFile') : '',
     burnedNotice,
+    slow && step ? t(dict, `tools.decryptForm.step.${step}`) : '',
   ].filter(Boolean).join(' ');
 
-  function setProgress(title: string, detail = '') {
-    progressTitle = title;
-    progressDetail = detail;
-    if (!title) {
+  function setProgress(next: typeof step) {
+    step = next;
+    if (next !== 'download') {
       transferSnap = null;
       transferMeter.reset();
     }
@@ -677,8 +773,9 @@
   }
 
   onDestroy(() => {
-    cancelBurn();
+    clearInterval(clock);
     transferMeter.dispose();
+    if (typeof document !== 'undefined') document.documentElement.removeAttribute('data-share-waiting');
   });
 
   function pushDebug(message: string) {
@@ -717,10 +814,16 @@
 
   function resetReceiveState() {
     resetOpenResult();
-    setProgress('', '');
+    setProgress('');
     forgetShare();
     error = '';
+    errorField = '';
+    ended = null;
+    burning = false;
     burnedNotice = '';
+    elsewhere = '';
+    fileError = '';
+    refusedFile = null;
     linkDraft = '';
     linkError = '';
     encryptedFile = null;
@@ -743,6 +846,8 @@
 
   onMount(() => {
     if (typeof window === 'undefined') return;
+    host = window.location.host;
+    canPaste = typeof navigator.clipboard?.readText === 'function';
     const hash = window.location.hash || '';
     if (isCapsuleFragment(hash.slice(1))) {
       window.location.replace(`/tools/time-capsule${hash}`);
@@ -759,6 +864,8 @@
     } else {
       pushDebug('No encrypted payload found in URL on initial load');
     }
+    ready = true;
+    void focusPassword().then(() => { turned = true; });
   });
 
   function openLinkFromHash() {
@@ -786,7 +893,7 @@
     const launchQueue = (window as { launchQueue?: { setConsumer(consumer: (params: { files?: readonly FileSystemFileHandle[] }) => void): void } }).launchQueue;
     launchQueue?.setConsumer(async ({ files }) => {
       const handle = files?.[0];
-      if (handle) await acceptDroppedPickFile(await handle.getFile());
+      if (handle) await takeFile(await handle.getFile());
     });
     return () => window.removeEventListener('hashchange', openLinkFromHash);
   });
@@ -797,11 +904,6 @@
     if (slot === 'stego') stegoFile = file;
     else encryptedFile = file;
     entryMode = 'file';
-  }
-
-  function handleStegoFile(e: Event) {
-    const file = (e.target as HTMLInputElement).files?.[0];
-    if (file && !loading) selectFile(file, 'stego');
   }
 
   async function tryLoadShareDrop(file: File): Promise<boolean> {
@@ -819,12 +921,6 @@
     }
   }
 
-  async function handleEncryptedFile(e: Event) {
-    const file = (e.target as HTMLInputElement).files?.[0];
-    if (!file || loading) return;
-    if (!(await tryLoadShareDrop(file))) selectFile(file, 'encrypted');
-  }
-
   function isLikelyImageFile(file: File): boolean {
     if (file.type.startsWith('image/')) return true;
     return /\.(png|jpe?g|gif|webp|bmp|ico)$/i.test(file.name);
@@ -835,21 +931,22 @@
     selectFile(file, isLikelyImageFile(file) ? 'stego' : 'encrypted');
   }
 
-  function handlePickFileDragOver(e: DragEvent) {
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-    pickFileDragging = true;
+  async function takeFile(file: File | undefined) {
+    if (!file || loading) return;
+    await acceptDroppedPickFile(file);
+    if (hasHash) entryMode = 'file';
+    await tick();
+    await sniffing;
+    if (!fileError) await settle();
   }
 
-  function handlePickFileDragLeave() {
-    pickFileDragging = false;
-  }
-
-  function handlePickFileDrop(e: DragEvent) {
+  /** A file let go beside the target must not replace the page, least of all one that can be opened only once. */
+  function guardDrop(e: DragEvent) {
+    if (e.defaultPrevented || face === 'entry' || !e.dataTransfer?.types.includes('Files')) return;
     e.preventDefault();
-    pickFileDragging = false;
-    const file = e.dataTransfer?.files?.[0];
-    if (file) void acceptDroppedPickFile(file);
+    const takes = !!chosenFile && !loading && face === 'sealed';
+    if (e.type === 'dragover') e.dataTransfer.dropEffect = takes ? 'copy' : 'none';
+    else if (takes) void takeFile(e.dataTransfer.files[0]);
   }
 
   function acceptFragment(fragment: string) {
@@ -861,44 +958,103 @@
     return true;
   }
 
+  /** What a press has brought in comes in; what was there when the page opened just stands there. */
+  let turned = false;
+  function enter(node: HTMLElement) {
+    if (turned) arrive(node, { y: 8 });
+  }
+
+  /** The card is another one now: it says so once, and the next thing to press has the focus. */
+  async function settle() {
+    await tick();
+    if (face === 'entry') return;
+    pulse(rootEl.closest('.panel'));
+    haptic('light');
+    if (!(await focusPassword())) rootEl.querySelector<HTMLElement>('[data-face-focus]')?.focus({ preventScroll: true });
+  }
+
+  const byMouse = () => window.matchMedia('(pointer: fine)').matches;
+
+  /** On a phone the keyboard would cover what has just arrived. */
+  async function focusPassword(): Promise<boolean> {
+    await tick();
+    const field = byMouse() ? rootEl?.querySelector<HTMLElement>('#decrypt-pass, #decrypt-key-pass') : null;
+    field?.focus({ preventScroll: true });
+    return !!field;
+  }
+
+  /** `true` when the text was a link to a share, a whole one. */
+  function takeLink(text: string): boolean {
+    elsewhere = '';
+    const link = readPastedLink(text, window.location);
+    if (link.kind === 'share') {
+      if (!acceptFragment(link.fragment)) ended = linkFault(link.fragment) ?? 'damaged';
+      entryMode = 'link';
+      void settle();
+      return true;
+    }
+    if (link.kind === 'capsule') {
+      window.location.assign(`/tools/time-capsule#${link.fragment}`);
+      return true;
+    }
+    if (link.kind === 'elsewhere') elsewhere = link.url;
+    linkError = link.kind === 'elsewhere' ? '' : t(dict, `tools.decryptForm.link.${link.kind}`).replace('{host}', window.location.host);
+    return false;
+  }
+
   function applyLinkDraft() {
-    linkError = '';
-    const raw = linkDraft.trim();
-    if (!raw) {
-      linkError = t(dict, 'tools.decryptForm.empty.linkInvalid');
+    if (takeLink(linkDraft)) return;
+    if (linkError) document.getElementById('decrypt-link')?.focus();
+  }
+
+  async function pasteLink() {
+    if (linkDraft.trim() || !canPaste) return applyLinkDraft();
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch {}
+    if (!text.trim()) {
+      linkError = t(dict, 'tools.decryptForm.link.clipboard');
+      document.getElementById('decrypt-link')?.focus();
       return;
     }
-    const stripped = raw.replace(/^#/, '');
-    const target = classifyQrText(raw, window.location);
-    if (target.kind === 'receive') {
-      const hash = target.href.includes('#') ? target.href.slice(target.href.indexOf('#') + 1) : '';
-      if (acceptFragment(hash)) return;
-    }
-    if (target.kind === 'link') {
-      try {
-        const url = new URL(target.url);
-        if (isReceivePath(url.pathname)) {
-          const payload = receivePayload(url);
-          if (payload && acceptFragment(payload)) return;
-        }
-      } catch {}
-    }
-    if (acceptFragment(stripped)) return;
-    linkError = t(dict, 'tools.decryptForm.empty.linkInvalid');
+    if (takeLink(text)) return;
+    linkDraft = text.trim().slice(0, 2000);
+    document.getElementById('decrypt-link')?.focus();
   }
 
-  function focusEntryView(mode: EntryMode) {
-    if (mode === 'link') document.getElementById('decrypt-link')?.focus();
-    else if (mode === 'pick') pickLinkEntry?.focus();
-    else viewBackButton?.focus();
+  /** Ctrl+V anywhere is enough. In the field itself only a whole link is taken over, the rest is pasted as usual. */
+  function handlePaste(e: ClipboardEvent) {
+    if (e.defaultPrevented || face !== 'entry' || entryMode === 'scan') return;
+    const target = e.target as HTMLElement | null;
+    const inLink = target?.id === 'decrypt-link';
+    if (!inLink && target?.closest?.('input:not([type="file"]), textarea, [contenteditable="true"], dialog')) return;
+    const file = e.clipboardData?.files[0];
+    if (file) {
+      e.preventDefault();
+      void takeFile(file);
+      return;
+    }
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    if (!text.trim()) return;
+    if (takeLink(text)) e.preventDefault();
+    else if (!inLink) {
+      e.preventDefault();
+      linkDraft = text.trim().slice(0, 2000);
+      document.getElementById('decrypt-link')?.focus();
+    }
   }
 
-  async function chooseEntry(mode: EntryMode) {
-    entryMode = mode;
+  function takeScanned(href: string) {
+    const at = href.indexOf('#');
+    if (acceptFragment(href.slice(at + 1))) entryMode = 'scan';
+    else ended = 'damaged';
+    void settle();
+  }
+
+  async function openScanner() {
+    entryMode = 'scan';
     linkError = '';
-    if (mode !== 'link') linkDraft = '';
-    await tick();
-    focusEntryView(mode);
+    linkDraft = '';
+    elsewhere = '';
   }
 
   async function backToPick() {
@@ -906,7 +1062,18 @@
     linkError = '';
     linkDraft = '';
     await tick();
-    focusEntryView('pick');
+    (byMouse() ? document.getElementById('decrypt-link') : rootEl.querySelector<HTMLElement>('[data-face-focus]'))?.focus({ preventScroll: true });
+  }
+
+  function startOver() {
+    resetReceiveState();
+    history.replaceState(null, '', window.location.pathname);
+    void backToPick();
+  }
+
+  async function useSavedPassword() {
+    await fillPasswordFromPasskey();
+    if (password && !error) await handleDecrypt();
   }
 
   async function fillPasswordFromPasskey() {
@@ -919,7 +1086,7 @@
     passkeyLoading = false;
     if (hashPayload !== requested) return;
     if (value) password = value;
-    else error = t(dict, 'tools.decryptForm.passkeyMiss');
+    else error = t(dict, 'keys.error.cancelled');
   }
 
   async function markViewOnceConsumed(fragment: string) {
@@ -934,39 +1101,60 @@
     try { return !!marker && sessionStorage.getItem(marker) === '1'; } catch { return false; }
   }
 
+  /** Cut to what can be seen, or the end of the text would burn where nobody looks. */
+  function trimToSight(node: HTMLElement) {
+    const text = node.firstElementChild?.firstChild;
+    if (!(text instanceof Text)) return;
+    const bottom = node.firstElementChild!.getBoundingClientRect().bottom;
+    const range = document.createRange();
+    let shown = 0;
+    for (let above = text.length; shown < above;) {
+      const middle = (shown + above + 1) >> 1;
+      range.setStart(text, middle - 1);
+      range.setEnd(text, middle);
+      if (range.getBoundingClientRect().bottom <= bottom) shown = middle;
+      else above = middle - 1;
+    }
+    text.data = text.data.slice(0, shown);
+  }
+
+  async function burnLink() {
+    if (cipherEl) {
+      trimToSight(cipherEl);
+      await burnAway(cipherEl);
+    }
+    burning = false;
+  }
+
   async function handleDecrypt() {
-    if (loading) return;
+    if (loading || waiting) return;
     error = '';
+    errorField = '';
     resetOpenResult();
-    setProgress('', '');
+    setProgress('');
     debugLog = [];
 
     pushDebug(`Decrypt requested: hasHash=${hasHash}, hashLength=${hashPayload.length}, stegoFile=${stegoFile ? `${stegoFile.name} (${stegoFile.size} bytes)` : 'none'}`);
     senderChecked = false;
     openedSender = null;
-    if (hasHash && unlockTime !== undefined && unlockTime > Date.now()) {
-      error = lockedMessage(unlockTime);
-      return;
-    }
     if (needsKey) {
-      if (!keyReady) {
-        error = t(dict, 'tools.decryptForm.key.noKey');
-        return;
-      }
+      if (!keyReady) return;
+      if (keyReady.kind === 'password' && !keyPassword) return refusePassword('keyPassword', 'tools.decryptForm.key.passwordFirst', false);
       const unlocked = await unlockIdentity(keyReady.kind === 'password' ? keyPassword : undefined);
       if ('error' in unlocked) {
+        if (unlocked.error === 'wrong-password') return refusePassword('keyPassword', 'tools.decryptForm.key.wrongPassword');
         error = keyErrorText(dict, unlocked.error);
         return;
       }
       unlocked.identity.pqSecret.fill(0);
       activeKemSecret = unlocked.identity.kemSecret;
-    } else if (!password) {
-      error = t(dict, 'tools.decryptForm.errorPasswordRequired');
+    } else if (!password && !fileKeyed) {
       pushDebug('Validation failed: missing password');
-      return;
+      return refusePassword('password', 'common.error.password', false);
     }
 
     loading = true;
+    const slowTimer = setTimeout(() => { slow = true; }, SLOW_MS);
     try {
       if (encryptedFile && !hasHash) {
         pushDebug('Using encrypted file as source');
@@ -978,100 +1166,126 @@
         pushDebug('Using URL payload as source');
         await decryptFromHash();
       } else {
-        error = t(dict, 'tools.decryptForm.errorNoData');
+        ended = 'damaged';
         pushDebug('Validation failed: no payload source available');
       }
     } catch (e: any) {
-      console.error('Decrypt error', e);
-      error = e instanceof Notice ? e.message : t(dict, 'tools.decryptForm.errorDecryptFailed');
-      if (!(e instanceof Notice)) void tick().then(() => refuse(document.getElementById('decrypt-pass')));
       pushDebug(`Decrypt failed: ${e?.message || 'unknown error'}`);
+      if (e instanceof Final) {
+        if (e.kind === 'used') {
+          burning = true;
+          await burnLink();
+        }
+        ended = e.kind;
+        void settleEnded();
+      } else if (e instanceof WrongPassword) refusePassword('password', 'tools.decryptForm.errorDecryptFailed');
+      else if (e instanceof NothingInside && chosenFile) {
+        refuseFile(chosenFile, 'nothingHidden');
+        void backToPick();
+      } else {
+        if (!(e instanceof Notice)) console.error('Decrypt error', e);
+        error = e instanceof Notice ? e.message : t(dict, 'keys.error.failed');
+      }
     } finally {
       activeKemSecret?.fill(0);
       activeKemSecret = null;
       if (keyPassword) keyPassword = '';
-      loading = false;
+      clearTimeout(slowTimer);
+      loading = slow = burning = false;
+      if (error) setProgress('');
     }
   }
 
+  const SLOW_MS = 400;
+
+  /** An empty field is only reminded; a wrong answer shakes, and the next paste replaces it. */
+  function refusePassword(field: 'password' | 'keyPassword', key: string, wrong = true) {
+    error = t(dict, key);
+    errorField = field;
+    const id = field === 'password' ? 'decrypt-pass' : 'decrypt-key-pass';
+    void tick().then(() => { if (wrong) refuseField(id); else document.getElementById(id)?.focus(); });
+  }
+
+  async function settleEnded() {
+    await tick();
+    rootEl.querySelector<HTMLElement>('[data-face-focus]')?.focus({ preventScroll: true });
+  }
+
   async function decryptFromStego() {
-    setProgress(t(dict, 'tools.decryptForm.progressReadingTitle'), t(dict, 'tools.decryptForm.progressReadingDetail'));
+    setProgress('read');
     const buffer = new Uint8Array(await stegoFile!.arrayBuffer());
     pushDebug(`Stego image loaded (${buffer.byteLength} bytes)`);
     const extracted = await extractStego(buffer);
     if (!extracted) {
       pushDebug('Stego extraction returned no hidden data');
-      throw new Error(t(dict, 'tools.decryptForm.errorNoHiddenData'));
+      throw new NothingInside();
     }
     pushDebug(`Stego extraction succeeded (${extracted.byteLength} bytes)`);
 
-    const text = new TextDecoder().decode(extracted);
-
-    if (text.startsWith('http')) {
-      setProgress(t(dict, 'tools.decryptForm.progressFollowingTitle'), t(dict, 'tools.decryptForm.progressFollowingDetail'));
-      const url = new URL(text);
-      const innerHash = url.hash.slice(1);
-      pushDebug(`Stego payload contained URL ${url.origin}${url.pathname}, hashLength=${innerHash.length}`);
-      if (innerHash) {
-        const inner = splitShareKey(decodeURIComponent(innerHash));
-        hashPayload = inner.fragment;
-        if (inner.password !== null) password = inner.password;
-        pushDebug(`Inner hash payload accepted (${hashPayload.length} chars)`);
-        await decryptFromHash();
-      } else {
-        pushDebug('Stego URL had no encrypted hash payload');
-        throw new Error(t(dict, 'tools.decryptForm.errorNoEncryptedPayload'));
+    if (looksSealed(extracted)) {
+      setProgress('unlock');
+      try {
+        const { data: decryptedData, name } = await openEncrypted(extracted);
+        presentFile(decryptedData, name);
+      } catch (e) {
+        throw failure(e, extracted, 'broken');
       }
-    } else {
-      pushDebug('Stego payload was not a supported URL');
-      throw new Error(t(dict, 'tools.decryptForm.errorUnexpectedStego'));
+      return;
     }
+    const inner = hiddenFragment(extracted);
+    if (!inner) {
+      pushDebug('Stego payload was not a supported URL');
+      throw new NothingInside();
+    }
+    hashPayload = inner.fragment;
+    if (inner.password !== null) password = inner.password;
+    pushDebug(`Inner hash payload accepted (${hashPayload.length} chars)`);
+    await decryptFromHash();
   }
 
   async function decryptFromEncryptedFile() {
-    setProgress(t(dict, 'tools.decryptForm.progressDecryptingTitle'), t(dict, 'tools.decryptForm.progressDecryptingDetail'));
+    setProgress('unlock');
     const buffer = new Uint8Array(await encryptedFile!.arrayBuffer());
     pushDebug(`Encrypted file loaded (${buffer.byteLength} bytes, name=${encryptedFile!.name})`);
 
+    let first: Error;
     try {
       const { data: decryptedData, name } = await openEncrypted(buffer);
       pushDebug(`Decrypted successfully (${decryptedData.byteLength} bytes, original name=${name})`);
       presentFile(decryptedData, name);
       return;
     } catch (e: any) {
-      if (e instanceof Notice) throw e;
+      first = failure(e, buffer, 'broken');
+      if (looksSealed(buffer) || e instanceof Final || e instanceof Notice) throw first;
       pushDebug(`decryptData failed: ${e?.message || 'unknown'}, trying stego extraction...`);
     }
 
+    const extracted = await extractStego(buffer);
+    if (!extracted) throw new NothingInside();
+    pushDebug(`Stego extraction succeeded (${extracted.byteLength} bytes), decrypting inner payload...`);
     try {
-      const extracted = await extractStego(buffer);
-      if (extracted) {
-        pushDebug(`Stego extraction succeeded (${extracted.byteLength} bytes), decrypting inner payload...`);
-        const { data: decryptedData, name } = await openEncrypted(extracted);
-        pushDebug(`Inner payload decrypted (${decryptedData.byteLength} bytes, name=${name})`);
-        presentFile(decryptedData, name);
-        return;
-      }
-    } catch (e: any) {
-      if (e instanceof Notice) throw e;
-      pushDebug(`Stego+decrypt failed: ${e?.message || 'unknown'}`);
+      const { data: decryptedData, name } = await openEncrypted(extracted);
+      pushDebug(`Inner payload decrypted (${decryptedData.byteLength} bytes, name=${name})`);
+      presentFile(decryptedData, name);
+    } catch (e) {
+      throw failure(e, extracted, 'broken');
     }
-
-    throw new Error(t(dict, 'tools.decryptForm.errorDecryptFailed'));
   }
 
   async function decryptFromHash() {
-    setProgress(t(dict, 'tools.decryptForm.progressDecryptingTitle'), t(dict, 'tools.decryptForm.progressDecryptingDetail'));
+    setProgress('unlock');
     pushDebug(`Decoding hash payload (${hashPayload.length} chars)`);
     if (await alreadyBurned(hashPayload)) {
-      throw new Notice(t(dict, 'tools.decryptForm.viewOnceGone'));
+      throw new Final('usedHere');
     }
     const link: ShareLink | null = parseShareFragment(hashPayload);
-    if (!link) throw new Error(t(dict, 'tools.decryptForm.errorUnsupportedVersion'));
-    const bytes = base64UrlDecode(link.payload);
+    if (!link) throw new Final(linkFault(hashPayload) ?? 'damaged');
+    let bytes: Uint8Array;
+    try { bytes = base64UrlDecode(link.payload); } catch { throw new Final('damaged'); }
     if (link.recipients) {
-      const listed = JSON.parse(new TextDecoder().decode(await gunzipBytes(bytes))) as any;
-      if (listed?.v !== 3 || listed.mode !== 'recipients') throw new Error(t(dict, 'tools.decryptForm.errorUnsupportedVersion'));
+      let listed: any;
+      try { listed = JSON.parse(new TextDecoder().decode(await gunzipBytes(bytes))); } catch { throw new Final('damaged'); }
+      if (listed?.v !== 3 || listed.mode !== 'recipients') throw new Final('newer');
       await openUploadedShare(listed);
       return;
     }
@@ -1079,7 +1293,7 @@
     if (link.lock) {
       const unlock = roundTime(link.lock.round);
       if (unlock > Date.now()) throw new Notice(lockedMessage(unlock));
-      setProgress(t(dict, 'tools.decryptForm.progressBeaconTitle'), t(dict, 'tools.decryptForm.progressBeaconDetail'));
+      setProgress('time');
       try {
         timeSecret = await unlockTimeSecret(link.lock);
       } catch (e: any) {
@@ -1087,9 +1301,11 @@
         throw new Notice(t(dict, 'shareLink.beaconFailed'));
       }
       pushDebug(`Time lock for round ${link.lock.round} opened`);
+      setProgress('unlock');
     }
     pushDebug(`Decoded outer payload to ${bytes.byteLength} bytes`);
-    const openedBytes = await openPassword(bytes, password, timeSecret);
+    let openedBytes: Uint8Array;
+    try { openedBytes = await openPassword(bytes, password, timeSecret); } catch (e) { throw failure(e, bytes, 'damaged'); }
     // v2 links seal the gzip bytes directly; the v1 path wrapped them in a base64 string first. The gzip magic
     // tells the two apart, so older links keep opening unchanged.
     let compressed: Uint8Array;
@@ -1110,23 +1326,26 @@
     pushDebug(`Outer payload parsed: mode=${data.mode || 'unknown'}, version=${data.v ?? 'unknown'}`);
 
     if (data.v !== 1 && data.v !== 2) {
-      throw new Error(t(dict, 'tools.decryptForm.errorUnsupportedVersion'));
+      throw new Final('newer');
     }
 
     if (data.mode === 'inline') {
+      burning = data.once === true || link.burn === true;
       await handleInlinePayload(data);
-      if (data.once === true || link.burn) {
+      if (burning) {
         await markViewOnceConsumed(hashPayload);
         burnedNotice = t(dict, 'tools.decryptForm.viewOnceBurned');
+        await burnLink();
       }
     } else if (data.mode === 'upload') {
       await openUploadedShare(data, timeSecret, link.burn === true);
       if (link.burn) {
         await markViewOnceConsumed(hashPayload);
         burnedNotice = t(dict, 'tools.decryptForm.burnOpened');
+        await burnLink();
       }
     } else {
-      throw new Error(t(dict, 'tools.decryptForm.errorUnknownMode'));
+      throw new Final('newer');
     }
   }
 
@@ -1153,13 +1372,13 @@
     }
 
     pushDebug(`Prepared output file ${name} (${bytes.byteLength} bytes, mime=${mime}, preview=${previewType})`);
-    setProgress(t(dict, 'tools.decryptForm.progressReadyTitle'), t(dict, 'tools.decryptForm.progressReadyFile'));
+    setProgress('');
   }
 
   async function handleInlinePayload(data: any) {
     if (data.kind === 'text') {
       pushDebug(`Inline text payload opened (${(data.text || '').length} chars)`);
-      setProgress(t(dict, 'tools.decryptForm.progressReadyTitle'), t(dict, 'tools.decryptForm.progressReadyText'));
+      setProgress('');
       openedText = data.text || '';
     } else if (data.kind === 'file' && data.data) {
       const binary = atob(data.data);
@@ -1168,7 +1387,7 @@
       pushDebug(`Inline file payload opened (${buf.byteLength} bytes, name=${data.name || 'download'})`);
       presentFile(buf, data.name || 'download');
     } else {
-      throw new Error(t(dict, 'tools.decryptForm.errorUnsupportedInline'));
+      throw new Final('newer');
     }
   }
 
@@ -1177,23 +1396,29 @@
     const isStego: boolean = data.stego ?? false;
     pushDebug(`Upload payload opened: sources=${urls.length}, stego=${isStego}`);
 
-    if (urls.length === 0) throw new Error(t(dict, 'tools.decryptForm.errorNoDownloadUrls'));
+    if (urls.length === 0) throw new Final('broken');
 
+    const answers: number[] = [];
     const source = await downloadFirstSource(urls, {
       onSource: (url) => {
         transferMeter.reset();
         transferSnap = null;
-        setProgress(t(dict, 'tools.decryptForm.progressFetchingTitle'), t(dict, 'tools.decryptForm.progressFetchingDetail'));
+        setProgress('download');
         pushDebug(`Trying download source ${url}`);
       },
       onResponse: (status, url) => {
         pushDebug(`Proxy fetch response HTTP ${status} for ${url}`);
-        if (burn && status === 404) throw new Notice(t(dict, 'tools.decryptForm.burnGone'));
+        answers.push(status);
+        if (burn && status === 404) throw new Final('used');
       },
       onProgress: onTransferProgress,
       onFailure: (url, reason) => pushDebug(`Source ${url} failed: ${reason}`),
     });
-    if (!source) throw new Error(t(dict, 'tools.decryptForm.errorAllSourcesFailed'));
+    if (!source) {
+      if (answers.length === urls.length && answers.every((status) => status === 404)) throw new Final('gone');
+      throw new Notice(t(dict, 'tools.decryptForm.errorAllSourcesFailed'));
+    }
+    setProgress('unlock');
     pushDebug(`Downloaded blob (${source.bytes.byteLength} bytes)`);
 
     let fileBytes = source.bytes;
@@ -1202,20 +1427,25 @@
       fileBytes = await decryptSendBlob(fileBytes, source.url, pushDebug);
     }
 
-    setProgress(t(dict, 'tools.decryptForm.progressDownloadedTitle'), t(dict, 'tools.decryptForm.progressDownloadedDetail'));
-
     let encrypted = fileBytes;
     if (isStego) {
-      setProgress(t(dict, 'tools.decryptForm.progressExtractingTitle'), t(dict, 'tools.decryptForm.progressExtractingDetail'));
       const extracted = await extractStego(fileBytes);
-      if (!extracted) throw new Error(t(dict, 'tools.decryptForm.errorNoHiddenData'));
+      if (!extracted) throw new Final('broken');
       encrypted = extracted;
       pushDebug(`Extracted encrypted payload from image (${encrypted.byteLength} bytes)`);
     } else {
       pushDebug(`Using raw encrypted payload (${encrypted.byteLength} bytes)`);
     }
 
-    const { data: decryptedData, name } = await openEncrypted(encrypted, timeSecret);
+    let inner: { data: Uint8Array; name: string };
+    try { inner = await openEncrypted(encrypted, timeSecret); } catch (e) {
+      const why = failure(e, encrypted, 'broken');
+      // The same password has just opened the link, so it cannot be the reason.
+      throw why instanceof WrongPassword ? new Final('broken') : why;
+    }
+    const { data: decryptedData, name } = inner;
+    // Kept off the screen until the link has burned.
+    burning = burn;
     pushDebug(`Inner payload decrypted successfully (${decryptedData.byteLength} bytes, name=${name})`);
 
     if (name.endsWith('.txt') && decryptedData.length < 100_000) {
@@ -1224,7 +1454,7 @@
       if (isPrintable) {
         openedText = text;
         pushDebug(`Printable text result detected (${text.length} chars)`);
-        setProgress(t(dict, 'tools.decryptForm.progressReadyTitle'), t(dict, 'tools.decryptForm.progressReadyText'));
+        setProgress('');
         return;
       }
     }
@@ -1242,189 +1472,183 @@
     a.remove();
   }
 </script>
-<div class="stack text-left">
-  {#if hasHash}
-    <p class="status status--ok">{t(dict, shareLink?.recipients ? 'tools.decryptForm.key.payloadFound' : linkCarriedKey ? 'tools.decryptForm.payloadFoundKey' : 'tools.decryptForm.payloadFound')}</p>
-    {#if shareLink}
-      <ShareLinkFacts {dict} {locale} expires={shareLink.expires} burn={shareLink.burn} unlock={unlockTime} />
-    {/if}
-  {:else if entryMode === 'pick'}
-    <p class="label" id="decrypt-entry-label">{t(dict, 'tools.decryptForm.empty.title')}</p>
-    <div class="decrypt-entry" role="group" aria-labelledby="decrypt-entry-label">
-      <button type="button" class="dropzone" bind:this={pickLinkEntry} on:click={() => chooseEntry('link')}>
-        <Icon name="link" size={20} />
-        <span class="dropzone__title">{t(dict, 'tools.decryptForm.empty.linkTitle')}</span>
-        <span>{t(dict, 'tools.decryptForm.empty.linkHint')}</span>
-      </button>
-      <button type="button" class="dropzone" on:click={() => chooseEntry('scan')}>
-        <Icon name="scan" size={20} />
-        <span class="dropzone__title">{t(dict, 'tools.decryptForm.empty.scanTitle')}</span>
-        <span>{t(dict, 'tools.decryptForm.empty.scanHint')}</span>
-      </button>
-      <button
-        type="button"
-        class="dropzone"
-        class:dropzone--dragging={pickFileDragging}
-        on:click={() => chooseEntry('file')}
-        on:dragover={handlePickFileDragOver}
-        on:dragleave={handlePickFileDragLeave}
-        on:drop={handlePickFileDrop}
-      >
-        <Icon name="file" size={20} />
-        <span class="dropzone__title">{t(dict, 'tools.decryptForm.empty.fileTitle')}</span>
-        <span>{t(dict, 'tools.decryptForm.empty.fileHint')}</span>
-      </button>
-    </div>
-  {:else if entryMode === 'link'}
-    <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" on:click={backToPick}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
-    <form class="stack" on:submit|preventDefault={applyLinkDraft}>
-      <div class="field">
-        <label class="label" for="decrypt-link">{t(dict, 'tools.decryptForm.empty.linkLabel')}<span class="label__required" aria-hidden="true">*</span></label>
-        <input
-          id="decrypt-link"
-          class="input input--mono"
-          type="text"
-          bind:value={linkDraft}
-          placeholder={t(dict, 'tools.decryptForm.empty.linkPlaceholder')}
-          autocomplete="off"
-          spellcheck="false"
-          aria-required="true"
-          aria-invalid={linkError ? 'true' : undefined}
-          aria-describedby={linkError ? 'decrypt-link-error' : undefined}
-          aria-errormessage={linkError ? 'decrypt-link-error' : undefined}
-          on:input={() => { linkError = ''; }}
-        />
-        {#if linkError}
-          <p id="decrypt-link-error" class="field-error" role="alert">{linkError}</p>
-        {/if}
-      </div>
-      <button type="submit" class="btn btn-block">{t(dict, 'tools.decryptForm.empty.linkApply')}</button>
-    </form>
-  {:else if entryMode === 'scan'}
-    <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" bind:this={viewBackButton} on:click={backToPick}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
-    <QrScanner {dict} />
-  {:else}
-    <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" bind:this={viewBackButton} disabled={loading} on:click={() => { resetReceiveState(); backToPick(); }}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
-    <div class="grid gap-3 *:min-w-0 sm:grid-cols-2">
-      {#if encryptedFile}
-        <div class="dropzone dropzone--active">
-          <Icon name="circle-check-big" size={20} class="text-accent" />
-          <span class="dropzone__title max-w-full truncate">{encryptedFile.name}</span>
-          <span class="font-mono tabular-nums">{encryptedFile.size < 1024 * 1024 ? `${(encryptedFile.size / 1024).toFixed(1)} KB` : `${(encryptedFile.size / (1024 * 1024)).toFixed(1)} MB`}</span>
-          <button type="button" class="btn-ghost btn-sm" disabled={loading} on:click={() => selectFile(null, 'encrypted')}>{t(dict, 'tools.decryptForm.upload.remove')}</button>
-        </div>
-      {:else}
-        <label class="dropzone" for="decrypt-enc">
-          <Icon name="lock" size={20} />
-          <span class="dropzone__title">{t(dict, 'tools.decryptForm.upload.encryptedFile')}</span>
-          <span>{t(dict, 'tools.decryptForm.upload.encFileHint')}</span>
-          <input id="decrypt-enc" type="file" class="sr-only" on:change={handleEncryptedFile} />
-        </label>
-      {/if}
-      {#if stegoFile}
-        <div class="dropzone dropzone--active">
-          <Icon name="circle-check-big" size={20} class="text-accent" />
-          <span class="dropzone__title max-w-full truncate">{stegoFile.name}</span>
-          <button type="button" class="btn-ghost btn-sm" disabled={loading} on:click={() => selectFile(null, 'stego')}>{t(dict, 'tools.decryptForm.upload.remove')}</button>
-        </div>
-      {:else}
-        <label class="dropzone" for="decrypt-stego">
-          <Icon name="image" size={20} />
-          <span class="dropzone__title">{t(dict, 'tools.decryptForm.upload.stegoImage')}</span>
-          <span>{t(dict, 'tools.decryptForm.upload.stegoHint')}</span>
-          <input id="decrypt-stego" type="file" accept="image/*" class="sr-only" on:change={handleStegoFile} />
-        </label>
-      {/if}
-    </div>
-  {/if}
 
-  {#if burnedNotice}
-    <p class="status status--warn burn-notice">
-      <Icon name="flame" />
-      <span class:burn-notice__text--waiting={!!burnText}>{burnedNotice}</span>
-      {#if burnText}<span class="burn-notice__link" aria-hidden="true">{burnText}</span>{/if}
-    </p>
-  {/if}
+<svelte:window on:paste={handlePaste} on:dragover={guardDrop} on:drop={guardDrop} on:focus={() => { if (face === 'nokey') void loadKeyState(); }} />
+
+{#snippet back()}
+  <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" on:click={() => { entryMode = 'pick'; void backToPick(); }}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
+{/snippet}
+
+{#snippet lockHead(shut: boolean, title: string)}
+  <div class="sealed__head">
+    <span class="icon-tile icon-tile--accent"><LockIcon locked={shut} size={20} /></span>
+    <div class="sealed__text">
+      {#key title}<h2 class="sealed__title" class:swap-in={waited && !waiting}>{title}</h2>{/key}
+      <p class="sealed__line">{#if sealed?.size}<span>{formatBytes(sealed.size, locale)}</span>{/if}<span>AES-256-GCM</span></p>
+    </div>
+  </div>
+{/snippet}
+
+{#snippet passwordField(id: string, label: string, hint: string)}
+  <Field {id} {label} {hint} error={id === 'decrypt-pass' ? passwordError : keyPasswordError} required>
+    {#snippet children(control)}
+      {#if id === 'decrypt-pass'}
+        <PassphraseField {dict} mode="enter" {id} bind:value={() => password, (next) => { password = next; if (passwordError) error = errorField = ''; }} describedby={control['aria-describedby']} invalid={!!passwordError} disabled={loading} required />
+      {:else}
+        <PassphraseField {dict} mode="enter" {id} bind:value={() => keyPassword, (next) => { keyPassword = next; if (keyPasswordError) error = errorField = ''; }} describedby={control['aria-describedby']} invalid={!!keyPasswordError} disabled={loading} required />
+      {/if}
+    {/snippet}
+  </Field>
+{/snippet}
+
+<div class="sealed-view text-left" bind:this={rootEl}>
   <p class="sr-only" role="status">{resultAnnouncement}</p>
 
-  {#if hasPayloadSource}
-    <form class="stack" on:submit|preventDefault={handleDecrypt}>
-      {#if needsKey}
-        {#if !hasHash}
-          <p class="status status--ok">{t(dict, 'tools.decryptForm.key.fileFound')}</p>
-        {/if}
-        {#if keyState && !keyReady}
-          <p class="status status--warn">{t(dict, 'tools.decryptForm.key.noKey')}</p>
-          <a href="/keys" class="btn-link justify-self-start"><Icon name="user-key" />{t(dict, 'tools.decryptForm.key.manage')}</a>
-        {:else if keyReady?.kind === 'password'}
-          <div class="field">
-            <label class="label" for="decrypt-key-pass">{t(dict, 'keys.me.passwordLabel')}<span class="label__required" aria-hidden="true">*</span></label>
-            <input id="decrypt-key-pass" type="password" class="input" bind:value={keyPassword} autocomplete="off" aria-required="true" />
-          </div>
-        {/if}
-        <button class="btn btn-block" type="submit" aria-busy={loading} disabled={!keyReady}><Icon name="key" />{t(dict, 'tools.decryptForm.key.unlock')}</button>
-      {:else if linkCarriedKey && !passwordError}
-        <button class="btn btn-block" type="submit" aria-busy={loading}><Icon name="lock-keyhole-open" />{t(dict, 'tools.decryptForm.open')}</button>
-      {:else}
-      <div class="field">
-        <label class="label" for="decrypt-pass">{t(dict, 'tools.decryptForm.passwordLabel')}<span class="label__required" aria-hidden="true">*</span></label>
-        <input
-          id="decrypt-pass"
-          type="password"
-          class="input"
-          bind:value={password}
-          autocomplete="off"
-          data-lpignore="true"
-          data-1p-ignore
-          data-bwignore="true"
-          placeholder={t(dict, 'tools.decryptForm.passwordPlaceholder')}
-          aria-required="true"
-          aria-invalid={passwordError ? 'true' : undefined}
-          aria-describedby={passwordError ? 'decrypt-pass-error' : undefined}
-          aria-errormessage={passwordError ? 'decrypt-pass-error' : undefined}
-          on:input={() => { if (passwordError) error = ''; }}
-        />
-        {#if passwordError}
-          <p id="decrypt-pass-error" class="field-error" role="alert">{passwordError}</p>
-        {/if}
-        {#if hasHash}
-          <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" aria-busy={passkeyLoading} disabled={loading} on:click={fillPasswordFromPasskey}><Icon name="key" />{t(dict, 'tools.decryptForm.passkeyUnlock')}</button>
+  {#if !ready}
+    <!-- The server cannot see what stands after #, so the head of a waiting share is there from the first frame and hidden from everybody else. -->
+    <div class="sealed sealed--arriving">{@render lockHead(true, t(dict, 'tools.decryptForm.sealed.title'))}</div>
+  {/if}
+
+  {#if face === 'opened'}
+    {#if burnedNotice}
+      <p class="status status--warn sealed__burned"><Icon name="flame" /><span>{burnedNotice}</span></p>
+    {/if}
+  {:else if face === 'ended' && ending}
+    {@const kind = ending}
+    <div class="sealed" use:enter>
+      <div class="sealed__head sealed__head--ended">
+        <span class="icon-tile"><Icon name={ENDED_ICONS[kind]} size={20} /></span>
+        <div class="sealed__text">
+          <h2 class="sealed__title" tabindex="-1" data-face-focus>{t(dict, `tools.decryptForm.ended.${kind}.title`)}</h2>
+          <p class="sealed__sub">{t(dict, `tools.decryptForm.ended.${kind}.text`).replace('{time}', expiresAt ? formatMoment(expiresAt, locale, now, 'short') : '')}</p>
+        </div>
+      </div>
+      <div class="sealed__next">
+        {#if kind === 'newer'}
+          <button type="button" class="btn-secondary" on:click={() => window.location.reload()}><Icon name="refresh-cw" />{t(dict, 'tools.decryptForm.ended.reload')}</button>
+        {:else}
+          <button type="button" class="btn-secondary" on:click={startOver}><Icon name={kind === 'damaged' ? 'clipboard' : 'lock'} />{t(dict, kind === 'damaged' ? 'tools.decryptForm.ended.pasteAgain' : 'tools.decryptForm.ended.another')}</button>
+          <CopyButton size="md" text={t(dict, 'tools.decryptForm.ended.note')} label={t(dict, 'tools.decryptForm.ended.ask')} copiedLabel={t(dict, 'tools.decryptForm.ended.asked')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
         {/if}
       </div>
-
-      <button class="btn btn-block" type="submit" aria-busy={loading}>{t(dict, 'tools.decryptForm.decrypt')}</button>
+    </div>
+  {:else if face === 'nokey'}
+    <div class="sealed" use:enter>
+      <div class="sealed__head sealed__head--ended">
+        <span class="icon-tile"><Icon name="key" size={20} /></span>
+        <div class="sealed__text">
+          <h2 class="sealed__title">{t(dict, 'tools.decryptForm.key.missingTitle')}</h2>
+          <p class="sealed__sub">{t(dict, 'tools.decryptForm.key.missingText')}</p>
+        </div>
+      </div>
+      <FormActions back={sealed.typed ? t(dict, 'common.back') : ''} onback={startOver}>
+        <a class="btn" href="/keys" data-face-focus><Icon name="rotate-ccw-key" />{t(dict, 'tools.decryptForm.key.restore')}</a>
+      </FormActions>
+    </div>
+  {:else if face === 'sealed'}
+    <form class="sealed" novalidate on:submit|preventDefault={handleDecrypt}>
+      {@render lockHead(!waited || waiting, sealed.name || t(dict, waiting ? 'tools.decryptForm.sealed.waiting' : waited ? 'tools.decryptForm.sealed.now' : 'tools.decryptForm.sealed.title'))}
+      {#if waiting && unlockTime !== undefined}
+        <CapsuleClock seconds={Math.max(0, Math.ceil((unlockTime - now) / 1000))} {dict} {locale} />
+      {:else if sealed.cipher}
+        <div class="sealed__cipher" aria-hidden="true" bind:this={cipherEl}><p>{sealed.cipher}</p></div>
+      {/if}
+      <div class="sealed__facts">
+        <ShareLinkFacts {dict} {locale} expires={sealed.expires} unlock={waiting ? sealed.unlock : undefined} />
+        {#if sealed.keyed && !sealed.byKey}<p class="facts"><span><Icon name="key" />{t(dict, 'tools.decryptForm.sealed.keyed')}</span></p>{/if}
+        {#if sealed.burn}<p class="facts"><span class="facts__item--warn sealed__once"><Icon name="flame" />{t(dict, 'tools.decryptForm.sealed.once')}</span></p>{/if}
+      </div>
+      {#if !waiting}
+        {#if sealed.byKey}
+          {#if keyReady?.kind === 'password'}{@render passwordField('decrypt-key-pass', t(dict, 'keys.me.passwordLabel'), t(dict, 'tools.decryptForm.key.passwordHint'))}{/if}
+        {:else if !sealed.keyed}
+          {@render passwordField('decrypt-pass', t(dict, 'tools.decryptForm.passwordLabel'), t(dict, 'tools.decryptForm.passwordHint'))}
+        {/if}
+        {#if error && !errorField}<p class="status status--error" role="alert">{error}</p>{/if}
+        <div class="sealed__go">
+          <FormActions back={sealed.typed ? t(dict, 'common.back') : ''} disabled={loading} onback={startOver}>
+            <Button type="submit" busy={loading || (sealed.byKey && !keyReady)} progress={transferBar ?? undefined} data-face-focus>
+              {#if transferBar === null}<Icon name="lock-keyhole-open" />{t(dict, error && !errorField ? 'tools.decryptForm.retry' : 'tools.decryptForm.open')}{:else}{t(dict, 'tools.decryptForm.downloading').replace('{percent}', percent.format(transferBar))}{/if}
+            </Button>
+          </FormActions>
+          {#if transferBar !== null}<p class="sealed__transfer">{transferLine}</p>{/if}
+          {#if savedPassword && !sealed.keyed}
+            <button type="button" class="btn-ghost" aria-busy={passkeyLoading} disabled={loading} on:click={useSavedPassword}><Icon name="fingerprint-pattern" />{t(dict, 'tools.decryptForm.passkeyUnlock')}</button>
+          {/if}
+        </div>
+      {:else if sealed.typed}
+        <FormActions back={t(dict, 'common.back')} onback={startOver}>{#snippet children()}{/snippet}</FormActions>
       {/if}
     </form>
+  {:else if entryMode === 'scan'}
+    <div class="grid gap-3 *:min-w-0" use:enter>
+      {@render back()}
+      <QrScanner {dict} onfound={takeScanned} onclose={backToPick} />
+    </div>
+  {:else}
+    <div class="decrypt-entry" use:enter>
+      <h2 class="section-title" tabindex="-1" data-face-focus>{t(dict, 'tools.decryptForm.empty.title')}</h2>
+      <form class="decrypt-entry__link" novalidate on:submit|preventDefault={applyLinkDraft}>
+        <Field id="decrypt-link" label={t(dict, 'tools.decryptForm.empty.linkLabel')} error={linkError} required>
+          {#snippet children(control)}
+            <input
+              {...control}
+              class="input input--mono"
+              type="text"
+              inputmode="url"
+              enterkeyhint="go"
+              bind:value={linkDraft}
+              placeholder={host ? `${host}/u#…` : ''}
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              on:input={() => { linkError = elsewhere = ''; }}
+            />
+          {/snippet}
+        </Field>
+        {#if canPaste && !linkDraft.trim()}
+          <button type="button" class="btn" on:click={pasteLink}><Icon name="clipboard" />{t(dict, 'tools.decryptForm.empty.paste')}</button>
+        {:else}
+          <button type="submit" class="btn">{t(dict, 'tools.decryptForm.empty.linkApply')}<Icon name="arrow-right" /></button>
+        {/if}
+      </form>
+      {#if elsewhere}
+        <div class="status status--warn" role="alert">
+          <div class="min-w-0">
+            <p>{t(dict, 'tools.decryptForm.scan.otherLink')}</p>
+            <a href={elsewhere} rel="noopener noreferrer" class="link break-all font-medium text-current">{elsewhere}</a>
+          </div>
+        </div>
+      {/if}
+      <div class="decrypt-entry__more">
+        <FileField {dict} id="decrypt-file" label={t(dict, 'tools.decryptForm.empty.fileTitle')} hint={t(dict, 'tools.decryptForm.empty.fileHint')} accept="" page file={refusedFile ?? chosenFile} error={fileError} onchange={(files) => { if (files.length) void takeFile(files[0]); else resetReceiveState(); }} />
+        <div class="field">
+          <span class="label" id="decrypt-scan-label">{t(dict, 'tools.decryptForm.empty.scanTitle')}</span>
+          <button type="button" class="btn-secondary decrypt-entry__scan" aria-describedby="decrypt-scan-hint" on:click={openScanner}><Icon name="scan" />{t(dict, 'tools.decryptForm.scan.open')}</button>
+          <p class="hint" id="decrypt-scan-hint">{t(dict, 'tools.decryptForm.empty.scanHint')}</p>
+        </div>
+      </div>
+    </div>
   {/if}
 
-  {#if loading}
-    <ProgressPulse
-      title={progressTitle || t(dict, 'tools.decryptForm.progressDefaultTitle')}
-      detail={progressDetail || t(dict, 'tools.decryptForm.progressDefaultDetail')}
-      compact={true}
-      ratio={transferBar}
-      transferLine={transferLine}
+  {#if !burning}
+    <OpenedShare
+      {dict}
+      sender={senderChecked ? openedSender : undefined}
+      text={openedText}
+      file={openedFileName ? { name: openedFileName, url: openedFileUrl, size: openedFileSize } : null}
+      facts={shareLink ? { expires: shareLink.expires, burn: !!shareLink.burn, unlock: unlockTime } : null}
+      preview={{
+        type: previewType,
+        truncated: previewTruncated,
+        code: { html: openedCodeHtml, language: openedCodeLanguage },
+        rows: openedCsvRows,
+        raw: openedCsvText,
+        zip: { files: openedZipEntries.filter((e) => !e.isDir).length, tree: zipTree },
+      }}
+      bind:env={openedEnvEntries}
+      ondownload={downloadFile}
+      onanother={startOver}
     />
   {/if}
-  {#if error && !passwordError}
-    <p class="status status--error" role="alert">{error}</p>
-  {/if}
-
-  <OpenedShare
-    {dict}
-    sender={senderChecked ? openedSender : undefined}
-    text={openedText}
-    file={openedFileName ? { name: openedFileName, url: openedFileUrl, size: openedFileSize } : null}
-    facts={shareLink ? { expires: shareLink.expires, burn: !!shareLink.burn, unlock: unlockTime } : null}
-    preview={{
-      type: previewType,
-      truncated: previewTruncated,
-      code: { html: openedCodeHtml, language: openedCodeLanguage },
-      rows: openedCsvRows,
-      zip: { files: openedZipEntries.filter((e) => !e.isDir).length, tree: zipTree },
-    }}
-    bind:env={openedEnvEntries}
-    ondownload={downloadFile}
-    onanother={() => { resetReceiveState(); backToPick(); }}
-  />
 </div>

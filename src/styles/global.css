@@ -5549,18 +5549,6 @@ html.dark {
         @apply mb-5 aspect-square max-w-[26rem] md:mb-6;
     }
 
-    .burn-notice {
-        @apply relative;
-    }
-
-    .burn-notice__text--waiting {
-        opacity: 0;
-    }
-
-    .burn-notice__link {
-        @apply pointer-events-none absolute inset-y-0 right-3 left-10 flex items-center overflow-hidden font-mono whitespace-pre;
-    }
-
     .share-seal :is(.settle, .settle > span:first-child) {
         @apply block;
     }
@@ -5582,8 +5570,255 @@ html.dark {
         @apply border-accent;
     }
 
+    /* What waits at /u: a sealed share, a lock that is still running, a link that has ended. The head has the size and the
+       place of the receipt of the opened share, so opening changes the card and never moves it. */
+    .sealed {
+        @apply grid gap-4 *:min-w-0;
+    }
+
+    /* The settling line needs the width of the box, not of the words under it. A block would add an empty line before the
+       second paragraph of a message. */
+    .sealed-view .settle {
+        @apply inline-block w-full;
+    }
+
+    .sealed--arriving,
+    html[data-share-waiting] .decrypt-entry {
+        display: none;
+    }
+
+    html[data-share-waiting] .sealed--arriving {
+        @apply grid content-start;
+        min-height: 13rem;
+    }
+
+    .sealed__head {
+        @apply grid items-center gap-x-3;
+        grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .sealed__head--ended {
+        @apply items-start;
+    }
+
+    .sealed__text {
+        @apply grid min-w-0 gap-0.5;
+    }
+
+    .sealed__title {
+        @apply m-0 text-lg font-semibold text-text outline-none;
+        overflow-wrap: anywhere;
+        text-wrap: balance;
+    }
+
+    .sealed__head--ended .sealed__title {
+        @apply flex min-h-10 items-center;
+    }
+
+    .sealed__sub {
+        @apply m-0 text-base text-muted;
+        text-wrap: pretty;
+    }
+
+    .sealed__line,
+    .sealed__transfer {
+        @apply m-0 font-mono text-xs text-muted tabular-nums;
+    }
+
+    .sealed__line > * {
+        @apply inline-block;
+    }
+
+    .sealed__line > :not(:last-child)::after {
+        content: "·";
+        @apply mx-1.5;
+    }
+
+    /* Two whole lines of the seal itself, where the words will stand. */
+    .sealed__cipher {
+        @apply rounded-lg border border-line-soft bg-surface-2 px-4 py-3 font-mono text-sm leading-6 text-muted select-none;
+        transition: color var(--tint-out) var(--ease-out), border-color var(--tint-out) var(--ease-out);
+    }
+
+    .sealed__cipher > p {
+        @apply m-0 max-h-12 overflow-hidden break-all;
+    }
+
+    /* The button under the pointer shows what it is about to open. */
+    @media (hover: hover) and (pointer: fine) {
+        .sealed:has(button[type="submit"]:not([aria-busy="true"]):hover) .sealed__cipher {
+            @apply border-accent-line text-accent-strong;
+        }
+    }
+
+    .sealed__facts {
+        @apply grid gap-1;
+    }
+
+    .sealed__facts:not(:has(*)) {
+        display: none;
+    }
+
+    .sealed__once {
+        @apply text-text;
+    }
+
+    .sealed__go {
+        @apply grid gap-2;
+    }
+
+    .sealed__next {
+        @apply grid gap-2 border-t border-line-soft pt-4;
+    }
+
+    .sealed__burned {
+        @apply mb-4;
+    }
+
+    @media (width >= 40rem) {
+        .sealed__next {
+            @apply flex items-center;
+        }
+    }
+
     .decrypt-entry {
-        @apply grid gap-3 sm:grid-cols-3;
+        @apply grid gap-5 *:min-w-0;
+    }
+
+    .decrypt-entry__link {
+        @apply grid gap-2;
+    }
+
+    @media (width >= 30rem) {
+        .decrypt-entry__link {
+            grid-template-columns: minmax(0, 1fr) auto;
+        }
+
+        /* Beside the field, below its label. */
+        .decrypt-entry__link > .btn {
+            @apply mt-6.5 self-start;
+        }
+    }
+
+    /* The other two answers stand side by side and are equally tall: one is dropped in, the other one pressed. */
+    .decrypt-entry__more {
+        @apply grid gap-5 border-t border-line-soft pt-5 sm:grid-cols-2 sm:gap-4;
+    }
+
+    .decrypt-entry__scan {
+        @apply min-h-14 w-full justify-start px-3 text-left;
+    }
+
+    .decrypt-entry__more .dropzone__drop,
+    .decrypt-entry__more .hint {
+        text-wrap: balance;
+    }
+
+    .decrypt-entry__scan .icon {
+        @apply text-muted;
+    }
+
+    .qr-scan {
+        @apply grid gap-4;
+    }
+
+    .qr-scan.dropzone--dragging {
+        transform: none;
+        background: transparent;
+    }
+
+    .qr-scan__view {
+        --corner: var(--bg);
+        --in: 0px;
+        --weight: 2px;
+        @apply relative aspect-square w-full overflow-hidden rounded-lg border border-line bg-surface-2;
+    }
+
+    html.dark .qr-scan__view {
+        --corner: var(--text);
+    }
+
+    .qr-scan__view video {
+        @apply absolute inset-0 size-full object-cover;
+    }
+
+    .qr-scan__wait {
+        @apply absolute inset-0 m-0 flex items-center justify-center gap-2 text-sm text-muted;
+    }
+
+    .qr-scan__view:has(.qr-scan__wait) {
+        --corner: var(--control-line);
+    }
+
+    /* Where to aim. They close in on the code the moment it has been read. */
+    .qr-scan__corner {
+        @apply absolute size-6 border-0 border-solid border-current;
+        color: var(--corner);
+        transition: transform var(--duration-base) var(--ease-spring), color var(--duration-fast) var(--ease-out);
+    }
+
+    .qr-scan__corner--nw {
+        @apply top-6 left-6 rounded-tl-md;
+        border-top-width: var(--weight);
+        border-left-width: var(--weight);
+        transform: translate(var(--in), var(--in));
+    }
+
+    .qr-scan__corner--ne {
+        @apply top-6 right-6 rounded-tr-md;
+        border-top-width: var(--weight);
+        border-right-width: var(--weight);
+        transform: translate(calc(-1 * var(--in)), var(--in));
+    }
+
+    .qr-scan__corner--se {
+        @apply right-6 bottom-6 rounded-br-md;
+        border-right-width: var(--weight);
+        border-bottom-width: var(--weight);
+        transform: translate(calc(-1 * var(--in)), calc(-1 * var(--in)));
+    }
+
+    .qr-scan__corner--sw {
+        @apply bottom-6 left-6 rounded-bl-md;
+        border-bottom-width: var(--weight);
+        border-left-width: var(--weight);
+        transform: translate(var(--in), calc(-1 * var(--in)));
+    }
+
+    .qr-scan__view--found {
+        --corner: var(--accent);
+        --in: 0.5rem;
+        --weight: 0.375rem;
+        border-color: var(--accent);
+    }
+
+    html.dark .qr-scan__view--found {
+        --corner: var(--accent);
+    }
+
+    .qr-scan__side {
+        @apply grid content-start gap-4;
+    }
+
+    .qr-scan__ways {
+        @apply grid gap-2;
+    }
+
+    @media not (pointer: fine) {
+        .qr-scan__esc {
+            display: none;
+        }
+    }
+
+    @media (width >= 40rem) {
+        .qr-scan__ways {
+            @apply flex flex-wrap;
+        }
+
+        .qr-scan:not(.qr-scan--blind) {
+            @apply gap-6;
+            grid-template-columns: 16rem minmax(0, 1fr);
+        }
     }
 
     button.dropzone {

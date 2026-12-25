@@ -52,6 +52,17 @@ export async function forgetSharePasswords(): Promise<void> {
   await deleteIdbDatabase(DB_NAME);
 }
 
+/** Whether a password for this share was ever saved here, without asking for the passkey and without creating the store. */
+export async function hasSharePassword(fragment: string): Promise<boolean> {
+  try {
+    if (indexedDB.databases && !(await indexedDB.databases()).some(({ name }) => name === DB_NAME)) return false;
+    const id = await sharePasswordId(fragment);
+    return (await withStore<number>('readonly', (s) => s.count(id))) > 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function loadSharePassword(fragment: string): Promise<string | null> {
   try {
     if (!(await unlockVault())) return null;

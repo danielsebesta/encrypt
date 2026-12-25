@@ -37,6 +37,8 @@
       /** Escaped and coloured by the parent. Nothing else may be put here. */
       code: { html: string; language: string };
       rows: string[][];
+      /** The text of the table as it came, for Copy. */
+      raw?: string;
       zip: { files: number; tree: { label: string; depth: number; isDir: boolean; size: number }[] };
     };
     env: { key: string; value: string; visible: boolean; isComment: boolean }[];
@@ -265,7 +267,7 @@
         </div>
       {:else if preview.type === 'csv'}
         <div class="decrypt-preview">
-          <div class="decrypt-preview__head"><span class="font-mono">{kind}</span></div>
+          <div class="decrypt-preview__head"><span class="font-mono">{kind}</span>{@render copyAll(preview.raw ?? '')}</div>
           <div class="decrypt-preview__body opened__table">
             <table>
               {#if preview.rows.length}
