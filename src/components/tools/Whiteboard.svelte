@@ -37,6 +37,7 @@
   import SaveRoomButton from './SaveRoomButton.svelte';
   import RoomInviteCard from './RoomInviteCard.svelte';
   import BoardMenu from './board/BoardMenu.svelte';
+  import BoardPeople from './board/BoardPeople.svelte';
   import { takeRoomKeyFromHash, withRoomKey } from '../../lib/roomLinkKey';
   import { copyText } from '../../lib/clipboard';
   import { dropLockPass, readLockPass, saveLockPass } from '../../lib/roomLock';
@@ -2324,47 +2325,15 @@
         </section>
       {/if}
 
-      {#if peopleOpen}
-        <section id="wb-people" class="wb-chat wb-people popover" aria-labelledby="wb-people-title">
-          <header class="wb-chat__head">
-            <h2 id="wb-people-title" class="wb-chat__title">{t(dict, 'whiteboard.people')}</h2>
-            <button type="button" class="btn-ghost btn-icon btn-sm wb-btn" on:click={togglePeople} aria-label={t(dict, 'whiteboard.peopleClose')} title={t(dict, 'whiteboard.peopleClose')}>
-              <Icon name="x" size={16} />
-            </button>
-          </header>
-          <div class="wb-chat__list" role="group" aria-labelledby="wb-people-title" tabindex="0">
-          <ul class="wb-people__list">
-            <li class="wb-member">
-              <span class="wb-avatar" style="background: {aliasGradient(alias, identity.name)}" aria-hidden="true"></span>
-              <div class="min-w-0 flex-1">
-                <p class="wb-member__name">{identity.name} <span class="text-muted">· {t(dict, 'whiteboard.you')}</span></p>
-                <p class="wb-member__line"><span class="hint">{t(dict, 'whiteboard.keyCode')}</span><span class="wb-member__emoji">{myKeyCode}</span></p>
-              </div>
-            </li>
-            {#each memberList as member (member.pk)}
-              <li class="wb-member" class:wb-member--warn={!member.trusted}>
-                <span class="wb-avatar" style="background: {gradientFor(member.alias, member.name)}" aria-hidden="true"></span>
-                <div class="min-w-0 flex-1">
-                  <p class="wb-member__name">
-                    {member.name}
-                    {#if !member.trusted}<span class="badge badge--warn">{t(dict, 'whiteboard.keyNew')}</span>{/if}
-                  </p>
-                  <p class="wb-member__line"><span class="hint">{t(dict, 'whiteboard.keyCode')}</span><span class="wb-member__emoji">{memberCodes[member.pk]?.code ?? ''}</span></p>
-                  <p class="wb-member__line"><span class="hint">{t(dict, 'whiteboard.safetyNumber')}</span><span class="wb-member__emoji wb-member__safety">{#each (memberCodes[member.pk]?.safety ?? '').split(' ') as group}<span>{group}</span>{/each}</span></p>
-                  {#if !member.trusted}
-                    <p class="hint">{t(dict, 'whiteboard.keyNewHint')}</p>
-                    <button type="button" class="btn-secondary btn-sm" on:click={() => trustMember(member.pk)}>{t(dict, 'whiteboard.keyTrust')}</button>
-                  {/if}
-                </div>
-              </li>
-            {:else}
-              <li class="empty wb-chat__empty">{t(dict, 'whiteboard.noPeopleYet')}</li>
-            {/each}
-          </ul>
-          <p class="hint">{t(dict, 'whiteboard.safetyNumberHint')}</p>
-          </div>
-        </section>
-      {/if}
+      <BoardPeople
+        {dict}
+        open={peopleOpen}
+        me={{ name: identity.name, alias, code: myKeyCode }}
+        members={memberList.map((m) => ({ ...m }))}
+        codes={memberCodes}
+        ontrust={trustMember}
+        onclose={togglePeople}
+      />
 
       <input bind:this={imageInput} type="file" accept="image/*" multiple class="sr-only" tabindex="-1" aria-hidden="true" on:change={onImagePicked} />
       <input bind:this={importInput} type="file" accept="application/json,.json" class="sr-only" tabindex="-1" aria-hidden="true" on:change={importBoard} />
@@ -2743,18 +2712,6 @@
     z-index: 4;
     overflow: hidden;
   }
-  .wb-chat__head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.25rem 0.25rem 0.25rem 0.75rem;
-    border-bottom: 1px solid var(--line-soft);
-  }
-  .wb-chat__title {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--text);
-  }
   .wb-chat__list {
     flex: 1;
     min-height: 0;
@@ -2827,64 +2784,11 @@
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
-  .wb-chat__empty {
-    margin: auto 0;
-    padding: 0;
-  }
   :global(.wb-key-mark) {
     flex: none;
     margin-left: 4px;
     color: var(--warn);
     vertical-align: -3px;
-  }
-  .wb-chat.wb-people {
-    top: auto;
-    right: auto;
-    left: 0.5rem;
-    bottom: 0.5rem;
-    max-height: calc(100% - 1rem);
-  }
-  .wb-member {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.5rem;
-    font-size: 0.8125rem;
-    color: var(--text);
-  }
-  .wb-member--warn {
-    padding: 0.5rem;
-    border-radius: 8px;
-    background: var(--warn-weak);
-  }
-  .wb-member > div { display: grid; gap: 0.25rem; }
-  .wb-member__name {
-    font-weight: 600;
-    word-break: break-word;
-  }
-  .wb-member__line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.375rem;
-  }
-  .wb-member__emoji {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 0.2rem;
-    font-size: 1.1rem;
-    line-height: 1.3;
-    letter-spacing: 0.04em;
-    color: var(--text);
-  }
-  .wb-member__safety {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-  }
-  .wb-member .btn-secondary { justify-self: start; }
-  .wb-people__list {
-    display: grid;
-    gap: 0.5rem;
   }
   .wb-chat__form {
     display: grid;

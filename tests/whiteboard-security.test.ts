@@ -786,7 +786,7 @@ test('stored board passwords stay put while the app lock is engaged', () => {
 });
 
 const component = readFileSync(new URL('../src/components/tools/Whiteboard.svelte', import.meta.url), 'utf8');
-const parts = ['board/BoardMenu'].map((name) => readFileSync(new URL(`../src/components/tools/${name}.svelte`, import.meta.url), 'utf8'));
+const parts = ['board/BoardMenu', 'board/BoardPeople'].map((name) => readFileSync(new URL(`../src/components/tools/${name}.svelte`, import.meta.url), 'utf8'));
 
 test('a board forgotten while it is open keeps no copy and no list of who is who', () => {
   assert.match(component, /function stopKeepingRecords\(\) \{\s+keepsRecords = false;[\s\S]*?snapshot\?\.invalidate\(\);\s+snapshot = null;/);

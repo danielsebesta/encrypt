@@ -9,3 +9,8 @@ test('lists handed to the member and call views are rebuilt from copies, so a ch
   assert.ok(assigned.length >= 5);
   for (const value of assigned) assert.match(value, /=> \(\{ \.\.\.\w+ \}\)\)$/, value);
 });
+
+test('the board hands its member list over as copies, because it changes the entries in place', () => {
+  const board = readFileSync('src/components/tools/Whiteboard.svelte', 'utf8');
+  assert.match(board, /<BoardPeople\b[^]*?members=\{memberList\.map\(\(m\) => \(\{ \.\.\.m \}\)\)\}/);
+});
