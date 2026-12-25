@@ -9,7 +9,7 @@ const read = (name: string) => readFileSync(join(root, 'src/components/tools', n
 const SHARE_AND_TOOLS = [
   'ShareForm.svelte', 'DecryptForm.svelte', 'ChatCipher.svelte', 'CoverStream.svelte', 'PhotoCipher.svelte',
   'ImageInSound.svelte', 'Steganography.svelte', 'TimeCapsule.svelte', 'PasskeyExplain.svelte',
-  '../share/ShareSettings.svelte', '../share/ShareResult.svelte',
+  '../share/ShareSettings.svelte', '../share/ShareResult.svelte', '../share/OpenedShare.svelte',
 ];
 
 test('every file dropzone of the image and audio tools accepts dropped files', () => {
@@ -22,7 +22,8 @@ test('every file dropzone of the image and audio tools accepts dropped files', (
 });
 
 test('a decrypted file is shown once, not also as a decrypted message', () => {
-  assert.match(read('DecryptForm.svelte'), /\{#if openedText && !openedFileName\}\s*<div class="field">\s*<div class="output-head">\s*<span class="label">\{t\(dict, 'tools\.decryptForm\.decryptedMessage'\)\}/);
+  assert.match(read('DecryptForm.svelte'), /text=\{openedText\}\s*file=\{openedFileName \? \{ name: openedFileName, url: openedFileUrl \} : null\}/);
+  assert.match(read('../share/OpenedShare.svelte'), /\{#if text && !file\}\s*<div class="field">\s*<div class="output-head">\s*<span class="label">\{t\(dict, 'tools\.decryptForm\.decryptedMessage'\)\}/);
 });
 
 test('the time capsule countdown is a timer, not a live region that speaks every second', () => {

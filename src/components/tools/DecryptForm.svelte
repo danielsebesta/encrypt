@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { pixelReveal, refuse } from '../../lib/motion';
+  import { refuse } from '../../lib/motion';
   import { readLimited } from '../../lib/httpLimits';
   import Icon from '../Icon.svelte';
   import { onMount, onDestroy, tick } from 'svelte';
@@ -10,7 +10,7 @@
   import { dropIdentityCache, identityState, unlockIdentity, warmIdentity, type IdentityState } from '../../lib/identityVault';
   import { getWipeEpoch, watchDeviceWipe, wipedSince } from '../../lib/appWipe';
   import { findContact, type Contact } from '../../lib/contacts';
-  import { cardToText, fingerprint, sameKeys, type Card } from '../../lib/identity';
+  import { fingerprint, sameKeys, type Card } from '../../lib/identity';
   import { keyErrorText } from '../keys/keysUi';
   import { canSniffStego, extractStego, STEGO_SNIFF_BYTES } from '../../lib/pngSteganography';
   import { decryptSendBlob, downloadFirstSource, downloadSources } from '../../lib/sendClient';
@@ -20,14 +20,14 @@
     transferRatio,
     type TransferSnapshot,
   } from '../../lib/transferProgress';
-  import CopyButton from '../CopyButton.svelte';
   import QrScanner from '../QrScanner.svelte';
   import ProgressPulse from '../ProgressPulse.svelte';
   import { t } from '../../lib/t';
-  import { burnFrame, playFrames, scrambleTail } from '../../lib/scramble';
+  import { burnFrame, playFrames } from '../../lib/scramble';
   import { prefersReducedMotion } from '../../lib/appPrefs';
   import { haptic } from '../../lib/haptics';
   import ShareLinkFacts from '../share/ShareLinkFacts.svelte';
+  import OpenedShare from '../share/OpenedShare.svelte';
   import { isCapsuleFragment, parseShareFragment, receiveFragment, splitShareKey, viewOnceMarker, type ShareLink } from '../../lib/shareLink';
   import { parseShareDrop } from '../../lib/shareDrop';
   import { loadSharePassword } from '../../lib/sharePasswordVault';
@@ -435,7 +435,6 @@
   }
 
   function resetOpenResult() {
-    stopReveal();
     openedText = '';
     openedFileName = '';
     openedFileMime = '';
@@ -452,28 +451,6 @@
       openedFileUrl = '';
     }
   }
-
-  let revealText = '';
-  let revealOn = false;
-  let cancelReveal = () => {};
-
-  function stopReveal() {
-    cancelReveal();
-    revealOn = false;
-    revealText = '';
-  }
-
-  function startReveal(text: string) {
-    stopReveal();
-    if (typeof window === 'undefined' || window.matchMedia('(prefers-reduced-motion: reduce)').matches || text.length > 2000) return;
-    const cap = Math.min(text.length, 400);
-    revealOn = true;
-    cancelReveal = playFrames(320, (progress) => { revealText = scrambleTail(text, Math.floor(progress * cap), cap); }, stopReveal);
-  }
-
-  $: revealSource = openedFileName ? '' : openedText;
-  $: if (revealSource) startReveal(revealSource);
-  else stopReveal();
 
   const JSON_TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"?|[{}[\],:]|[^\s"{}[\],:]+/gs;
   const JSON_VALUE = /^(?:"|-?\d[\d.eE+-]*$|(?:true|false|null)$)/;
@@ -572,17 +549,6 @@
       }
       return { key, value, visible: false, isComment: false };
     }).filter(e => e.key !== '' || e.isComment);
-  }
-
-  function loadMedia(node: HTMLMediaElement, src: string) {
-    node.src = src;
-    node.load();
-    return {
-      update(newSrc: string) {
-        node.src = newSrc;
-        node.load();
-      }
-    };
   }
 
   let stegoFile: File | null = null;
@@ -711,7 +677,6 @@
   onDestroy(() => {
     cancelBurn();
     transferMeter.dispose();
-    stopReveal();
   });
 
   function pushDebug(message: string) {
@@ -1442,176 +1407,19 @@
     <p class="status status--error" role="alert">{error}</p>
   {/if}
 
-  {#if senderChecked && (openedText || openedFileName)}
-    {#if !openedSender}
-      <p class="status">{t(dict, 'tools.decryptForm.key.unsigned')}</p>
-    {:else if openedSender.own}
-      <p class="status status--ok">{t(dict, 'tools.decryptForm.key.fromYou')}</p>
-    {:else if openedSender.contact}
-      <p class="status {openedSender.contact.verified ? 'status--ok' : 'status--warn'}">{t(dict, openedSender.contact.verified ? 'tools.decryptForm.key.fromContact' : 'tools.decryptForm.key.fromUnverified').replace('{name}', openedSender.contact.name)}</p>
-    {:else}
-      <div class="status status--warn">
-        <div>
-          <p class="status__title">{t(dict, 'tools.decryptForm.key.fromUnknown').replace('{name}', openedSender.card.name || '–')}</p>
-          <p>{t(dict, 'keys.fingerprint')}: <span class="font-mono tabular-nums">{openedSender.print}</span></p>
-        </div>
-      </div>
-      <a href="/keys#{cardToText(openedSender.card)}" class="btn-link justify-self-start" target="_blank" rel="noopener"><Icon name="user-key" />{t(dict, 'tools.decryptForm.key.addSender')}</a>
-    {/if}
-  {/if}
-
-  {#if openedText && !openedFileName}
-    <div class="field">
-      <div class="output-head">
-        <span class="label">{t(dict, 'tools.decryptForm.decryptedMessage')}</span>
-        <CopyButton text={openedText} label={t(dict, 'common.copy')} copiedLabel={t(dict, 'common.copied')} />
-      </div>
-      <div class="output output--ok decrypt-reveal">{openedText}{#if revealOn}<span class="decrypt-reveal-veil" aria-hidden="true">{revealText}</span>{/if}</div>
-      {#if previewTruncated}
-        <p class="hint">{t(dict, 'tools.decryptForm.previewTruncated')}</p>
-      {/if}
-    </div>
-  {/if}
-
-  {#if openedFileName}
-    <div class="stack">
-      <p class="status status--ok">{t(dict, 'tools.decryptForm.fileDecrypted')} {openedFileName}</p>
-      {#if previewType === 'image'}
-        <img src={openedFileUrl} alt={openedFileName} use:pixelReveal class="max-w-full rounded-lg border border-line-soft" />
-      {:else if previewType === 'video' && openedFileUrl}
-        {#key openedFileUrl}
-          <video controls class="max-w-full rounded-lg border border-line-soft" use:loadMedia={openedFileUrl}></video>
-        {/key}
-      {:else if previewType === 'audio' && openedFileUrl}
-        {#key openedFileUrl}
-          <audio controls class="w-full" use:loadMedia={openedFileUrl}></audio>
-        {/key}
-      {:else if previewType === 'pdf'}
-        <iframe sandbox="" src={openedFileUrl} title={openedFileName} class="h-[70vh] w-full rounded-lg border border-line-soft"></iframe>
-      {:else if previewType === 'zip' && zipTree.length > 0}
-        <div class="decrypt-preview">
-          <div class="decrypt-preview__head">
-            <Icon name="folder" />
-            <span>{openedZipEntries.filter(e => !e.isDir).length} {t(dict, 'tools.decryptForm.upload.files')}</span>
-          </div>
-          <ul class="decrypt-preview__body m-0 list-none p-0 font-mono text-sm">
-            {#each zipTree as node}
-              <li class="flex items-center gap-1.5 py-1 pr-3" style="padding-left: {12 + node.depth * 16}px">
-                {#if node.isDir}
-                  <Icon name="folder" class="shrink-0 text-warn" />
-                  <span class="font-semibold text-text">{node.label}</span>
-                {:else}
-                  <Icon name="file" class="shrink-0 text-muted" />
-                  <span class="flex-1 truncate text-text">{node.label}</span>
-                  <span class="shrink-0 text-xs text-muted tabular-nums">{node.size < 1024 ? `${node.size} B` : node.size < 1048576 ? `${(node.size / 1024).toFixed(1)} KB` : `${(node.size / 1048576).toFixed(1)} MB`}</span>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        </div>
-        {#if previewTruncated}
-          <p class="hint">{t(dict, 'tools.decryptForm.previewTruncated')}</p>
-        {/if}
-      {:else if previewType === 'env' && openedEnvEntries.length > 0}
-        <div class="decrypt-preview">
-          <div class="decrypt-preview__head">
-            <Icon name="lock" class="text-warn" />
-            <span>{t(dict, 'tools.decryptForm.upload.envHeader')}</span>
-          </div>
-          <div class="decrypt-preview__body font-mono text-sm">
-            {#each openedEnvEntries as entry, i}
-              {#if entry.isComment}
-                <div class="px-4 py-1 text-muted">{entry.key}</div>
-              {:else}
-                <div class="flex items-center">
-                  <span class="shrink-0 px-4 py-1.5 font-semibold text-accent">{entry.key}</span>
-                  <span class="text-muted">=</span>
-                  {#if entry.visible}
-                    <span class="flex-1 break-all px-2 py-1.5 text-text">{entry.value}</span>
-                  {:else}
-                    <span class="flex-1 px-2 py-1.5 text-muted">••••••••</span>
-                  {/if}
-                  <button
-                    type="button"
-                    class="btn-ghost btn-sm btn-icon shrink-0"
-                    on:click={() => { openedEnvEntries[i].visible = !openedEnvEntries[i].visible; openedEnvEntries = openedEnvEntries; }}
-                    aria-label={`${t(dict, 'tools.decryptForm.showSecret')}: ${entry.key}`}
-                    aria-pressed={entry.visible}
-                    title={t(dict, entry.visible ? 'tools.decryptForm.hideSecret' : 'tools.decryptForm.showSecret')}
-                  >
-                    <Icon name={entry.visible ? 'eye-off' : 'eye'} />
-                  </button>
-                </div>
-              {/if}
-            {/each}
-          </div>
-        </div>
-      {:else if previewType === 'csv'}
-        <div class="decrypt-preview">
-          <div class="decrypt-preview__body">
-            <table class="min-w-full text-sm">
-              {#if openedCsvRows.length}
-                <thead>
-                  <tr class="bg-surface-2">
-                    {#each openedCsvRows[0] as cell}
-                      <th scope="col" class="max-w-[240px] whitespace-pre-wrap break-words px-3 py-2 text-left align-top font-mono font-semibold text-text">{cell}</th>
-                    {/each}
-                  </tr>
-                </thead>
-              {/if}
-              <tbody>
-                {#each openedCsvRows.slice(1) as row}
-                  <tr class="border-t border-line-soft">
-                    {#each row as cell}
-                      <td class="max-w-[240px] whitespace-pre-wrap break-words px-3 py-2 align-top font-mono text-text">{cell}</td>
-                    {/each}
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        </div>
-        {#if previewTruncated}
-          <p class="hint">{t(dict, 'tools.decryptForm.previewTruncated')}</p>
-        {/if}
-      {:else if previewType === 'code'}
-        <div class="decrypt-preview">
-          <div class="decrypt-preview__head justify-between">
-            <span>{t(dict, 'tools.decryptForm.previewCode')}</span>
-            <span class="font-mono">{openedCodeLanguage}</span>
-          </div>
-          <pre class="decrypt-preview__body m-0 whitespace-pre-wrap break-words p-4 font-mono text-sm leading-6 text-text"><code class="decrypt-code" data-language={openedCodeLanguage}>{@html openedCodeHtml}</code></pre>
-        </div>
-        {#if previewTruncated}
-          <p class="hint">{t(dict, 'tools.decryptForm.previewTruncated')}</p>
-        {/if}
-      {:else if previewType === 'text'}
-        <div class="output output--scroll max-h-[70vh]">{openedText}</div>
-        {#if previewTruncated}
-          <p class="hint">{t(dict, 'tools.decryptForm.previewTruncated')}</p>
-        {/if}
-      {/if}
-      {#if openedFileUrl}
-        <div class="actions max-sm:flex-col max-sm:items-stretch">
-          <button type="button" class="btn max-w-full min-w-0" on:click={downloadFile}><Icon name="download" /><span class="min-w-0 truncate">{t(dict, 'tools.decryptForm.download')} {openedFileName}</span></button>
-        </div>
-      {/if}
-    </div>
-  {/if}
+  <OpenedShare
+    {dict}
+    sender={senderChecked ? openedSender : undefined}
+    text={openedText}
+    file={openedFileName ? { name: openedFileName, url: openedFileUrl } : null}
+    preview={{
+      type: previewType,
+      truncated: previewTruncated,
+      code: { html: openedCodeHtml, language: openedCodeLanguage },
+      rows: openedCsvRows,
+      zip: { files: openedZipEntries.filter((e) => !e.isDir).length, tree: zipTree },
+    }}
+    bind:env={openedEnvEntries}
+    ondownload={downloadFile}
+  />
 </div>
-<style>
-  .decrypt-reveal {
-    position: relative;
-  }
-
-  .decrypt-reveal-veil {
-    position: absolute;
-    inset: 0;
-    background: inherit;
-    padding: inherit;
-    font: inherit;
-    white-space: inherit;
-    word-break: inherit;
-    pointer-events: none;
-  }
-</style>
