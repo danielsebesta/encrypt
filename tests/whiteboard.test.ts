@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validShapeRecord, validAssetRecord, assetBytes, burningEntry, sanitizeScribbles, validBoardChatItem, IMAGE_MAX_EDGE, type BoardChatItem } from '../src/lib/whiteboardRecords';
 import * as Y from 'yjs';
+import { readFileSync } from 'node:fs';
+import { COLOR_IDS, DASH_IDS, FILL_IDS, FONTS, GEO_IDS, SIZE_IDS } from '@quickdrawjs/core';
 import { MAX_DOC_PARTS, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES } from '../src/lib/whiteboardSync';
 import {
   SEALED_BOARD_BACKUP_FORMAT,
@@ -328,4 +330,12 @@ test('the size a picture declares is the size it decodes at', () => {
     ['image/jpeg', '/9j/' + 'A'.repeat(1020)],
     ['image/jpeg', '/9j/'],
   ]) assert.equal(validAssetRecord({ mime, width: 1, height: 1, data }, 'asset:abc'), false, 'no readable header');
+});
+
+test('everything the board can draw with has a name, and every shape an icon', () => {
+  const en = JSON.parse(readFileSync(new URL('../src/locales/en.json', import.meta.url), 'utf8')) as Record<string, string>;
+  const board = readFileSync(new URL('../src/components/tools/Whiteboard.svelte', import.meta.url), 'utf8');
+  const names = { geo: GEO_IDS, colors: COLOR_IDS, sizes: SIZE_IDS, dashes: DASH_IDS, fills: FILL_IDS, fonts: Object.keys(FONTS) };
+  for (const [group, ids] of Object.entries(names)) for (const id of ids) assert.ok(en[`whiteboard.${group}.${id}`], `whiteboard.${group}.${id}`);
+  for (const id of GEO_IDS) assert.match(board, new RegExp(`\\b${id}: 'shape-${id}'`), `${id} has no icon`);
 });

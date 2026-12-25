@@ -841,6 +841,18 @@
         backdrop-filter: none;
         -webkit-backdrop-filter: none;
     }
+    .wb-bar.wb-pill {
+        position: absolute;
+    }
+    .wb-dock {
+        border-radius: var(--ios-shape-xl);
+    }
+    .wb-pill > .glide-thumb {
+        border-radius: var(--app-shape-full);
+    }
+    .wb-notice {
+        background: var(--app-surface);
+    }
     .wb-bar:has(.menu--open) {
         z-index: 40;
     }
@@ -849,7 +861,7 @@
     }
     .wb-btn {
         color: var(--app-label);
-        border-radius: 50%;
+        border-radius: var(--app-shape-full);
         min-width: 44px !important;
         min-height: 44px !important;
     }

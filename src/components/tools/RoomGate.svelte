@@ -284,56 +284,74 @@
     </div>
   {/if}
 {:else}
-  <div class="wb-center">
-    {#if gate === 'opening'}
-      <div class="space-y-2 text-center" role="status" aria-live="polite">
-        <span class="spinner" aria-hidden="true"></span>
-        <p class="hint">{note}</p>
-      </div>
-    {:else if gate === 'password' || gate === 'missing'}
-      <form class="stack w-full max-w-xs" novalidate onsubmit={submit}>
-        <div class="space-y-2 text-center">
-          {@render glyph('lock-keyhole')}
-          <h2 class="text-base font-bold text-text">{t(dict, `${texts}.roomRequiresPassword`)}</h2>
-          <p class="hint">{t(dict, `${texts}.roomPasswordHint`)}</p>
-        </div>
-        {#if gate === 'missing'}
-          <ToolStatus tone="warn">{t(dict, `${texts}.boardMissing`)}</ToolStatus>
-          {#if appMode}
-            <button type="button" class="btn-secondary btn-block" onclick={onleave}>{t(dict, 'common.back')}</button>
+  {@const asksHere = asks || view === 'missing'}
+  {@const doingText = doing ? t(dict, `${texts}.door.${doing}`) : t(dict, `${texts}.opening`)}
+  <div class="wb-center room-gate" class:room-gate--app={appMode}>
+    <section class="room-gate__card" aria-live="polite" bind:this={card}>
+      <div class="room-gate__head">
+        <span class="icon-tile room-gate__tile" class:icon-tile--accent={gate === 'entered'} aria-hidden="true">
+          {#if passing || view === 'locked'}
+            <LockIcon size={20} locked={gate === 'entered' || view === 'locked'} />
           {:else}
-            <a class="btn-secondary btn-block" href={`/whiteboard?name=${encodeURIComponent(room)}`}>{t(dict, `${texts}.boardMissingCreate`)}</a>
+            <Icon size={20} name={view === 'full' ? 'users' : 'key'} />
           {/if}
-        {/if}
-        <Field label={t(dict, `${texts}.password`)} hideLabel={appMode} {error}>
-          {#snippet children(control)}
-            <input
-              {...control}
-              bind:this={field}
-              type="password"
-              class="input w-full"
-              placeholder={t(dict, `${texts}.roomPasswordPlaceholder`)}
-              bind:value={password}
-              autocomplete="off"
-              data-lpignore="true"
-              data-1p-ignore
-              data-bwignore="true"
-            />
-          {/snippet}
-        </Field>
-        <button type="submit" class="btn btn-block">{t(dict, `${texts}.enterRoom`)}</button>
-      </form>
-    {:else}
-      <div class="stack w-full max-w-xs text-center">
-        {@render glyph(gate === 'locked' ? 'lock' : 'users')}
-        <ToolStatus tone={gate === 'locked' ? 'warn' : 'error'}>{gate === 'locked' ? t(dict, 'common.roomLock.outTitle') : t(dict, `${texts}.roomFull`)}</ToolStatus>
-        <p class="hint">{gate === 'locked' ? t(dict, 'common.roomLock.outDetail') : t(dict, `${texts}.roomFullDetail`)}</p>
-        <button type="button" class="btn btn-block" onclick={onretry}>{t(dict, `${texts}.roomFullRetry`)}</button>
-        {#if appMode}
-          <button type="button" class="btn-secondary btn-block" onclick={onleave}>{t(dict, 'common.back')}</button>
-        {/if}
+        </span>
+        {#if room}<p class="room-gate__room">{room}</p>{/if}
       </div>
-    {/if}
+
+      {#if asksHere}
+        {#if gate === 'entered'}
+          {@render says(doingText, '')}
+        {:else if gate === 'missing' && !typed}
+          {@render says(t(dict, `${texts}.boardMissingTitle`), t(dict, `${texts}.boardMissingDetail`))}
+        {:else}
+          {@render says(t(dict, `${texts}.roomRequiresPassword`), t(dict, `${texts}.roomPasswordHint`))}
+        {/if}
+        <form
+          class="room-gate__form"
+          novalidate
+          onsubmit={(event) => {
+            if (trying || passing) return event.preventDefault();
+            typed = Boolean(password.trim());
+            tried = password.trim();
+            void submit(event);
+          }}
+        >
+          <Field id={FIELD} label={t(dict, `${texts}.password`)} hideLabel={appMode} error={refused ? t(dict, `${texts}.wrongPassword`) : error} required>
+            {#snippet children(control)}
+              <PassphraseField {dict} mode="enter" id={control.id} bind:value={password} describedby={control['aria-describedby']} invalid={Boolean(control['aria-invalid'])} required />
+            {/snippet}
+          </Field>
+          <button type="submit" class="btn btn-block" aria-busy={doing ? 'true' : undefined} data-progress={doing ? '' : undefined} style:--progress={doing ? STEPS[doing] : undefined}>
+            {#key doing}<span class:swap-in={Boolean(doing)}>{doing ? doingText : t(dict, `${texts}.enterRoom`)}</span>{/key}
+          </button>
+          {#if passing && note}<p class="hint" role="status">{note}</p>{/if}
+        </form>
+        {#if gate === 'missing'}
+          <div class="room-gate__else">
+            {#if typed}<p class="hint">{t(dict, `${texts}.emptyBoard`)}</p>{/if}
+            {#if appMode}
+              <button type="button" class="btn-secondary btn-block" onclick={onleave}>{t(dict, 'common.back')}</button>
+            {:else}
+              <a class="btn-link" href={`/whiteboard?name=${encodeURIComponent(room)}`}>{t(dict, `${texts}.boardMissingCreate`)}</a>
+            {/if}
+          </div>
+        {/if}
+      {:else if passing && !held}
+        <div class="room-gate__steps">
+          {@render says(doingText, note || (doing === 'key' ? t(dict, `${texts}.door.keySub`) : doing === 'knock' ? people ? t(dict, `${texts}.door.knockPeople`) : t(dict, `${texts}.door.knockSub`) : ''))}
+        </div>
+      {:else}
+        {@render says(t(dict, view === 'locked' ? `${texts}.lockedOut` : `${texts}.roomFull`), t(dict, view === 'locked' ? `${texts}.lockedOutDetail` : `${texts}.roomFullDetail`))}
+        <div class="room-gate__acts">
+          <button type="button" class="btn btn-block" aria-busy={held ? 'true' : undefined} onclick={askAgain}>{t(dict, `${texts}.roomFullRetry`)}</button>
+          {#if appMode}<button type="button" class="btn-secondary btn-block" onclick={onleave}>{t(dict, 'common.back')}</button>{/if}
+          <p class="hint room-gate__answer" role="status">
+            {#if held}{note}{:else if still}<span class="swap-in">{t(dict, view === 'locked' ? `${texts}.lockedOutStill` : `${texts}.roomFullStill`)}</span>{/if}
+          </p>
+        </div>
+      {/if}
+    </section>
   </div>
 {/if}
 

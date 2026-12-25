@@ -1,7 +1,11 @@
 <script lang="ts">
   import LockIcon from '../ui/LockIcon.svelte';
   import MorphIcon from '../ui/MorphIcon.svelte';
-  import { pulse } from '../../lib/motion';
+  import { pulse, refuse } from '../../lib/motion';
+  import { prefersReducedMotion } from '../../lib/appPrefs';
+  import { plural } from '../../lib/plural';
+  import { glide } from '../ui/glide';
+  import Disclosure from '../ui/Disclosure.svelte';
   import { haptic } from '../../lib/haptics';
   import { Sheet } from 'konsta/svelte';
   import { syncAnswerDelay } from '../../lib/whiteboardSyncElection';
@@ -10,7 +14,7 @@
   import { onMount, onDestroy, tick } from 'svelte';
   import PartySocket from 'partysocket';
   import * as Y from 'yjs';
-  import { Editor, Store, THEMES, COLOR_IDS, SIZE_IDS, DASH_IDS, FILL_IDS, GEO_IDS, FONTS } from '@quickdrawjs/core';
+  import { Editor, Store, THEMES, COLOR_IDS, SIZE_IDS, DASH_IDS, FILL_IDS, GEO_IDS, FONTS, SIZES } from '@quickdrawjs/core';
   import type { Diff, ShapeRecord, AssetRecord, ScribbleStroke, ToolId, GeoId, Styles } from '@quickdrawjs/core';
   import '@quickdrawjs/core/quickdraw.css';
   import { deriveBoardAccess, boardLocalKey, bytesToB64, b64ToBytes } from '../../lib/whiteboardCrypto';
@@ -36,9 +40,10 @@
   import type { IconName } from '../../lib/iconManifest';
   import SaveRoomButton from './SaveRoomButton.svelte';
   import RoomInviteCard from './RoomInviteCard.svelte';
-  import RoomGate, { type GateState } from './RoomGate.svelte';
+  import RoomGate, { growFrom, type GateState } from './RoomGate.svelte';
   import BoardMenu from './board/BoardMenu.svelte';
   import BoardPeople from './board/BoardPeople.svelte';
+  import StrokeSample from './board/StrokeSample.svelte';
   import { takeRoomKeyFromHash, withRoomKey } from '../../lib/roomLinkKey';
   import { copyText } from '../../lib/clipboard';
   import { dropLockPass, readLockPass, saveLockPass } from '../../lib/roomLock';
@@ -105,29 +110,40 @@
     note: 'sticky-note',
   };
   const GEO_ICONS: Partial<Record<GeoId, IconName>> = {
-    rectangle: 'square',
-    ellipse: 'circle',
-    star: 'star',
-    diamond: 'diamond',
-    hexagon: 'hexagon',
-    triangle: 'triangle',
-    cloud: 'cloud',
+    rectangle: 'shape-rectangle',
+    ellipse: 'shape-ellipse',
+    star: 'shape-star',
+    diamond: 'shape-diamond',
+    hexagon: 'shape-hexagon',
+    triangle: 'shape-triangle',
+    cloud: 'shape-cloud',
   };
-  const DASH_ICONS: Record<(typeof DASH_IDS)[number], IconName> = { draw: 'spline', solid: 'minus', dashed: 'minus', dotted: 'minus' };
-  const FILL_ICONS: Record<(typeof FILL_IDS)[number], IconName> = { none: 'square', semi: 'square', solid: 'square', pattern: 'square-dashed' };
+  /** Which styles a kind of shape takes, the same table the engine goes by. */
+  const STYLED_BY: Record<keyof Styles, string[]> = {
+    color: ['draw', 'highlight', 'geo', 'arrow', 'line', 'text', 'note'],
+    size: ['draw', 'highlight', 'geo', 'arrow', 'line', 'text', 'note'],
+    dash: ['draw', 'geo', 'arrow', 'line'],
+    fill: ['geo'],
+    font: ['text', 'note', 'geo'],
+  };
+  const LOST_MS = 1000;
+  const BACK_MS = 1500;
+  const SLOW_MS = 8000;
+  const DOOR_MS = 300;
+  const NARROW_PX = 640;
 
   const TOOLS: { id: ToolId; key: string }[] = [
     { id: 'select', key: 'V' },
-    { id: 'hand', key: 'H' },
     { id: 'draw', key: 'D' },
-    { id: 'highlight', key: 'I' },
     { id: 'eraser', key: 'E' },
-    { id: 'laser', key: 'K' },
-    { id: 'arrow', key: 'A' },
-    { id: 'line', key: 'L' },
     { id: 'geo', key: 'G' },
     { id: 'text', key: 'T' },
     { id: 'note', key: 'N' },
+    { id: 'hand', key: 'H' },
+    { id: 'highlight', key: 'I' },
+    { id: 'arrow', key: 'A' },
+    { id: 'line', key: 'L' },
+    { id: 'laser', key: 'K' },
   ];
   const GEO_KEYS: Partial<Record<GeoId, string>> = { rectangle: 'R', ellipse: 'O' };
 
@@ -261,7 +277,6 @@
   let passwordInput = '';
   let passwordError = '';
   $: if (passwordError === t(dict, 'whiteboard.errorEnterPassword') && passwordInput.trim()) passwordError = '';
-  let passwordEl: HTMLInputElement | undefined;
   let serverPresence = 0;
 
   let onlineUsers: { id: string; name: string; color: string; alias?: Alias; pk: string; warn: boolean }[] = [];
@@ -346,7 +361,7 @@
   let rootEl: HTMLDivElement;
   let importInput: HTMLInputElement;
   let imageInput: HTMLInputElement;
-  let notice: { text: string; error: boolean } | null = null;
+  let notice: { text: string; error: boolean; move?: boolean } | null = null;
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
   type Cursor = { id: string; x: number; y: number; name: string; color: string; alias?: Alias; pk: string; warn: boolean; lastSeen: number };
@@ -363,6 +378,111 @@
   let lockedOut = false;
   let gate: GateState | null = null;
   $: gate = lockedOut ? 'locked' : roomFull ? 'full' : needsPassword ? (boardMissing ? 'missing' : 'password') : verifying ? 'opening' : null;
+
+  let typedAtDoor = false;
+  let atDoor = true;
+  let doorTimer: ReturnType<typeof setTimeout> | undefined;
+  $: if (gate) atDoor = true;
+  else if (atDoor && !doorTimer) doorTimer = setTimeout(stepInside, prefersReducedMotion() ? 0 : DOOR_MS);
+
+  function stepInside() {
+    doorTimer = undefined;
+    if (gate || destroyed) return;
+    const card = appMode ? undefined : rootEl?.querySelector('.room-gate__card')?.getBoundingClientRect();
+    atDoor = false;
+    setTimeout(() => { hintReady = true; }, serverPresence > 1 ? 2500 : 0);
+    void tick().then(() => growFrom(rootEl, card));
+  }
+
+  function doorField(): HTMLInputElement | null | undefined {
+    return rootEl?.querySelector<HTMLInputElement>('.room-gate .input');
+  }
+
+  $: if (gate === 'missing' && typedAtDoor) void tick().then(() => {
+    const field = doorField();
+    field?.focus({ preventScroll: true });
+    field?.select();
+    refuse(field);
+  });
+  let greeted = false;
+  $: if (gate === 'password' && !greeted) {
+    greeted = true;
+    if (window.matchMedia('(pointer: fine)').matches) void tick().then(() => doorField()?.focus({ preventScroll: true }));
+  }
+
+  let doorSlow = false;
+  let slowTimer: ReturnType<typeof setTimeout> | undefined;
+  $: knocking = gate === 'opening' && !!cryptoKey && !connected;
+  $: followKnock(knocking);
+
+  function followKnock(waiting: boolean) {
+    clearTimeout(slowTimer);
+    doorSlow = false;
+    if (waiting) slowTimer = setTimeout(() => { doorSlow = true; }, SLOW_MS);
+  }
+
+  let link: 'fine' | 'lost' | 'back' = 'fine';
+  let linkTimer: ReturnType<typeof setTimeout> | undefined;
+  $: followLink(verified && !gate, connected);
+
+  function followLink(inside: boolean, online: boolean) {
+    clearTimeout(linkTimer);
+    if (!inside) link = 'fine';
+    else if (!online) linkTimer = setTimeout(() => { link = 'lost'; }, LOST_MS);
+    else if (link === 'lost') {
+      link = 'back';
+      linkTimer = setTimeout(() => { link = 'fine'; }, BACK_MS);
+    } else link = 'fine';
+  }
+
+  let hintReady = false;
+  let hintDone = false;
+  $: if (shapeCount) hintDone = true;
+
+  let narrow = false;
+  let styleMoreOpen = false;
+  let styledTypes: string[] = [];
+  let boardBytes = 0;
+  let nameCopied = false;
+  let nameTimer: ReturnType<typeof setTimeout> | undefined;
+  let pictureCopied = false;
+  let pictureTimer: ReturnType<typeof setTimeout> | undefined;
+  let canCopyPicture = false;
+  let lockSettling = false;
+
+  async function copyName() {
+    if (!(await copyText(roomId))) return;
+    nameCopied = true;
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(() => { nameCopied = false; }, BACK_MS);
+  }
+
+  async function copyPicture() {
+    if (!editor?.selection.size) return;
+    const png = editor.exportImage({ ids: new Set(editor.selection), background: true, scale: 2 }).then((blob) => blob ?? Promise.reject(new Error('empty')));
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      pictureCopied = true;
+      clearTimeout(pictureTimer);
+      pictureTimer = setTimeout(() => { pictureCopied = false; }, BACK_MS);
+    } catch {
+      showNotice(t(dict, 'whiteboard.copyPictureFailed'));
+    }
+  }
+
+  /** The new board opens in its own tab, so this one and the words about the file stay until they are dismissed. */
+  function moveBoard() {
+    const fits = !!ydoc && liveBoard(ydoc).length <= BOARD_BACKUP_MAX_BYTES;
+    exportBoard();
+    if (!fits) return;
+    fullNotice = false;
+    showNotice(t(dict, 'whiteboard.movedBoard'), false);
+    if (noticeTimer) clearTimeout(noticeTimer);
+    if (!appMode) window.open('/whiteboard', '_blank', 'noopener');
+  }
+
+  let apple = false;
+  $: ctrl = apple ? '⌘' : locale.startsWith('de') ? 'Strg+' : 'Ctrl+';
 
   function genId(): string {
     const arr = crypto.getRandomValues(new Uint8Array(8));
@@ -439,9 +559,11 @@
     if (!passwordInput.trim()) {
       passwordError = t(dict, 'whiteboard.errorEnterPassword');
       await tick();
-      passwordEl?.focus();
+      doorField()?.focus();
       return;
     }
+    boardMissing = false;
+    typedAtDoor = true;
     const typed = passwordInput.trim();
     if (typed === linkedPassword) void notePasswordFromLink('whiteboard', roomId, typed);
     else vouchForPassword('whiteboard', roomId);
@@ -551,7 +673,8 @@
     return t(dict, spent ? 'whiteboard.boardSpent' : 'whiteboard.boardFull').replace('{size}', megabytes(BOARD_DOC_MAX_BYTES));
   }
 
-  $: shownNotice = notice ?? (fullNotice ? { text: boardUnsent && !boardSpent ? t(dict, 'whiteboard.boardUnsent') : boardFullText(boardSpent), error: true } : null);
+  $: shownNotice = notice ?? (fullNotice ? { text: boardUnsent && !boardSpent ? t(dict, 'whiteboard.boardUnsent') : boardFullText(boardSpent), error: true, move: boardSpent } : null);
+  $: if (shownNotice) menuOpen = styleOpen = false;
 
   function markFull(): boolean {
     if (boardFull && (boardSpent || entryCount)) return false;
@@ -1305,7 +1428,11 @@
 
   function settled(kind: 'lock' | 'unlock') {
     haptic(kind === 'lock' ? 'medium' : 'light');
-    if (kind === 'lock') pulse(rootEl);
+    if (kind === 'lock') {
+      pulse(rootEl);
+      lockSettling = true;
+    }
+    if (!gate) showNotice(t(dict, kind === 'lock' ? 'whiteboard.lock.on' : 'whiteboard.lock.off'), false);
   }
 
   function toggleLock() {
@@ -1389,26 +1516,12 @@
   }
 
   function stageHeight(node: HTMLElement) {
-    const ro = new ResizeObserver(() => node.style.setProperty('--wb-stage-h', `${node.clientHeight}px`));
+    const ro = new ResizeObserver(() => {
+      node.style.setProperty('--wb-stage-h', `${node.clientHeight}px`);
+      narrow = node.clientWidth < NARROW_PX;
+    });
     ro.observe(node);
     return { destroy: () => ro.disconnect() };
-  }
-
-  function scrollEdges(node: HTMLElement) {
-    const update = () => {
-      node.classList.toggle('wb-track--right', node.scrollLeft + node.clientWidth < node.scrollWidth - 2);
-      node.classList.toggle('wb-track--left', node.scrollLeft > 2);
-    };
-    node.addEventListener('scroll', update, { passive: true });
-    const ro = new ResizeObserver(update);
-    ro.observe(node);
-    update();
-    return {
-      destroy() {
-        node.removeEventListener('scroll', update);
-        ro.disconnect();
-      },
-    };
   }
 
   function syncUi() {
@@ -1417,6 +1530,7 @@
     geoKind = editor.geoKind;
     styles = editor.currentStyles();
     selectionSize = editor.selection.size;
+    styledTypes = selectionSize ? [...editor.selection].map((id) => store.get(id)?.type ?? '') : [tool];
     canUndo = store.canUndo;
     canRedo = store.canRedo;
     gridOn = editor.grid !== 'none';
@@ -1747,7 +1861,9 @@
     const target = e.target as Element | null;
     if (styleOpen && !target?.closest('[data-wb-style]')) styleOpen = false;
     if (menuOpen && !target?.closest('[data-wb-menu]')) menuOpen = false;
-    if (readyOpen && target?.closest('.wb-board')) readyOpen = false;
+    if (!target?.closest('.wb-board')) return;
+    readyOpen = false;
+    hintDone = true;
   }
 
   function onWindowKeydown(e: KeyboardEvent) {
@@ -1860,6 +1976,15 @@
   $: swatch = THEMES[themeId].colors[(activeColor ?? 'black') as keyof typeof THEMES.light.colors].stroke;
   const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 });
   $: zoomLabel = percent.format(zoom);
+  const megabyte = new Intl.NumberFormat(locale, { style: 'unit', unit: 'megabyte', maximumFractionDigits: 0 });
+  const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+  $: ink = activeColor ? swatch : 'var(--muted)';
+  $: nib = `${SIZES[(styles.size ?? 'm') as keyof typeof SIZES]}px`;
+  $: styleKeys = (Object.keys(STYLED_BY) as (keyof Styles)[]).filter((key) => styledTypes.some((type) => STYLED_BY[key].includes(type)));
+  $: shownStyles = styleKeys.length ? styleKeys : (Object.keys(STYLED_BY) as (keyof Styles)[]);
+  $: moreStyles = shownStyles.filter((key) => key !== 'color' && key !== 'size');
+  $: people = onlineUsers.length ? plural(dict, locale, 'whiteboard.here', onlineUsers.length + 1) : t(dict, 'whiteboard.here.alone');
+  $: fillLabel = boardBytes < BOARD_DOC_MAX_BYTES * 0.75 ? '' : `${decimal.format(Math.min(boardBytes, BOARD_DOC_MAX_BYTES) / 1024 / 1024)} / ${megabyte.format(Number(megabytes(BOARD_DOC_MAX_BYTES)))}`;
   const seconds = new Intl.NumberFormat(locale, { style: 'unit', unit: 'second', unitDisplay: 'narrow' });
 
   function beforeUnloadHandler(e: BeforeUnloadEvent) {
@@ -1940,6 +2065,8 @@
     stopWatchingWipe = watchDeviceWipe(dropBoard);
     initRoom();
     fullscreenSupported = !!document.fullscreenEnabled;
+    canCopyPicture = typeof ClipboardItem !== 'undefined' && !!navigator.clipboard?.write;
+    apple = /Mac|iPhone|iPad/.test(navigator.platform);
     document.addEventListener('visibilitychange', handleVisibility);
     document.addEventListener('fullscreenchange', onFullscreenChange);
     window.addEventListener('hashchange', onHashChange);
@@ -1960,6 +2087,7 @@
       const before = cursors.length;
       cursors = cursors.filter(c => c.lastSeen > cutoff);
       if (cursors.length !== before) cursors = cursors;
+      boardBytes = docLimit?.size ?? 0;
     }, 2000);
     chatTimer = setInterval(() => {
       if (!chatBurning.length) return;
@@ -1998,24 +2126,63 @@
     if (persistTimer) clearTimeout(persistTimer);
     if (laserTimer) clearTimeout(laserTimer);
     if (noticeTimer) clearTimeout(noticeTimer);
-    clearTimeout(readyTimer);
+    for (const timer of [readyTimer, doorTimer, slowTimer, linkTimer, nameTimer, pictureTimer]) clearTimeout(timer);
     clearTimeout(refetchTimer);
     ydoc?.destroy();
   });
 </script>
 
-<div class="wb-container" class:wb-container--fullscreen={isFullscreen} bind:this={rootEl}>
-  {#if gate}
+{#snippet more(keys: (keyof Styles)[])}
+  {#if keys.includes('dash')}
+    <div class="wb-field" role="group" aria-labelledby="wb-dash-label">
+      <span id="wb-dash-label" class="label wb-legend">{t(dict, 'whiteboard.dash')}</span>
+      <div class="wb-seg" use:roving use:glide={{ attr: 'aria-pressed' }}>
+        {#each DASH_IDS as d}
+          <button type="button" class="btn-ghost btn-icon wb-btn" aria-pressed={styles.dash === d} aria-label={t(dict, `whiteboard.dashes.${d}`)} title={t(dict, `whiteboard.dashes.${d}`)} on:click={() => setStyle('dash', d)}>
+            <StrokeSample dash={d} />
+          </button>
+        {/each}
+      </div>
+    </div>
+  {/if}
+  {#if keys.includes('fill')}
+    <div class="wb-field" role="group" aria-labelledby="wb-fill-label">
+      <span id="wb-fill-label" class="label wb-legend">{t(dict, 'whiteboard.fill')}</span>
+      <div class="wb-seg" use:roving use:glide={{ attr: 'aria-pressed' }}>
+        {#each FILL_IDS as f}
+          <button type="button" class="btn-ghost btn-icon wb-btn" aria-pressed={styles.fill === f} aria-label={t(dict, `whiteboard.fills.${f}`)} title={t(dict, `whiteboard.fills.${f}`)} on:click={() => setStyle('fill', f)}>
+            <StrokeSample fill={f} body={THEMES[themeId].colors[(activeColor ?? 'black') as keyof typeof THEMES.light.colors].fill} />
+          </button>
+        {/each}
+      </div>
+    </div>
+  {/if}
+  {#if keys.includes('font')}
+    <div class="wb-field" role="group" aria-labelledby="wb-font-label">
+      <span id="wb-font-label" class="label wb-legend">{t(dict, 'whiteboard.font')}</span>
+      <div class="wb-seg" use:roving use:glide={{ attr: 'aria-pressed' }}>
+        {#each Object.keys(FONTS) as f}
+          <button type="button" class="btn-ghost btn-icon wb-btn" aria-pressed={styles.font === f} aria-label={t(dict, `whiteboard.fonts.${f}`)} title={t(dict, `whiteboard.fonts.${f}`)} style="font-family: {FONTS[f as keyof typeof FONTS]}" on:click={() => setStyle('font', f as Styles['font'])}>Aa</button>
+        {/each}
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
+<div class="wb-container" class:wb-container--door={(gate || atDoor) && !appMode} class:wb-container--fullscreen={isFullscreen} class:wb-container--settling={lockSettling} bind:this={rootEl} on:animationend={(e) => { if (e.target === rootEl) lockSettling = false; }}>
+  {#if gate || atDoor}
     <RoomGate
       {dict}
       kind="board"
-      room={roomId}
-      state={gate}
+      room={dropped ? '' : roomId}
+      state={gate ?? 'entered'}
       {appMode}
       bind:password={passwordInput}
-      bind:field={passwordEl}
       error={passwordError}
-      note={t(dict, serverPresence > 1 ? 'whiteboard.verifyingPassword' : 'whiteboard.verifyingAlone')}
+      step={gate !== 'opening' ? '' : cryptoKey ? 'knock' : passwordInput ? 'key' : ''}
+      {connected}
+      people={serverPresence > 1}
+      note={doorSlow ? t(dict, 'whiteboard.door.slow') : ''}
       onsubmit={submitPassword}
       onretry={() => { roomFull = false; lockedOut = false; verifying = true; try { ws?.reconnect(); } catch {} }}
       onleave={() => onExitApp?.()}
@@ -2045,10 +2212,10 @@
 
       <div class="wb-bar wb-bar--start">
         <div class="wb-pill" role="toolbar" aria-label={t(dict, 'whiteboard.history')} use:roving>
-          <button type="button" class="btn-ghost btn-icon wb-btn" on:click={() => store.undo()} disabled={!canUndo} aria-label={t(dict, 'whiteboard.undo')} title={`${t(dict, 'whiteboard.undo')} (Ctrl+Z)`}>
+          <button type="button" class="btn-ghost btn-icon wb-btn" on:click={() => store.undo()} disabled={!canUndo} aria-label={t(dict, 'whiteboard.undo')} title={`${t(dict, 'whiteboard.undo')} (${ctrl}Z)`} aria-keyshortcuts={apple ? 'Meta+Z' : 'Control+Z'}>
             <Icon name="undo-2" size={20} />
           </button>
-          <button type="button" class="btn-ghost btn-icon wb-btn" on:click={() => store.redo()} disabled={!canRedo} aria-label={t(dict, 'whiteboard.redo')} title={`${t(dict, 'whiteboard.redo')} (Ctrl+Shift+Z)`}>
+          <button type="button" class="btn-ghost btn-icon wb-btn" on:click={() => store.redo()} disabled={!canRedo} aria-label={t(dict, 'whiteboard.redo')} title={`${t(dict, 'whiteboard.redo')} (${apple ? '⇧⌘Z' : `${ctrl}Y`})`} aria-keyshortcuts={apple ? 'Meta+Shift+Z' : 'Control+Y'}>
             <Icon name="redo-2" size={20} />
           </button>
         </div>
@@ -2064,36 +2231,20 @@
             <Icon name="maximize" size={20} />
           </button>
         </div>
-        {#if selectionSize > 0}
-          <div class="wb-pill wb-selection" role="toolbar" aria-label={t(dict, 'whiteboard.selectionActions')} use:roving>
-            <button type="button" class="btn-ghost btn-icon wb-btn" on:click={() => editor?.duplicateSelection()} aria-label={t(dict, 'whiteboard.duplicate')} title={`${t(dict, 'whiteboard.duplicate')} (Ctrl+D)`}>
-              <Icon name="copy" size={20} />
-            </button>
-            <button type="button" class="btn-ghost btn-icon wb-btn" on:click={() => editor?.bringToFront()} aria-label={t(dict, 'whiteboard.bringToFront')} title={`${t(dict, 'whiteboard.bringToFront')} (])`}>
-              <Icon name="bring-to-front" size={20} />
-            </button>
-            <button type="button" class="btn-ghost btn-icon wb-btn" on:click={() => editor?.sendToBack()} aria-label={t(dict, 'whiteboard.sendToBack')} title={`${t(dict, 'whiteboard.sendToBack')} ([)`}>
-              <Icon name="send-to-back" size={20} />
-            </button>
-            <button type="button" class="btn-ghost btn-icon wb-btn text-danger" on:click={deleteSelected} aria-label={t(dict, 'whiteboard.delete')} title={`${t(dict, 'whiteboard.delete')} (Del)`}>
-              <Icon name="trash" size={20} />
-            </button>
-          </div>
-        {/if}
       </div>
 
       {#if readyOpen}
         <div class="wb-pill wb-ready" role="group" aria-label={t(dict, 'whiteboard.ready')}>
           <span class="wb-ready__text" role="status">{t(dict, 'whiteboard.ready')}</span>
-          <button type="button" class="btn-secondary btn-sm" on:click={copyInvite}><MorphIcon done={readyCopied} />{t(dict, readyCopied ? 'common.copied' : 'chat.inviteCard.copyInvite')}</button>
-          <button type="button" class="btn-ghost btn-sm btn-icon" on:click={() => openInvite(true)} aria-label={t(dict, 'common.send.qr')} title={t(dict, 'common.send.qr')}><Icon name="qr-code" /></button>
-          <button type="button" class="btn-ghost btn-sm btn-icon" on:click={() => { readyOpen = false; }} aria-label={t(dict, 'chat.inviteCard.dismiss')} title={t(dict, 'chat.inviteCard.dismiss')}><Icon name="x" /></button>
+          <button type="button" class="btn-secondary" on:click={copyInvite}><MorphIcon done={readyCopied} />{t(dict, readyCopied ? 'common.copied' : 'chat.inviteCard.copyInvite')}</button>
+          <button type="button" class="btn-ghost btn-icon" on:click={() => openInvite(true)} aria-label={t(dict, 'common.send.qr')} title={t(dict, 'common.send.qr')}><Icon name="qr-code" /></button>
+          <button type="button" class="btn-ghost btn-icon" on:click={() => { readyOpen = false; }} aria-label={t(dict, 'chat.inviteCard.dismiss')} title={t(dict, 'chat.inviteCard.dismiss')}><Icon name="x" /></button>
         </div>
       {/if}
 
-      <div class="wb-bar wb-bar--end">
+      <div class="wb-bar wb-bar--end wb-pill">
         {#if !appMode}
-          <button type="button" class="btn wb-pill wb-btn--solo wb-invite" aria-haspopup="dialog" title={t(dict, 'whiteboard.inviteTitle')} on:click={() => openInvite()}>
+          <button type="button" class="btn wb-invite" aria-haspopup="dialog" title={t(dict, 'whiteboard.inviteTitle')} on:click={() => openInvite()}>
             <Icon name="users" size={20} /><span class="wb-invite__text">{t(dict, 'whiteboard.invite')}</span>
           </button>
         {/if}
@@ -2101,7 +2252,7 @@
         <button
           id="wb-chat-trigger"
           type="button"
-          class="wb-pill btn-secondary btn-icon wb-btn wb-btn--solo wb-chat-trigger"
+          class="btn-ghost btn-icon wb-btn wb-chat-trigger"
           aria-expanded={chatOpen}
           aria-controls="wb-chat"
           aria-label={chatUnread ? `${t(dict, 'whiteboard.chat')} (${t(dict, 'whiteboard.chatUnread').replace('{n}', String(chatUnread))})` : t(dict, 'whiteboard.chat')}
@@ -2112,83 +2263,12 @@
         </button>
         {#if chatUnread}<span class="badge badge--danger wb-chat-badge" aria-hidden="true">{chatUnread > 9 ? '9+' : chatUnread}</span>{/if}
         </span>
-        <div class="wb-pop" data-wb-style>
-          <button
-            id="wb-style-trigger"
-            type="button"
-            class="wb-pill btn-secondary btn-icon wb-btn wb-btn--solo"
-            aria-expanded={styleOpen}
-            aria-controls="wb-style-panel"
-            aria-label={t(dict, 'whiteboard.style')}
-            title={t(dict, 'whiteboard.style')}
-            on:click={() => { styleOpen = !styleOpen; menuOpen = false; }}
-          >
-            <span class="wb-swatch" style="background: {swatch}"></span>
-          </button>
-          <div id="wb-style-panel" class="menu menu--end wb-menu-panel wb-panel" class:menu--open={styleOpen} role="group" aria-label={t(dict, 'whiteboard.style')}>
-            <div class="wb-field" role="group" aria-labelledby="wb-color-label">
-              <span id="wb-color-label" class="label wb-legend">{t(dict, 'whiteboard.color')}</span>
-              <div class="wb-colors" use:roving={{ columns: 6 }}>
-                {#each COLOR_IDS as c}
-                  <button
-                    type="button"
-                    class="btn-ghost btn-icon wb-color"
-                    aria-pressed={activeColor === c}
-                    aria-label={t(dict, `whiteboard.colors.${c}`)}
-                    title={t(dict, `whiteboard.colors.${c}`)}
-                    style="--wb-swatch: {THEMES[themeId].colors[c].stroke}"
-                    on:click={() => setStyle('color', c)}
-                  ></button>
-                {/each}
-              </div>
-            </div>
-            <div class="wb-field" role="group" aria-labelledby="wb-size-label">
-              <span id="wb-size-label" class="label wb-legend">{t(dict, 'whiteboard.size')}</span>
-              <div class="wb-seg" use:roving>
-                {#each SIZE_IDS as s, i}
-                  <button type="button" class="btn-ghost btn-icon wb-btn" aria-pressed={styles.size === s} aria-label={t(dict, `whiteboard.sizes.${s}`)} title={t(dict, `whiteboard.sizes.${s}`)} on:click={() => setStyle('size', s)}>
-                    <span class="wb-dot" style="--wb-dot: {5 + i * 3}px"></span>
-                  </button>
-                {/each}
-              </div>
-            </div>
-            <div class="wb-field" role="group" aria-labelledby="wb-dash-label">
-              <span id="wb-dash-label" class="label wb-legend">{t(dict, 'whiteboard.dash')}</span>
-              <div class="wb-seg" use:roving>
-                {#each DASH_IDS as d}
-                  <button type="button" class="btn-ghost btn-icon wb-btn" aria-pressed={styles.dash === d} aria-label={t(dict, `whiteboard.dashes.${d}`)} title={t(dict, `whiteboard.dashes.${d}`)} on:click={() => setStyle('dash', d)}>
-                    <Icon name={DASH_ICONS[d]} size={20} class="wb-dash-{d}" />
-                  </button>
-                {/each}
-              </div>
-            </div>
-            <div class="wb-field" role="group" aria-labelledby="wb-fill-label">
-              <span id="wb-fill-label" class="label wb-legend">{t(dict, 'whiteboard.fill')}</span>
-              <div class="wb-seg" use:roving>
-                {#each FILL_IDS as f}
-                  <button type="button" class="btn-ghost btn-icon wb-btn" aria-pressed={styles.fill === f} aria-label={t(dict, `whiteboard.fills.${f}`)} title={t(dict, `whiteboard.fills.${f}`)} on:click={() => setStyle('fill', f)}>
-                    <Icon name={FILL_ICONS[f]} size={20} class="wb-fill-{f}" />
-                  </button>
-                {/each}
-              </div>
-            </div>
-            <div class="wb-field" role="group" aria-labelledby="wb-font-label">
-              <span id="wb-font-label" class="label wb-legend">{t(dict, 'whiteboard.font')}</span>
-              <div class="wb-seg" use:roving>
-                {#each Object.keys(FONTS) as f}
-                  <button type="button" class="btn-ghost btn-icon wb-btn" aria-pressed={styles.font === f} aria-label={t(dict, `whiteboard.fonts.${f}`)} title={t(dict, `whiteboard.fonts.${f}`)} style="font-family: {FONTS[f as keyof typeof FONTS]}" on:click={() => setStyle('font', f as Styles['font'])}>Aa</button>
-                {/each}
-              </div>
-            </div>
-          </div>
-        </div>
-
         <div class="wb-pop" data-wb-menu>
           <button
             bind:this={wbMenuEl}
             id="wb-menu-trigger"
             type="button"
-            class="wb-pill btn-secondary btn-icon wb-btn wb-btn--solo"
+            class="btn-ghost btn-icon wb-btn"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             aria-controls="wb-menu"
@@ -2299,57 +2379,137 @@
       <input bind:this={imageInput} type="file" accept="image/*" multiple class="sr-only" tabindex="-1" aria-hidden="true" on:change={onImagePicked} />
       <input bind:this={importInput} type="file" accept="application/json,.json" class="sr-only" tabindex="-1" aria-hidden="true" on:change={importBoard} />
       <input bind:this={encryptedImportInput} type="file" accept="application/json,.json" class="sr-only" tabindex="-1" aria-hidden="true" on:change={onEncryptedImportPicked} />
-      {#if shownNotice}
-        <div class="wb-notice status" class:status--error={shownNotice.error} class:status--ok={!shownNotice.error} role={shownNotice.error ? 'alert' : 'status'}>
-          <span class="min-w-0 flex-1">{shownNotice.text}</span>
-          <button type="button" class="btn-ghost btn-icon btn-sm wb-btn" on:click={() => { if (notice) notice = null; else fullNotice = false; }} aria-label={t(dict, 'whiteboard.noticeClose')} title={t(dict, 'whiteboard.noticeClose')}>
-            <Icon name="x" size={16} />
-          </button>
+      {#if hintReady && !syncProgress}
+        <div class="wb-hint" class:wb-hint--gone={hintDone} aria-hidden={hintDone}>
+          <p>{t(dict, 'whiteboard.hint')}</p>
+          <p class="wb-hint__keys">
+            <span><kbd>D</kbd> {t(dict, 'whiteboard.tool.draw')}</span>
+            <span><kbd>T</kbd> {t(dict, 'whiteboard.tool.text')}</span>
+            <span><kbd>N</kbd> {t(dict, 'whiteboard.tool.note')}</span>
+            <span><kbd>{t(dict, 'whiteboard.hint.space')}</kbd> {t(dict, 'whiteboard.hint.move')}</span>
+          </p>
         </div>
       {/if}
 
       <div class="wb-dock-wrap">
-        {#if tool === 'geo'}
-          <div class="wb-pill wb-geo" role="toolbar" aria-label={t(dict, 'whiteboard.geoKinds')}>
-            <div class="wb-track" use:scrollEdges use:roving>
+        {#if shownNotice}
+          <div class="wb-notice status" class:status--error={shownNotice.error} class:status--ok={!shownNotice.error} role={shownNotice.error ? 'alert' : 'status'}>
+            <span class="wb-notice__text">{shownNotice.text}</span>
+            {#if shownNotice.move}
+              <button type="button" class="btn-secondary btn-sm wb-notice__act" on:click={moveBoard}>{t(dict, 'whiteboard.moveBoard')}</button>
+            {/if}
+            <button type="button" class="btn-ghost btn-icon btn-sm wb-notice__close" on:click={() => { if (notice) notice = null; else fullNotice = false; }} aria-label={t(dict, 'whiteboard.noticeClose')} title={t(dict, 'whiteboard.noticeClose')}>
+              <Icon name="x" size={16} />
+            </button>
+          </div>
+        {/if}
+
+        <div class="wb-tools">
+          {#if !styleOpen && tool === 'geo'}
+            <div class="wb-pill wb-row wb-geo" role="toolbar" aria-label={t(dict, 'whiteboard.geoKinds')} use:roving use:glide={{ attr: 'aria-pressed' }}>
               {#each GEO_IDS as g}
                 {@const label = t(dict, `whiteboard.geo.${g}`)}
                 {@const geoIcon = GEO_ICONS[g]}
-                {@const fallback = dict[`whiteboard.geo.${g}`] ?? ''}
-                <button type="button" class="btn-ghost wb-btn" class:btn-icon={!!geoIcon} class:wb-btn--text={!geoIcon && !!fallback} aria-pressed={geoKind === g} aria-label={label} title={GEO_KEYS[g] ? `${label} (${GEO_KEYS[g]})` : label} on:click={() => pickGeo(g)}>
-                  {#if geoIcon}
-                    <Icon name={geoIcon} size={20} />
-                  {:else if fallback}
-                    <span>{fallback}</span>
-                  {/if}
+                <button type="button" class="btn-ghost btn-icon wb-btn" aria-pressed={geoKind === g} aria-label={label} title={GEO_KEYS[g] ? `${label} (${GEO_KEYS[g]})` : label} on:click={() => pickGeo(g)}>
+                  {#if geoIcon}<Icon name={geoIcon} size={20} />{:else}{label}{/if}
                 </button>
               {/each}
             </div>
+          {:else if !styleOpen && selectionSize > 0}
+            <div class="wb-pill wb-row wb-selection" role="toolbar" aria-label={t(dict, 'whiteboard.selectionActions')} use:roving>
+              <button type="button" class="btn-ghost btn-icon wb-btn" on:click={() => editor?.duplicateSelection()} aria-label={t(dict, 'whiteboard.duplicate')} title={`${t(dict, 'whiteboard.duplicate')} (${ctrl}D)`}>
+                <Icon name="copy" size={20} />
+              </button>
+              <button type="button" class="btn-ghost btn-icon wb-btn" on:click={() => editor?.bringToFront()} aria-label={t(dict, 'whiteboard.bringToFront')} title={`${t(dict, 'whiteboard.bringToFront')} (])`}>
+                <Icon name="bring-to-front" size={20} />
+              </button>
+              <button type="button" class="btn-ghost btn-icon wb-btn" on:click={() => editor?.sendToBack()} aria-label={t(dict, 'whiteboard.sendToBack')} title={`${t(dict, 'whiteboard.sendToBack')} ([)`}>
+                <Icon name="send-to-back" size={20} />
+              </button>
+              {#if canCopyPicture}
+                <button type="button" class="btn-ghost btn-icon wb-btn" on:click={copyPicture} aria-label={`${t(dict, 'whiteboard.copyPicture')}. ${t(dict, 'whiteboard.copyPictureHint')}`} title={`${t(dict, 'whiteboard.copyPicture')}. ${t(dict, 'whiteboard.copyPictureHint')}`}>
+                  <MorphIcon name="clipboard" done={pictureCopied} />
+                </button>
+                <span class="sr-only" role="status">{pictureCopied ? t(dict, 'common.copied') : ''}</span>
+              {/if}
+              <button type="button" class="btn-ghost btn-icon wb-btn text-danger" on:click={deleteSelected} aria-label={t(dict, 'whiteboard.delete')} title={`${t(dict, 'whiteboard.delete')} (Del)`}>
+                <Icon name="trash" size={20} />
+              </button>
+            </div>
+          {/if}
+
+          <div id="wb-style-panel" class="menu wb-panel" class:menu--open={styleOpen} role="group" aria-label={t(dict, 'whiteboard.style')} style="--wb-ink: {ink}" data-wb-style>
+            <div class="wb-field" role="group" aria-labelledby="wb-color-label">
+              <span id="wb-color-label" class="label wb-legend">{t(dict, 'whiteboard.color')}</span>
+              <div class="wb-colors" use:roving={{ columns: 6 }} use:glide={{ attr: 'aria-pressed' }}>
+                {#each COLOR_IDS as c}
+                  <button
+                    type="button"
+                    class="btn-ghost btn-icon wb-color"
+                    aria-pressed={activeColor === c}
+                    aria-label={t(dict, `whiteboard.colors.${c}`)}
+                    title={t(dict, `whiteboard.colors.${c}`)}
+                    style="--wb-swatch: {THEMES[themeId].colors[c].stroke}"
+                    on:click={() => setStyle('color', c)}
+                  ></button>
+                {/each}
+              </div>
+            </div>
+            <div class="wb-field" role="group" aria-labelledby="wb-size-label">
+              <span id="wb-size-label" class="label wb-legend">{t(dict, 'whiteboard.size')}</span>
+              <div class="wb-seg" use:roving use:glide={{ attr: 'aria-pressed' }}>
+                {#each SIZE_IDS as size}
+                  <button type="button" class="btn-ghost btn-icon wb-btn" aria-pressed={styles.size === size} aria-label={t(dict, `whiteboard.sizes.${size}`)} title={t(dict, `whiteboard.sizes.${size}`)} on:click={() => setStyle('size', size)}>
+                    <StrokeSample {size} />
+                  </button>
+                {/each}
+              </div>
+            </div>
+            {#if moreStyles.length}
+              {#if narrow}
+                <Disclosure title={t(dict, 'whiteboard.styleMore')} bind:open={styleMoreOpen} bodyClass="wb-more">{@render more(moreStyles)}</Disclosure>
+              {:else}
+                {@render more(moreStyles)}
+              {/if}
+            {/if}
           </div>
-        {/if}
-        <div class="wb-pill wb-dock" role="toolbar" aria-label={t(dict, 'whiteboard.toolbar')}>
-          <div class="wb-track" use:scrollEdges use:roving>
+
+          <div class="wb-pill wb-dock" role="toolbar" aria-label={t(dict, 'whiteboard.toolbar')} style="--wb-ink: {ink}; --wb-nib: {nib}" use:roving use:glide={{ attr: 'aria-pressed' }}>
             {#each TOOLS as item}
               {@const label = t(dict, `whiteboard.tool.${item.id}`)}
-              {@const icon = item.id === 'geo' ? GEO_ICONS[geoKind] : TOOL_ICONS[item.id]}
+              {@const icon = item.id === 'geo' ? (GEO_ICONS[geoKind] ?? 'shape-rectangle') : TOOL_ICONS[item.id]}
               <button
                 type="button"
                 class="btn-ghost btn-icon wb-btn wb-tool"
+                class:wb-tool--ink={STYLED_BY.color.includes(item.id)}
                 aria-pressed={tool === item.id}
                 aria-label={label}
                 title={`${label} (${item.key})`}
                 aria-keyshortcuts={item.key}
                 on:click={() => pickTool(item.id)}
               >
-                {#if icon}
+                <span class="wb-tool__art">
                   <Icon name={icon} size={20} />
-                {:else if dict[`whiteboard.geo.${geoKind}`]}
-                  <span>{dict[`whiteboard.geo.${geoKind}`]}</span>
-                {/if}
+                  {#if STYLED_BY.color.includes(item.id)}<Icon name={icon} size={20} class="wb-tip wb-tip--{item.id}" />{/if}
+                </span>
               </button>
             {/each}
             <button type="button" class="btn-ghost btn-icon wb-btn wb-tool" aria-label={t(dict, 'whiteboard.insertImage')} title={t(dict, 'whiteboard.insertImage')} on:click={chooseImage}>
               <Icon name="image" size={20} />
+            </button>
+            <button
+              id="wb-style-trigger"
+              type="button"
+              class="btn-ghost btn-icon wb-btn wb-ink"
+              aria-expanded={styleOpen}
+              aria-controls="wb-style-panel"
+              aria-label={t(dict, 'whiteboard.style')}
+              title={t(dict, 'whiteboard.style')}
+              data-wb-style
+              on:click={() => { styleOpen = !styleOpen; menuOpen = false; }}
+            >
+              <span class="wb-swatch" class:wb-swatch--mixed={!activeColor}></span>
+              <span class="wb-ink__sample"><StrokeSample size={styles.size} dash={styles.dash} /></span>
             </button>
           </div>
         </div>
@@ -2357,10 +2517,9 @@
     </div>
 
     <div class="wb-footer">
-      <div class="flex min-w-0 items-center gap-2">
+      <div class="wb-footer__start">
         {#if !appMode}
-          <span class={connected ? 'wb-link-dot' : 'spinner'} aria-hidden="true"></span>
-          <span class="sr-only" aria-live="polite">{connected ? t(dict, 'whiteboard.connected') : cryptoKey ? t(dict, 'whiteboard.connecting') : t(dict, 'common.working')}</span>
+          <span class="wb-state" aria-hidden="true"><span class={connected ? 'wb-link-dot' : 'spinner'}></span></span>
         {/if}
         <button
           id="wb-people-trigger"
@@ -2380,21 +2539,42 @@
           </span>
           {#if keyWarnings}<Icon name="triangle-exclamation-point" class="wb-key-mark" />{/if}
         </button>
-        {#if !appMode}<span class="wb-room" title={roomId}>{roomId}</span>{/if}
-        <span class="wb-counter">{t(dict, 'whiteboard.shapes')}: {shapeCount}</span>
-        {#if syncProgress}
-          <span class="wb-counter" role="status">{t(dict, 'whiteboard.syncing').replace('{received}', String(syncProgress.received)).replace('{total}', String(syncProgress.total))}</span>
+        {#if !appMode}
+          <button type="button" class="btn-ghost btn-sm wb-room" class:wb-room--away={link !== 'fine'} title={t(dict, 'whiteboard.copyName')} aria-label={`${roomId}. ${t(dict, 'whiteboard.copyName')}`} on:click={copyName}>
+            <span class="wb-room__name">{roomId}</span><MorphIcon done={nameCopied} />
+          </button>
+          <span class="sr-only" role="status">{nameCopied ? t(dict, 'common.copied') : ''}</span>
         {/if}
+        <span class="wb-says" class:wb-says--lost={link === 'lost'} class:wb-says--back={link === 'back'} role="status">
+          {#key link}
+            <span class="swap-in">
+              {#if link === 'lost'}
+                <span class="wb-says__long">{t(dict, 'whiteboard.offline')}</span><span class="wb-says__short">{t(dict, 'whiteboard.offlineShort')}</span>
+              {:else if link === 'back'}
+                {t(dict, 'whiteboard.backOnline')}
+              {:else if syncProgress}
+                {t(dict, 'whiteboard.syncing').replace('{received}', String(syncProgress.received)).replace('{total}', String(syncProgress.total))}
+              {:else}
+                <span class="wb-says__quiet">{people}</span>
+              {/if}
+            </span>
+          {/key}
+        </span>
+        {#if fillLabel && link === 'fine'}<span class="wb-fill">{fillLabel}</span>{/if}
       </div>
       <button
         type="button"
         class="btn-ghost btn-sm wb-lock"
         aria-pressed={roomLocked}
-        title={t(dict, roomLocked ? 'common.roomLock.unlockHint' : 'common.roomLock.lockHint')}
+        aria-label={t(dict, 'whiteboard.lock.name')}
+        title={t(dict, roomLocked ? 'common.roomLock.unlockHint' : 'whiteboard.lock.hint')}
         on:click={toggleLock}
       >
         <LockIcon locked={roomLocked} />
-        <span class="wb-lock__text">{t(dict, 'common.roomLock.lock')}</span>
+        <span class="wb-lock__text" aria-hidden="true">
+          <span class:wb-lock__off={roomLocked}>{t(dict, 'whiteboard.lock.open')}</span>
+          <span class:wb-lock__off={!roomLocked}>{t(dict, 'whiteboard.lock.shut')}</span>
+        </span>
       </button>
     </div>
   {/if}
@@ -2418,7 +2598,7 @@
     display: flex;
     flex-direction: column;
     height: max(22rem, calc(100dvh - 5.75rem));
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     overflow: hidden;
     border: 1px solid var(--line-soft);
     background: var(--surface);
@@ -2436,12 +2616,36 @@
     border: 0;
   }
 
+  .wb-container--door {
+    height: auto;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    overflow: visible;
+  }
+  @media (max-width: 639px) {
+    .wb-container--door { padding-inline: 1rem; }
+  }
+  .wb-container--settling {
+    outline: 1px solid transparent;
+    outline-offset: -1px;
+    animation: wb-settling var(--duration-spring) var(--ease-out);
+  }
+  @keyframes wb-settling {
+    from, 60% { outline-color: var(--accent); }
+  }
+
   .wb-stage {
+    --wb-bar: 3rem;
+    --wb-docked: 3.5rem;
     flex: 1;
     min-height: 0;
     position: relative;
     overflow: hidden;
     container-type: inline-size;
+  }
+  @media (pointer: coarse) {
+    .wb-stage { --wb-bar: 3.25rem; --wb-docked: 3.75rem; }
   }
 
   .wb-board {
@@ -2461,38 +2665,28 @@
     position: absolute;
     top: 0.5rem;
     display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
     gap: 0.375rem;
     pointer-events: none;
     z-index: 2;
   }
-  .wb-bar--start { left: 0.5rem; right: 13rem; }
+  .wb-bar--start { left: 0.5rem; }
   .wb-bar--end { right: 0.5rem; z-index: 3; }
 
   .wb-pill {
-    box-shadow: var(--shadow-float);
-    pointer-events: auto;
-  }
-  .wb-pill:not(.wb-btn--solo) {
     display: flex;
     align-items: center;
     gap: 2px;
     padding: 3px;
-    border-radius: 8px;
-    background: var(--surface);
     border: 1px solid var(--line);
-  }
-  .wb-anchor {
-    position: relative;
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-float);
     pointer-events: auto;
   }
+  .wb-pill :global(:is(button, summary):focus-visible),
+  .wb-panel :global(:is(button, summary):focus-visible) { outline-offset: -2px; }
+  .wb-anchor { position: relative; }
 
-  .wb-btn :global(svg.wb-dash-dashed path) { stroke-dasharray: 5 3; }
-  .wb-btn :global(svg.wb-dash-dotted path) { stroke-dasharray: 0.1 4; stroke-width: 3; }
-  .wb-btn :global(svg.wb-fill-none path) { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
-  .wb-btn :global(svg.wb-fill-semi path) { fill: currentColor; fill-opacity: 0.35; }
-  .wb-btn :global(svg.wb-fill-solid path) { fill: currentColor; fill-opacity: 1; }
   .wb-btn--text {
     min-width: 3.25rem;
     padding-inline: 0.375rem;
@@ -2502,30 +2696,32 @@
   .wb-swatch {
     width: 20px;
     height: 20px;
-    box-sizing: border-box;
+    flex: none;
     border-radius: 50%;
-    border: 1px solid var(--line);
+    border: 1px solid var(--control-line);
+    background: var(--wb-ink);
+    transition: background-color var(--duration-fast) var(--ease-out);
   }
 
-  .wb-pop { pointer-events: auto; }
-  .wb-menu-panel {
-    min-width: 16rem;
-    max-width: calc(100cqw - 1rem);
-    max-height: calc(var(--wb-stage-h, 70dvh) - 4.25rem);
+  .wb-swatch--mixed { background: none; }
+
+  .wb-panel {
+    --menu-from: 0.25rem;
+    top: auto;
+    left: auto;
+    right: 0;
+    bottom: calc(100% + 0.375rem);
+    width: 19rem;
+    min-width: 0;
+    max-height: calc(var(--wb-stage-h, 70dvh) - var(--wb-docked) - 1.5rem);
+    margin: 0;
+    gap: 0.75rem;
+    padding: 0.75rem;
     overflow-y: auto;
     overscroll-behavior: contain;
     text-align: left;
   }
-
-  .wb-panel {
-    width: min(19rem, calc(100cqw - 1rem));
-    min-width: 0;
-    gap: 0.5rem;
-    padding: 0.625rem;
-  }
-  .wb-field {
-    min-width: 0;
-  }
+  .wb-field { min-width: 0; }
   .wb-legend {
     display: block;
     margin-bottom: 0.25rem;
@@ -2543,34 +2739,69 @@
     content: '';
     width: 1.25rem;
     height: 1.25rem;
-    box-sizing: border-box;
     border-radius: 50%;
-    border: 1px solid var(--line);
+    border: 1px solid var(--control-line);
     background: var(--wb-swatch);
+    transition: scale var(--duration-spring) var(--ease-spring);
   }
+  .wb-color[aria-pressed="true"]::before { scale: 1.2; }
   .wb-seg {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 2px;
   }
   .wb-seg .wb-btn { width: 100%; min-width: 0; }
-  .wb-dot {
-    width: var(--wb-dot);
-    height: var(--wb-dot);
-    border-radius: 50%;
-    background: currentColor;
+  .wb-seg :global(.wb-sample) { color: var(--wb-ink); }
+  .wb-panel :global(.wb-more) { gap: 0.75rem; }
+
+  .wb-hint {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 0.5rem;
+    padding-inline: 1.5rem;
+    color: var(--muted);
+    text-align: center;
+    text-wrap: balance;
+    pointer-events: none;
+    animation: wb-hint-in var(--duration-base) var(--ease-out);
+    transition: opacity var(--duration-base) var(--ease-out), visibility var(--duration-base);
+  }
+  .wb-hint--gone { opacity: 0; visibility: hidden; }
+  .wb-hint p { margin: 0; }
+  @keyframes wb-hint-in {
+    from { opacity: 0; }
+  }
+  .wb-hint__keys {
+    display: none;
+    gap: 1.25rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+  .wb-hint kbd {
+    margin-right: 0.125rem;
+    font-family: var(--font-mono);
+    color: var(--text);
   }
 
   .wb-notice {
-    position: absolute;
-    left: 50%;
-    top: 3.5rem;
-    transform: translateX(-50%);
-    width: min(26rem, calc(100% - 1rem));
+    width: min(30rem, 100%);
     align-items: center;
-    padding: 0.375rem 0.375rem 0.375rem 0.875rem;
+    padding-block: 0.375rem;
+    padding-right: 0.375rem;
+    border: 1px solid currentColor;
     box-shadow: var(--shadow-float);
-    z-index: 4;
+    pointer-events: auto;
+    animation: wb-notice-in var(--duration-base) var(--ease-out);
+  }
+  .wb-notice.status--ok { border-color: var(--accent-line); }
+  .wb-notice__text { flex: 1; min-width: 0; }
+  .wb-notice :global(button) { flex: none; }
+  .wb-notice__close { --btn-fg: currentColor; }
+  @keyframes wb-notice-in {
+    from { opacity: 0; transform: translateY(0.25rem); }
   }
 
   .wb-dock-wrap {
@@ -2578,38 +2809,68 @@
     left: 0.5rem;
     right: 0.5rem;
     bottom: 0.5rem;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.375rem;
+    display: grid;
+    justify-items: center;
+    gap: 0.5rem;
     pointer-events: none;
     z-index: 2;
   }
-  .wb-dock,
-  .wb-geo { max-width: 100%; }
-  .wb-track {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    min-width: 0;
-    flex-wrap: wrap;
-    justify-content: center;
+  .wb-tools {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: 0.375rem;
+    max-width: 100%;
   }
-  :global(html[data-app-platform]) .wb-track {
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-    scroll-snap-type: x proximity;
+  .wb-row { animation: wb-notice-in var(--duration-menu) var(--ease-out); }
+
+  .wb-tool__art {
+    display: grid;
+    transition: transform var(--duration-spring) var(--ease-spring);
   }
-  :global(html[data-app-platform]) .wb-track::-webkit-scrollbar {
-    display: none;
+  .wb-tool__art :global(.icon) { grid-area: 1 / 1; }
+  .wb-tool--ink { position: relative; }
+  .wb-tool--ink::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 8px;
+    width: var(--wb-nib);
+    height: var(--wb-nib);
+    border-radius: 50%;
+    outline: 1px solid color-mix(in srgb, var(--wb-ink) 60%, var(--text));
+    background: var(--wb-ink);
+    translate: -50% 50%;
+    scale: 0;
+    transition: scale var(--duration-spring) var(--ease-spring), background-color var(--duration-fast) var(--ease-out), width var(--duration-spring) var(--ease-spring), height var(--duration-spring) var(--ease-spring);
   }
-  :global(html[data-app-platform]) .wb-track .wb-btn {
-    scroll-snap-align: start;
+  .wb-tool--ink[aria-pressed="true"] .wb-tool__art { transform: translateY(-5px); }
+  .wb-tool--ink[aria-pressed="true"]::after { scale: 1; }
+  .wb-tool :global(.wb-tip) {
+    color: var(--wb-ink);
+    opacity: 0;
+    clip-path: inset(50% 0 0 0);
+    transition: opacity var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
   }
+  .wb-tool[aria-pressed="true"] :global(.wb-tip) { opacity: 1; }
+  .wb-tool :global(.wb-tip--draw) { clip-path: polygon(0 32%, 68% 100%, 0 100%); }
+  .wb-tool :global(.wb-tip--highlight) { clip-path: inset(82% 0 0 0); }
+  .wb-tool :global(:is(.wb-tip--arrow, .wb-tip--line)) { clip-path: polygon(15% 0, 100% 0, 100% 85%); }
+
+  .wb-ink { margin-left: 9px; }
+  .wb-ink::before {
+    content: '';
+    position: absolute;
+    left: -6px;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--line);
+    pointer-events: none;
+  }
+  .wb-ink { position: relative; }
+  .wb-ink[aria-expanded="true"] { background: var(--hover); }
+  .wb-ink__sample { display: none; color: var(--wb-ink); }
 
   .wb-cursor {
     position: absolute;
@@ -2630,7 +2891,7 @@
   .wb-cursor__name {
     margin-top: 14px;
     padding: 1px 6px 1px 9px;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     border: 1px solid var(--line);
     background: var(--bg);
     box-shadow: inset 3px 0 0 var(--wb-peer);
@@ -2656,10 +2917,10 @@
   }
   .wb-chat {
     position: absolute;
-    top: 3.75rem;
+    top: calc(var(--wb-bar) + 1rem);
     right: 0.5rem;
     width: min(18rem, calc(100% - 1rem));
-    max-height: min(20rem, calc(100% - 8.5rem));
+    max-height: min(20rem, calc(100% - var(--wb-bar) - var(--wb-docked) - 2rem));
     display: flex;
     flex-direction: column;
     z-index: 4;
@@ -2701,7 +2962,7 @@
     gap: 0.5rem;
     min-width: 0;
     padding: 0.25rem 0.625rem;
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     background: var(--line-soft);
     font-size: 0.875rem;
     line-height: 1.45;
@@ -2759,15 +3020,67 @@
     margin-right: 0.25rem;
   }
 
-  @container (max-width: 560px) {
-    .wb-pill.wb-zoom { display: none; }
-  }
-
-  @container (max-width: 374px) {
-    .wb-selection {
-      flex-wrap: wrap;
-      max-width: 104px;
+  @container (min-width: 640px) {
+    @media (pointer: fine) {
+      .wb-hint__keys { display: flex; }
     }
+  }
+  @container (max-width: 639px) {
+    .wb-pill.wb-zoom { display: none; }
+    .wb-panel,
+    .wb-chat { --wb-docked: 7rem; }
+    .wb-panel { max-height: calc(var(--wb-stage-h, 70dvh) - var(--wb-bar) - var(--wb-docked) - 1rem); }
+
+    .wb-notice { flex-wrap: wrap; }
+    .wb-notice__text { flex-basis: 60%; }
+    .wb-notice .wb-notice__act { order: 1; flex: 1 1 100%; }
+
+    .wb-tools {
+      width: min(100%, 28rem);
+      justify-items: stretch;
+    }
+    .wb-tools .wb-btn { width: 100%; min-width: 0; }
+    .wb-row {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
+    }
+    .wb-dock {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+    }
+    .wb-ink {
+      grid-column: 7;
+      grid-row: 1 / 3;
+      height: 100%;
+      flex-direction: column;
+      gap: 0.75rem;
+      margin: 0;
+    }
+    .wb-ink::before { left: -1.5px; }
+    .wb-ink .wb-swatch { width: 24px; height: 24px; }
+    .wb-ink__sample { display: grid; width: 32px; }
+    .wb-ink__sample :global(.wb-sample) { width: 100%; height: auto; overflow: visible; }
+
+    .wb-panel {
+      left: 0;
+      width: auto;
+      max-width: none;
+      gap: 0.5rem;
+      padding: 0.5rem;
+    }
+    .wb-panel > .wb-field > .wb-legend {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .wb-panel :global(.more > summary) { margin-inline: -0.25rem 0; padding-left: 0.25rem; }
+  }
+  @container (max-width: 339px) {
+    .wb-dock-wrap { left: 3px; right: 3px; }
+    .wb-tools .wb-pill { gap: 0; padding: 2px; }
   }
 
   .wb-ready {
@@ -2775,10 +3088,10 @@
     top: 0.5rem;
     left: 50%;
     max-width: calc(100% - 1rem);
-    padding-left: 0.75rem !important;
+    padding-left: 0.75rem;
     white-space: nowrap;
     transform: translateX(-50%);
-    animation: wb-ready-in var(--duration-base, 180ms) var(--ease-out);
+    animation: wb-ready-in var(--duration-base) var(--ease-out);
     z-index: 2;
   }
   .wb-ready__text {
@@ -2793,11 +3106,11 @@
     .wb-ready { animation: none; }
   }
   @container (max-width: 1000px) {
-    .wb-ready { top: 4rem; }
+    .wb-ready { top: calc(var(--wb-bar) + 1rem); }
   }
   .wb-ready :global(button) { flex: none; }
   @container (max-width: 420px) {
-    .wb-ready { padding-left: 3px !important; }
+    .wb-ready { padding-left: 3px; }
     .wb-ready__text {
       position: absolute;
       width: 1px;
@@ -2806,7 +3119,7 @@
       clip-path: inset(50%);
     }
   }
-  @container (max-width: 560px) {
+  @container (max-width: 639px) {
     .wb-invite { width: 2.5rem; padding: 0; }
     .wb-invite__text {
       position: absolute;
@@ -2818,7 +3131,7 @@
     }
   }
   @media (pointer: coarse) {
-    @container (max-width: 560px) {
+    @container (max-width: 639px) {
       .wb-invite { width: 2.75rem; }
     }
   }
@@ -2827,10 +3140,25 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
-    padding: 0.25rem 0.5rem 0.25rem 0.85rem;
+    padding: 0.25rem 0.5rem;
     border-top: 1px solid var(--line-soft);
     font-size: 0.75rem;
+    line-height: 1rem;
     color: var(--muted);
+  }
+  .wb-footer .btn-sm { font-size: 0.75rem; }
+  .wb-footer__start {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+  .wb-state {
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    flex: none;
   }
 
   .wb-link-dot {
@@ -2863,27 +3191,43 @@
 
   .wb-room {
     min-width: 0;
+    gap: 0.375rem;
+    padding-inline: 0.375rem;
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-weight: 400;
+  }
+  .wb-room__name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--text);
   }
-  .wb-counter {
+  .wb-room :global(.morph) { color: var(--muted); }
+  .wb-room :global(.morph--done) { color: var(--accent); }
+  .wb-says { min-width: 0; }
+  .wb-says__short { display: none; }
+  .wb-says--lost { color: var(--warn); font-weight: 500; }
+  .wb-says--back { color: var(--accent-strong); font-weight: 500; }
+  .wb-fill {
     flex: none;
+    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
+  .wb-lock__text { display: grid; justify-items: start; }
+  .wb-lock__text > * { grid-area: 1 / 1; transition: opacity var(--duration-fast) var(--ease-out); }
+  .wb-lock__off { opacity: 0; }
+
+  @media (max-width: 639px) {
+    .wb-says__long { display: none; }
+    .wb-says__short { display: inline; }
+  }
   @media (max-width: 479px) {
+    .wb-room--away,
+    .wb-says__quiet { display: none; }
     .wb-lock { width: 2rem; padding: 0; }
-    .wb-lock__text {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
+    .wb-lock__text { display: none; }
   }
   @media (max-width: 479px) and (pointer: coarse) {
     .wb-lock { width: 2.75rem; }
@@ -2894,7 +3238,6 @@
     .wb-color::before,
     .wb-chat__swatch,
     .wb-avatar,
-    .wb-dot,
     .wb-link-dot {
       forced-color-adjust: none;
     }

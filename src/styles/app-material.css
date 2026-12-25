@@ -1695,6 +1695,17 @@
         border-radius: var(--md-shape-full);
         box-shadow: var(--md-elevation-3);
     }
+    .wb-bar.wb-pill {
+        position: absolute;
+    }
+    .wb-dock {
+        border-radius: var(--md-shape-xl);
+    }
+    .wb-pill > .glide-thumb {
+        border-radius: var(--app-shape-full);
+        border-color: transparent;
+        background: var(--md-sys-color-secondary-container);
+    }
     .wb-bar:has(.menu--open) {
         z-index: 40;
     }
@@ -1713,7 +1724,6 @@
         }
     }
     .wb-btn[aria-pressed="true"] {
-        background: var(--md-sys-color-secondary-container);
         color: var(--md-sys-color-on-secondary-container);
     }
     .wb-share-banner {

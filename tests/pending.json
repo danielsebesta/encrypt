@@ -17,7 +17,6 @@
   "font-weight src/components/tools/ChatReactions.svelte": 1,
   "font-weight src/components/tools/ChatRoom.svelte": 5,
   "font-weight src/components/tools/EmojiPicker.svelte": 1,
-  "font-weight src/components/tools/RoomGate.svelte": 3,
   "generic-error src/components/tools/ImageInSound.svelte": 1,
   "generic-error src/components/tools/PhotoCipher.svelte": 3,
   "generic-error src/components/tools/Steganography.svelte": 3,
@@ -34,7 +33,6 @@
   "plain-field src/components/app/MobileApp.svelte": 3,
   "plain-field src/components/tools/DecryptForm.svelte": 2,
   "plain-field src/components/tools/PhotoCipher.svelte": 1,
-  "plain-field src/components/tools/RoomGate.svelte": 2,
   "plain-field src/components/tools/Steganography.svelte": 1,
   "plain-field src/components/tools/board/BoardMenu.svelte": 2,
   "radius src/components/tools/CallPip.svelte": 1,
@@ -46,7 +44,6 @@
   "radius src/components/tools/ChatVoiceMessage.svelte": 2,
   "radius src/components/tools/ChatVoiceRecorder.svelte": 1,
   "radius src/components/tools/EmojiPicker.svelte": 7,
-  "radius src/components/tools/Whiteboard.svelte": 4,
   "radius src/components/tools/board/BoardPeople.svelte": 1,
   "reduced-motion src/components/tools/ChatRoom.svelte": 1,
   "reduced-motion src/lib/swipeReply.ts": 1,
@@ -57,6 +54,5 @@
   "spacing src/components/tools/ChatReactions.svelte": 2,
   "spacing src/components/tools/ChatRoom.svelte": 35,
   "spacing src/components/tools/ChatVoiceMessage.svelte": 3,
-  "spacing src/components/tools/Whiteboard.svelte": 1,
   "spacing src/components/tools/board/BoardPeople.svelte": 1
 }
