@@ -391,11 +391,15 @@
 {/if}
 
 {#if appMode}
-  <Sheet opened={callActive && callSettingsOpen} inert={!callSettingsOpen} onBackdropClick={() => { callSettingsOpen = false; }} class="app-sheet call-settings pb-safe" role="dialog" aria-modal="true" aria-label={t(dict, 'chat.callAudioAndDevices')} onkeydown={(e: KeyboardEvent) => ontrapfocus?.(e, e.currentTarget as HTMLElement)}>
+  <Sheet opened={callActive && callSettingsOpen} inert={!callSettingsOpen} onBackdropClick={() => { callSettingsOpen = false; }} class="app-sheet call-settings pb-safe" role="dialog" aria-modal="true" aria-labelledby="app-call-settings-title" onkeydown={(e: KeyboardEvent) => ontrapfocus?.(e, e.currentTarget as HTMLElement)}>
     <div class="app-sheet__handle"></div>
     {#if callActive}
       <div class="call__settings">
-        <p class="call__settings-title">{t(dict, 'chat.callAudioAndDevices')}</p>
+        <div class="app-sheet-bar">
+          <span class="app-sheet-bar__btn app-sheet-bar__btn--spacer" aria-hidden="true"></span>
+          <h3 id="app-call-settings-title" class="app-sheet-bar__title">{t(dict, 'chat.callAudioAndDevices')}</h3>
+          <button type="button" class="btn-ghost app-sheet-bar__btn" onclick={() => { callSettingsOpen = false; }} aria-label={t(dict, 'common.close')}><Icon name="x" size={20} /></button>
+        </div>
         {@render settings()}
       </div>
     {/if}

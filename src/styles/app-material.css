@@ -340,8 +340,14 @@
 :root[data-app-platform="material"] .app-scroll--scrolled .k-navbar.app-hub-bar {
     --app-bar: var(--md-sys-color-surface-container);
 }
-:root[data-app-platform="material"] .k-navbar :is(.app-hub-label, .app-room-title) {
+:root[data-app-platform="material"] .k-navbar .app-hub-label {
     font: var(--md-type-title-large);
+    letter-spacing: 0;
+}
+/* With a second line below it and a picture beside it, the name of a room is a step smaller, so more of it fits. */
+:root[data-app-platform="material"] .k-navbar .app-room-title {
+    font: var(--md-type-title-medium);
+    font-size: 1.125rem;
     letter-spacing: 0;
 }
 :root[data-app-platform="material"] .k-navbar.app-room-bar > div:first-child {
@@ -472,13 +478,14 @@
     inset-inline-start: 16px;
     color: var(--md-sys-color-on-surface);
 }
-:root[data-app-platform="material"] .k-searchbar .k-glass > span :is(svg, g, path),
-:root[data-app-platform="material"] .k-searchbar .k-glass > span > svg {
+:root[data-app-platform="material"] .k-searchbar .k-glass > span :is(svg, g, path) {
     width: 24px;
     height: 24px;
     opacity: 1;
-    transform: none;
-    scale: 1;
+}
+/* On its own: next to a size the build folds these two into a transform, and Konsta's own scale stays. */
+:root[data-app-platform="material"] .k-searchbar .k-glass > span > svg {
+    scale: none;
     rotate: none;
 }
 :root[data-app-platform="material"] .app-skel-hub__bar {
@@ -513,14 +520,8 @@
 :root[data-app-platform="material"] .app-skel--line,
 :root[data-app-platform="material"] .app-skel--sm,
 :root[data-app-platform="material"] .app-skel--meta,
-:root[data-app-platform="material"] .app-skel-chat__back,
 :root[data-app-platform="material"] .app-skel-chat__face {
     background: var(--md-sys-color-surface-container-highest);
-}
-:root[data-app-platform="material"] .app-skel-chat__bar {
-    min-height: 64px;
-    padding-inline: 0.5rem 1rem;
-    background: var(--md-sys-color-surface-container);
 }
 :root[data-app-platform="material"] .app-skel-chat__bubble {
     border-radius: var(--md-shape-lg-inc) var(--md-shape-lg-inc) var(--md-shape-lg-inc) var(--md-shape-xs);
@@ -770,7 +771,7 @@
     font: var(--md-type-label-large);
     letter-spacing: 0.1px;
 }
-:root[data-app-platform="material"] .app-pass > .app-room-face {
+:root[data-app-platform="material"] .app-pass:not(.app-pass--enter) > .app-room-face {
     margin-top: 8px;
 }
 :root[data-app-platform="material"] .app-sheet-cell > .field-error {
@@ -1950,16 +1951,37 @@
 :root[data-app-platform="material"] .app-upload-wrapper .share-card .check__hint {
     font: var(--md-type-body-medium);
 }
-:root[data-app-platform="material"] .app-upload-wrapper .share-card input[role="switch"],
-:root[data-app-platform="material"] .call__settings input[role="switch"] {
+/* The switch of the settings, for the places where Konsta does not draw it. */
+:root[data-app-platform="material"] .menu__switch {
+    width: 52px;
+    height: 32px;
+    border: 2px solid var(--app-label-2);
+    background: var(--md-sys-color-surface-container-highest);
+}
+:root[data-app-platform="material"] .menu__switch::before {
+    inset: 2px auto 2px 2px;
+    width: 24px;
+    scale: 0.6667;
+    background: var(--app-label-2);
+    transition: translate var(--duration-base) var(--ease-spring), scale var(--duration-base) var(--ease-spring);
+}
+:root[data-app-platform="material"] [aria-checked="true"] .menu__switch {
+    border-color: var(--app-tint);
+    background: var(--app-tint);
+}
+:root[data-app-platform="material"] [aria-checked="true"] .menu__switch::before {
+    translate: 20px 0;
+    scale: 1;
+    background: var(--app-on-tint);
+}
+:root[data-app-platform="material"] :is(.app-upload-wrapper, .call__settings) input[role="switch"] {
     width: 52px;
     height: 32px;
     border: 2px solid var(--app-label-2);
     border-radius: var(--md-shape-full);
     background: radial-gradient(circle at 14px 50%, var(--app-label-2) 0 8px, transparent 8.5px) 0 0 / auto var(--md-sys-color-surface-container-highest);
 }
-:root[data-app-platform="material"] .app-upload-wrapper .share-card input[role="switch"]:checked,
-:root[data-app-platform="material"] .call__settings input[role="switch"]:checked {
+:root[data-app-platform="material"] :is(.app-upload-wrapper, .call__settings) input[role="switch"]:checked {
     border-color: var(--app-tint);
     background: radial-gradient(circle at 14px 50%, var(--app-on-tint) 0 11.5px, transparent 12px) 20px 0 / auto var(--app-tint);
 }
@@ -1977,7 +1999,7 @@
     letter-spacing: 0;
 }
 :root[data-app-platform="material"] .room-gate--app .btn-secondary,
-:root[data-app-platform="material"] :is(.chat-center, .wb-center) .btn {
+:root[data-app-platform="material"] .room-gate--app .btn {
     min-height: 48px;
 }
 :root[data-app-platform="material"] .app-lock__title {

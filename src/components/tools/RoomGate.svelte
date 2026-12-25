@@ -143,10 +143,6 @@
 
 {#snippet chatSkeleton(caption: string)}
   <div class="app-skel-chat" role="status" aria-live="polite" aria-label={caption}>
-    <div class="app-skel-chat__bar" aria-hidden="true">
-      <span class="app-skel app-skel-chat__back"></span>
-      <span class="app-skel app-skel--title"></span>
-    </div>
     <div class="app-skel-chat__messages" aria-hidden="true">
       <div class="app-skel-chat__row">
         <span class="app-skel app-skel-chat__face"></span>
@@ -185,7 +181,7 @@
 {#if kind === 'chat' && appMode && passing && !typed && !held}
   {@render chatSkeleton(slow ? t(dict, `${texts}.door.slow`) : doingText)}
 {:else}
-  <div class="{kind === 'chat' ? 'chat-center' : 'wb-center'} room-gate" class:room-gate--app={appMode}>
+  <div class="room-gate" class:room-gate--app={appMode}>
     <section class="room-gate__card" aria-live="polite" bind:this={card}>
       <div class="room-gate__head">
         <span class="icon-tile room-gate__tile" class:icon-tile--accent={gate === 'entered'} aria-hidden="true">

@@ -22,8 +22,8 @@ test('the hub skeleton mirrors navbar and list rows; search and filter come only
   assert.match(materialCss, /\.app-skel-row[\s\S]*min-height:\s*72px/);
 });
 
-test('the chat opening skeleton mirrors the room bar and bubbles', () => {
-  assert.match(roomGate, /app-skel-chat__bar/);
+test('the chat opening skeleton draws bubbles under the real room bar, not a second bar', () => {
+  assert.doesNotMatch(roomGate, /app-skel-chat__bar/);
   assert.match(roomGate, /app-skel-chat__bubble/);
   assert.match(roomGate, /app-skel-chat__row--mine/);
   assert.match(chatRoom, /<RoomGate\b/);

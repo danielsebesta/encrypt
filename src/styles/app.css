@@ -15,6 +15,10 @@
     --app-shape-bubble: 18px;
     --app-shape-full: 9999px;
 }
+/* One edge for the title bar, the talk and the composer, on every phone. */
+:root[data-app-platform] {
+    --chat-pad: 1rem;
+}
 :root[data-app-platform="material"] {
     --app-type-headline: 1rem;
     --app-type-subhead: 0.875rem;
@@ -106,7 +110,7 @@
     --app-glass-rim: rgba(0, 0, 0, 0.12);
     --app-glass-shadow: none;
 
-    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, "Helvetica Neue", Helvetica, Arial, sans-serif;
     --font-mono: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", monospace;
 
     --color-ios-light-surface: #f2f2f7;
@@ -162,7 +166,7 @@
     --app-glass-rim: rgba(255, 255, 255, 0.15);
     --app-glass-shadow: none;
 
-    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, "Helvetica Neue", Helvetica, Arial, sans-serif;
     --font-mono: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", monospace;
 
     --color-ios-dark-surface: #1c1c1e;
@@ -699,13 +703,6 @@ html[data-app-platform] ::selection {
     gap: 0.375rem;
 }
 
-/* Konsta wraps what stands at the end of a row, so the switch is not a child of the row that carries its state. */
-.k-list-item [aria-checked="true"] .menu__switch {
-    background: var(--app-tint);
-}
-.k-list-item [aria-checked="true"] .menu__switch::before {
-    translate: 1rem 0;
-}
 .app-sheet-modes {
     display: grid;
 }
@@ -949,14 +946,6 @@ html[data-app-platform] ::selection {
     min-height: 0;
     background: var(--app-bg);
 }
-.app-skel-chat__bar {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    min-height: 3.5rem;
-    padding: env(safe-area-inset-top, 0px) 0.75rem 0;
-}
-.app-skel-chat__back { width: 2.5rem; height: 2.5rem; border-radius: 50%; flex: none; }
 .app-skel-chat__messages {
     flex: 1;
     display: flex;
@@ -1083,6 +1072,7 @@ html[data-app-platform] ::selection {
     background: var(--app-fill);
 }
 .app-dialog-error {
+    margin-top: 0.375rem;
     text-align: start;
 }
 .app-dialog-file {
@@ -1249,7 +1239,7 @@ html[data-app-platform] ::selection {
     gap: 0.375rem;
 }
 :root[data-app-platform="material"] .chat-input {
-    padding: 0.375rem 0.625rem calc(0.5rem + max(env(safe-area-inset-bottom, 0px), 1.75rem));
+    padding: 0.375rem 1rem calc(0.5rem + max(env(safe-area-inset-bottom, 0px), 1.75rem)) 0.5rem;
     border-top: none;
     gap: 0.375rem;
 }
@@ -1779,13 +1769,6 @@ html[data-app-platform] ::selection {
 .call__settings {
     padding: 0.25rem 1rem 1rem;
 }
-.call__settings-title {
-    margin: 0 0 1rem;
-    font-size: var(--app-type-headline);
-    font-weight: 600;
-    color: var(--app-label);
-    text-align: center;
-}
 
 :root[data-app-platform] .k-popover .k-list {
     margin-block: 0;
@@ -2286,6 +2269,20 @@ html[data-app-platform] ::selection {
 .app-sheet-body--list {
     gap: 0.5rem;
 }
+.app-upload-check__body {
+    margin: 0;
+    font-size: var(--app-type-subhead);
+    line-height: 1.25rem;
+    color: var(--app-label-2);
+}
+.app-upload-check > .field-error {
+    margin: 0;
+}
+.app-upload-check > .progress {
+    height: 4px;
+    margin-block: 0.25rem 0.5rem;
+    border-radius: var(--app-shape-full);
+}
 .app-pref-test {
     display: flex;
     justify-content: center;
@@ -2511,7 +2508,7 @@ html[data-app-platform] ::selection {
     line-height: 1.25;
     letter-spacing: -0.01em;
 }
-:root[data-app-platform] :is(.chat-center, .wb-center) .btn {
+.room-gate--app .btn {
     min-height: 50px;
     font-size: var(--app-type-headline);
 }
@@ -2546,6 +2543,19 @@ html[data-app-platform] ::selection {
 }
 .app-toast__close:active {
     background: color-mix(in srgb, var(--app-inverse-on-surface) 12%, transparent);
+}
+
+/* A row that opens has its arrow at the end, like every other row of the app. */
+.app-upload-wrapper .more--value > summary > .icon {
+    order: 1;
+}
+
+/* A sheet clips what hangs over its edge, but a field that takes the focus would still scroll it sideways. */
+.k-sheet.app-sheet {
+    overflow-x: clip;
+}
+.app-keys .key-card-setting {
+    grid-template-columns: minmax(0, 1fr);
 }
 
 .k-list-item div.relative:has(> div > div > .k-toggle) {

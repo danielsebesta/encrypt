@@ -691,6 +691,15 @@ html.dark {
         transition: border-color var(--duration-fast) var(--ease-out);
     }
 
+    .input:placeholder-shown {
+        text-overflow: ellipsis;
+    }
+
+    /* Edge puts an eye of its own beside ours. */
+    ::-ms-reveal {
+        display: none;
+    }
+
     @media (pointer: coarse) {
         .input {
             @apply min-h-11 py-[9px];
