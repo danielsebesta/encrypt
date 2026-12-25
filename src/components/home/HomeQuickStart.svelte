@@ -34,15 +34,18 @@
   >
     {#snippet panel(id)}
       {@const tab = tabs.find((x) => x.id === id)!}
-      <p class="hint">{t(dict, tab.text)}</p>
+      <p class="hint max-sm:min-h-10">{t(dict, tab.text)}</p>
       {#if id === 'send'}
         <ShareForm {locale} {dict} />
       {:else}
         {#await loaders[id]()}
           <div class="home-quickstart-pending" role="status" aria-busy="true" aria-label={t(dict, 'common.working')}>
-            <span class="home-quickstart-pending__line"></span>
-            <span class="home-quickstart-pending__box"></span>
-            <span class="home-quickstart-pending__line home-quickstart-pending__line--short"></span>
+            <span class="home-quickstart-pending__lines">
+              <span class="home-quickstart-pending__line home-quickstart-pending__line--first"></span>
+              <span class="home-quickstart-pending__line"></span>
+              <span class="home-quickstart-pending__line"></span>
+              <span class="home-quickstart-pending__line"></span>
+            </span>
             <span class="home-quickstart-pending__btn"></span>
           </div>
         {:then mod}

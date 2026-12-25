@@ -3970,26 +3970,49 @@ html.dark {
         image-rendering: pixelated;
     }
 
+    /* What stands above the main button is as tall on every tab, so switching never moves the button. */
     .home-hero__form {
+        --above-button: 12.75rem;
         @apply min-w-0 border-accent-line;
-        min-height: 26rem;
+        min-height: 29.75rem;
+    }
+
+    @media (max-width: 479px) {
+        .home-hero__form {
+            --above-button: 18rem;
+        }
+    }
+
+    @media (max-width: 359px) {
+        .home-hero__form {
+            --above-button: 19.75rem;
+        }
+    }
+
+    .home-hero__form :is(.composer, .sentence) {
+        min-height: var(--above-button);
+    }
+
+    .home-hero__form .sentence {
+        @apply content-start;
     }
 
     .home-quickstart-pending {
-        @apply grid content-start gap-4;
+        @apply grid content-start gap-5;
         min-height: 20rem;
     }
 
+    .home-quickstart-pending__lines {
+        @apply grid content-start gap-4;
+        min-height: var(--above-button);
+    }
+
     .home-quickstart-pending__line {
-        @apply h-4 max-w-md rounded-md bg-surface-2;
+        @apply h-6 max-w-80 rounded-md bg-surface-2;
     }
 
-    .home-quickstart-pending__line--short {
-        @apply max-w-48;
-    }
-
-    .home-quickstart-pending__box {
-        @apply min-h-36 w-full rounded-lg bg-surface-2;
+    .home-quickstart-pending__line--first {
+        @apply h-14 max-w-64;
     }
 
     .home-quickstart-pending__btn {
