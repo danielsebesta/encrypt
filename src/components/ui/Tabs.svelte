@@ -1,7 +1,8 @@
 <script lang="ts" generics="T extends string">
-  import { tick, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../../lib/iconManifest';
+  import { arrive } from '../../lib/motion';
 
   interface Item {
     id: T;
@@ -69,6 +70,16 @@
     event.preventDefault();
     select(items[next].id, true);
   }
+
+  /** What a tab holds comes in from the side the tab stands on. */
+  let last = untrack(() => value);
+  $effect(() => {
+    const next = value;
+    if (next === last) return;
+    const side = items.findIndex((item) => item.id === next) < items.findIndex((item) => item.id === last) ? -8 : 8;
+    last = next;
+    void tick().then(() => arrive(document.getElementById(panelId(next)), { x: side }));
+  });
 
   function place() {
     if (!list) return;

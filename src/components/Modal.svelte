@@ -8,10 +8,11 @@
 </script>
 
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { setContext, type Snippet } from 'svelte';
   import Icon from './Icon.svelte';
   import type { IconName } from '../lib/iconManifest';
   import { t } from '../lib/t';
+  import { MODAL_GUIDE, type ModalGuide } from './ui/modalGuide';
 
   interface Props {
     open?: boolean;
@@ -63,7 +64,9 @@
 
   const autoId = $props.id();
   const uid = $derived(id ?? `modal-${autoId}`);
-  const titleId = $derived(`${uid}-title`);
+  let guide = $state<{ step: string; titleId: string } | null>(null);
+  setContext<ModalGuide>(MODAL_GUIDE, { set: (next) => { guide = next; } });
+  const titleId = $derived(guide?.titleId ?? `${uid}-title`);
   const descId = $derived(`${uid}-desc`);
 
   let dialog = $state<HTMLDialogElement>();
@@ -77,6 +80,28 @@
   function portal(node: HTMLElement) {
     document.body.appendChild(node);
     return { destroy() { node.remove(); } };
+  }
+
+  /** Marks the panel while part of the body is hidden behind the title or the buttons. */
+  function edges(body: HTMLElement) {
+    const panel = body.parentElement!;
+    function mark() {
+      panel.toggleAttribute('data-over', body.scrollTop > 1);
+      panel.toggleAttribute('data-under', body.scrollHeight - body.clientHeight - body.scrollTop > 1);
+    }
+    const resized = new ResizeObserver(mark);
+    const watch = () => { for (const el of [body, ...body.children]) resized.observe(el); mark(); };
+    const changed = new MutationObserver(watch);
+    changed.observe(body, { childList: true });
+    body.addEventListener('scroll', mark, { passive: true });
+    watch();
+    return {
+      destroy() {
+        resized.disconnect();
+        changed.disconnect();
+        body.removeEventListener('scroll', mark);
+      },
+    };
   }
 
   function show() {
@@ -153,11 +178,15 @@
       <span class="modal__icon modal__icon--{tone}" aria-hidden="true"><Icon name={icon} size={20} /></span>
     {/if}
     <div class="modal__titles">
-      {#if eyebrow}<p class="modal__eyebrow">{eyebrow}</p>{/if}
-      <div class="modal__title-row">
-        <h2 id={titleId} class="modal__title">{title}</h2>
-        {#if badge}<span class="badge">{badge}</span>{/if}
-      </div>
+      {#if guide}
+        {#if guide.step}<p class="modal__step">{guide.step}</p>{/if}
+      {:else}
+        {#if eyebrow}<p class="modal__eyebrow">{eyebrow}</p>{/if}
+        <div class="modal__title-row">
+          <h2 id={titleId} class="modal__title">{title}</h2>
+          {#if badge}<span class="badge">{badge}</span>{/if}
+        </div>
+      {/if}
       {#if description}<p id={descId} class="modal__description">{description}</p>{/if}
     </div>
     {#if closeButton && dismissible}
@@ -167,7 +196,7 @@
     {/if}
   </header>
   {#if children}
-    <div class="modal__body">{@render children()}</div>
+    <div class="modal__body" use:edges>{@render children()}</div>
   {/if}
   {#if actions || footer}
     <footer class="modal__footer">
