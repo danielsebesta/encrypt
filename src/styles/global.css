@@ -4683,6 +4683,10 @@ html.dark {
         @apply m-0 mt-1 text-base text-muted;
     }
 
+    .install-now__here {
+        @apply mt-4;
+    }
+
     .install-now--qr {
         @apply grid-cols-[auto_minmax(0,1fr)] items-center gap-6;
     }

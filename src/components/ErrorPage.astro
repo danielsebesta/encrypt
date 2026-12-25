@@ -16,7 +16,7 @@ const dict = getTranslations(locale);
   <div class="page py-10 text-center md:py-10">
     <p class="error-code">{code}</p>
     <h1 class="page-title">{t(dict, `${code}.h1`)}</h1>
-    <p class="page-lead mx-auto">{t(dict, `${code}.text`)}</p>
+    <p class="page-lead mx-auto text-balance">{t(dict, `${code}.text`)}</p>
     <div class="error-actions">
       {code === '500' && <a href="" class="btn" data-reload>{t(dict, '500.ctaRetry')}</a>}
       <a href="/" class={code === '500' ? 'btn-secondary' : 'btn'}>{t(dict, `${code}.ctaPrimary`)}</a>

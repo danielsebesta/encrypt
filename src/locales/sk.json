@@ -1874,6 +1874,7 @@
   "install.guide.desktop.text": "Aplikácia je pre telefóny a tablety. Naskenuj kód a stránka sa otvorí tam.",
   "install.guide.ready": "Potom otvor Encrypt.click z novej ikony.",
   "install.guide.button": "Nainštalovať aplikáciu",
+  "install.guide.doneTitle": "Aplikácia je nainštalovaná",
   "install.guide.installedTitle": "Aplikáciu už používaš",
   "install.guide.installedText": "Encrypt.click je nainštalovaný a beží na tomto zariadení ako aplikácia.",
   "install.guide.openApp": "Otvoriť aplikáciu",

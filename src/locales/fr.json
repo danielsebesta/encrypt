@@ -1874,6 +1874,7 @@
   "install.guide.desktop.text": "L’application est faite pour les téléphones et les tablettes. Scannez le code pour y ouvrir cette page.",
   "install.guide.ready": "Ouvrez ensuite Encrypt.click depuis sa nouvelle icône.",
   "install.guide.button": "Installer l’application",
+  "install.guide.doneTitle": "L’application est installée",
   "install.guide.installedTitle": "Vous utilisez déjà l’application",
   "install.guide.installedText": "Encrypt.click est installé et fonctionne comme une application sur cet appareil.",
   "install.guide.openApp": "Ouvrir l’application",

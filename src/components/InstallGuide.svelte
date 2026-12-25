@@ -16,6 +16,8 @@
 
   let device = $state<Device | null>(null);
   let installed = $state(false);
+  /** Installed a moment ago from this browser tab, so the page itself does not run as the app. */
+  let justInstalled = $state(false);
   let canInstall = $state(false);
   let installing = $state(false);
   let pageUrl = $state('');
@@ -55,7 +57,7 @@
 
   async function settled() {
     if (installed) return;
-    installed = true;
+    installed = justInstalled = true;
     canInstall = false;
     await tick();
     pulse(panel);
@@ -124,7 +126,7 @@
   </section>
 {:else if installed}
   <section bind:this={panel} class="install-now panel" aria-labelledby="install-now-title">
-    {@render head('check', t(dict, 'install.guide.installedTitle'), t(dict, 'install.guide.installedText'))}
+    {@render head('check', t(dict, justInstalled ? 'install.guide.doneTitle' : 'install.guide.installedTitle'), t(dict, justInstalled ? 'install.guide.openFromIcon' : 'install.guide.installedText'))}
     <div class="actions">
       <a class="btn" href={appHref}>{t(dict, 'install.guide.openApp')}</a>
     </div>
@@ -135,6 +137,11 @@
     <div>
       <h2 id="install-now-title" class="section-title">{t(dict, 'install.guide.desktop.title')}</h2>
       <p class="install-now__text">{t(dict, 'install.guide.desktop.text')}</p>
+      {#if canInstall}
+        <div class="install-now__here">
+          <Button variant="secondary" icon="download" busy={installing} onclick={install}>{t(dict, 'install.guide.title')}</Button>
+        </div>
+      {/if}
     </div>
   </section>
 {:else}
