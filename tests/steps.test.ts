@@ -18,7 +18,7 @@ test('every step asks one short question in every language', () => {
 });
 
 test('no guide has more than three steps', () => {
-  for (const path of ['tools/TimeCapsule', 'tools/ChatCipher', 'tools/Steganography', 'tools/ChatCreate', 'tools/WhiteboardCreate']) {
+  for (const path of ['tools/TimeCapsule', 'tools/ChatCipher', 'tools/Steganography']) {
     const steps = read(`src/components/${path}.svelte`).match(/steps=\{\[([\s\S]*?)\]\}/)?.[1] ?? '';
     const count = steps.match(/\{ id: '/g)?.length ?? 0;
     assert.ok(count >= 2 && count <= 3, `${path}: ${count}`);

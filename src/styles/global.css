@@ -1603,8 +1603,258 @@ html.dark {
         @apply flex flex-wrap items-center gap-3;
     }
 
-    .quick-start {
-        @apply grid justify-items-center gap-2 text-center;
+    /* The start of a room, as a sentence. Every line keeps its height, so nothing a die rolls ever moves the button below. */
+    .sentence-box {
+        @apply grid gap-5;
+        container-type: inline-size;
+    }
+
+    .sentence {
+        @apply grid text-xl font-medium text-muted;
+        letter-spacing: -0.01em;
+    }
+
+    .sentence__line {
+        @apply relative flex min-h-10 items-center gap-2;
+    }
+
+    .sentence__line--name {
+        --avatar-size: 3.5rem;
+        @apply min-h-14;
+    }
+
+    .sentence__lead {
+        @apply shrink-0 text-muted;
+    }
+
+    .sentence__mark {
+        @apply relative inline-flex shrink-0 items-center;
+    }
+
+    .sentence__cursor {
+        @apply absolute -right-1 -bottom-1 inline-flex;
+        transition: color var(--duration-base) var(--ease-out);
+    }
+
+    .sentence__cursor .icon {
+        paint-order: stroke;
+        stroke: var(--surface);
+        stroke-width: 3px;
+    }
+
+    .sentence__lock {
+        @apply text-accent;
+    }
+
+    .sentence__value {
+        @apply min-h-10 justify-start py-0 text-left;
+        font: inherit;
+        letter-spacing: inherit;
+    }
+
+    .sentence__words,
+    .sentence__fact {
+        @apply min-w-0 text-muted;
+    }
+
+    .sentence__words {
+        overflow-wrap: anywhere;
+    }
+
+    .sentence__fact {
+        @apply text-text;
+    }
+
+    .sentence__value u {
+        @apply text-text no-underline;
+        padding-bottom: 1px;
+        border-bottom: 2px dotted var(--control-line);
+        transition: border-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out);
+    }
+
+    .sentence__value:is(:focus-visible, [aria-expanded="true"]) u {
+        border-bottom: 2px solid var(--accent);
+    }
+
+    .sentence__value:active u {
+        color: var(--accent-strong);
+        border-bottom: 2px solid var(--accent-strong);
+    }
+
+    /* The die names what it is about to change. */
+    @media (hover: hover) and (pointer: fine) {
+        .sentence__value:not(:disabled, [aria-disabled="true"]):hover {
+            text-decoration: none;
+        }
+
+        .sentence__value:hover u {
+            border-bottom: 2px solid var(--accent);
+        }
+
+        .sentence__line:has(.sentence__die:hover) .sentence__value u {
+            border-bottom-color: var(--accent);
+        }
+
+        .sentence__value:hover .sentence__chevron {
+            @apply text-accent;
+        }
+    }
+
+    .sentence__mono {
+        @apply font-mono text-lg;
+    }
+
+    .sentence__chevron {
+        @apply inline-block align-middle text-muted;
+        transition: color var(--tint-out) var(--ease-out), rotate var(--duration-spring) var(--ease-spring);
+    }
+
+    .sentence__value[aria-expanded="true"] .sentence__chevron {
+        rotate: 180deg;
+    }
+
+    .sentence__die {
+        @apply ml-auto shrink-0;
+    }
+
+    .sentence__die > span {
+        @apply inline-flex;
+        rotate: calc(var(--turns) * 90deg);
+        transition: rotate var(--duration-spring) var(--ease-spring);
+    }
+
+    .sentence__blank {
+        @apply h-6 w-40 rounded-md bg-surface-2;
+    }
+
+    .sentence__note {
+        @apply mt-2 text-sm font-normal;
+        letter-spacing: normal;
+    }
+
+    .sentence__start {
+        @apply grid justify-items-start gap-2;
+    }
+
+    /* The link is as tall as a button, its text is not: the card ends as far from the words as it begins. */
+    .sentence__start > .btn-link {
+        @apply -mb-2.5;
+    }
+
+    .sentence__panel {
+        @apply absolute inset-x-0 top-full mt-1 p-4 text-base font-normal text-text outline-none;
+        letter-spacing: normal;
+        z-index: var(--z-menu);
+    }
+
+    .sentence__line--name > .sentence__panel {
+        @apply mt-2;
+    }
+
+    .sentence__done {
+        @apply justify-self-end;
+    }
+
+    .sentence__own {
+        @apply flex items-center gap-3;
+    }
+
+    .sentence__dial {
+        @apply flex items-center gap-4;
+    }
+
+    .sentence__track {
+        @apply relative min-w-0 flex-1;
+    }
+
+    /* Under the stops of the thumb, which travels from half its width to half its width. */
+    .sentence__ticks {
+        @apply pointer-events-none absolute inset-x-2 bottom-2 flex justify-between;
+    }
+
+    .sentence__ticks > span {
+        @apply -mx-px size-0.5 rounded-full bg-control-line;
+    }
+
+    .sentence__time {
+        @apply shrink-0 text-right font-mono text-xl text-text;
+        min-width: 5.5rem;
+    }
+
+    @container (min-width: 31rem) {
+        .sentence {
+            @apply text-2xl;
+        }
+
+        .sentence__line {
+            @apply min-h-11;
+        }
+
+        .sentence__line--name {
+            @apply min-h-14;
+        }
+
+        .sentence__mono {
+            @apply text-xl;
+        }
+    }
+
+    /* No room for words and value side by side in every language, so each line is the words, the value under them, and a column of marks at the end. */
+    @container (max-width: 26rem) {
+        .sentence {
+            @apply gap-3 text-lg;
+        }
+
+        .sentence__line,
+        .sentence__line--name {
+            @apply grid min-h-12 items-center gap-x-1 gap-y-0;
+            --avatar-size: 2.25rem;
+            grid-template-columns: minmax(0, 1fr) auto 2.75rem;
+        }
+
+        .sentence__line > * {
+            grid-column: 1;
+        }
+
+        .sentence__line:not(:has(> :is(.sentence__mark, .sentence__die))) > * {
+            grid-column: 1 / -1;
+        }
+
+        .sentence__lead {
+            @apply text-sm font-normal;
+        }
+
+        .sentence__value {
+            @apply -my-2 min-h-0 justify-self-start py-2;
+        }
+
+        .sentence__mono {
+            @apply text-base;
+        }
+
+        .sentence__line > .sentence__mark {
+            grid-column: 2;
+            grid-row: 1 / span 2;
+        }
+
+        .sentence__line > .sentence__mark:has(.sentence__lock) {
+            grid-column: 3;
+            justify-self: end;
+        }
+
+        .sentence__line > .sentence__die {
+            grid-column: 3;
+            grid-row: 1 / span 2;
+            justify-self: end;
+        }
+
+        .sentence__note {
+            @apply mt-0;
+        }
+
+        .sentence__start {
+            @apply gap-1;
+        }
     }
 
     .composer {
@@ -1851,28 +2101,6 @@ html.dark {
 
     .share-sheet .modal__body {
         @apply pb-5;
-    }
-
-    .alias-picker {
-        @apply grid items-center gap-x-4;
-        grid-template-columns: auto minmax(0, 1fr);
-    }
-
-    .alias-picker__face {
-        @apply row-span-2 h-20 w-20 border border-line;
-        border-radius: 50%;
-    }
-
-    .alias-picker__name {
-        @apply m-0 self-end text-xl font-semibold text-text;
-    }
-
-    .alias-picker__actions {
-        @apply flex flex-wrap items-center gap-x-4 self-start;
-    }
-
-    .alias-picker__hint {
-        @apply col-span-2 mt-3;
     }
 
     .tabs {

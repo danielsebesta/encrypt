@@ -108,7 +108,6 @@ test('validation forms re-check live after the first submit instead of on the fi
   const checks: [string, RegExp][] = [
     ['src/components/tools/ShareForm.svelte', /\$: passwordError = attempted \?/],
     ['src/components/tools/ShareForm.svelte', /\$: unlockError = attempted \?/],
-    ['src/components/tools/ChatCreate.svelte', /\$: roomError = roomAttempted &&/],
     ['src/components/tools/ChatCreate.svelte', /\$: passwordError = passwordAttempted &&/],
     ['src/components/tools/WhiteboardCreate.svelte', /\$: passwordError = attempted &&/],
     ['src/components/tools/TimeCapsule.svelte', /\$: dateError = attempted \?/],

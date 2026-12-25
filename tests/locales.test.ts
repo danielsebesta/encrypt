@@ -115,7 +115,7 @@ const YOU = {
 };
 /** Here "you" is two people doing something together, or everybody in the room. */
 const SEVERAL = new Set([
-  'chat.about.8', 'chat.safetyNumberHint', 'whiteboard.safetyNumberHint', 'chat.pageSubtitle', 'landing.paths.whiteboard.text', 'whiteboard.meta.createDescription',
+  'chat.about.8', 'chat.start.stay', 'chat.safetyNumberHint', 'whiteboard.safetyNumberHint', 'chat.pageSubtitle', 'landing.paths.whiteboard.text', 'whiteboard.meta.createDescription',
   'whiteboard.pageSubtitle', 'security.recipients.p4', 'keys.me.cardHint', 'keys.about.3', 'keys.me.empty', 'home.features.chat.2',
 ]);
 

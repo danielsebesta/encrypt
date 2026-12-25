@@ -758,7 +758,7 @@ function createBoard(room: string, password: string) {
   const tab = session({});
   const storage = { ...tab, setItem: (k: string, v: string) => { tab.data.set(k, v); } };
   const scope = {
-    roomName: room, customRoomId: room, password, suggested: '', attempted: false, weakOk: true, setupStep: 0, setupOpen: false, sessionStorage: storage,
+    roomName: room, customRoomId: room, password, alias: null, nick: '', weakOk: true, sessionStorage: storage, saveAlias() {}, saveNickname() {},
     roomPasswordOk: () => true, acceptWeakBoard() {}, genRoomId: () => room, genPassphrase: () => password,
     handOffPassword: (kind: 'whiteboard', id: string, typed: string) => handOffPassword(kind, id, typed, storage), window: { location: { origin: 'https://x.test', href: '' } },
   };
