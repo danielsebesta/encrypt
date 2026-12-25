@@ -58,7 +58,7 @@ test('no gradients, glass, blur or pill radii in components and pages', () => {
 
 test('an unfocused chat is blurred, not just dimmed', () => {
   const rules = css.match(/\.chat-away[^{]*\{[^}]*\}/g)?.join('\n') ?? '';
-  for (const target of ['.chat-messages', '.chat-reply-bar', '.chat-schedule-item__text', '.chat-file-error,', '.chat-file-error--site', 'textarea', 'img', 'video']) assert.ok(rules.includes(target), target);
+  for (const target of ['.chat-messages', '.chat-reply-bar', '.chat-schedule-item__text', '.chat-file-error,', '.chat-file-error--site', '.chat-lightbox__name', 'textarea', 'img', 'video']) assert.ok(rules.includes(target), target);
   const text = rules.match(/[^{}]*\{\s*filter: blur\(10px\)/)?.[0] ?? '';
   for (const target of [
     '.chat-avatar', '.room-head__name', '.chat-me', '.chat-members', '.key-strip__text', '.chat-typing__row', '.chat-call-banner__meta', '.app-incoming__name', '.app-room-info__title',

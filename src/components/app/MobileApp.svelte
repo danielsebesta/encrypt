@@ -214,7 +214,14 @@
     return new Set(rooms.filter((room) => room.kind !== 'whiteboard' && loadNotifyPref(localStorage, room.roomId)).map((room) => room.roomId));
   });
   let actionsAnchor = $state<HTMLElement | null>(null);
-  let roomConn = $state<'connected' | 'connecting' | 'loading' | 'offline' | 'asking'>('connected');
+  type Conn = 'connected' | 'connecting' | 'loading' | 'offline' | 'asking';
+  // During a call the chat stays mounted behind a board, so each keeps a state of its own.
+  let chatConn = $state<Conn>('connected');
+  let boardConn = $state<Conn>('connected');
+  let chatReconnect = $state<(() => void) | null>(null);
+  let boardReconnect = $state<(() => void) | null>(null);
+  const roomConn = $derived(activeView === 'board' ? boardConn : chatConn);
+  const roomReconnect = $derived(activeView === 'board' ? boardReconnect : chatReconnect);
   let roomCall = $state<(() => void) | undefined>(undefined);
   let roomHangup = $state<(() => void) | undefined>(undefined);
   let callRoom = $state<{ id: string; label: string } | null>(null);
@@ -222,7 +229,6 @@
   let roomMenuOpen = $state(false);
   let roomInfo = $state<(() => void) | undefined>(undefined);
   let roomCallState = $state<{ ready: boolean; joining: boolean; active: boolean }>({ ready: false, joining: false, active: false });
-  let roomReconnect = $state<(() => void) | null>(null);
   let renameDialogOpen = $state(false);
   let renameValue = $state('');
   let renameInput = $state<HTMLInputElement | null>(null);
@@ -637,8 +643,7 @@
       roomCallState = { ready: false, joining: false, active: false };
     }
     if (!keepCall) {
-      roomConn = 'loading';
-      roomReconnect = null;
+      expectConn(kind);
       forgottenRooms.delete(`${kind}:${id}`);
     }
     activeRoomId = id;
@@ -691,8 +696,7 @@
       return;
     }
     boardReturnRoom = activeView === 'room' ? activeRoomId : null;
-    roomConn = 'loading';
-    roomReconnect = null;
+    expectConn('whiteboard');
     activeRoomId = roomId;
     forgottenRooms.delete(`whiteboard:${roomId}`);
     // The name of a saved board is shown only for a password known to be its own.
@@ -717,10 +721,7 @@
     activeView = 'hub';
     activeRoomId = '';
     activeRoomLabel = '';
-    if (!callRoom) {
-      roomConn = 'connected';
-      roomReconnect = null;
-    }
+    forgetConn();
     boardReturnRoom = null;
     window.history.replaceState({ view: 'hub', tab: activeTab }, '', withShots(`?tab=${activeTab}`));
     loadRooms();
@@ -1150,6 +1151,17 @@
 
   // The dialog keeps its words while it fades out, after the row has let go of its room.
   let removing = $state<RoomEntry | null>(null);
+  const DIALOG_FADE_MS = 600;
+  $effect(() => {
+    if (deleteDialogOpen || !removing) return;
+    const faded = setTimeout(() => { removing = null; }, DIALOG_FADE_MS);
+    return () => clearTimeout(faded);
+  });
+
+  function dropNames() {
+    removing = null;
+    renameValue = '';
+  }
 
   function openDelete() {
     if (!actionTarget) {
@@ -1516,10 +1528,12 @@
     dismissRemember();
   }
 
-  function dismissRemember() {
+  function dismissRemember(popGuard = true) {
     pendingSecrets.clear();
     rememberNeedsConfirm = false;
-    if (rememberOfferOpen) { rememberOfferOpen = false; consumeOverlayGuard(); }
+    if (!rememberOfferOpen) return;
+    rememberOfferOpen = false;
+    if (popGuard) consumeOverlayGuard();
   }
 
   let rememberToggleKey = $state(0);
@@ -1724,14 +1738,31 @@
     }
   });
 
+  function expectConn(kind: string) {
+    if (kind === 'whiteboard') {
+      boardConn = 'loading';
+      boardReconnect = null;
+    } else {
+      chatConn = 'loading';
+      chatReconnect = null;
+    }
+  }
+
+  function forgetConn() {
+    boardConn = 'connected';
+    boardReconnect = null;
+    if (callRoom) return;
+    chatConn = 'connected';
+    chatReconnect = null;
+  }
+
   function showHub() {
     activeView = 'hub';
     activeRoomId = '';
     activeRoomLabel = '';
     roomEnteredViaPush = false;
     boardReturnRoom = null;
-    roomConn = 'connected';
-    roomReconnect = null;
+    forgetConn();
   }
 
   function endActiveCall() {
@@ -1752,8 +1783,7 @@
     if (target.kind === 'whiteboard' && vaultSessionKey()) await handOffSavedBoard(target.roomId);
     if (locked) { deferredOpen = () => void reopenRoom(target); return; }
     if (wiping || activeView !== 'hub') return;
-    roomConn = 'loading';
-    roomReconnect = null;
+    expectConn(target.kind);
     showRoom(target);
   }
 
@@ -1775,8 +1805,9 @@
   }
 
   function dismissOverlays() {
-    newRoomSheetOpen = false;
-    joinRoomSheetOpen = false;
+    closeNewRoomSheet(false);
+    closeJoinRoomSheet(false);
+    if (rememberOfferOpen) dismissRemember(false);
     langSheetOpen = false;
     prefSheet = null;
     panicDialogOpen = false;
@@ -1785,6 +1816,7 @@
     vaultExportOpen = false;
     vaultExportPw = '';
     vaultExportAttempted = false;
+    vaultExportWeakOk = false;
     vaultImportOpen = false;
     vaultImportPw = '';
     vaultImportFile = null;
@@ -1815,9 +1847,8 @@
       rememberOfferOpen = false;
       rememberOfferDue = true;
     }
-    closeNewRoomSheet(false);
-    closeJoinRoomSheet(false);
     dismissOverlays();
+    dropNames();
     pendingClearBoard = null;
     if (overlayGuard) {
       overlayGuard = false;
@@ -1941,6 +1972,7 @@
 
   // Storage shared with other windows is left alone when only this one is behind on a wipe that has finished.
   function wipeLocalSecrets(shared = true) {
+    dropNames();
     reportedModes.clear();
     pendingSecrets.clear();
     rememberOfferDue = false;
@@ -2732,9 +2764,9 @@
             onForgotten={() => noteForgotten('whiteboard', activeRoomId)}
             onRoomSaved={() => noteSavedAgain('whiteboard', activeRoomId)}
             onExitApp={leaveRoom}
-            onConnStatus={(s) => (roomConn = s)}
+            onConnStatus={(s) => (boardConn = s)}
             onHaptic={triggerHaptic}
-            bind:requestReconnect={roomReconnect}
+            bind:requestReconnect={boardReconnect}
             bind:requestInvite={boardInvite}
             onOverlayChange={onChildOverlay}
             bind:closeOverlay={closeChildOverlay}
@@ -3063,8 +3095,8 @@
             onRoomSaved={() => noteSavedAgain('chat', mountedRoomId)}
             bind:appAway={roomAway}
             onNotice={showToast}
-            onConnStatus={(s) => (roomConn = s)}
-            bind:requestReconnect={roomReconnect}
+            onConnStatus={(s) => (chatConn = s)}
+            bind:requestReconnect={chatReconnect}
             bind:requestCall={roomCall}
             bind:requestHangup={roomHangup}
             bind:requestRoomMenu={roomMenu}
@@ -3437,7 +3469,7 @@
       {/snippet}
     </Dialog>
 
-    <Dialog class={dialogStack(t(dict, 'app.remember.later'), t(dict, 'app.remember.enable'))} opened={rememberOfferOpen} inert={!rememberOfferOpen} onBackdropClick={dismissRemember} data-app-overlay="remember" role="dialog" aria-modal="true" aria-labelledby="app-remember-title" aria-describedby="app-remember-body" tabindex="-1">
+    <Dialog class={dialogStack(t(dict, 'app.remember.later'), t(dict, 'app.remember.enable'))} opened={rememberOfferOpen} inert={!rememberOfferOpen} onBackdropClick={() => dismissRemember()} data-app-overlay="remember" role="dialog" aria-modal="true" aria-labelledby="app-remember-title" aria-describedby="app-remember-body" tabindex="-1">
       {#snippet title()}<span id="app-remember-title">{t(dict, 'app.remember.title')}</span>{/snippet}
       <span id="app-remember-body">{t(dict, rememberNeedsConfirm ? 'app.remember.confirmBody' : 'app.remember.body')}</span>
       {#snippet buttons()}

@@ -261,14 +261,14 @@
       ? 'offline'
       : needsPassword
         ? 'asking'
-        : connected
+        : connected && verified
           ? 'connected'
           : (cryptoKey && !verifying)
             ? 'connecting'
             : 'loading';
     if (st !== lastConnStatus) { lastConnStatus = st; onConnStatus?.(st); }
   }
-  $: if (connected !== undefined || netOffline !== undefined || cryptoKey || needsPassword || verifying) reportConn();
+  $: if (connected !== undefined || netOffline !== undefined || cryptoKey || needsPassword || verifying || verified) reportConn();
   requestReconnect = () => {
     try { ws?.reconnect(); } catch {}
   };

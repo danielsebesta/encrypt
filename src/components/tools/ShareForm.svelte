@@ -499,7 +499,7 @@
   }
 
   function unlockProblem(at: string, ms: number | null, mode: typeof deliveryMode, keep: Retention, pick: LaterPick): string {
-    if (!at) return pick === 'own' ? t(dict, 'tools.shareForm.options.unlockMissing') : '';
+    if (!at) return pick === 'own' && mode !== 'local' ? t(dict, 'tools.shareForm.options.unlockMissing') : '';
     if (mode === 'local') return t(dict, 'tools.shareForm.options.unlockLocal');
     if (ms === null || ms <= Date.now() + 5000) return t(dict, 'tools.shareForm.options.unlockPast');
     if (mode === 'upload' && !retentionForUnlock(keep, ms)) return t(dict, 'tools.shareForm.options.unlockTooFar');
@@ -539,6 +539,7 @@
 
   function sendWithoutLock() {
     unlockAt = '';
+    laterPick = 'now';
     void tick().then(handleEncrypt);
   }
 
@@ -1061,6 +1062,7 @@
     resultExpires = undefined;
     resultBurn = false;
     unlockAt = '';
+    laterPick = 'now';
     pendingLock = null;
     resultUnlock = undefined;
     resultFragment = '';

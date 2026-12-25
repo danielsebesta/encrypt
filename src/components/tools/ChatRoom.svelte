@@ -481,6 +481,7 @@
   requestRoomMenu = () => { headerMenuOpen = !headerMenuOpen; membersOpen = false; burnConfirmMsg = null; };
   requestRoomInfo = () => { if (membersOpen) membersOpen = false; else openPeople(); headerMenuOpen = false; };
   closeOverlay = () => {
+    if (burnConfirmMsg) { burnConfirmMsg = null; return true; }
     if (lightbox) { closeLightbox(); return true; }
     if (emojiTarget) { closeEmoji(); return true; }
     if (actionMenuFor) { actionMenuFor = null; return true; }
@@ -1161,7 +1162,7 @@
   let openOverlays: Record<string, boolean> = {};
   $: syncOverlays({ emoji: emojiTarget !== null, header: headerMenuOpen, composer: composerMenuOpen, action: actionMenuFor !== null, call: callSettingsOpen, members: membersOpen, invite: inviteOpen });
   $: if (!composerMenuOpen) scheduleMenuOpen = false;
-  $: if (appMode) onOverlayChange?.(Object.values(openOverlays).some(Boolean) || Boolean(lightbox) || Boolean(activeCallNotice && !callActive));
+  $: if (appMode) onOverlayChange?.(Object.values(openOverlays).some(Boolean) || Boolean(lightbox) || Boolean(burnConfirmMsg) || Boolean(activeCallNotice && !callActive));
   function syncOverlays(now: Record<string, boolean>) {
     const opened = Object.keys(now).filter((key) => now[key] && !openOverlays[key]);
     if (opened.length) {

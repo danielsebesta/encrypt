@@ -26,7 +26,7 @@ function block(name: string): string {
 
 const FUNCTIONS = [
   'tabForKind', 'normalizeRoomId', 'labelForRoom', 'withShots', 'markForgotten', 'withoutForgottenMark', 'leaveForgottenEntry', 'pushEntry', 'guardHasLeft', 'pushOverlayGuard', 'pushViewState', 'consumeOverlayGuard', 'endRowInteraction',
-  'closeNewRoomSheet', 'closeJoinRoomSheet', 'openNewRoom', 'boardSessionPassword', 'handOffSavedBoard', 'enterRoom', 'openSavedRoom',
+  'closeNewRoomSheet', 'closeJoinRoomSheet', 'dismissRemember', 'dropNames', 'expectConn', 'forgetConn', 'openNewRoom', 'boardSessionPassword', 'handOffSavedBoard', 'enterRoom', 'openSavedRoom',
   'savedRoomPassword', 'openBoardInvite', 'confirmDelete', 'handleCreateRoom', 'syncRoomMode',
   'persistRoom', 'noteRoomPassword', 'noteForgotten', 'noteSavedAgain', 'flushPendingSecrets', 'takeInvite', 'handleJoinRoom', 'saveLastView', 'showHub', 'endActiveCall', 'showRoom',
   'reopenRoom', 'openLinkedRoom', 'dismissOverlays', 'engageLock', 'tryUnlock', 'wipeLocalSecrets', 'handlePanic',
@@ -85,12 +85,12 @@ function app(overrides: Sandbox = {}) {
     deferredOpen: null, skipNextPop: false, shareKept: false,
     wiping: false, wipeEpoch: 0, wipeIssueOpen: false, wipeIssue: { data: false, push: false },
     activeView: 'hub', activeRoomId: '', activeRoomLabel: '', activeTab: 'chats', searchQuery: '', chatFilter: 'all',
-    boardReturnRoom: null, roomEnteredViaPush: false, roomConn: 'connected', roomReconnect: null,
+    boardReturnRoom: null, roomEnteredViaPush: false, chatConn: 'connected', chatReconnect: null, boardConn: 'connected', boardReconnect: null,
     callRoom: null, roomCallState: { ready: false, joining: false, active: false }, roomHangup: log('hangup'),
     scroller: null, tabScroll: {}, overlayGuard: false, guardLeaving: false, entryAfterBack: null, shotsMode: false, rooms: [],
     openOverlays: {}, childOverlay: false, childGuardTimer: undefined, closeChildOverlay: () => false,
     newRoomSheetOpen: false, joinRoomSheetOpen: false, actionsRoom: null, actionTarget: null, lastRowFocus: null,
-    rememberOfferOpen: false, rememberOfferDue: false, rememberPasswords: true, pendingClearBoard: null,
+    removing: null, renameValue: '', rememberNeedsConfirm: false, vaultExportWeakOk: false, rememberOfferOpen: false, rememberOfferDue: false, rememberPasswords: true, pendingClearBoard: null,
     newRoomName: '', newRoomPassword: '', newRoomKind: 'chat', newRoomMode: 'live', newRoomAttempted: false, newRoomWeakOk: false, retentionSeconds: 3600,
     defaultRoomMode: 'live', creatingRoom: false, joiningRoom: false, joinRoomId: '', joinRoomPassword: '', joinAttempted: false, joinInvite: null, joinElsewhere: false, joinCard: null, platform: 'material', readInvite, pulse: () => {},
     reportedModes: new Map(), pendingSecrets: new Map(), savedSecretIds: new Set(),
@@ -455,6 +455,36 @@ test('a link password stays out of a saved room that only shares the name', asyn
   await settle();
   await fresh.s.openSavedRoom(saved);
   assert.equal(fresh.session.getItem('chat-pw:team'), 'of-the-link', 'a room saved from the link keeps its password');
+});
+
+test('Back empties every sheet it closes, and neither a lock nor a wipe leaves the name of a room behind', () => {
+  const { s } = app();
+  const secrets = () => Object.assign(s, {
+    joinRoomSheetOpen: true, joinRoomPassword: 'typed', joinInvite: { kind: 'chat', roomId: 'a', password: 'of the link' }, newRoomPassword: 'typed too', vaultExportPw: 'third',
+    removing: { label: 'secret club' }, renameValue: 'secret club',
+  });
+  secrets();
+  s.handlePopState({ state: { view: 'hub', tab: 'chats' } });
+  assert.deepEqual([s.joinRoomSheetOpen, s.joinRoomPassword, s.joinInvite, s.newRoomPassword, s.vaultExportPw], [false, '', null, '', '']);
+  secrets();
+  s.engageLock();
+  assert.deepEqual([s.removing, s.renameValue], [null, '']);
+  secrets();
+  s.wipeLocalSecrets(false);
+  assert.deepEqual([s.removing, s.renameValue], [null, '']);
+});
+
+test('a chat behind a board and the board keep their own connection state', async () => {
+  const { s } = app({ activeView: 'room', activeRoomId: 'talk', callRoom: { id: 'talk' }, chatConn: 'connected' });
+  await s.openBoardInvite('board-1', STRONG);
+  assert.deepEqual([s.chatConn, s.boardConn], ['connected', 'loading']);
+  s.showHub();
+  assert.deepEqual([s.chatConn, s.boardConn], ['connected', 'connected']);
+  s.chatConn = 'connecting';
+  s.showHub();
+  assert.equal(s.chatConn, 'connecting', 'the chat of a running call reports only changes');
+  const source = readFileSync(new URL('../src/components/tools/Whiteboard.svelte', import.meta.url), 'utf8');
+  assert.match(source, /: connected && verified\s+\? 'connected'/, 'an open socket is not an open board');
 });
 
 test('a room behind the password of a link never appears under the label of the saved room of that name', async () => {
