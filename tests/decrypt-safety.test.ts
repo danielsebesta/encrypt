@@ -566,7 +566,10 @@ test('a message carried in its link reaches the shortener only after a click', a
 
   const share = source('ShareForm');
   assert.match(share.slice(share.indexOf('async function encryptInline'), share.indexOf('async function prepareUpload')), /resultHasTemporaryUpload = false;/);
-  assert.match(share, /\{#if shortenableUrl && !shortUrl && \(shortenFailed \|\| !resultHasTemporaryUpload\)\}/);
+  assert.match(source('../share/ShareResult'), /\{#if shorten\.available && !urls\.short && \(shorten\.failed \|\| !facts\.stored\)\}/);
+  assert.match(share, /stored: resultHasTemporaryUpload,/);
+  assert.match(share, /shorten=\{\{ available: !!shortenableUrl, busy: shortening, failed: shortenFailed \}\}\s*onshorten=\{shortenLink\}/);
+  assert.match(share, /urls=\{\{ one: shareUrlOne, plain: plainUrl, short: shortUrl, full: fullUrl \}\}/);
 });
 
 test('a short link that arrives late never lands on a newer share', async () => {
@@ -637,8 +640,9 @@ test('sending the password separately takes it out of every link on the result',
     const oneLink = ${derive('oneLink')}; return ${derive('fullUrl')};`);
   assert.match(full(withShareKey, false), /[#&]k=/);
   assert.equal(full(withShareKey, true), 'https://x.example/u/#abc');
-  assert.match(share.slice(share.indexOf('<HandOff'), share.indexOf('/>', share.indexOf('<HandOff'))), /bind:separate=\{sendSeparately\}/);
   const tag = (text: string, name: string) => text.slice(text.indexOf(`<${name}`), text.indexOf('/>', text.indexOf(`<${name}`)));
+  assert.match(tag(share, 'ShareResult'), /bind:separate=\{sendSeparately\}/);
+  assert.match(tag(source('../share/ShareResult'), 'HandOff'), /bind:separate\s/);
   assert.match(tag(share, 'ShareSettings'), /bind:separate=\{sendSeparately\}/);
   assert.match(source('../share/ShareSettings'), /<input type="checkbox" bind:checked=\{separate\} \/>/);
 });

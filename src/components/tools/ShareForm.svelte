@@ -1,6 +1,5 @@
 <script lang="ts">
   import FormActions from '../ui/FormActions.svelte';
-  import Disclosure from '../ui/Disclosure.svelte';
   import { QR_COLORS } from '../../lib/qrColors';
   import Icon from '../Icon.svelte';
   import { generatePassphrase } from "../../lib/passphrase";
@@ -19,7 +18,6 @@
     transferRatio,
     type TransferSnapshot,
   } from '../../lib/transferProgress';
-  import CopyButton from '../CopyButton.svelte';
   import ProgressPulse from '../ProgressPulse.svelte';
   import { t } from '../../lib/t';
   import { checkRoomPassword } from '../../lib/chatRoomSettings';
@@ -28,9 +26,8 @@
   import { tick } from 'svelte';
   import { takeSharedContent } from '../../lib/shareTarget';
   import ShareSettings from '../share/ShareSettings.svelte';
-  import ShareLinkFacts from '../share/ShareLinkFacts.svelte';
+  import ShareResult from '../share/ShareResult.svelte';
   import { DEFAULT_RETENTION, retentionForUnlock, type Retention } from '../../lib/retention';
-  import HandOff from '../share/HandOff.svelte';
   import Modal from '../Modal.svelte';
   import { formatShareFragment, withShareKey } from '../../lib/shareLink';
   import { encodeShareDrop, shareDropFilename } from '../../lib/shareDrop';
@@ -1112,51 +1109,20 @@
 {/snippet}
 
 {#snippet ready()}
-  <div class="stack">
-    <HandOff
-      {dict}
-      {appMode}
-      {sealFrom}
-      id="share-result-link"
-      one={shareUrlOne}
-      plain={plainUrl}
-      password={resultRecipients.length ? '' : resultPass}
-      bind:separate={sendSeparately}
-      copyLabel={t(dict, 'tools.shareForm.result.copyLink')}
-      note={resultRecipients.length ? `${t(dict, 'tools.shareForm.settled.contacts').replace('{names}', resultRecipients.join(', '))} ${t(dict, 'tools.shareForm.result.recipientsNote')}` : ''}
-    />
-    <ShareLinkFacts {dict} {locale} expires={resultExpires} burn={resultBurn} unlock={resultUnlock} />
-    {#if deadMan && resultUnlock}
-      <p class="status status--warn">{t(dict, 'tools.shareForm.options.deadManResult').replace('{time}', new Date(resultUnlock).toLocaleString(locale))}</p>
-    {/if}
-      <Disclosure title={t(dict, 'tools.shareForm.result.moreTitle')}>
-        {#if shortUrl}
-          <div class="field">
-            <div class="output-head">
-              <label class="label" for="share-result-full">{t(dict, 'tools.shareForm.fullLink')}</label>
-              <CopyButton text={fullUrl} label={t(dict, 'common.copy')} copiedLabel={t(dict, 'common.copied')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
-            </div>
-            <input id="share-result-full" class="input input--mono" type="text" readonly value={fullUrl} />
-            {#if !resultHasTemporaryUpload}<p class="hint">{t(dict, 'tools.shareForm.shortenStoresHint')}</p>{/if}
-          </div>
-        {/if}
-        {#if resultHasTemporaryUpload}
-          <p class="hint">{t(dict, 'tools.shareForm.result.storageNote')}</p>
-        {/if}
-        {#if dropUrl}
-          <div class="field">
-            <a href={dropUrl} download={dropName} class="btn-secondary justify-self-start" aria-describedby="share-drop-hint"><Icon name="download" />{t(dict, 'tools.shareForm.offlineDropDownload')}</a>
-            <p id="share-drop-hint" class="hint">{t(dict, 'tools.shareForm.offlineDropHint')}</p>
-          </div>
-        {/if}
-        {#if shortenableUrl && !shortUrl && (shortenFailed || !resultHasTemporaryUpload)}
-          <div class="field">
-            <button type="button" class="btn-secondary justify-self-start" aria-busy={shortening} aria-describedby="share-shorten-status" on:click={shortenLink}>{t(dict, 'tools.shareForm.shortenLink')}</button>
-            <p id="share-shorten-status" class="hint" role="status">{shortening ? '' : t(dict, shortenFailed ? 'tools.shareForm.shortenFailed' : 'tools.shareForm.shortenStoresHint')}</p>
-          </div>
-        {/if}
-      </Disclosure>
-  </div>
+  <ShareResult
+    {dict}
+    {locale}
+    {appMode}
+    urls={{ one: shareUrlOne, plain: plainUrl, short: shortUrl, full: fullUrl }}
+    password={resultPass}
+    recipients={resultRecipients}
+    bind:separate={sendSeparately}
+    {sealFrom}
+    facts={{ expires: resultExpires, burn: resultBurn, unlock: resultUnlock, stored: resultHasTemporaryUpload, deadMan }}
+    drop={{ url: dropUrl, name: dropName }}
+    shorten={{ available: !!shortenableUrl, busy: shortening, failed: shortenFailed }}
+    onshorten={shortenLink}
+  />
 {/snippet}
 
 {#if !appMode}
