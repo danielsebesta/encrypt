@@ -163,14 +163,17 @@
 
 {#snippet face()}<span class="avatar sentence__face" use:hop={ready ? aliasKey(alias) : ''} style={ready ? `background: ${aliasGradient(alias, nick || randomName)}` : undefined} aria-hidden="true"></span>{/snippet}
 
+{#snippet choice(id: Question, words: string)}{#if words}<u>{#if open === id}{#key words}<span class="swap-in">{words}</span>{/key}{:else}{words}{/if}</u>{/if}{/snippet}
+
 {#snippet value(id: Question, words: string, stop: string)}
+  {@const last = words.lastIndexOf(' ') + 1}
   <button type="button" id="{uid}-{id}" class="btn-link sentence__value" aria-haspopup="dialog" aria-expanded={open === id} aria-controls={open === id && !phone.current ? `${uid}-panel` : undefined} onclick={() => { if (open === id) close(true); else open = id; }}>
     {#if id === 'name'}
       <span class="sr-only">{t(dict, 'chat.yourName')}: </span><span class="sentence__words"><u>{#if nick}{nick}{:else}<Reel text={randomName} onmount />{/if}</u>{stop}</span>
     {:else if id === 'room'}
       <span class="sr-only">{roomLabel}: </span><span class="sentence__words"><u class="sentence__mono">{#if room !== suggestedRoom}{room}{:else}<Reel text={room} onmount />{/if}</u>{stop}</span>
     {:else}
-      <span class="sentence__words"><u>{#if open === id}{#key words}<span class="swap-in">{words}</span>{/key}{:else}{words}{/if}</u>{stop}{'\u00a0'}<Icon name="chevron-down" class="sentence__chevron" /></span>
+      <span class="sentence__words">{@render choice(id, words.slice(0, last))}<span class="whitespace-nowrap">{@render choice(id, words.slice(last))}{stop}{'\u00a0'}<Icon name="chevron-down" class="sentence__chevron" /></span></span>
     {/if}
   </button>
 {/snippet}
