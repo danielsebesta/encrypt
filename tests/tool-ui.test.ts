@@ -8,12 +8,12 @@ const read = (name: string) => readFileSync(join(root, 'src/components/tools', n
 
 const SHARE_AND_TOOLS = [
   'ShareForm.svelte', 'DecryptForm.svelte', 'ChatCipher.svelte', 'CoverStream.svelte', 'PhotoCipher.svelte',
-  'ImageInSound.svelte', 'Steganography.svelte', 'TimeCapsule.svelte', 'PasskeyExplain.svelte',
+  'ImageInSound.svelte', 'Steganography.svelte', 'PictureGuide.svelte', 'PictureCompare.svelte', 'PicturePick.svelte', 'TimeCapsule.svelte', 'PasskeyExplain.svelte',
   '../share/ShareSettings.svelte', '../share/ShareResult.svelte', '../share/OpenedShare.svelte',
 ];
 
 test('every file dropzone of the image and audio tools accepts dropped files', () => {
-  for (const name of ['PhotoCipher.svelte', 'Steganography.svelte', 'ImageInSound.svelte']) {
+  for (const name of ['PicturePick.svelte', 'ImageInSound.svelte']) {
     const text = read(name);
     const zones = text.match(/<div class="dropzone[^"]*"/g) ?? [];
     assert.ok(zones.length > 0, `${name} has no dropzone`);

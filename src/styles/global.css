@@ -1627,13 +1627,6 @@ html.dark {
         @apply text-lg font-semibold text-text;
     }
 
-    /* Lines up with the control beside it, which has a label above. */
-    @media (min-width: 768px) {
-        .tool-side {
-            padding-top: 1.5625rem;
-        }
-    }
-
     .stack {
         @apply grid grid-cols-[minmax(0,1fr)] gap-5;
     }
@@ -2299,8 +2292,129 @@ html.dark {
         @apply grid content-start gap-4;
     }
 
+    .wizard__recap-text {
+        @apply grid min-w-0 flex-1;
+    }
+
     .wizard__picture {
-        @apply max-h-72 w-full rounded-lg border border-line object-contain;
+        @apply grid touch-pan-y justify-items-center overflow-hidden rounded-lg border border-line bg-field select-none;
+        -webkit-touch-callout: none;
+    }
+
+    /* Exactly as large as the picture in it, so what lies on top fits it to the pixel. */
+    .wizard__picture-stack {
+        @apply relative;
+        width: min(100%, 24rem * var(--ratio));
+        aspect-ratio: var(--ratio);
+    }
+
+    .wizard__picture-stack > :is(img, .wizard__picture-other) {
+        @apply absolute inset-0 size-full;
+    }
+
+    .wizard__picture-stack > .wizard__picture-other {
+        @apply bg-field opacity-0;
+        transition: opacity var(--duration-fast) var(--ease-out);
+    }
+
+    .wizard__picture-stack > .wizard__picture-other--shown {
+        opacity: 1;
+    }
+
+    .wizard__picture-note {
+        @apply -mt-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-2;
+    }
+
+    /* Both sentences keep their place, so holding the picture moves nothing. */
+    .wizard__picture-note > .hint {
+        @apply grid;
+        flex: 1 1 14rem;
+    }
+
+    .wizard__picture-note > .hint > span {
+        grid-area: 1 / 1;
+    }
+
+    .wizard__picture-hold {
+        visibility: hidden;
+    }
+
+    .wizard__picture-facts {
+        @apply flex min-w-0 items-center gap-3 text-sm font-medium text-text;
+    }
+
+    /* How much of the picture the message takes: the same track as the strength of a password, in one piece. */
+    .capacity {
+        @apply mt-0.5 flex items-center gap-3 text-muted;
+    }
+
+    .capacity__track {
+        @apply h-1 min-w-0 flex-1 overflow-hidden bg-line;
+        border-radius: var(--radius-xs);
+    }
+
+    .capacity__fill {
+        @apply block h-full bg-accent;
+        transform: scaleX(var(--fill));
+        transform-origin: left;
+        transition: transform var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+    }
+
+    .capacity__count {
+        @apply font-mono text-xs whitespace-nowrap tabular-nums;
+    }
+
+    .capacity--tight {
+        @apply text-warn;
+    }
+
+    .capacity--tight .capacity__fill {
+        @apply bg-warn;
+    }
+
+    .capacity--over {
+        @apply text-danger;
+    }
+
+    .capacity--over .capacity__fill {
+        @apply bg-danger;
+    }
+
+    .thumbs {
+        --thumb: 3.5rem;
+        @apply relative z-1 m-0 flex list-none flex-wrap gap-2 p-0;
+    }
+
+    .thumbs--small {
+        --thumb: 2.5rem;
+        @apply shrink-0 flex-nowrap gap-1.5;
+    }
+
+    .dropzone > .thumbs {
+        @apply justify-center;
+    }
+
+    .thumbs .thumbs__item {
+        @apply relative block min-h-0 min-w-0 overflow-hidden rounded-md border border-line bg-field p-0;
+        width: var(--thumb);
+        height: var(--thumb);
+    }
+
+    .thumbs__item > .thumbs__image {
+        @apply block size-full max-w-none object-cover;
+    }
+
+    .thumbs__mark {
+        @apply absolute top-0.5 right-0.5 grid size-5 place-items-center rounded-xs bg-surface text-text;
+    }
+
+    .thumbs__mark--done {
+        @apply bg-accent text-on-accent;
+        animation: swap-in var(--duration-base) var(--ease-out);
+    }
+
+    .thumbs .thumbs__rest {
+        @apply grid place-items-center font-mono text-sm text-muted;
     }
 
     /* Up to four choices share one row at every width, so none is left alone on a second one. */

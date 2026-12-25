@@ -55,7 +55,7 @@ test('a password checklist names each rule state in its text, without a live reg
 test('rules a form does not enforce are marked recommended, enforced ones are not', () => {
   const share = read('src/components/tools/ShareForm.svelte') + read('src/components/share/ShareSettings.svelte');
   assert.doesNotMatch(share, /recommended: true/, 'the share form refuses weak passwords, so every rule is required');
-  for (const path of ['ChatCipher', 'PhotoCipher', 'Steganography', 'TimeCapsule'].map((n) => `src/components/tools/${n}.svelte`)) {
+  for (const path of ['ChatCipher', 'PictureGuide', 'TimeCapsule'].map((n) => `src/components/tools/${n}.svelte`)) {
     const text = read(path);
     assert.match(text, /passwordLongEnough\(/, `${path} enforces the length rule`);
     assert.match(text, /common\.passwordRuleLength'\) \}/, `${path}: the length rule is required`);

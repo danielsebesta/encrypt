@@ -169,7 +169,7 @@ test('the page keeps a few marks of what it generated, never the passwords', () 
 
 test('every generator marks what it makes', () => {
   for (const file of ['src/lib/passphrase.ts', 'src/lib/roomPassphrase.ts']) assert.match(read(file), /return markMade\(/, file);
-  for (const file of ['ChatCipher', 'ChatCreate', 'PhotoCipher', 'Steganography', 'TimeCapsule', 'WhiteboardCreate'].map((name) => `src/components/tools/${name}.svelte`)) {
+  for (const file of ['ChatCipher', 'ChatCreate', 'PictureGuide', 'TimeCapsule', 'WhiteboardCreate'].map((name) => `src/components/tools/${name}.svelte`)) {
     const text = read(file);
     for (const [, name] of text.matchAll(/<PassphraseField\b[^\n]*?\bgenerate=\{(\w+)\}/g)) {
       const own = text.match(new RegExp(`function ${name}\\([^)]*\\)[^{]*\\{[\\s\\S]*?\\n  \\}`))?.[0];

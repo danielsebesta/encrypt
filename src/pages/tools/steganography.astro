@@ -2,11 +2,11 @@
 import Layout from '../../layouts/Layout.astro';
 import SteganographyView from '../../components/tools/Steganography.svelte';
 import ToolAbout from '../../components/tools/ToolAbout.astro';
-import { getTranslations, t, toolClientDict, type Locale } from '../../lib/i18n';
+import { getTranslations, pickDict, t, type Locale } from '../../lib/i18n';
 
 const locale = (Astro.currentLocale ?? 'en') as Locale;
 const dict = getTranslations(locale);
-const clientDict = toolClientDict(dict, 'tools.steganography');
+const clientDict = pickDict(dict, ['tools.steganography', 'tools.picture', 'common']);
 ---
 
 <Layout
@@ -21,7 +21,7 @@ const clientDict = toolClientDict(dict, 'tools.steganography');
       <ToolAbout dict={dict} prefix="tools.steganography" />
     </header>
     <div class="panel">
-      <SteganographyView client:idle dict={clientDict} />
+      <SteganographyView client:idle dict={clientDict} otherHref="/tools/photo-cipher" />
     </div>
   </div>
 </Layout>
