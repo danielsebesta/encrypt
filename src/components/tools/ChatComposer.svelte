@@ -7,7 +7,6 @@
   import { arrive } from '../../lib/motion';
   import Icon from '../Icon.svelte';
   import ChatVoiceRecorder from './ChatVoiceRecorder.svelte';
-  import MenuSwitch from './chat/MenuSwitch.svelte';
   import LockIcon from '../ui/LockIcon.svelte';
   import MorphIcon from '../ui/MorphIcon.svelte';
   import { menu } from '../ui/menu';
@@ -258,7 +257,7 @@
         <button type="button" class="menu__item" role="menuitemcheckbox" aria-checked={onceEnabled} title={t(dict, 'chat.onceHint')} onclick={() => { onceEnabled = !onceEnabled; }}>
           <LockIcon locked={onceEnabled} />
           <span class="chat-attach-text">{t(dict, 'chat.once')}</span>
-          <MenuSwitch on={onceEnabled} />
+          <span class="menu__switch" aria-hidden="true"></span>
         </button>
         <button
           type="button"
@@ -305,7 +304,7 @@
               {#snippet media()}
                 <span class="attach-badge attach-badge--once"><LockIcon locked={onceEnabled} size={20} /></span>
               {/snippet}
-              {#snippet after()}<MenuSwitch on={onceEnabled} />{/snippet}
+              {#snippet after()}<span class="menu__switch" aria-hidden="true"></span>{/snippet}
             </ListItem>
             <ListItem link chevronMaterial={false} chevron={hasText} class={hasText ? '' : 'chat-attach-off'} linkComponent="button" linkProps={{ type: 'button', disabled: !hasText }} title={t(dict, 'chat.schedule')} subtitle={hasText ? undefined : t(dict, 'chat.scheduleEmpty')} onClick={openSchedule}>
               {#snippet media()}

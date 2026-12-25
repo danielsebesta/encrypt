@@ -830,6 +830,7 @@
   "chat.jumpLatest": "Prejsť na najnovšie správy",
   "chat.fileTooLarge": "{name} má {size}. Limit je {max}.",
   "chat.fileUploadFailed": "Súbor sa nepodarilo nahrať. Skús to neskôr.",
+  "chat.fileDownloadFailed": "Súbor sa nepodarilo stiahnuť. Skontroluj pripojenie a skús to znova.",
   "chat.callStart": "Spustiť hovor",
   "chat.callStartScreen": "Zdieľať obrazovku",
   "chat.callStopScreen": "Ukončiť zdieľanie obrazovky",

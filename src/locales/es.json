@@ -830,6 +830,7 @@
   "chat.jumpLatest": "Ir a los mensajes más recientes",
   "chat.fileTooLarge": "{name} ocupa {size}. El límite es {max}.",
   "chat.fileUploadFailed": "No se pudo subir el archivo. Inténtalo más tarde.",
+  "chat.fileDownloadFailed": "No se pudo descargar el archivo. Revisa la conexión e inténtalo de nuevo.",
   "chat.callStart": "Iniciar llamada",
   "chat.callStartScreen": "Compartir pantalla",
   "chat.callStopScreen": "Dejar de compartir pantalla",

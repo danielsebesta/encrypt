@@ -4728,14 +4728,14 @@
 
   // A view-once file may be deleted from the server once fetched, so its opened bytes stay with the message.
   // A source that downloads completely but does not decrypt is not retried elsewhere: the sender listed it.
-  async function openChatFile(msg: Message, preview?: AbortSignal): Promise<{ data: Uint8Array; name: string } | null> {
+  async function openChatFile(msg: Message, preview?: AbortSignal, onFailure?: (url: string, reason: string) => void): Promise<{ data: Uint8Array; name: string } | null> {
     if (!msg.file) return null;
     if (msg.fileData) return msg.fileData;
     const stop = () => { if (preview?.aborted) throw new Error('Preview cancelled'); };
     try {
       const source = await downloadFirstSource(
         downloadSources(msg.file.urls),
-        preview ? { onSource: stop, onProgress: stop } : {},
+        preview ? { onSource: stop, onProgress: stop } : { onFailure },
         preview ? { budget: previewTransferBytes(msg.file.size), timeoutMs: PREVIEW_TIMEOUT_MS } : {},
       );
       if (!source) return null;
@@ -4770,7 +4770,8 @@
       messages = messages;
       return false;
     }
-    const opened = await openChatFile(msg);
+    const failures: string[] = [];
+    const opened = await openChatFile(msg, undefined, (_url, reason) => { failures.push(reason); });
     if (opened) {
       const url = URL.createObjectURL(new Blob([opened.data as BlobPart], { type: 'application/octet-stream' }));
       const a = document.createElement('a');
@@ -4779,8 +4780,10 @@
       URL.revokeObjectURL(url);
       return true;
     }
-    msg.fileError = true;
-    messages = messages;
+    if (failures.length && failures.every((reason) => reason === 'HTTP 404')) {
+      msg.fileError = true;
+      messages = messages;
+    } else fileError = t(dict, 'chat.fileDownloadFailed');
     return false;
   }
 

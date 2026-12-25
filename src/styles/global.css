@@ -4183,11 +4183,11 @@ html.dark {
         transition: translate var(--duration-base) var(--ease-spring);
     }
 
-    [aria-checked="true"] > .menu__switch {
+    [aria-checked="true"] .menu__switch {
         background: var(--accent);
     }
 
-    [aria-checked="true"] > .menu__switch::before {
+    [aria-checked="true"] .menu__switch::before {
         translate: 1rem 0;
     }
 

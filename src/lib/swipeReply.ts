@@ -1,5 +1,6 @@
 import { mount, unmount } from 'svelte';
 import Icon from '../components/Icon.svelte';
+import { prefersReducedMotion } from './appPrefs';
 import { haptic } from './haptics';
 
 const SLOP_PX = 10;
@@ -16,8 +17,6 @@ export function swipeReply(node: HTMLElement, options: Options) {
   let armed = false;
   let icon: HTMLElement | null = null;
   let iconView: ReturnType<typeof mount> | null = null;
-
-  const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function ensureIcon() {
     if (icon) return icon;
@@ -39,9 +38,9 @@ export function swipeReply(node: HTMLElement, options: Options) {
   }
 
   function reset(animate: boolean) {
-    node.classList.toggle('chat-swipe--settle', animate && !reduced());
+    node.classList.toggle('chat-swipe--settle', animate && !prefersReducedMotion());
     render(0);
-    if (!animate || reduced()) node.classList.remove('chat-swipe--settle');
+    if (!animate || prefersReducedMotion()) node.classList.remove('chat-swipe--settle');
     armed = false;
   }
 

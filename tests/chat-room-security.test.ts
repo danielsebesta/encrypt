@@ -1672,6 +1672,20 @@ test('attachments are fetched from a bounded list under a preview budget and sto
   assert.equal(await openChatFile(msg, abort.signal), null);
 });
 
+test('a file counts as expired only when every source says that it is gone', async () => {
+  for (const [reasons, gone] of [[['HTTP 404', 'HTTP 404'], true], [['HTTP 404', 'Failed to fetch'], false], [['HTTP 503'], false]] as const) {
+    const scope: any = {
+      fileGone: () => false, messages: [], fileError: '', dict: {}, t: (_: unknown, key: string) => key,
+      openChatFile: async (_msg: unknown, _preview: unknown, onFailure: (url: string, reason: string) => void) => { reasons.forEach((reason) => onFailure('u', reason)); return null; },
+    };
+    const { downloadChatFile } = load(['downloadChatFile'], scope);
+    const msg: any = { file: { urls: ['a'], key: 'k', size: 1, name: 'n' } };
+    assert.equal(await downloadChatFile(msg), false);
+    assert.equal(Boolean(msg.fileError), gone);
+    assert.equal(scope.fileError, gone ? '' : 'chat.fileDownloadFailed');
+  }
+});
+
 test('large files wait for the download button and an oversized image is never decoded', async () => {
   let fetched = 0;
   const bomb = new Uint8Array(33);
