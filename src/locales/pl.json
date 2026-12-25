@@ -547,7 +547,7 @@
   "chat.burnConfirm": "Tutaj zniknie od razu, u innych, gdy tylko będą online.",
   "chat.burnConfirmYes": "Usuń u wszystkich",
   "chat.burnConfirmNo": "Zostaw",
-  "chat.deletedDone": "Usunięto. Kto jest teraz nieobecny, straci ją po powrocie.",
+  "chat.deletedDone": "Usunięto. Nieobecnym zniknie po powrocie.",
   "chat.rowsDropped": "Czat stał się zbyt duży dla tej strony, więc niektóre wiadomości nie są już widoczne.",
   "chat.burnWaiting": "Usunięto tutaj. U innych wiadomość zniknie, gdy tylko dotrze do nich żądanie.",
   "chat.schedule": "Zaplanuj wysyłkę",

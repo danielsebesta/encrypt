@@ -7798,7 +7798,8 @@
     color: var(--muted);
     overflow-wrap: anywhere;
   }
-  .chat-container--site .chat-messages :global(.chat-system) { margin-block: 0.75rem 0; }
+  .chat-container--site .chat-messages:focus-visible { outline-offset: -2px; }
+  .chat-container--site .chat-messages :global(.chat-system) { margin-block: 0.75rem 0; text-wrap: balance; }
   .chat-day {
     display: flex;
     align-items: center;

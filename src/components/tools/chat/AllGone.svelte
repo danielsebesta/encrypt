@@ -16,7 +16,7 @@
 <style>
   .all-gone {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 0.75rem;
     margin-top: 1rem;
   }

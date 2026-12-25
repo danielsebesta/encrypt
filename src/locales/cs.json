@@ -547,7 +547,7 @@
   "chat.burnConfirm": "Tady zmizí hned, ostatním, jakmile budou online.",
   "chat.burnConfirmYes": "Smazat všem",
   "chat.burnConfirmNo": "Nechat",
-  "chat.deletedDone": "Smazáno. Kdo tu teď není, přijde o ni, až se vrátí.",
+  "chat.deletedDone": "Smazáno. Kdo je pryč, tomu zmizí po návratu.",
   "chat.rowsDropped": "Chat je na tuto stránku příliš velký, takže některé zprávy už nejsou vidět.",
   "chat.burnWaiting": "U tebe je smazáno. Ostatním zpráva zmizí, jakmile k nim požadavek dorazí.",
   "chat.schedule": "Naplánovat odeslání",
