@@ -24,6 +24,7 @@
   let veil = $state<string | null>(null);
   let settled = $state(untrack(() => run && prefersReducedMotion()));
   let started = false;
+  let told = false;
   let cancel = () => {};
   let fallback: ReturnType<typeof setTimeout> | undefined;
 
@@ -31,8 +32,9 @@
     cancel();
     clearTimeout(fallback);
     veil = null;
-    if (settled) return;
     settled = true;
+    if (told) return;
+    told = true;
     ondone?.();
   }
 
@@ -50,7 +52,7 @@
       cancel();
       clearTimeout(fallback);
       veil = null;
-      started = settled = false;
+      started = settled = told = false;
     } else if (!started) {
       started = true;
       untrack(play);

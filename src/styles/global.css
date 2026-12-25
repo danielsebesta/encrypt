@@ -1294,6 +1294,19 @@ html.dark {
         }
     }
 
+    @media (forced-colors: active) {
+        .tick[aria-pressed="true"] {
+            forced-color-adjust: none;
+            border-color: Highlight;
+            background: Highlight;
+            color: HighlightText;
+        }
+
+        .tick[aria-pressed="true"] :is(.safety-grid__n, .tick__mark) {
+            color: HighlightText;
+        }
+    }
+
     .safety-grid__row.tick {
         padding-inline: 0.5rem 0.75rem;
         grid-template-columns: 1.5rem repeat(7, var(--cell));
@@ -1489,6 +1502,11 @@ html.dark {
     .modal .wizard {
         --edge: 1.25rem;
         @apply gap-3;
+    }
+
+    /* A field reached with the keyboard must not end up behind the buttons. */
+    .modal__body:has(> .wizard > .form-actions) {
+        scroll-padding-bottom: 6rem;
     }
 
     .modal .wizard:not([data-single]) .wizard__body {
@@ -1981,8 +1999,15 @@ html.dark {
         @apply border-accent;
     }
 
-    .glides :is([aria-checked="true"], [aria-pressed="true"]) {
-        @apply border-transparent bg-transparent;
+    /* The highlight lies behind the options, so none of them may paint over it. In forced colours each paints itself. */
+    @media not (forced-colors: active) {
+        .glides > .chip {
+            @apply bg-transparent;
+        }
+
+        .glides.glides :is([aria-checked="true"], [aria-pressed="true"]) {
+            @apply border-transparent bg-transparent;
+        }
     }
 
     .reel {

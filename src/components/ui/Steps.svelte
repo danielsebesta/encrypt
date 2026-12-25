@@ -66,14 +66,17 @@
     at = next;
   });
 
+  let moving: Animation | undefined;
+
   function settleHeight() {
+    moving?.cancel();
     if (!form || !from || prefersReducedMotion()) return;
     const height = form.offsetHeight;
     if (Math.abs(height - from) < 2) return;
     const node = form;
     node.classList.add('wizard--moving');
-    const run = node.animate([{ height: `${from}px` }, { height: `${height}px` }], { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
-    run.onfinish = run.oncancel = () => node.classList.remove('wizard--moving');
+    const run = (moving = node.animate([{ height: `${from}px` }, { height: `${height}px` }], { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' }));
+    run.onfinish = run.oncancel = () => { if (moving === run) node.classList.remove('wizard--moving'); };
   }
 
   function passes(index: number): boolean {
