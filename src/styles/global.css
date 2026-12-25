@@ -3155,7 +3155,7 @@ html.dark {
     }
 
     /* Privacy, not decoration: whoever walks past the screen must not be able to read or recognise anything. */
-    .chat-away :is(.chat-messages, .chat-reply-bar, .chat-schedule-item__text, textarea:not(:placeholder-shown)),
+    .chat-away :is(.chat-messages, .msg-peek, .chat-reply-bar, .chat-schedule-item__text, textarea:not(:placeholder-shown)),
     .chat-away :is(.chat-avatar, .room-head__name, .chat-me, .chat-members, .key-strip__text, .chat-typing__row, .chat-call-banner__meta),
     .chat-away :is(.app-incoming__name, .app-room-info__title, .app-room-heading, .invite-card, .save-room__name, .modal__title-row .badge),
     .chat-away :is(.call__avatar, .call__name, .call__peer-name, .call-mini__avatar, .call-mini__sub, .chat-call-fullscreen__meta) {
@@ -5803,7 +5803,7 @@ html.dark {
     }
 
     .chat-md :is(h1, h2, h3) {
-        margin: 0.25rem 0 0;
+        margin: 0.5rem 0;
         font-family: inherit;
         font-size: 1em;
         font-weight: 600;
@@ -5831,14 +5831,14 @@ html.dark {
     }
 
     .chat-md .chat-quote {
-        margin: 0.25rem 0;
+        margin: 0.5rem 0;
         padding-inline-start: 0.625rem;
-        border-inline-start: 4px solid var(--line);
+        border-inline-start: 2px solid var(--accent-line);
         color: inherit;
     }
 
     .chat-md :is(ul, ol) {
-        margin: 0.25rem 0;
+        margin: 0.5rem 0;
         padding-inline-start: 1.25rem;
     }
 
@@ -5879,7 +5879,7 @@ html.dark {
     .chat-md .chat-code-block {
         display: block;
         max-width: 100%;
-        margin: 0.25rem 0;
+        margin: 0.5rem 0;
         padding: 0.5rem 0.75rem;
         overflow-x: auto;
         border: 1px solid var(--line);
@@ -5956,30 +5956,33 @@ html.dark {
         line-height: 1.1;
     }
 
-    :is(.chat-bubble--mine, .chat-kmsg--mine, .wb-chat__msg--mine) .chat-md .chat-link {
+    .chat-bubble .chat-md :is(.chat-code-inline, .chat-code-block) {
+        background: var(--field);
+    }
+
+    :is(.chat-bubble--mine[data-state="sending"], .chat-kmsg--mine, .wb-chat__msg--mine) .chat-md .chat-link {
         color: inherit;
         text-decoration-color: currentColor;
     }
 
-    :is(.chat-bubble--mine, .chat-kmsg--mine, .wb-chat__msg--mine) .chat-md :is(.chat-code-inline, .chat-code-block) {
+    :is(.chat-bubble--mine[data-state="sending"], .chat-kmsg--mine, .wb-chat__msg--mine) .chat-md :is(.chat-code-inline, .chat-code-block) {
         border-color: color-mix(in oklab, currentColor 22%, transparent);
         background: color-mix(in oklab, currentColor 10%, transparent);
     }
 
-    :is(.chat-bubble--mine, .chat-kmsg--mine, .wb-chat__msg--mine) .chat-md :is(.chat-subtext, .chat-code-lang) {
+    :is(.chat-bubble--mine[data-state="sending"], .chat-kmsg--mine, .wb-chat__msg--mine) .chat-md :is(.chat-subtext, .chat-code-lang) {
         color: inherit;
-        opacity: 0.75;
     }
 
-    :is(.chat-bubble--mine, .chat-kmsg--mine, .wb-chat__msg--mine) .chat-md .chat-quote {
+    :is(.chat-bubble--mine[data-state="sending"], .chat-kmsg--mine, .wb-chat__msg--mine) .chat-md .chat-quote {
         border-color: color-mix(in oklab, currentColor 35%, transparent);
     }
 
-    :is(.chat-bubble--mine, .chat-kmsg--mine, .wb-chat__msg--mine) .chat-md .chat-spoiler.revealed {
+    :is(.chat-bubble--mine[data-state="sending"], .chat-kmsg--mine, .wb-chat__msg--mine) .chat-md .chat-spoiler.revealed {
         background: color-mix(in oklab, currentColor 12%, transparent);
     }
 
-    :is(.chat-bubble--mine, .chat-kmsg--mine, .wb-chat__msg--mine) .chat-md li::marker {
+    :is(.chat-bubble--mine[data-state="sending"], .chat-kmsg--mine, .wb-chat__msg--mine) .chat-md li::marker {
         color: inherit;
     }
 

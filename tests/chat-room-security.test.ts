@@ -1369,7 +1369,7 @@ function burner(storage = memoryStorage()) {
     t: (_dict: unknown, key: string) => key, notices: [] as string[], onNotice: (text: string) => scope.notices.push(text), alias: {}, aliasWire: noop, nickname: null,
     ownedId, genId: () => Math.random().toString(16).slice(2).padEnd(16, '0').slice(0, 16), clearOnceTimer: noop, previewAborts: new Map(), releasePreview: noop, reactionBook: { forget: noop },
     document: { getElementById: () => null }, prefersReducedMotion: () => true, forgetLocalMessage: noop, markSlowLater: noop, patchMessage: noop, setInterval: () => 1,
-    ackWatch: undefined, ACK_MAX_TRIES: 3, onceClearTimers: new Map(), ONCE_CLEAR_MS: 1, autoPreviews: () => false,
+    ackWatch: undefined, ACK_MAX_TRIES: 3, sayDeleted: noop, deleting: null, onceClearTimers: new Map(), ONCE_CLEAR_MS: 1, autoPreviews: () => false,
     buildContent: async (payload: any) => ({ signed: 'signed', wire: `${payload.type} ${payload.target}` }),
     transmit: (wire: string) => { if (scope.netOffline || !scope.joinedRoom) return false; sent.push(wire); return true; },
   });
@@ -1448,7 +1448,9 @@ test('an unopened view-once message cannot be copied and its text is not in the 
   assert.equal(copied.length, 2);
   assert.match(component, /\{#if sheetMsg\.text && !sealedOnce\(sheetMsg\)\}/);
   const veils = [...component.matchAll(/<span class="chat-once-reveal__blur"[^>]*>(.*)<\/span>/g)];
-  assert.equal(veils.length, 2);
+  assert.equal(veils.length, 1);
+  assert.match(component, /<OnceSeal \{dict\} \{locale\} seconds=\{ONCE_CLEAR_MS \/ 1000\} onopen=\{\(\) => revealOnce\(msg\)\} \/>/, 'the seal on the site is not given the message');
+  assert.match(component, /text=\{sealedOnce\(msg\) \? '' : msg\.text\}/, 'and neither is its menu');
   for (const veil of veils) assert.doesNotMatch(veil[1], /msg\.text/);
 });
 

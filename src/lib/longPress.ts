@@ -1,6 +1,7 @@
 const HOLD_MS = 500;
 const SLOP_PX = 10;
 
+/** While the finger rests, the element carries `data-held`, so that the hold can be felt. */
 export function longPress(node: HTMLElement, callback: () => void) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let start: { x: number; y: number } | null = null;
@@ -10,6 +11,7 @@ export function longPress(node: HTMLElement, callback: () => void) {
     clearTimeout(timer);
     timer = undefined;
     start = null;
+    delete node.dataset.held;
   };
 
   function down(event: PointerEvent) {
@@ -17,6 +19,7 @@ export function longPress(node: HTMLElement, callback: () => void) {
     if ((event.target as HTMLElement | null)?.closest('button, a, input, audio, video, [role="button"]')) return;
     fired = false;
     start = { x: event.clientX, y: event.clientY };
+    node.dataset.held = '';
     timer = setTimeout(() => {
       fired = true;
       cancel();
@@ -29,7 +32,13 @@ export function longPress(node: HTMLElement, callback: () => void) {
   }
 
   function menu(event: Event) {
-    if (fired) event.preventDefault();
+    if (fired || start) event.preventDefault();
+  }
+
+  // Otherwise the mouse events a browser makes up from the lifted finger would press whatever has just opened under it.
+  function lift(event: TouchEvent) {
+    if (fired && event.cancelable) event.preventDefault();
+    fired = false;
   }
 
   node.addEventListener('pointerdown', down);
@@ -37,6 +46,7 @@ export function longPress(node: HTMLElement, callback: () => void) {
   node.addEventListener('pointerup', cancel);
   node.addEventListener('pointercancel', cancel);
   node.addEventListener('contextmenu', menu);
+  node.addEventListener('touchend', lift);
   return {
     update(next: () => void) {
       callback = next;
@@ -48,6 +58,7 @@ export function longPress(node: HTMLElement, callback: () => void) {
       node.removeEventListener('pointerup', cancel);
       node.removeEventListener('pointercancel', cancel);
       node.removeEventListener('contextmenu', menu);
+      node.removeEventListener('touchend', lift);
     },
   };
 }

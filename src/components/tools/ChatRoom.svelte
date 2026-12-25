@@ -1,7 +1,7 @@
 <script lang="ts">
   import LockIcon from '../ui/LockIcon.svelte';
   import Reel from '../ui/Reel.svelte';
-  import { hop, pixelReveal, pulse } from '../../lib/motion';
+  import { burnAway, hop, pixelReveal, pulse } from '../../lib/motion';
   import { haptic } from '../../lib/haptics';
   import { Dialog, DialogButton, List, ListItem, MenuList, MenuListItem, Message, Popover, Progressbar, Sheet } from 'konsta/svelte';
   import {
@@ -91,6 +91,18 @@
   import KeyStrip from './chat/KeyStrip.svelte';
   import ConnectionLine from './chat/ConnectionLine.svelte';
   import { keyboardFit } from './chat/keyboardFit';
+  import Notice from './chat/Notice.svelte';
+  import MessageWho from './chat/MessageWho.svelte';
+  import MessageFoot from './chat/MessageFoot.svelte';
+  import TimeLeft from './chat/TimeLeft.svelte';
+  import OnceSeal from './chat/OnceSeal.svelte';
+  import OnceClock from './chat/OnceClock.svelte';
+  import TypingRow from './chat/TypingRow.svelte';
+  import JumpButton from './chat/JumpButton.svelte';
+  import AllGone from './chat/AllGone.svelte';
+  import { enterRow, eraseRow, watchHeight } from './chat/threadRows';
+  import { dayLabel, layoutThread, needsNames, sendState } from '../../lib/chatThread';
+  import { formatMoment } from '../../lib/when';
   import { watchLink, type LinkState } from '../../lib/roomLink';
   import { NotificationBurst, loadNotifyPref, saveNotifyPref, titleWithUnread } from '../../lib/chatAttention';
   import {
@@ -189,6 +201,10 @@
     slow?: boolean;
     failed?: boolean;
     notice?: MemberNotice;
+    /** Whom a notice is about, for the picture and the name. */
+    about?: { name: string; alias?: Alias };
+    /** When it came in, set only for what happens now and not for the history. */
+    heardAt?: number;
   };
 
   type ChatFile = { name: string; size: number; urls: string[]; key: string; voice?: true; duration?: number; peaks?: number[] };
@@ -516,6 +532,12 @@
   }
   let messages: Message[] = [];
   $: threadEmpty = !messages.some((m) => m.sender);
+  let spokenHere = false;
+  $: if (!threadEmpty) spokenHere = true;
+  let freshFrom = '';
+  let freshTimer: ReturnType<typeof setTimeout> | undefined;
+  const FRESH_MS = 5000;
+  const ENTER_MS = 1000;
   let inputText = '';
   let connected = false;
   let verified = false;
@@ -925,7 +947,9 @@
   })();
   let stickToBottom = true;
   let belowCount = 0;
-  const NEAR_BOTTOM_PX = 180;
+  let farFromEnd = false;
+  let lastScrollTop = 0;
+  const NEAR_BOTTOM_PX = 64;
   let audioInputDevices: MediaDeviceInfo[] = [];
   let videoInputDevices: MediaDeviceInfo[] = [];
   let audioOutputDevices: MediaDeviceInfo[] = [];
@@ -1139,7 +1163,7 @@
   function closeMenusOnOutside(event: PointerEvent) {
     const target = event.target as Element | null;
     if (composerMenuOpen && !target?.closest?.('.chat-attach-menu')) composerMenuOpen = false;
-    if (actionMenuFor && !target?.closest?.('.msg-actions, .chat-msg-sheet')) actionMenuFor = null;
+    if (actionMenuFor && !target?.closest?.('.msg-actions, .chat-msg-sheet, .msg-sheet')) actionMenuFor = null;
   }
   const OVERLAY_FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
   function overlayFocusables(root: HTMLElement | undefined | null): HTMLElement[] {
@@ -1257,6 +1281,11 @@
 
   $: myInitials = getInitials(identity.name);
   $: messageIndex = new Map(messages.map((msg) => [msg.id, msg]));
+  $: thread = layoutThread(messages, { me: mySignerId, freshFrom, now: Math.max(clock, messages.at(-1)?.time ?? 0), alone: (msg) => Boolean(msg.notice && noticeFlagged(msg.notice, memberList)) });
+  $: named = needsNames(messages, mySignerId, onlinePks, serverPresence);
+  $: timed = roomConfig.mode !== 'live';
+  $: allGone = !appMode && timed && threadEmpty && spokenHere;
+  const entersNow = (msg: Message) => Date.now() - (msg.heardAt ?? (msg.mine && !msg.via && !msg.slow ? msg.time : 0)) < ENTER_MS;
 
   function getInitials(name: string): string {
     return name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
@@ -1316,46 +1345,32 @@
     return messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight;
   }
 
-  let pinning = false;
-
   function scrollToBottom(force = false) {
     if (!force && !stickToBottom) return;
     stickToBottom = true;
+    farFromEnd = false;
     belowCount = 0;
-    if (!messages.some((m) => m.sender)) return;
-    pinning = true;
-    void settled().then(() => {
-      if (messagesEl && pinning) messagesEl.scrollTop = messagesEl.scrollHeight;
-    });
-    let last = -1;
-    let stable = 0;
-    let frames = 0;
-    const step = () => {
-      if (!messagesEl || !pinning) return;
-      const height = messagesEl.scrollHeight;
-      messagesEl.scrollTop = height;
-      stable = height === last && distanceFromBottom() <= 1 ? stable + 1 : 0;
-      last = height;
-      if (stable >= 3 || ++frames > 60) {
-        pinning = false;
-        updateStickToBottom();
-        return;
-      }
-      requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-    setTimeout(() => { if (pinning) { pinning = false; updateStickToBottom(); } }, 1500);
+    void settled().then(holdEnd);
   }
 
-  function cancelPin() {
-    pinning = false;
+  // Rows grow after they are drawn: a picture loads, a reaction arrives, a row is measured for the first time.
+  function holdEnd() {
+    if (!messagesEl) return;
+    if (stickToBottom && !threadEmpty) messagesEl.scrollTop = messagesEl.scrollHeight;
+    else updateStickToBottom();
   }
 
+  // Only a move upwards lets go of the end. Growth alone must not, and a small step up must not be pulled back.
   function updateStickToBottom() {
-    if (!messagesEl || pinning) return;
-    const near = distanceFromBottom() <= NEAR_BOTTOM_PX;
-    stickToBottom = near;
-    if (near) belowCount = 0;
+    if (!messagesEl) return;
+    const top = messagesEl.scrollTop;
+    const distance = distanceFromBottom();
+    if (distance <= 2) stickToBottom = true;
+    else if (top < lastScrollTop) stickToBottom = false;
+    else if (top > lastScrollTop && distance <= NEAR_BOTTOM_PX) stickToBottom = true;
+    lastScrollTop = top;
+    farFromEnd = !stickToBottom && distance > NEAR_BOTTOM_PX;
+    if (stickToBottom) belowCount = 0;
   }
 
   function noteMessagesBelow(count = 1) {
@@ -1369,7 +1384,7 @@
   }
 
   function followIncoming(mine: boolean) {
-    if (mine || stickToBottom) scrollToBottom(mine);
+    if (mine || stickToBottom || distanceFromBottom() <= NEAR_BOTTOM_PX) scrollToBottom(true);
     else noteMessagesBelow();
   }
 
@@ -3650,6 +3665,7 @@
       keyWarning: !trusted,
       ...(ctx.signed ? { signed: ctx.signed } : {}),
       ...(validMessageRef(parsed.replyTo) ? { replyTo: parsed.replyTo } : {}),
+      ...(fromHistory ? {} : { heardAt: Date.now() }),
     };
     const preview = origin === null && msg.revealed === true && takePreview(msg);
     if (preview) msg.previewState = 'loading';
@@ -3671,6 +3687,8 @@
 
   function noteUnread() {
     if (!document.hidden && document.hasFocus()) return;
+    clearTimeout(freshTimer);
+    if (!unread) freshFrom = messages.at(-1)?.id ?? '';
     unread++;
     document.title = titleWithUnread(baseTitle, unread);
     navigator.setAppBadge?.(unread).catch(() => {});
@@ -3681,6 +3699,8 @@
     notifyBurst.cancel();
     shownNotification?.close();
     shownNotification = null;
+    clearTimeout(freshTimer);
+    if (freshFrom) freshTimer = setTimeout(() => { if (!document.hidden && document.hasFocus()) freshFrom = ''; }, FRESH_MS);
     if (!unread) return;
     unread = 0;
     document.title = baseTitle;
@@ -4010,16 +4030,9 @@
     if (!row || prefersReducedMotion() || typeof row.animate !== 'function') { drop(); return; }
     if (row.dataset.burning) return;
     row.dataset.burning = '1';
-    const height = row.offsetHeight;
-    const style = getComputedStyle(row);
-    row.style.overflow = 'hidden';
-    row.style.transformOrigin = target.mine ? 'right center' : 'left center';
-    const burn = row.animate([
-      { opacity: 1, transform: 'scale(1)', height: `${height}px`, marginTop: style.marginTop, marginBottom: style.marginBottom, easing: 'ease-in' },
-      { opacity: 0, transform: 'scale(0.96)', height: `${height}px`, marginTop: style.marginTop, marginBottom: style.marginBottom, offset: 0.5, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
-      { opacity: 0, transform: 'scale(0.96)', height: '0px', marginTop: '0px', marginBottom: '0px' },
-    ], { duration: 320, fill: 'forwards' });
-    Promise.race([burn.finished, new Promise((resolve) => setTimeout(resolve, 380))]).catch(() => {}).then(drop);
+    const bubble = row.querySelector<HTMLElement>('.chat-bubble');
+    if (bubble) bubble.style.minWidth = `${bubble.offsetWidth}px`;
+    void burnAway(row).then(drop);
   }
 
   function burnPayload(target: string): ChatPayload {
@@ -4045,7 +4058,28 @@
   }
 
   function burnDelivered(target: string) {
-    if (ownsId(mySignerId, target)) rememberBurned(target, false, false);
+    if (!ownsId(mySignerId, target)) return;
+    rememberBurned(target, false, false);
+    sayDeleted(target);
+  }
+
+  const BURN_MS = 300;
+  const DELETED_WORD_MS = 2000;
+  let deleting: { id: string; time: number } | null = null;
+
+  // Stands where the message was, and only once the relay has taken the request.
+  function sayDeleted(target: string) {
+    if (deleting?.id !== target) return;
+    const { time } = deleting;
+    deleting = null;
+    const id = `deleted:${target}`;
+    const line: Message = { id, text: t(dict, 'chat.deletedForAll'), sender: '', initials: '', color: '', mine: false, time, ttl: 0, remaining: 0 };
+    setTimeout(() => {
+      if (isWipeInProgress() || destroyed) return;
+      const at = messages.findIndex((msg) => msg.time > time);
+      messages = at < 0 ? [...messages, line] : [...messages.slice(0, at), line, ...messages.slice(at)];
+    }, BURN_MS);
+    setTimeout(() => { messages = messages.filter((msg) => msg.id !== id); }, BURN_MS + DELETED_WORD_MS);
   }
 
   function noteBurnWaiting() {
@@ -4079,7 +4113,7 @@
   function burnOwnMessage(msg: Message) {
     if (!msg.mine || msg.whiteboard || !cryptoKey) return;
     actionMenuFor = null;
-    if (!appMode) document.querySelector<HTMLElement>(`#chat-msg-${msg.id} .msg-actions__trigger`)?.focus();
+    if (!appMode) document.querySelector<HTMLElement>(`#chat-msg-${msg.id} .msg-actions__trigger`)?.focus({ preventScroll: true });
     burnConfirmMsg = msg;
   }
 
@@ -4089,6 +4123,7 @@
     if (!msg || !msg.mine || msg.whiteboard || !cryptoKey) return;
     cancelOutgoing(msg.id);
     rememberBurned(msg.id, burnLasts(msg), true);
+    deleting = { id: msg.id, time: msg.time };
     const sent = await sendMessageBurn(msg.id);
     removeBurnedMessage(msg.id);
     if (!sent) noteBurnWaiting();
@@ -4350,9 +4385,8 @@
     if (!id || !messageIndex.has(id)) return;
     const el = document.getElementById(`chat-msg-${id}`);
     if (!el) return;
-    pinning = false;
     stickToBottom = false;
-    el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    el.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     highlightedId = id;
     setTimeout(() => { if (highlightedId === id) highlightedId = ''; }, 1600);
   }
@@ -6249,24 +6283,25 @@
   }
 
   // Everything a notice says comes from the key it is about, never from text its signer wrote.
-  function describeMemberEvent(parsed: any, signer: string, fromHistory = false): { text: string; notice: MemberNotice } | null {
+  function describeMemberEvent(parsed: any, signer: string, fromHistory = false): { text: string; notice: MemberNotice; about: { name: string; alias?: Alias } } | null {
     if (parsed.kind === 'left') {
       const at = messageTime(parsed.createdAt || parsed._sentAt);
       if (mySignerId && parsed.name === mySignerId) {
         // What happened after an earlier visit. `announceReturn` needs it to know that the others saw this member go.
         if (signer === mySignerId || !fromHistory || at >= openedAt) return null;
-        return { text: t(dict, 'chat.leftRoom').replace('{name}', identity.name), notice: { kind: 'left', who: mySignerId, key: myLabelKey() } };
+        return { text: t(dict, 'chat.leftRoom').replace('{name}', identity.name), notice: { kind: 'left', who: mySignerId, key: myLabelKey() }, about: { name: identity.name, alias } };
       }
       const member = members.get(parsed.name);
       if (!member || member.pk === signer) return null;
-      return { text: t(dict, 'chat.leftRoom').replace('{name}', member.name), notice: { kind: 'left', who: member.pk, key: member.key } };
+      return { text: t(dict, 'chat.leftRoom').replace('{name}', member.name), notice: { kind: 'left', who: member.pk, key: member.key }, about: { name: member.name, alias: member.alias } };
     }
     const who = senderInfo(parsed);
     const notice = { kind: parsed.kind, who: signer, key: who.key };
-    if (parsed.kind === 'joined') return { text: t(dict, 'chat.joinedRoom').replace('{name}', who.name), notice };
+    const about = { name: who.name, alias: who.alias };
+    if (parsed.kind === 'joined') return { text: t(dict, 'chat.joinedRoom').replace('{name}', who.name), notice, about };
     const from = heldLabel(parsed.from, signer);
     if (!from || from.name === who.name) return null;
-    return { text: t(dict, 'chat.renamed').replace('{from}', from.name).replace('{to}', who.name), notice };
+    return { text: t(dict, 'chat.renamed').replace('{from}', from.name).replace('{to}', who.name), notice, about };
   }
 
   function memberEventSubject(parsed: any, signer: string): string {
@@ -6307,6 +6342,7 @@
       id, ...described, sender: '', initials: parsed.kind === 'left' ? '←' : '→', color: 'var(--accent)',
       mine: false, time: at, ttl: 0, remaining: 0, pk: signer, via,
       ...(signed ? { signed } : {}),
+      ...(fromHistory ? {} : { heardAt: Date.now() }),
     };
     messages = keepRows([...messages, msg].sort((x, y) => x.time - y.time));
     if (parsed.kind === 'left' && subject !== mySignerId && !liveClients.get(subject)?.size) absences.noted(subject, id, at);
@@ -6551,7 +6587,7 @@
     if (!callStartedAt) {
       callStartedAt = Date.now();
       callStartKnown = started;
-      if (started) addSystemMessage(t(dict, 'chat.callStartedBy').replace('{name}', name), 0);
+      if (started) addSystemMessage(id === clientId ? t(dict, 'chat.callStartedByYou') : t(dict, 'chat.callStartedBy').replace('{name}', name), 0);
     }
     callParticipants.add(id);
   }
@@ -6733,6 +6769,7 @@
     setupCallMediaSession(false);
     clearTimeout(callErrorTimer);
     clearTimeout(typingSweep);
+    clearTimeout(freshTimer);
     for (const timer of slowTimers) clearTimeout(timer);
     slowTimers.clear();
     for (const timer of leaveTimers.values()) clearTimeout(timer);
@@ -7037,15 +7074,15 @@
           open
           {dict}
           role="alertdialog"
-          tone="danger"
-          icon="trash"
           size="sm"
-          title={t(dict, 'chat.burnForEveryone')}
+          class={blurWhenAway && blurred ? 'chat-away' : ''}
+          title={t(dict, 'chat.burnTitle')}
           description={t(dict, 'chat.burnConfirm')}
           initialFocus=".modal__actions .btn-secondary"
           onsubmit={() => { void confirmBurnOwnMessage(); }}
           onclose={() => { burnConfirmMsg = null; }}
         >
+          <div class="msg-peek"><ChatQuote {dict} {...quoteOf(burnConfirmMsg.id, messageIndex)} lines={2} /></div>
           {#snippet actions()}
             <button type="button" class="btn-secondary" on:click={() => { burnConfirmMsg = null; }}>{t(dict, 'chat.burnConfirmNo')}</button>
             <button type="submit" class="btn-danger">{t(dict, 'chat.burnConfirmYes')}</button>
@@ -7228,8 +7265,8 @@
 
       <div class="chat-thread" class:chat-thread--drop={dragDepth > 0} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop}>
         <div class="chat-messages-shell">
-        <div class="chat-messages" bind:this={messagesEl} on:scroll={updateStickToBottom} on:wheel={cancelPin} on:touchstart|passive={cancelPin} use:revealSpoilers role="log" aria-live="polite" aria-label={t(dict, 'chat.messagesLabel')} tabindex="0">
-      {#if threadEmpty && historyReady}
+        <div class="chat-messages" bind:this={messagesEl} on:scroll={updateStickToBottom} use:watchHeight={holdEnd} use:revealSpoilers role="log" aria-live="polite" aria-label={t(dict, 'chat.messagesLabel')} tabindex="0">
+      {#if threadEmpty && historyReady && !allGone}
         <EmptyRoom
           {dict}
           {locale}
@@ -7250,8 +7287,16 @@
 
       {#if rowsDropped}<p class="chat-system">{t(dict, 'chat.rowsDropped')}</p>{/if}
       {#each messages as msg, i (msg.id)}
-        {#if !msg.sender}
-          <p class="chat-system">{msg.text}{#if msg.notice && noticeFlagged(msg.notice, memberList)} <span class="chat-system__warn">({t(dict, 'chat.keyNew')})</span>{/if}</p>
+        {@const spot = thread[i]}
+        {#if !appMode && !timed && spot?.day}
+          <p class="chat-day"><time datetime={new Date(msg.time).toISOString()}>{dayLabel(msg.time, locale, clock)}</time></p>
+        {/if}
+        {#if !appMode && spot?.fresh}
+          <p class="chat-day chat-day--fresh">{t(dict, 'chat.newLine')}</p>
+        {/if}
+        {#if spot?.hidden}
+        {:else if !msg.sender}
+          <Notice {dict} {locale} text={msg.text} kind={msg.notice?.kind} people={spot?.notices.flatMap((row) => row.about ?? []) ?? []} warn={Boolean(msg.notice && noticeFlagged(msg.notice, memberList))} live={entersNow(msg)} oncompare={msg.notice ? () => openPeople(msg.notice?.who) : undefined} />
         {:else if appMode}
         {@const groupStart = !messages[i - 1]?.sender || messages[i - 1]?.sender !== msg.sender}
         {@const groupEnd = !messages[i + 1] || messages[i + 1]?.sender !== msg.sender}
@@ -7267,7 +7312,7 @@
               <span class="chat-once-badge" title={t(dict, 'chat.onceHint')}>{t(dict, 'chat.onceBadge')}</span>
             {/if}
             {#if msg.keyWarning}
-              <button type="button" class="chat-key-warn" title={t(dict, 'chat.keyNewHint')} on:click={() => { membersOpen = true; burnConfirmMsg = null; headerMenuOpen = false; }}>{t(dict, 'chat.keyNew')}</button>
+              <button type="button" class="chat-key-warn" title={t(dict, 'chat.keyNewHint')} on:click={() => { openPeople(msg.pk); headerMenuOpen = false; }}>{t(dict, 'chat.keyNew')}</button>
             {/if}
           </div>
         {/snippet}
@@ -7403,79 +7448,36 @@
                 {/if}
                 <ChatReactions {dict} {appMode} items={reactionsOf(msg.id, reactionTick, memberList)} ontoggle={(emoji) => toggleReaction(msg, emoji)} />
                 {#if msg.ttl > 0}
-                  <div class="chat-timer" title="{Math.ceil(msg.remaining)}s">
-                    <svg class="chat-timer__ring" viewBox="0 0 24 24">
-                      <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" opacity="0.1" />
-                      <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"
-                        stroke-dasharray="62.83"
-                        stroke-dashoffset={62.83 * (1 - msg.remaining / msg.ttl)}
-                        stroke-linecap="round"
-                        transform="rotate(-90 12 12)" />
-                    </svg>
-                    <span class="chat-timer__num" aria-hidden="true">{Math.ceil(msg.remaining)}</span>
-                  </div>
+                  <TimeLeft {dict} {locale} remaining={msg.remaining} ttl={msg.ttl} />
                 {/if}
               </div>
             {/snippet}
           </Message>
         </div>
         {:else}
+        {@const state = sendState(msg, link === 'on')}
+        {@const bare = !msg.replyTo && !msg.file && !msg.whiteboard && !sealedOnce(msg) && messageHtml(msg).startsWith('<span class="chat-jumbo"')}
         <div
-          class="chat-bubble"
-          class:chat-bubble--mine={msg.mine}
-          class:chat-bubble--menu={actionMenuFor === msg.id}
-          class:chat-bubble--highlight={highlightedId === msg.id}
+          class="chat-row"
+          class:chat-row--mine={msg.mine}
+          class:chat-row--start={spot?.start}
           id={`chat-msg-${msg.id}`}
-          use:longPress={() => { actionMenuFor = msg.id; }}
+          use:longPress={() => { if (verified) { haptic('light'); actionMenuFor = msg.id; } }}
+          use:enterRow={{ live: entersNow(msg), mine: msg.mine }}
+          out:eraseRow|global={{ timed: !gate && msg.ttl > 0 && msg.remaining <= 1 }}
         >
-          <div class="flex items-start gap-2">
-            {#if !msg.mine}
-              <div class="chat-avatar" style="background: {gradientFor(msg.alias, msg.sender)}" title={msg.sender} aria-hidden="true"></div>
+          {#if !msg.mine && spot?.end}<span class="avatar chat-row__face" style="background: {gradientFor(msg.alias, msg.sender)}" aria-hidden="true"></span>{/if}
+          <div class="chat-row__main">
+            {#if spot?.start}
+              <MessageWho {dict} name={msg.mine ? t(dict, 'chat.you') : msg.sender} color={safeColor(msg.color)} shown={named && !msg.mine} keyNew={Boolean(msg.keyWarning)} keyDiffers={differingPks.has(msg.pk ?? '')} oncompare={() => openPeople(msg.pk)} />
             {/if}
-            <div class="flex-1 min-w-0">
-              <div class="chat-sender-row">
-                <span class="chat-sender" style="color: {msg.mine ? 'var(--on-accent)' : `color-mix(in srgb, ${safeColor(msg.color)} 40%, var(--text))`}">{msg.sender}</span>
-                {#if msg.once}
-                  <span class="badge badge--accent" title={t(dict, 'chat.onceHint')}>{t(dict, 'chat.onceBadge')}</span>
-                {/if}
-                {#if msg.keyWarning}
-                  <button type="button" class="btn-secondary btn-sm text-warn" title={t(dict, 'chat.keyNewHint')} on:click={() => { membersOpen = true; burnConfirmMsg = null; headerMenuOpen = false; }}>{t(dict, 'chat.keyNew')}</button>
-                {/if}
-                {#if (msg.pending || msg.unacked) && msg.slow}
-                  <span class="chat-send-state" role="status">
-                    <Icon name="clock" />
-                    {t(dict, 'chat.queued')}
-                  </span>
-                {:else if msg.failed}
-                  <button type="button" class="btn-secondary btn-sm text-danger" on:click={() => retryQueued(msg)}>
-                    <Icon name="rotate-ccw-clock" />
-                    {t(dict, 'chat.tryAgain')}
-                  </button>
-                {/if}
-                {#if verified}
-                  <ChatMessageActions
-                    {dict}
-                    open={actionMenuFor === msg.id}
-                    align={msg.mine ? 'end' : 'start'}
-                    mine={actionMenuFor === msg.id ? myReactions(msg.id, reactionTick) : []}
-                    canBurn={msg.mine && !msg.whiteboard}
-                    ontoggle={(open) => { actionMenuFor = open ? msg.id : actionMenuFor === msg.id ? null : actionMenuFor; }}
-                    onreply={() => startReply(msg)}
-                    onreact={(emoji) => toggleReaction(msg, emoji)}
-                    onmore={(anchor) => openEmoji({ kind: 'react', msg }, anchor)}
-                    onburn={() => burnOwnMessage(msg)}
-                  />
-                {/if}
-              </div>
+            <div class="chat-bubble" class:chat-bubble--mine={msg.mine} class:chat-bubble--bare={bare} class:chat-bubble--highlight={highlightedId === msg.id} data-state={state} title={timed ? undefined : formatMoment(msg.time, locale, clock)}>
               {#if msg.replyTo}
                 {@const quote = quoteOf(msg.replyTo, messageIndex)}
                 <ChatQuote {dict} {appMode} name={quote.name} color={quote.color} text={quote.text} onjump={quote.name ? () => jumpTo(msg.replyTo) : undefined} />
               {/if}
               {#if sealedOnce(msg)}
-                <button type="button" class="btn-secondary btn-block chat-once-veil" on:click={() => revealOnce(msg)}>
-                  <span class="chat-once-reveal__blur" aria-hidden="true">{msg.file?.voice ? t(dict, 'chat.onceBlurVoice') : msg.file ? t(dict, 'chat.onceBlurFile') : t(dict, 'chat.onceBlurText')}</span>
-                  <span class="chat-once-reveal__label">{t(dict, 'chat.onceReveal')}</span>
-                </button>
+                <OnceSeal {dict} {locale} seconds={ONCE_CLEAR_MS / 1000} onopen={() => revealOnce(msg)} />
               {:else}
               {#if msg.file?.voice && !msg.pending}
                 {@const gone = fileGone(msg)}
@@ -7541,52 +7543,47 @@
                 <div class="chat-text chat-md">{@html messageHtml(msg)}</div>
               {/if}
               {#if msg.once && !msg.mine && msg.revealed}
-                <p class="chat-once-note">{t(dict, 'chat.onceBurned')}</p>
+                <OnceClock {dict} seconds={Math.min(ONCE_CLEAR_MS / 1000, msg.remaining || Infinity)} />
               {/if}
               {/if}
-              <ChatReactions {dict} {appMode} items={reactionsOf(msg.id, reactionTick, memberList)} ontoggle={(emoji) => toggleReaction(msg, emoji)} />
             </div>
-            {#if msg.ttl > 0}
-              <div class="chat-timer" title={formatDuration(Math.ceil(msg.remaining), locale)}>
-                <svg class="chat-timer__ring" viewBox="0 0 24 24" aria-hidden="true">
-                  <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" opacity="0.1" />
-                  <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-dasharray="62.83"
-                    stroke-dashoffset={62.83 * (1 - msg.remaining / msg.ttl)}
-                    stroke-linecap="round"
-                    transform="rotate(-90 12 12)" />
-                </svg>
-                <span class="chat-timer__num" aria-hidden="true">{Math.ceil(msg.remaining)}</span>
-              </div>
+            <ChatReactions {dict} {appMode} items={reactionsOf(msg.id, reactionTick, memberList)} ontoggle={(emoji) => toggleReaction(msg, emoji)} />
+          </div>
+          <div class="chat-row__side">
+            {#if msg.ttl > 0 && !(msg.once && !msg.mine && msg.revealed)}<TimeLeft {dict} {locale} remaining={msg.remaining} ttl={msg.ttl} />{/if}
+            {#if verified}
+              <ChatMessageActions
+                {dict}
+                open={actionMenuFor === msg.id}
+                align={msg.mine ? 'end' : 'start'}
+                mine={actionMenuFor === msg.id ? myReactions(msg.id, reactionTick) : []}
+                canBurn={msg.mine && !msg.whiteboard}
+                text={sealedOnce(msg) ? '' : msg.text}
+                quote={actionMenuFor === msg.id ? quoteOf(msg.id, messageIndex) : { name: '', color: '', text: '' }}
+                away={blurWhenAway && blurred}
+                ontoggle={(open) => { actionMenuFor = open ? msg.id : actionMenuFor === msg.id ? null : actionMenuFor; }}
+                onreply={() => startReply(msg)}
+                onreact={(emoji) => toggleReaction(msg, emoji)}
+                onmore={(anchor) => openEmoji({ kind: 'react', msg }, anchor)}
+                onburn={() => burnOwnMessage(msg)}
+              />
             {/if}
           </div>
+          <div class="chat-row__foot"><MessageFoot {dict} {locale} {state} time={!timed && spot?.end ? msg.time : undefined} once={Boolean(msg.once && msg.mine)} onretry={() => retryQueued(msg)} /></div>
         </div>
         {/if}
       {/each}
 
-
+      {#if allGone}<AllGone {dict} />{/if}
+      {#if !appMode && typers.length}
+        <TypingRow {dict} {named} people={typers.map(({ id, sender, alias }) => ({ id, name: sender, alias, shown: shownName(id, sender, memberList) }))} />
+      {/if}
         </div>
 
-        {#if !stickToBottom}
-          <button
-            type="button"
-            class={appMode ? 'chat-jump-latest' : belowCount > 0 ? 'btn-secondary btn-sm chat-jump' : 'btn-secondary btn-sm btn-icon chat-jump'}
-            class:chat-jump-latest--new={appMode && belowCount > 0}
-            on:click={jumpToLatest}
-            aria-label={appMode || belowCount === 0 ? t(dict, 'chat.jumpLatest') : undefined}
-            title={appMode ? undefined : t(dict, 'chat.jumpLatest')}
-          >
-            {#if !appMode && belowCount > 0}<span class="sr-only">{t(dict, 'chat.jumpLatest')}</span>{/if}
-            {#if belowCount > 0}
-              <span class="chat-jump-latest__count">{belowCount > 99 ? '99+' : belowCount}</span>
-              <span>{t(dict, 'chat.newBelow')}</span>
-            {/if}
-            <Icon name="arrow-down" />
-          </button>
-        {/if}
+        {#if farFromEnd}<JumpButton {dict} {appMode} count={belowCount} onclick={jumpToLatest} />{/if}
         </div>
 
-        <div class="chat-typing" aria-live="polite" aria-atomic="true">
+        <div class={appMode ? 'chat-typing' : 'sr-only'} aria-live="polite" aria-atomic="true">
           {#if typers.length}
             <div class="chat-typing__row" transition:typingFade>
               <span class="chat-typing__avatars" aria-hidden="true">
@@ -7597,7 +7594,7 @@
               <span class="chat-typing__dots" aria-hidden="true"><i></i><i></i><i></i></span>
               <span class="chat-typing__text">
                 {#if typers.length === 1}
-                  <strong style="color: {safeColor(typers[0].color)}">{shownName(typers[0].id, typers[0].sender, memberList)}</strong> {t(dict, 'chat.isTyping')}
+                  <strong>{shownName(typers[0].id, typers[0].sender, memberList)}</strong> {t(dict, 'chat.isTyping')}
                 {:else if typers.length === 2}
                   <strong>{shownName(typers[0].id, typers[0].sender, memberList)}</strong> {t(dict, 'chat.typingAnd')} <strong>{shownName(typers[1].id, typers[1].sender, memberList)}</strong> {t(dict, 'chat.areTyping')}
                 {:else}
@@ -7834,108 +7831,9 @@
     display: flex;
     flex-direction: column;
   }
-  .chat-jump-latest {
-    position: absolute;
-    right: 1.25rem;
-    bottom: 0.75rem;
-    z-index: 4;
-    min-width: 2.5rem;
-    min-height: 2.5rem;
-    justify-content: center;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    max-width: calc(100% - 2rem);
-    padding: 0.45rem 0.85rem;
-    border: 1px solid var(--accent-line);
-    border-radius: 6px;
-    background: var(--surface);
-    color: var(--accent-strong);
-    font-size: 0.8125rem;
-    font-weight: 600;
-    line-height: 1.2;
-    cursor: pointer;
-  }
-  .chat-jump-latest--new { border-radius: 6px; padding-inline: 0.9rem; }
-  .chat-jump-latest:hover {
-    background: var(--accent-weak);
-  }
-  .chat-jump-latest:focus-visible {
-    background: var(--accent-weak);
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .chat-jump {
-    position: absolute;
-    right: 1.25rem;
-    bottom: 0.75rem;
-    z-index: 4;
-    max-width: calc(100% - 2rem);
-  }
-  .chat-jump-latest__count {
-    display: inline-flex;
-    min-width: 1.25rem;
-    justify-content: center;
-    padding: 0.05rem 0.35rem;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--on-accent);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-  }
-  .chat-emoji-pop {
-    position: fixed;
-    z-index: 60;
-    overflow: hidden;
-    animation: chat-emoji-pop-in var(--duration-fast) var(--ease-out);
-  }
-  @keyframes chat-emoji-pop-in { from { opacity: 0; transform: translateY(4px) scale(0.98); } to { opacity: 1; transform: none; } }
-  @media (prefers-reduced-motion: reduce) { .chat-emoji-pop { animation: none; } }
-  .chat-react-btn--more { color: var(--muted); }
-  .chat-me { display: grid; gap: 1rem; padding: 1rem; border-radius: var(--radius-lg); background: var(--surface-2); }
-  .chat-me__row { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
-  .chat-me .chat-me__avatar { width: 52px; height: 52px; flex: none; }
-  .chat-me__text { min-width: 0; display: grid; }
-  .chat-me__label { margin: 0; font-size: 0.75rem; color: var(--muted); }
-  .chat-me__name { margin: 0; font-size: 1.125rem; font-weight: 600; line-height: 1.25; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chat-me__code { margin: 0; font-size: 0.75rem; color: var(--muted); }
-  .chat-me__code span { font-size: 0.875rem; letter-spacing: 0.06em; margin-left: 0.25rem; }
-  .chat-me__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-  .chat-me__actions > button { display: inline-flex; align-items: center; gap: 0.375rem; }
-  .chat-me__form { display: grid; gap: 0.5rem; }
-  .chat-me__hint { margin: 0; font-size: 0.75rem; line-height: 1.35; color: var(--muted); }
-  .chat-me__hint--error { color: var(--danger); }
-  .chat-members {
-    display: grid;
-    gap: 0.75rem;
-    padding: 0.75rem 1.25rem;
-    border-bottom: 1px solid var(--line-soft);
-  }
-  .chat-people {
-    gap: 1rem;
-    padding: 0 0 max(1.25rem, env(safe-area-inset-bottom));
-    border: 0;
-  }
-  .chat-key-warn {
-    display: inline-flex;
-    align-items: center;
-    margin-left: 0.35rem;
-    padding: 0 0.4rem;
-    border-radius: 6px;
-    border: 1px solid var(--warn);
-    font-size: 0.75rem;
-    font-weight: 600;
-    color: var(--warn);
-    background: var(--surface);
-  }
-  .chat-once-veil {
-    display: block;
-    margin-top: 0.15rem;
-    padding: 0.65rem 0.75rem;
-    border-style: dashed;
-    background: var(--surface-2);
-    text-align: start;
-    overflow: hidden;
+  .chat-container--site .chat-messages-shell {
+    container-type: inline-size;
+    background: var(--field);
   }
   .chat-preview-more {
     border-radius: 0;
@@ -7966,17 +7864,30 @@
     scrollbar-width: auto;
     scrollbar-color: auto;
     flex: 1; min-height: 0; overflow-y: auto; padding: 1.25rem;
-    display: flex; flex-direction: column; gap: 0.6rem;
+    display: flex; flex-direction: column; gap: 0.625rem;
+  }
+  .chat-container--site .chat-messages {
+    gap: 0;
+    padding: 1rem var(--chat-pad);
+    overflow-x: clip;
+    overflow-anchor: none;
+  }
+  /* A short talk stands at the bottom, next to where the next message is written. */
+  .chat-container--site .chat-messages::before {
+    content: "";
+    flex: 1 0 0;
   }
   .chat-messages::-webkit-scrollbar { width: 12px; }
   .chat-messages::-webkit-scrollbar-track { background: transparent; }
   .chat-messages::-webkit-scrollbar-thumb {
     min-height: 72px;
     border: 3px solid transparent;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: var(--line) padding-box;
   }
-  .chat-messages::-webkit-scrollbar-thumb:hover { background: var(--accent) padding-box; }
+  @media (hover: hover) and (pointer: fine) {
+    .chat-messages::-webkit-scrollbar-thumb:hover { background: var(--muted) padding-box; }
+  }
   .chat-thread--drop { outline: 1px dashed var(--control-line); outline-offset: -6px; border-radius: 8px; }
   .chat-avatar {
     width: 34px; height: 34px; border-radius: 50%;
@@ -7990,32 +7901,129 @@
   .chat-avatar--sm {
     width: 24px; height: 24px; border-radius: 50%;
   }
-  .chat-system {
+  .chat-messages :global(.chat-system) {
     align-self: center;
     max-width: 85%;
-    padding: 0.1rem 0.75rem;
+    margin: 0;
+    padding: 2px 0.75rem;
     text-align: center;
-    font-size: 12px;
-    line-height: 1.4;
+    font-size: 0.75rem;
+    line-height: 1rem;
     color: var(--muted);
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
-  .chat-system__warn { color: var(--warn); }
-  .chat-bubble {
-    max-width: 85%; padding: 0.5rem 0.75rem; border-radius: 8px;
-    background: var(--surface); border: 1px solid var(--line); align-self: flex-start;
+  .chat-container--site .chat-messages :global(.chat-system) { margin-block: 0.75rem 0; }
+  .chat-day {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 1.25rem 0 0;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: var(--muted);
+  }
+  .chat-day::before,
+  .chat-day::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--line);
+  }
+  .chat-day--fresh { color: var(--accent-strong); font-weight: 500; }
+  .chat-day--fresh::before,
+  .chat-day--fresh::after { background: var(--accent-line); }
+  .chat-row {
+    --row-max: min(calc(85cqi - 2.25rem), 38rem);
+    position: relative;
+    display: grid;
+    flex: none;
+    grid-template-columns: 1.75rem minmax(0, max-content) auto;
+    column-gap: 0.5rem;
+    margin-top: 0.25rem;
     content-visibility: auto;
-    contain-intrinsic-size: auto 12rem auto 4rem;
+    contain-intrinsic-size: auto 12rem auto 2.625rem;
+    overflow-clip-margin: 0.5rem;
+  }
+  .chat-row--start { margin-top: 1rem; }
+  .chat-row--mine { grid-template-columns: auto minmax(0, max-content); justify-content: end; }
+  .chat-row:has(:global(.chat-code-block)) { --row-max: min(calc(85cqi - 2.25rem), 48rem); }
+  .chat-row__face {
+    --avatar-size: 1.75rem;
+    grid-area: 1 / 1;
+    align-self: end;
+    margin-bottom: 0.3125rem;
+  }
+  .chat-row__main {
+    grid-area: 1 / 2;
+    display: grid;
+    justify-items: start;
+    min-width: 0;
+    max-width: var(--row-max);
+  }
+  .chat-row--mine .chat-row__main { justify-items: end; }
+  .chat-row__side {
+    grid-area: 1 / 3;
+    display: flex;
+    align-items: center;
+    align-self: end;
+    gap: 0.25rem;
+    height: 2.5rem;
+  }
+  .chat-row--mine .chat-row__side { grid-area: 1 / 1; flex-direction: row-reverse; }
+  .chat-row__foot { grid-area: 2 / 2; }
+  .chat-row--mine .chat-row__foot { justify-self: end; }
+  .chat-bubble {
+    position: relative;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0.4375rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface-2);
+    color: var(--text);
+    transition: background-color var(--duration-spring) var(--ease-out), border-color var(--duration-spring) var(--ease-out), color 0s linear var(--duration-fast), transform var(--duration-base) var(--ease-out);
   }
   .chat-bubble--mine {
-    align-self: flex-end;
-    background: var(--accent);
+    border-color: var(--accent-line);
+    background: var(--accent-weak);
+  }
+  /* In full colour on the way out, and calm as soon as the relay has it. */
+  .chat-bubble--mine[data-state="sending"]:not(.chat-bubble--bare) {
     border-color: var(--accent);
+    background: var(--accent);
     color: var(--on-accent);
   }
+  .chat-bubble--mine[data-state="waiting"]:not(.chat-bubble--bare) {
+    border-style: dashed;
+    border-color: var(--control-line);
+    background: transparent;
+  }
+  .chat-bubble--mine[data-state="failed"]:not(.chat-bubble--bare) {
+    border-color: var(--danger);
+    background: transparent;
+  }
+  .chat-bubble--bare {
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+  }
+  .chat-bubble--bare:is([data-state="waiting"], [data-state="failed"]) { opacity: 0.5; }
+  .chat-row:global([data-held]) .chat-bubble { transform: scale(0.98); }
+  @media (hover: none) {
+    .chat-row .chat-bubble {
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+  }
+  .chat-row:global([data-erasing]) .chat-text {
+    border-radius: var(--radius-xs);
+    background: var(--line);
+  }
+  .chat-row:global([data-erasing]) .chat-text :global(*) { visibility: hidden; }
+  .chat-row:global([data-erasing]) .chat-text { color: transparent; }
   .chat-bubble--menu { content-visibility: visible; position: relative; z-index: 5; }
   .chat-bubble--highlight { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
-  .chat-bubble--mine.chat-bubble--highlight { outline-color: var(--on-accent); }
   .chat-reply-bar { padding: 0.4rem 0.75rem 0; }
   .chat-schedule-list {
     display: grid;
@@ -8053,15 +8061,15 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 0.35rem;
+    gap: 0.375rem;
     margin-bottom: 2px;
   }
-  .chat-sender { font-size: 12px; font-weight: 700; display: block; overflow-wrap: anywhere; }
+  .chat-sender { font-size: 0.75rem; font-weight: 600; display: block; overflow-wrap: anywhere; }
   .chat-once-badge {
     display: inline-flex;
     align-items: center;
-    padding: 0.05rem 0.4rem;
-    border-radius: 6px;
+    padding: 1px 0.375rem;
+    border-radius: var(--radius-md);
     font-size: 0.75rem;
     font-weight: 600;
     color: var(--accent-strong);
@@ -8071,9 +8079,9 @@
     position: relative;
     display: block;
     width: 100%;
-    margin-top: 0.15rem;
-    padding: 0.65rem 0.75rem;
-    border-radius: 8px;
+    margin-top: 2px;
+    padding: 0.625rem 0.75rem;
+    border-radius: var(--radius-lg);
     border: 1px dashed var(--control-line);
     background: var(--surface-2);
     text-align: left;
@@ -8084,8 +8092,8 @@
     user-select: none;
     color: transparent;
     background: color-mix(in srgb, var(--text) 14%, var(--surface-2));
-    border-radius: 6px;
-    font-size: 14px;
+    border-radius: var(--radius-md);
+    font-size: 0.875rem;
     line-height: 1.4;
     max-height: 3.2em;
     overflow: hidden;
@@ -8101,67 +8109,31 @@
     color: var(--accent-strong);
   }
   .chat-once-note {
-    margin-top: 0.35rem;
+    margin-top: 0.375rem;
     font-size: 0.75rem;
     color: var(--muted);
   }
   .chat-text {
-    font-size: 15px; line-height: 1.5; color: var(--muted); word-break: break-word;
+    font-size: 1rem; line-height: 1.5rem; color: var(--text); overflow-wrap: anywhere;
   }
-  :global(.dark) .chat-text { color: var(--text); }
-  .chat-bubble--mine .chat-text,
-  .chat-bubble--mine .chat-send-state,
-  .chat-bubble--mine .chat-once-note,
-  .chat-bubble--mine .chat-timer__ring,
-  .chat-bubble--mine .chat-timer__num {
-    color: var(--on-accent);
-  }
-  .chat-bubble--mine :global(.voice-msg__meta) {
-    color: var(--on-accent);
-  }
-  .chat-bubble--mine :global(.voice-msg) {
-    --voice-on: var(--on-accent);
-  }
-  .chat-bubble--mine :global(.voice-msg__rate) {
-    --btn-fg: var(--on-accent);
-  }
-  .chat-timer {
-    position: relative; width: 32px; height: 32px; flex-shrink: 0;
-    display: flex; align-items: center; justify-content: center;
-  }
-  .chat-timer__ring {
-    position: absolute; inset: 0; width: 100%; height: 100%;
-    color: var(--accent);
-  }
-  .chat-timer__num {
-    font-size: 0.75rem; font-weight: 700; color: var(--muted);
-    position: relative; z-index: 1;
-  }
-  .chat-send-state {
-    display: inline-flex; align-items: center; gap: 4px;
-    font-size: 0.75rem; color: var(--muted);
-    animation: chat-send-state-in var(--duration-base) var(--ease-out);
-  }
-  @keyframes chat-send-state-in { from { opacity: 0; } to { opacity: 1; } }
-  @media (prefers-reduced-motion: reduce) {
-    .chat-send-state { animation: none; }
-  }
+  .chat-bubble .chat-text { color: inherit; }
   .chat-typing {
     height: 1.5rem; flex: none;
-    font-size: 12px; color: var(--muted); padding: 0 1.25rem;
+    font-size: 0.75rem; color: var(--muted); padding: 0 1.25rem;
     position: relative; overflow: hidden;
   }
   .chat-typing__row {
-    position: absolute; inset: 0 1.25rem; display: flex; align-items: center; gap: 0.45rem;
+    position: absolute; inset: 0 1.25rem; display: flex; align-items: center; gap: 0.5rem;
     white-space: nowrap; min-width: 0;
   }
   .chat-typing__avatars { display: inline-flex; flex: none; }
   .chat-typing__avatars .chat-avatar + .chat-avatar { margin-left: -5px; outline: 2px solid var(--bg); outline-offset: 0; }
+  .chat-typing__text strong { font-weight: 600; color: var(--text); }
   .chat-typing__text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .chat-typing__dots { display: inline-flex; gap: 3px; flex: none; align-items: center; }
   .chat-typing__dots i {
     width: 4px; height: 4px; border-radius: 50%; background: currentColor;
-    animation: chat-typing-dot 1.2s ease-in-out infinite;
+    animation: chat-typing-dot calc(var(--duration-slow) * 4) ease-in-out infinite;
   }
   .chat-typing__dots i:nth-child(2) { animation-delay: 0.18s; }
   .chat-typing__dots i:nth-child(3) { animation-delay: 0.36s; }
