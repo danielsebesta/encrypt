@@ -10,6 +10,7 @@ const ALLOW_SAME_AS_EN = new Set([
   'install.android.title',
   'install.guide.device.androidSamsung',
   'install.guide.device.androidFirefox',
+  'common.optional',
   'emoji.label',
   'app.settings.seed.orange',
   'app.settings.app',

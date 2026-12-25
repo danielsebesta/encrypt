@@ -43,6 +43,9 @@
   export let locale = 'en';
   export let dict: Record<string, string>;
   export let appMode = false;
+  /** The app opens its own sheet of keys and contacts. */
+  export let onkeys: (() => void) | undefined = undefined;
+  export let keysOpen = false;
 
   type Step = 'input' | 'confirm' | 'fallback' | 'processing' | 'result';
   type Protection = 'password' | 'contacts';
@@ -80,7 +83,6 @@
 
   let retention: Retention = DEFAULT_RETENTION;
   let burn = false;
-  let deadMan = false;
   let sendSeparately = false;
   let resultExpires: number | undefined;
   let resultBurn = false;
@@ -105,7 +107,6 @@
   $: if (forContacts) {
     burn = false;
     unlockAt = '';
-    deadMan = false;
   }
   $: recipientCount = recipientIds.length + (pickerOwn && includeSelf ? 1 : 0);
   $: unlockMs = unlockAt && Number.isFinite(new Date(unlockAt).getTime()) ? new Date(unlockAt).getTime() : null;
@@ -378,12 +379,7 @@
     transferSnap = transferMeter.report(loaded, total);
   }
 
-  function describeTransfer(snap: TransferSnapshot): string {
-    if (snap.speed > 0 && snap.total > 0) return formatTransferLine(dict, t, snap, locale);
-    return [`${formatBytes(snap.loaded, locale)} / ${formatBytes(snap.total, locale)}`, !snap.online && t(dict, 'common.transfer.offline')].filter(Boolean).join(' · ');
-  }
-
-  $: transferLine = transferSnap ? describeTransfer(transferSnap) : '';
+  $: transferLine = transferSnap ? formatTransferLine(dict, t, transferSnap, locale) : '';
   $: transferBar = transferRatio(transferSnap);
   $: busy = step === 'processing';
   const inPercent = (share: number) => new Intl.NumberFormat(locale, { style: 'percent' }).format(share);
@@ -472,13 +468,6 @@
         : files.length
           ? plural(dict, locale, 'tools.shareForm.encrypt.files', files.length)
           : t(dict, 'tools.shareForm.encrypt.message');
-  $: recipientNames = [...pickerContacts.filter((c) => recipientIds.includes(c.id)).map((c) => c.name), ...(pickerOwn && includeSelf ? [t(dict, 'tools.shareForm.recipients.you')] : [])].join(', ');
-  $: chipParts = deliveryMode === 'local' ? t(dict, 'tools.shareForm.chip.local') : [
-    hasContent && (deliveryMode === 'upload' ? t(dict, `tools.shareForm.options.retention${effectiveRetention ?? retention}`) : deliveryMode === 'link' ? t(dict, 'tools.shareForm.chip.inline') : ''),
-    forContacts ? t(dict, 'tools.shareForm.settled.contacts').replace('{names}', recipientNames || '–') : t(dict, sendSeparately ? 'common.send.separate' : 'common.send.one'),
-    !forContacts && t(dict, burn ? 'tools.shareForm.chip.burn' : 'tools.shareForm.chip.noBurn'),
-    !forContacts && unlockAt && deliveryMode !== 'local' && t(dict, 'tools.shareForm.chip.locked'),
-  ].filter(Boolean).join(' · ');
 
   let optionsOpen = false;
   let moreOptionsOpen = false;
@@ -1064,7 +1053,6 @@
     resultHasTemporaryUpload = false;
     retention = DEFAULT_RETENTION;
     burn = false;
-    deadMan = false;
     sendSeparately = false;
     resultExpires = undefined;
     resultBurn = false;
@@ -1312,7 +1300,6 @@
     {dict}
     {appMode}
     {part}
-    summary={chipParts}
     bind:open={optionsOpen}
     bind:moreOpen={moreOptionsOpen}
     mode={deliveryMode}
@@ -1321,7 +1308,6 @@
     bind:retention
     {effectiveRetention}
     bind:burn
-    bind:deadMan
     bind:unlockAt
     {unlockError}
     bind:separate={sendSeparately}
@@ -1338,6 +1324,8 @@
     bind:contacts={pickerContacts}
     bind:own={pickerOwn}
     {recipientError}
+    {onkeys}
+    {keysOpen}
   />
 {/snippet}
 
@@ -1353,7 +1341,7 @@
     {sealFrom}
     name={files.length > 1 ? plural(dict, locale, 'common.files', files.length) : files[0]?.name ?? ''}
     size={payloadSize}
-    facts={{ expires: resultExpires, burn: resultBurn, unlock: resultUnlock, stored: resultHasTemporaryUpload, deadMan }}
+    facts={{ expires: resultExpires, burn: resultBurn, unlock: resultUnlock, stored: resultHasTemporaryUpload }}
     drop={{ url: dropUrl, name: dropName }}
     shorten={{ available: !!shortenableUrl, busy: shortening, failed: shortenFailed }}
     onshorten={shortenLink}

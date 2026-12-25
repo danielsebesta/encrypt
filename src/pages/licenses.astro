@@ -2,17 +2,12 @@
 import Icon from '../components/Icon.astro';
 import Layout from '../layouts/Layout.astro';
 import LinkedText from '../components/LinkedText.astro';
+import { FONT_CREDITS, FONT_LICENSE, ICON_CREDIT } from '../lib/credits';
 import { getTranslations, t, type Locale } from '../lib/i18n';
 
 const locale = (Astro.currentLocale ?? 'en') as Locale;
 const dict = getTranslations(locale);
 
-const OFL = 'OFL 1.1';
-const fonts = [
-  { name: 'Allo', by: '© 2026 Josh Puckett, © 2016 The Inter Project Authors', href: 'https://github.com/joshpuckett/allo', license: '/fonts/OFL-allo.txt', face: 'font-sans' },
-  { name: 'Commit Mono', by: '© 2023 Commit Mono authors', href: 'https://github.com/eigilnikolajsen/commit-mono', license: '/fonts/OFL-commit-mono.txt', face: 'font-mono' },
-  { name: 'Roboto Flex', by: '© 2017 The Roboto Flex Project Authors', href: 'https://github.com/googlefonts/roboto-flex', license: '/fonts/OFL-roboto-flex.txt', face: 'credit-roboto' },
-];
 const samples = ['lock', 'key', 'message-circle', 'users', 'fingerprint-pattern'] as const;
 ---
 
@@ -31,10 +26,10 @@ const samples = ['lock', 'key', 'message-circle', 'users', 'fingerprint-pattern'
       <div class="sec-block__text">
         <ul class="article-credits">
           <li>
-            <a href="https://github.com/tabler/tabler-icons" class="article-credits__name" target="_blank" rel="noopener noreferrer">Tabler Icons</a>
+            <a href={ICON_CREDIT.href} class="article-credits__name" target="_blank" rel="noopener noreferrer">{ICON_CREDIT.name}</a>
             <span class="article-credits__sample">{samples.map((name) => <Icon name={name} size={20} />)}</span>
-            <span class="article-credits__by">Paweł Kuna</span>
-            <a href="https://github.com/tabler/tabler-icons/blob/main/LICENSE" class="link article-credits__license" target="_blank" rel="noopener noreferrer">MIT</a>
+            <span class="article-credits__by">{ICON_CREDIT.by}</span>
+            <a href={ICON_CREDIT.licenseHref} class="link article-credits__license" target="_blank" rel="noopener noreferrer">{ICON_CREDIT.license}</a>
           </li>
         </ul>
         <p><LinkedText text={t(dict, 'licenses.icons.note')} /></p>
@@ -45,11 +40,11 @@ const samples = ['lock', 'key', 'message-circle', 'users', 'fingerprint-pattern'
       <h2>{t(dict, 'licenses.fonts.title')}</h2>
       <div class="sec-block__text">
         <ul class="article-credits">
-          {fonts.map(({ name, by, href, license, face }) => (
+          {FONT_CREDITS.map(({ name, by, href, license, face }) => (
             <li>
               <a href={href} class:list={['article-credits__name', face]} target="_blank" rel="noopener noreferrer">{name}</a>
               <span class="article-credits__by">{by}</span>
-              <a href={license} class="link article-credits__license" aria-label={`${OFL}, ${name}`}>{OFL}</a>
+              <a href={license} class="link article-credits__license" aria-label={`${FONT_LICENSE}, ${name}`}>{FONT_LICENSE}</a>
             </li>
           ))}
         </ul>

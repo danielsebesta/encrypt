@@ -3,6 +3,7 @@ import { REPO_URL } from '../lib/repo';
 import { isWhitelabeled, siteContact, siteHello, siteName } from '../lib/siteBrand';
 import { SITEMAP_PATHS } from '../lib/sitemap';
 import { linkedParts } from '../lib/aboutLinks';
+import { FONT_CREDITS, FONT_LICENSE, ICON_CREDIT } from '../lib/credits';
 import { CHANGELOG, formatChangeDate } from '../lib/changelog';
 import { tools } from '../lib/tools';
 
@@ -79,6 +80,8 @@ function frontmatter(title: string, description: string, url: string, locale: Lo
 
 function aboutSections(dict: Record<string, string>, prefix: string): string[] {
   const out: string[] = [];
+  for (let n = 1; dict[`${prefix}.about.short.${n}`]; n++) out.push(`- ${dict[`${prefix}.about.short.${n}`]}`);
+  if (out.length) out.push('');
   for (let n = 1; dict[`${prefix}.about.${n}`]; n++) {
     const heading = dict[`${prefix}.about.${n}.title`];
     if (heading) out.push(`### ${heading}`);
@@ -87,23 +90,10 @@ function aboutSections(dict: Record<string, string>, prefix: string): string[] {
   return out;
 }
 
-function formatLicensesBody(dict: Record<string, string>, bodyKey: string, origin: string): string {
-  const base = origin.replace(/\/$/, '');
-  const links: Record<string, [string, string]> = {
-    license: ['licenses.link.license', 'https://github.com/tabler/tabler-icons/blob/main/LICENSE'],
-    source: ['licenses.link.source', 'https://github.com/tabler/tabler-icons'],
-    fontsSans: ['licenses.link.fontsSans', 'https://github.com/joshpuckett/allo'],
-    fontsMono: ['licenses.link.fontsMono', 'https://github.com/eigilnikolajsen/commit-mono'],
-    oflSans: ['licenses.link.oflSans', `${base}/fonts/OFL-allo.txt`],
-    oflMono: ['licenses.link.oflMono', `${base}/fonts/OFL-commit-mono.txt`],
-    fontsApp: ['licenses.link.fontsApp', 'https://github.com/googlefonts/roboto-flex'],
-    oflApp: ['licenses.link.oflApp', `${base}/fonts/OFL-roboto-flex.txt`],
-    repo: ['licenses.link.repo', REPO_URL],
-  };
-  return t(dict, bodyKey).replace(/\{([a-zA-Z]+)\}/g, (raw, name: string) => {
-    const entry = links[name];
-    return entry ? `[${t(dict, entry[0])}](${entry[1]})` : raw;
-  });
+function linked(dict: Record<string, string>, key: string, base: string): string {
+  return linkedParts(t(dict, key))
+    .map(({ text, href }) => (href ? `[${text}](${href.startsWith('/') ? base + href : href})` : text))
+    .join('');
 }
 
 export function renderMarkdownPage(pathname: string, origin: string, locale: Locale): string | null {
@@ -304,31 +294,28 @@ export function renderMarkdownPage(pathname: string, origin: string, locale: Loc
   }
 
   if (cleanPath === '/about') {
-    const linked = (key: string) => linkedParts(t(dict, key))
-      .map(({ text, href }) => (href ? `[${text}](${href.startsWith('/') ? base + href : href})` : text))
-      .join('');
     return [
       frontmatter(t(dict, 'about.meta.title'), t(dict, 'about.meta.description'), url, locale),
       '',
       `# ${t(dict, 'about.h1')}`,
       '',
-      linked('about.lead'),
+      linked(dict, 'about.lead', base),
       '',
       `## ${t(dict, 'about.what.title')}`,
       '',
-      linked('about.what.body'),
+      linked(dict, 'about.what.body', base),
       '',
       `## ${t(dict, 'about.check.title')}`,
       '',
-      linked('about.check.body'),
+      linked(dict, 'about.check.body', base),
       '',
       `## ${t(dict, 'about.help.title')}`,
       '',
-      ...[1, 2, 3, 4].map((n) => `- ${linked(`about.help.${n}`)}`),
+      ...[1, 2, 3, 4].map((n) => `- ${linked(dict, `about.help.${n}`, base)}`),
       '',
       `## ${t(dict, 'about.thanks.title')}`,
       '',
-      linked('about.thanks.body'),
+      linked(dict, 'about.thanks.body', base),
       '',
     ].join('\n');
   }
@@ -341,7 +328,15 @@ export function renderMarkdownPage(pathname: string, origin: string, locale: Loc
       '',
       t(dict, 'changelog.lead'),
       '',
-      ...CHANGELOG.flatMap(({ date, id }) => [`## ${t(dict, `changelog.${id}.title`)}`, '', formatChangeDate(date, locale), '', t(dict, `changelog.${id}.text`), '']),
+      ...CHANGELOG.flatMap(({ date, id, href }) => [
+        `## ${t(dict, `changelog.${id}.title`)}`,
+        '',
+        formatChangeDate(date, locale),
+        '',
+        t(dict, `changelog.${id}.text`),
+        '',
+        ...(href ? [`[${t(dict, `changelog.${id}.link`)}](${href.startsWith('/') ? base + href : href})`, ''] : []),
+      ]),
     ].join('\n');
   }
 
@@ -355,11 +350,7 @@ export function renderMarkdownPage(pathname: string, origin: string, locale: Loc
       '',
       t(dict, 'security.subtitle'),
       '',
-      `- ${t(dict, 'security.glance.1')}`,
-      `- ${t(dict, 'security.glance.2')}`,
-      `- ${t(dict, 'security.glance.3')}`,
-      `- ${t(dict, 'security.glance.4')}`,
-      '',
+      ...['sees', 'never'].flatMap((id) => [`## ${t(dict, `security.${id}.title`)}`, '', ...[1, 2, 3, 4].map((n) => `- ${t(dict, `security.${id}.${n}`)}`), '']),
       `## ${t(dict, 'security.noAccounts.title')}`,
       '',
       t(dict, 'security.noAccounts.text'),
@@ -426,15 +417,19 @@ export function renderMarkdownPage(pathname: string, origin: string, locale: Loc
       '',
       `## ${t(dict, 'licenses.icons.title')}`,
       '',
-      formatLicensesBody(dict, 'licenses.icons.body', origin),
+      `- [${ICON_CREDIT.name}](${ICON_CREDIT.href}), ${ICON_CREDIT.by}, [${ICON_CREDIT.license}](${ICON_CREDIT.licenseHref})`,
+      '',
+      t(dict, 'licenses.icons.note'),
       '',
       `## ${t(dict, 'licenses.fonts.title')}`,
       '',
-      formatLicensesBody(dict, 'licenses.fonts.body', origin),
+      ...FONT_CREDITS.map(({ name, by, href, license }) => `- [${name}](${href}), ${by}, [${FONT_LICENSE}](${base}${license})`),
+      '',
+      t(dict, 'licenses.fonts.note'),
       '',
       `## ${t(dict, 'licenses.deps.title')}`,
       '',
-      formatLicensesBody(dict, 'licenses.deps.body', origin),
+      linked(dict, 'licenses.deps.note', base),
       '',
     ].join('\n');
   }

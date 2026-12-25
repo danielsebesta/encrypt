@@ -22,7 +22,6 @@
   import Disclosure from '../ui/Disclosure.svelte';
   import Field from '../ui/Field.svelte';
   import LockIcon from '../ui/LockIcon.svelte';
-  import ToolStatus from './ToolStatus.svelte';
   import { prefersReducedMotion } from '../../lib/appPrefs';
   import { pulse, refuse } from '../../lib/motion';
   import { t, tApp } from '../../lib/t';
@@ -35,8 +34,6 @@
     state: GateState;
     appMode?: boolean;
     password: string;
-    /** The password input of a board, for the parent to focus. */
-    field?: HTMLInputElement;
     error?: string;
     /** What a board is waiting for while opening. */
     note?: string;
@@ -57,7 +54,7 @@
   }
 
   let {
-    dict, kind, room, state: gate, appMode = false, password = $bindable(), field = $bindable(), error = '', note = '',
+    dict, kind, room, state: gate, appMode = false, password = $bindable(), error = '', note = '',
     step = '', connected = false, people = false, link = '', onsubmit, onretry, onleave, onpasskey,
   }: Props = $props();
 
@@ -174,10 +171,6 @@
     </div>
     <p class="app-skel-chat__caption"><LockIcon locked={gate === 'entered'} />{#key caption}<span class="swap-in">{caption}</span>{/key}</p>
   </div>
-{/snippet}
-
-{#snippet glyph(name: 'search' | 'lock' | 'users' | 'lock-keyhole')}
-  {#if appMode}<span class="app-state-glyph" aria-hidden="true"><Icon {name} size={20} /></span>{/if}
 {/snippet}
 
 {#snippet says(title: string, detail: string)}

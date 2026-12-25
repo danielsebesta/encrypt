@@ -10,10 +10,10 @@
 
   type Tab = 'send' | 'chat' | 'whiteboard';
 
-  const tabs: { id: Tab; label: string; text: string; icon: IconName }[] = [
+  const tabs: { id: Tab; label: string; text: string; icon: IconName; href?: string }[] = [
     { id: 'send', label: 'landing.try.tab.send', text: 'landing.try.send', icon: sendIcon },
-    { id: 'chat', label: 'landing.try.tab.chat', text: 'landing.paths.chat.text', icon: chatIcon },
-    { id: 'whiteboard', label: 'landing.try.tab.whiteboard', text: 'landing.paths.whiteboard.text', icon: whiteboardIcon },
+    { id: 'chat', label: 'landing.try.tab.chat', text: 'landing.paths.chat.text', icon: chatIcon, href: '/chat' },
+    { id: 'whiteboard', label: 'landing.try.tab.whiteboard', text: 'landing.paths.whiteboard.text', icon: whiteboardIcon, href: '/whiteboard' },
   ];
 
   const loaders: Record<Exclude<Tab, 'send'>, () => Promise<{ default: any }>> = {
@@ -26,7 +26,7 @@
 
 <div class="stack">
   <Tabs
-    items={tabs.map((tab) => ({ id: tab.id, label: t(dict, tab.label), icon: tab.icon }))}
+    items={tabs.map((tab) => ({ id: tab.id, label: t(dict, tab.label), icon: tab.icon, href: tab.href }))}
     bind:value={active}
     label={t(dict, 'landing.try.label')}
     idBase="home"

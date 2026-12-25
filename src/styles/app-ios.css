@@ -362,9 +362,17 @@
         background: var(--app-fill);
         color: var(--app-label-3);
     }
+    .btn[data-waiting]:not(:disabled, [aria-busy="true"]) {
+        background: var(--app-tint-container);
+        color: var(--app-on-tint-container);
+    }
     .btn-secondary {
         background: var(--app-fill);
         color: var(--app-tint);
+    }
+    .btn-danger {
+        background: var(--app-error);
+        color: var(--app-on-error);
     }
     @media (hover: hover) {
         .btn-secondary:not(:disabled):hover {
@@ -385,6 +393,7 @@
     }
     .btn,
     .btn-secondary,
+    .btn-danger,
     .btn-outline,
     .btn-ghost {
         border-radius: var(--app-shape-full);

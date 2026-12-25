@@ -1125,6 +1125,11 @@ html.dark {
         @apply relative z-1;
     }
 
+    /* An open menu lies over the buttons of the rows below it. */
+    .person > .menu-anchor:has(.menu--open) {
+        z-index: var(--z-menu);
+    }
+
     @media (hover: hover) and (pointer: fine) {
         .person:is(a, button, :has(> .person__main)):hover {
             @apply bg-hover;
@@ -1490,12 +1495,13 @@ html.dark {
         height: calc(var(--cell) + 0.625rem);
     }
 
+    /* Four equal columns from edge to edge, on every phone. */
     .fingerprint--tick {
-        @apply gap-2;
+        @apply grid w-full gap-2;
     }
 
     .fingerprint .tick {
-        @apply min-h-10 px-2;
+        @apply min-h-10 px-0;
     }
 
     @media (pointer: coarse) {
@@ -2324,23 +2330,6 @@ html.dark {
         grid-auto-flow: row;
     }
 
-    @media (max-width: 479px) {
-        .choice-chips--four {
-            @apply grid-flow-row grid-cols-2;
-        }
-    }
-
-    /* On a phone each row stretches to the edges instead. */
-    @media (max-width: 479px) {
-        .choice-chips--many {
-            @apply flex flex-wrap;
-        }
-
-        .choice-chips--many .chip {
-            @apply flex-auto px-3;
-        }
-    }
-
     @media (pointer: coarse) {
         :is(button.chip, .choice-chips .chip) {
             @apply min-h-11;
@@ -3127,11 +3116,6 @@ html.dark {
         @apply ml-3 font-mono tabular-nums max-sm:hidden;
     }
 
-    /* An open menu lies over the buttons of the rows below it. */
-    .contact-list .menu-anchor:has(.menu--open) {
-        z-index: var(--z-menu);
-    }
-
     /* The dots, not the edge of their button, end the line. */
     .key-card-menu,
     .contact-list__menu {
@@ -3155,15 +3139,6 @@ html.dark {
 
     .contact-state--verified {
         @apply text-accent-strong;
-    }
-
-    /* Four equal columns from edge to edge, on every phone. */
-    .contact-check .fingerprint--tick {
-        @apply grid w-full;
-    }
-
-    .contact-check .tick {
-        @apply px-0;
     }
 
     .dropzone {

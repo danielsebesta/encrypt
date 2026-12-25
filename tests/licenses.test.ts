@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-
-const LOCALES = ['en', 'cs', 'de', 'es', 'fr', 'sk', 'pl'] as const;
+import { FONT_CREDITS, ICON_CREDIT } from '../src/lib/credits';
+import { renderMarkdownPage } from '../src/server/markdown';
 
 const LICENSES_KEYS = [
   'licenses.meta.title',
@@ -10,23 +10,11 @@ const LICENSES_KEYS = [
   'licenses.h1',
   'licenses.lead',
   'licenses.icons.title',
-  'licenses.icons.body',
   'licenses.icons.note',
   'licenses.fonts.title',
-  'licenses.fonts.body',
   'licenses.fonts.note',
   'licenses.deps.title',
-  'licenses.deps.body',
   'licenses.deps.note',
-  'licenses.link.license',
-  'licenses.link.source',
-  'licenses.link.fontsSans',
-  'licenses.link.fontsMono',
-  'licenses.link.oflSans',
-  'licenses.link.oflMono',
-  'licenses.link.fontsApp',
-  'licenses.link.oflApp',
-  'licenses.link.repo',
 ] as const;
 
 const dict = (locale: string) => JSON.parse(readFileSync(new URL(`../src/locales/${locale}.json`, import.meta.url), 'utf8')) as Record<string, string>;
@@ -46,20 +34,17 @@ test('licenses page source has no illustration call and no svg', () => {
   assert.doesNotMatch(source, /<svg/);
 });
 
-test('the icon credit names Paweł Kuna and links the license in every locale', () => {
-  for (const locale of LOCALES) {
-    const credits = dict(locale)['licenses.icons.body'];
-    assert.match(credits, /Paweł Kuna|Pawła Kun[yu]/, locale);
-    assert.match(credits, /\{license\}/, locale);
-    assert.equal(dict(locale)['licenses.link.license'], 'MIT', locale);
-  }
+test('the icon credit names Paweł Kuna and links the license', () => {
+  assert.equal(ICON_CREDIT.by, 'Paweł Kuna');
+  assert.equal(ICON_CREDIT.license, 'MIT');
+  assert.match(ICON_CREDIT.licenseHref, /tabler-icons\/blob\/main\/LICENSE$/);
 });
 
-test('every font on the page has its own row with the license file that ships', () => {
-  const page = readFileSync(new URL('../src/pages/licenses.astro', import.meta.url), 'utf8');
-  for (const [name, holder, file] of [['Allo', 'Josh Puckett', 'OFL-allo.txt'], ['Commit Mono', 'Commit Mono authors', 'OFL-commit-mono.txt'], ['Roboto Flex', 'The Roboto Flex Project Authors', 'OFL-roboto-flex.txt']]) {
-    assert.match(page, new RegExp(`name: '${name}', by: '[^']*${holder}[^']*'[^}]*'/fonts/${file}'`));
-    assert.ok(readFileSync(new URL(`../public/fonts/${file}`, import.meta.url), 'utf8').includes('SIL OPEN FONT LICENSE'), file);
+test('every font has its own row with the license file that ships', () => {
+  assert.deepEqual(FONT_CREDITS.map(({ name }) => name), ['Allo', 'Commit Mono', 'Roboto Flex']);
+  const markdown = renderMarkdownPage('/licenses', 'https://encrypt.click', 'en')!;
+  for (const { name, by, license } of FONT_CREDITS) {
+    assert.ok(readFileSync(new URL(`../public${license}`, import.meta.url), 'utf8').includes('SIL OPEN FONT LICENSE'), license);
+    assert.ok(markdown.includes(`[${name}]`) && markdown.includes(by), name);
   }
-  assert.match(page, /Paweł Kuna/);
 });

@@ -27,7 +27,6 @@
     appMode?: boolean;
     /** `row` is the line under the Encrypt button, `dialog` what it opens. In the app the settings stand in the page, one row each, and there is no dialog. */
     part: 'row' | 'dialog';
-    summary?: string;
     open?: boolean;
     /** The form asks for the section with the wrong field. */
     moreOpen?: boolean;
@@ -37,7 +36,6 @@
     retention: Retention;
     effectiveRetention: Retention | null;
     burn: boolean;
-    deadMan?: boolean;
     unlockAt: string;
     unlockError: string;
     separate: boolean;
@@ -54,6 +52,9 @@
     contacts: Contact[];
     own: { kind: IdentityKind; card: Card } | null;
     recipientError: string;
+    /** The app has a sheet for keys and contacts; the site opens the page. */
+    onkeys?: () => void;
+    keysOpen?: boolean;
   }
 
   let {
@@ -68,7 +69,6 @@
     retention = $bindable(),
     effectiveRetention,
     burn = $bindable(),
-    deadMan: _deadMan = $bindable(),
     unlockAt = $bindable(),
     unlockError,
     separate = $bindable(),
@@ -85,6 +85,8 @@
     contacts = $bindable(),
     own = $bindable(),
     recipientError,
+    onkeys,
+    keysOpen = false,
   }: Props = $props();
 
   type Section = '' | 'storage' | 'who' | 'password' | 'later';
@@ -212,7 +214,7 @@
     >
       {#if forContacts}
         <div class="rp-list">
-          <RecipientPicker {dict} bind:selected={recipientIds} bind:includeSelf bind:sign bind:keyPassword bind:contacts bind:own error={recipientError} />
+          <RecipientPicker {dict} bind:selected={recipientIds} bind:includeSelf bind:sign bind:keyPassword bind:contacts bind:own error={recipientError} {onkeys} {keysOpen} />
         </div>
       {:else}
         <p class="hint">{t(dict, mode === 'local' ? 'tools.shareForm.protection.fileHint' : separate ? 'common.send.separateNote' : 'tools.shareForm.protection.linkHint')}</p>

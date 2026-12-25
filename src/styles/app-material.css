@@ -1222,6 +1222,7 @@
     --placeholder: var(--app-label-2);
     .btn,
     .btn-secondary,
+    .btn-danger,
     .btn-ghost,
     .btn-outline {
         border-radius: var(--md-shape-full);
@@ -1236,6 +1237,14 @@
     .btn {
         background: var(--app-tint);
         color: var(--app-on-tint);
+    }
+    .btn[data-waiting]:not(:disabled, [aria-busy="true"]) {
+        background: var(--app-tint-weak);
+        color: var(--app-on-tint-weak);
+    }
+    .btn-danger {
+        background: var(--app-error);
+        color: var(--app-on-error);
     }
     .btn-block {
         min-height: 48px;
@@ -1975,8 +1984,7 @@
 :root[data-app-platform="material"] .app-upload-wrapper .share-card .choice--active {
     border-color: var(--app-tint);
 }
-:root[data-app-platform="material"] .room-gate__title,
-:root[data-app-platform="material"] :is(.chat-center, .wb-center) .text-base.font-bold {
+:root[data-app-platform="material"] .room-gate__title {
     font: var(--md-type-title-large);
     letter-spacing: 0;
 }

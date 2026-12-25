@@ -1,5 +1,5 @@
 <script lang="ts" generics="T extends string">
-  import { tick, untrack, type Snippet } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../../lib/iconManifest';
   import { arrive } from '../../lib/motion';
@@ -8,6 +8,8 @@
     id: T;
     label: string;
     icon?: IconName;
+    /** Where the tab leads until the page can switch by itself. */
+    href?: string;
   }
 
   interface Props {
@@ -48,6 +50,8 @@
 
   let list = $state<HTMLElement>();
   let glide = $state(false);
+  let ready = $state(false);
+  onMount(() => { ready = true; });
 
   function select(id: T, focus = false) {
     if (id !== value) {
@@ -108,6 +112,11 @@
   });
 </script>
 
+{#snippet face(item: Item)}
+  {#if item.icon}<Icon name={item.icon} />{/if}
+  <span>{item.label}</span>
+{/snippet}
+
 <div
   bind:this={list}
   class="tabs {className}"
@@ -118,20 +127,23 @@
 >
   <span class="tabs__thumb" aria-hidden="true"></span>
   {#each items as item (item.id)}
-    <button
-      type="button"
-      role="tab"
-      class="tab"
-      id={tabId(item.id)}
-      aria-selected={value === item.id}
-      aria-controls={panelId(item.id)}
-      tabindex={value === item.id ? 0 : -1}
-      onclick={() => select(item.id)}
-      {onkeydown}
-    >
-      {#if item.icon}<Icon name={item.icon} />{/if}
-      <span>{item.label}</span>
-    </button>
+    {#if item.href && !ready && value !== item.id}
+      <a class="tab" role="tab" id={tabId(item.id)} aria-selected="false" href={item.href}>{@render face(item)}</a>
+    {:else}
+      <button
+        type="button"
+        role="tab"
+        class="tab"
+        id={tabId(item.id)}
+        aria-selected={value === item.id}
+        aria-controls={panelId(item.id)}
+        tabindex={value === item.id ? 0 : -1}
+        onclick={() => select(item.id)}
+        {onkeydown}
+      >
+        {@render face(item)}
+      </button>
+    {/if}
   {/each}
 </div>
 

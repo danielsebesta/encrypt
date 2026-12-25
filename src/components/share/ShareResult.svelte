@@ -27,7 +27,7 @@
     name: string;
     /** Bytes before sealing. */
     size: number;
-    facts: { expires?: number; burn: boolean; unlock?: number; stored: boolean; deadMan: boolean };
+    facts: { expires?: number; burn: boolean; unlock?: number; stored: boolean };
     drop: { url: string; name: string };
     shorten: { available: boolean; busy: boolean; failed: boolean };
     onshorten: () => void;
@@ -93,8 +93,8 @@
       <p class="hint">{t(dict, 'tools.shareForm.result.storageNote')}</p>
     {/if}
   </div>
-  {#if facts.deadMan && facts.unlock}
-    <p class="status status--warn">{t(dict, 'tools.shareForm.options.deadManResult').replace('{time}', formatMoment(facts.unlock, locale))}</p>
+  {#if facts.unlock}
+    <p class="status">{t(dict, 'tools.shareForm.options.opensAlone').replace('{time}', formatMoment(facts.unlock, locale))}</p>
   {/if}
   <Disclosure title={t(dict, 'tools.shareForm.result.moreTitle')} bodyClass="share-result__more">
     {#if urls.short}

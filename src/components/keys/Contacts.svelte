@@ -173,7 +173,7 @@
     visit++;
     allTicked = false;
     await tick();
-    document.querySelector<HTMLElement>('.contact-check .tick')?.focus();
+    document.querySelector<HTMLElement>('.fingerprint .tick')?.focus();
   }
 
   async function theyDiffer() {
@@ -405,7 +405,7 @@
   <KeyDialog open={dialog === 'card'} {dict} title={cardTitle} description={cardText} size="sm" busy={busy === 'match' || busy === 'save'} initialFocus="[data-main], .tick" onclose={() => closed('card')}>
     {#if opened}
       {#if step === 'compare'}
-        <div class="contact-check">{#key visit}<Fingerprint {dict} value={opened.print} tick onconfirm={() => { allTicked = true; }} />{/key}</div>
+        {#key visit}<Fingerprint {dict} value={opened.print} tick onconfirm={() => { allTicked = true; }} />{/key}
         <p class="hint">{t(dict, 'keys.card.compareWhere')}</p>
       {:else}
         {#if opened.contact}
@@ -449,7 +449,7 @@
       {:else}
         <button type="button" class="btn-secondary" data-main data-differ disabled={!!busy} onclick={() => { dialog = ''; }}>{t(dict, 'common.close')}</button>
         {#if step === 'differ' && opened?.contact}
-          <button type="button" class={shell ? 'btn-secondary text-danger!' : 'btn-danger'} onclick={() => { if (opened?.contact) ask('delete', opened.contact); }}><Icon name="trash" />{t(dict, 'keys.contact.deleteLong')}</button>
+          <button type="button" class="btn-danger" onclick={() => { if (opened?.contact) ask('delete', opened.contact); }}><Icon name="trash" />{t(dict, 'keys.contact.deleteLong')}</button>
         {/if}
       {/if}
     {/snippet}
@@ -469,7 +469,7 @@
   <KeyDialog open={dialog === 'delete'} {dict} role="alertdialog" tone="danger" icon="trash" title={named('keys.contact.deleteTitle', subject?.name ?? '')} description={t(dict, 'keys.contact.deleteText')} initialFocus="[data-cancel]" onclose={() => closed('delete')}>
     {#snippet actions()}
       <button type="button" class="btn-secondary" data-cancel onclick={() => { dialog = ''; }}>{t(dict, 'keys.contact.keep')}</button>
-      <button type="button" class={shell ? 'btn-secondary text-danger!' : 'btn-danger'} onclick={remove}><Icon name="trash" />{t(dict, 'keys.contact.deleteLong')}</button>
+      <button type="button" class="btn-danger" onclick={remove}><Icon name="trash" />{t(dict, 'keys.contact.deleteLong')}</button>
     {/snippet}
   </KeyDialog>
 

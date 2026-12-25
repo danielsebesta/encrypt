@@ -50,11 +50,12 @@ export function formatTransferLine(
   locale = pageLocale(),
 ): string {
   const offline = snap.online ? '' : ` · ${t(dict, 'common.transfer.offline')}`;
+  if (!(snap.speed > 0)) return [snap.loaded, ...(snap.total > 0 ? [snap.total] : [])].map((bytes) => formatBytes(bytes, locale)).join(' / ') + offline;
   const line = t(dict, snap.total > 0 ? 'common.transfer.stats' : 'common.transfer.indeterminate')
     .replace('{loaded}', formatBytes(snap.loaded, locale))
     .replace('{total}', formatBytes(snap.total, locale))
     .replace('{speed}', formatSpeed(snap.speed, locale))
-    .replace('{eta}', formatEta(snap.speed > 0 ? Math.max(0, snap.total - snap.loaded) / snap.speed : Infinity));
+    .replace('{eta}', formatEta(Math.max(0, snap.total - snap.loaded) / snap.speed));
   return line + offline;
 }
 

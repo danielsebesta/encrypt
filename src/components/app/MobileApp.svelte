@@ -2764,7 +2764,7 @@
       {:else if activeTab === 'files'}
         {#if !locked || shareKept}
           <div class="app-upload-wrapper app-content">
-            <ShareForm {locale} {dict} appMode />
+            <ShareForm {locale} {dict} appMode onkeys={() => { keysSheetOpen = true; }} keysOpen={keysSheetOpen} />
           </div>
           <div class="app-content">
             <List strong inset dividersMaterial={false} class="app-group my-3!">

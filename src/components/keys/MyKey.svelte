@@ -499,7 +499,7 @@
     {@render problem()}
     {#snippet actions()}
       <button type="button" class="btn-secondary" data-cancel disabled={busy === 'delete'} onclick={() => { dialog = ''; }}>{t(dict, 'keys.me.keep')}</button>
-      <button type="button" class={shell ? 'btn-secondary text-danger!' : 'btn-danger'} aria-busy={busy === 'delete'} onclick={deleteKey}><Icon name="trash" />{t(dict, 'keys.me.delete')}</button>
+      <button type="button" class="btn-danger" aria-busy={busy === 'delete'} onclick={deleteKey}><Icon name="trash" />{t(dict, 'keys.me.delete')}</button>
     {/snippet}
   </KeyDialog>
 </section>

@@ -567,7 +567,7 @@ test('a message carried in its link reaches the shortener only after a click', a
   const share = source('ShareForm');
   assert.match(share.slice(share.indexOf('async function encryptInline'), share.indexOf('async function prepareUpload')), /resultHasTemporaryUpload = false;/);
   assert.match(source('../share/ShareResult'), /\{#if shorten\.available && !urls\.short && \(shorten\.failed \|\| !facts\.stored\)\}/);
-  assert.match(share, /stored: resultHasTemporaryUpload,/);
+  assert.match(share, /stored: resultHasTemporaryUpload \}/);
   assert.match(share, /shorten=\{\{ available: !!shortenableUrl, busy: shortening, failed: shortenFailed \}\}\s*onshorten=\{shortenLink\}/);
   assert.match(share, /urls=\{\{ one: shareUrlOne, plain: plainUrl, short: shortUrl, full: fullUrl \}\}/);
 });
@@ -627,8 +627,6 @@ test('a time lock is refused, never dropped, when the file is too large for a li
   assert.equal(page.unlockProblem('2030-01-01T00:00', later, 'link', '7'), '');
   await assert.rejects(page.encryptLocal(), /options\.unlockLocal/);
 
-  const share = source('ShareForm');
-  assert.match(share, /unlockAt && deliveryMode !== 'local' && t\(dict, 'tools\.shareForm\.chip\.locked'\)/);
   const settings = source('../share/ShareSettings');
   assert.match(settings, /\{#if mode !== 'local' \|\| unlockAt\}\s*<Disclosure[^\n]*\n\s*<ShareLater /, 'a lock that was set stays in sight, so it can be taken off');
   assert.match(settings, /if \(mode === 'local'\) return t\(dict, 'tools\.shareForm\.options\.unlockLocal'\);/);

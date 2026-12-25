@@ -20,7 +20,17 @@
   export let contacts: Contact[] = [];
   export let own: { kind: IdentityKind; card: Card } | null = null;
 
+  /** The app has a sheet for keys and contacts; the site opens the page. */
+  export let onkeys: (() => void) | undefined = undefined;
+  export let keysOpen = false;
+
   let loaded = false;
+  let wasOpen = false;
+
+  $: {
+    if (wasOpen && !keysOpen) void load();
+    wasOpen = keysOpen;
+  }
 
   async function load() {
     const epoch = getWipeEpoch();
@@ -62,9 +72,13 @@
   }
 </script>
 
-{#snippet manage(style: string, text: string)}
-  <!-- In a tab of its own: what is written in the form stays, and the list is read again on the way back. -->
-  <a href="/keys" target="_blank" rel="noopener" class="{style} justify-self-start"><Icon name="user-key" />{text}</a>
+{#snippet manage(quiet: boolean, text: string)}
+  {#if onkeys}
+    <button type="button" class={quiet ? 'btn-link justify-self-start' : 'btn-secondary justify-self-start'} on:click={onkeys}><Icon name="user-key" />{text}</button>
+  {:else}
+    <!-- In a tab of its own: what is written in the form stays, and the list is read again on the way back. -->
+    <a href="/keys" target="_blank" rel="noopener" class={quiet ? 'btn-link justify-self-start' : 'btn-secondary justify-self-start'}><Icon name="user-key" />{text}</a>
+  {/if}
 {/snippet}
 
 {#if !loaded}
@@ -75,7 +89,7 @@
       <p class="font-medium text-text">{t(dict, 'tools.shareForm.recipients.emptyTitle')}</p>
       <p class="hint">{t(dict, 'tools.shareForm.recipients.empty')}</p>
     </div>
-    {@render manage('btn-secondary', t(dict, 'tools.shareForm.recipients.add'))}
+    {@render manage(false, t(dict, 'tools.shareForm.recipients.add'))}
     {#if error}<p class="field-error" role="alert">{t(dict, 'tools.shareForm.recipients.addFirst')}</p>{/if}
   </div>
 {:else}
@@ -124,6 +138,6 @@
     {:else}
       <p class="hint">{t(dict, 'tools.shareForm.recipients.noKey')}</p>
     {/if}
-    {@render manage('btn-link', t(dict, contacts.length ? 'tools.shareForm.recipients.manage' : 'tools.shareForm.recipients.add'))}
+    {@render manage(true, t(dict, contacts.length ? 'tools.shareForm.recipients.manage' : 'tools.shareForm.recipients.add'))}
   </div>
 {/if}
