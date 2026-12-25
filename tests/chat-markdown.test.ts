@@ -87,14 +87,14 @@ test('headings and subtext only at line start', () => {
   assert.equal(md('text # not'), 'text # not');
   assert.equal(md('-# small print'), '<small class="chat-subtext">small print</small>');
   assert.equal(md('# **Bold** title\nbody'), '<h1><strong>Bold</strong> title</h1>body');
-  assert.equal(md('intro\n## Sub'), 'intro<br><h2>Sub</h2>');
+  assert.equal(md('intro\n## Sub'), 'intro<h2>Sub</h2>');
 });
 
 test('block quotes', () => {
   assert.equal(md('> quoted'), '<blockquote class="chat-quote">quoted</blockquote>');
   assert.equal(md('> a\n> b\nafter'), '<blockquote class="chat-quote">a<br>b</blockquote>after');
   assert.equal(md('>>> all\nof\nthis'), '<blockquote class="chat-quote">all<br>of<br>this</blockquote>');
-  assert.equal(md('before\n>>> rest'), 'before<br><blockquote class="chat-quote">rest</blockquote>');
+  assert.equal(md('before\n>>> rest'), 'before<blockquote class="chat-quote">rest</blockquote>');
   assert.equal(md('> > nested'), '<blockquote class="chat-quote">&gt; nested</blockquote>');
   assert.equal(md('>no space'), '&gt;no space');
   assert.equal(md('a > b'), 'a &gt; b');

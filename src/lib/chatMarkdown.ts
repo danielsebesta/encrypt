@@ -503,6 +503,7 @@ class Blocks {
   private readonly inQuote: boolean;
   private out = '';
   private para = '';
+  private afterBlock = false;
   private ticks: Map<number, number[]> | null = null;
   private fenceFailFrom = Infinity;
   private runFrom = -1;
@@ -515,15 +516,20 @@ class Blocks {
     this.inQuote = inQuote;
   }
 
-  private flush() {
-    if (this.para) {
-      this.out += inline(this.para, this.o);
-      this.para = '';
-    }
+  // Blocks bring their own distance, so the line breaks around them would only add a hole.
+  private flush(beforeBlock = false) {
+    let { para } = this;
+    this.para = '';
+    if (this.afterBlock) para = para.replace(/^\n+/, '');
+    if (beforeBlock) para = para.replace(/\n+$/, '');
+    if (!para) return;
+    this.out += inline(para, this.o);
+    this.afterBlock = false;
   }
 
   private emit(html: string) {
-    this.flush();
+    this.flush(true);
+    this.afterBlock = true;
     this.out += this.o.mode === 'plain' ? ` ${html} ` : html;
   }
 
