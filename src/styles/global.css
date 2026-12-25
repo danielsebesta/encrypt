@@ -1366,11 +1366,12 @@ html.dark {
     }
 
     .room-gate :is(.room-gate__acts, .room-gate__else) > .btn-link {
+        text-align: start;
         justify-self: start;
     }
 
     .room-gate__answer:empty {
-        margin-top: -0.75rem;
+        position: absolute;
     }
 
     /* True, short, and quiet: when it ends, how often it opens, when it unlocks. */

@@ -35,9 +35,7 @@
     appMode?: boolean;
     password: string;
     error?: string;
-    /** What a board is waiting for while opening. */
-    note?: string;
-    /** What a chat is really doing while opening: the key is being made, or the room has been asked. */
+    /** What the browser is really doing while opening: the key is being made, or the room has been asked. */
     step?: 'key' | 'knock' | '';
     /** The server has answered. */
     connected?: boolean;
@@ -54,8 +52,8 @@
   }
 
   let {
-    dict, kind, room, state: gate, appMode = false, password = $bindable(), error = '', note = '',
-    step = '', connected = false, people = false, link = '', onsubmit, onretry, onleave, onpasskey,
+    dict, kind, room, state: gate, appMode = false, password = $bindable(), error = '', step = '',
+    connected = false, people = false, link = '', onsubmit, onretry, onleave, onpasskey,
   }: Props = $props();
 
   const SLOW_MS = 8000;
@@ -64,6 +62,7 @@
   const STEPS = { key: 0.3, knock: 0.7, in: 1 };
 
   const texts = $derived(kind === 'chat' ? 'chat' : 'whiteboard');
+  const newRoom = $derived(kind === 'chat' ? `/chat?room=${encodeURIComponent(room)}` : `/whiteboard?name=${encodeURIComponent(room)}`);
 
   let card = $state<HTMLElement>();
   /** The password was typed here, so the form stays while it is being tried. */
@@ -81,18 +80,18 @@
 
   const view = $derived(held ?? gate);
   const passing = $derived(gate === 'opening' || gate === 'entered');
-  const asks = $derived(view === 'password' || (typed && (view === 'missing' || passing)));
+  const asks = $derived(view === 'password' || (view === 'missing' && kind === 'board') || (typed && (view === 'missing' || passing)));
   const doing = $derived(gate === 'entered' ? 'in' : !typed ? step : trying && gate === 'password' ? 'key' : gate === 'opening' ? 'knock' : '');
+  const doingText = $derived(t(dict, doing ? `${texts}.door.${doing}` : `${texts}.opening`));
   const refused = $derived(gate === 'missing' && typed && password.trim() === tried);
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (kind === 'chat') {
-      if (trying || passing) return;
-      typed = Boolean(password.trim());
-      tried = password.trim();
-    }
+    if (trying || passing) return;
+    tried = password.trim();
+    typed = Boolean(tried);
     await run(onsubmit);
+    if (!tried) toField();
   }
 
   async function run(open: () => void | Promise<void>) {
@@ -127,13 +126,12 @@
   });
 
   $effect(() => {
-    if (kind !== 'chat' || gate !== 'opening' || step === 'key') return;
+    if (gate !== 'opening' || step === 'key') return;
     const timer = setTimeout(() => { overdue = true; }, SLOW_MS);
     return () => { clearTimeout(timer); overdue = false; };
   });
 
   $effect(() => {
-    if (kind !== 'chat') return;
     if (gate === 'entered') untrack(() => pulse(card));
     if (gate === 'missing' && untrack(() => typed)) void tick().then(() => refuse(toField()));
     if (gate === 'password' && !greeted) {
@@ -173,6 +171,8 @@
   </div>
 {/snippet}
 
+{#snippet missing()}{@render says(t(dict, `${texts}.roomMissing`), tApp(dict, `${texts}.roomMissingDetail`, appMode))}{/snippet}
+
 {#snippet says(title: string, detail: string)}
   {#key title}
     <div class="room-gate__says swap-in">
@@ -182,165 +182,98 @@
   {/key}
 {/snippet}
 
-{#if kind === 'chat'}
-  {@const doingText = doing === 'key' ? t(dict, `${texts}.door.key`) : doing === 'knock' ? t(dict, `${texts}.door.knock`) : doing === 'in' ? t(dict, `${texts}.door.in`) : t(dict, `${texts}.opening`)}
-  {#if appMode && passing && !typed && !held}
-    {@render chatSkeleton(slow ? t(dict, `${texts}.door.slow`) : doingText)}
-  {:else}
-    <div class="chat-center room-gate" class:room-gate--app={appMode}>
-      <section class="room-gate__card" aria-live="polite" bind:this={card}>
-        <div class="room-gate__head">
-          <span class="icon-tile room-gate__tile" class:icon-tile--accent={gate === 'entered'} aria-hidden="true">
-            {#if passing || view === 'locked'}
-              <LockIcon size={20} locked={gate === 'entered' || view === 'locked'} />
-            {:else}
-              <Icon size={20} name={asks ? 'key' : view === 'full' ? 'users' : view === 'missing' ? 'search' : 'triangle-exclamation-point'} />
-            {/if}
-          </span>
-          {#if room}<p class="room-gate__room">{room}</p>{/if}
-        </div>
-
-        {#if asks}
-          {@render says(gate === 'entered' ? doingText : t(dict, `${texts}.roomRequiresPassword`), gate === 'entered' ? '' : t(dict, `${texts}.roomPasswordHint`))}
-          <form class="room-gate__form" novalidate onsubmit={submit}>
-            {#if onpasskey}
-              <button type="button" class="btn btn-block" onclick={() => run(onpasskey)}>{t(dict, 'rooms.unlock')}</button>
-            {/if}
-            <Field id={FIELD} label={t(dict, `${texts}.password`)} hideLabel={appMode} error={refused ? t(dict, `${texts}.wrongPassword`) : error} required>
-              {#snippet children(control)}
-                <PassphraseField {dict} mode="enter" id={control.id} bind:value={password} describedby={control['aria-describedby']} invalid={Boolean(control['aria-invalid'])} required />
-              {/snippet}
-            </Field>
-            <button
-              type="submit"
-              class={onpasskey ? 'btn-secondary btn-block' : 'btn btn-block'}
-              aria-busy={doing ? 'true' : undefined}
-              data-progress={doing ? '' : undefined}
-              style:--progress={doing ? STEPS[doing] : undefined}
-            >
-              {#key doing}<span class:swap-in={Boolean(doing)}>{doing ? doingText : t(dict, `${texts}.enterRoom`)}</span>{/key}
-            </button>
-            {#if slow}<p class="hint" role="status">{t(dict, `${texts}.door.slow`)}</p>{/if}
-          </form>
-          {#if gate === 'missing'}
-            <div class="room-gate__else">
-              <p class="hint">{t(dict, `${texts}.emptyRoomsGo`)}</p>
-              {#if appMode}
-                <button type="button" class="btn-secondary btn-block" onclick={onleave}>{t(dict, 'common.back')}</button>
-              {:else}
-                <a class="btn-link" href={`/chat?room=${encodeURIComponent(room)}`}>{t(dict, `${texts}.roomMissingCreate`)}</a>
-              {/if}
-            </div>
-          {/if}
-        {:else if passing && !held}
-          <div class="room-gate__steps">
-            {@render says(doingText, slow ? t(dict, `${texts}.door.slow`) : doing === 'key' ? t(dict, `${texts}.door.keySub`) : doing === 'knock' ? people ? t(dict, `${texts}.door.knockPeople`) : t(dict, `${texts}.door.knockSub`) : '')}
-          </div>
-        {:else if view === 'missing'}
-          {@render says(t(dict, `${texts}.roomMissing`), tApp(dict, `${texts}.roomMissingDetail`, appMode))}
-          <div class="room-gate__acts">
-            {#if appMode}
-              <button type="button" class="btn btn-block" onclick={onretry}>{t(dict, `${texts}.typePassword`)}</button>
-              <button type="button" class="btn-secondary btn-block" onclick={onleave}>{t(dict, 'common.back')}</button>
-            {:else}
-              <a class="btn btn-block" href="/chat">{t(dict, `${texts}.roomMissingCreate`)}</a>
-              <button type="button" class="btn-link" onclick={onretry}>{t(dict, `${texts}.typePassword`)}</button>
-            {/if}
-          </div>
-        {:else if view === 'unsupported'}
-          {@render says(t(dict, `${texts}.unsupportedBrowser`), t(dict, `${texts}.unsupportedDetail`))}
-          <div class="room-gate__acts">
-            {#if link}<CopyButton text={link} label={t(dict, `${texts}.inviteCard.copyInvite`)} copiedLabel={t(dict, `${texts}.inviteCard.copiedInvite`)} errorLabel={t(dict, `${texts}.tryAgain`)} variant="primary" size="md" block />{/if}
-            {#if appMode}<button type="button" class="btn-secondary btn-block" onclick={onleave}>{t(dict, 'common.back')}</button>{/if}
-          </div>
-          <Disclosure title={t(dict, `${texts}.unsupportedWhyTitle`)}><p class="hint">{t(dict, `${texts}.unsupportedWhy`)}</p></Disclosure>
-        {:else if view === 'changed'}
-          {@render says(t(dict, `${texts}.configChanged`), t(dict, `${texts}.configChangedDetail`))}
-          <div class="room-gate__acts">
-            {#if appMode}
-              <button type="button" class="btn btn-block" onclick={onleave}>{t(dict, 'common.back')}</button>
-            {:else}
-              <a class="btn btn-block" href="/chat">{t(dict, `${texts}.roomMissingCreate`)}</a>
-            {/if}
-          </div>
-        {:else}
-          {@render says(view === 'locked' ? t(dict, 'common.roomLock.outTitle') : t(dict, `${texts}.roomFull`), view === 'locked' ? t(dict, 'common.roomLock.outDetail') : t(dict, `${texts}.roomFullDetail`))}
-          <div class="room-gate__acts">
-            <button type="button" class="btn btn-block" aria-busy={held ? 'true' : undefined} onclick={askAgain}>{t(dict, `${texts}.roomFullRetry`)}</button>
-            {#if appMode}<button type="button" class="btn-secondary btn-block" onclick={onleave}>{t(dict, 'common.back')}</button>{/if}
-            <p class="hint room-gate__answer" role="status">
-              {#if held && slow}{t(dict, `${texts}.door.slow`)}{:else if still && !held}<span class="swap-in">{view === 'locked' ? t(dict, 'common.roomLock.still') : t(dict, `${texts}.roomFullStill`)}</span>{/if}
-            </p>
-          </div>
-        {/if}
-      </section>
-    </div>
-  {/if}
+{#if kind === 'chat' && appMode && passing && !typed && !held}
+  {@render chatSkeleton(slow ? t(dict, `${texts}.door.slow`) : doingText)}
 {:else}
-  {@const asksHere = asks || view === 'missing'}
-  {@const doingText = doing ? t(dict, `${texts}.door.${doing}`) : t(dict, `${texts}.opening`)}
-  <div class="wb-center room-gate" class:room-gate--app={appMode}>
+  <div class="{kind === 'chat' ? 'chat-center' : 'wb-center'} room-gate" class:room-gate--app={appMode}>
     <section class="room-gate__card" aria-live="polite" bind:this={card}>
       <div class="room-gate__head">
         <span class="icon-tile room-gate__tile" class:icon-tile--accent={gate === 'entered'} aria-hidden="true">
           {#if passing || view === 'locked'}
             <LockIcon size={20} locked={gate === 'entered' || view === 'locked'} />
           {:else}
-            <Icon size={20} name={view === 'full' ? 'users' : 'key'} />
+            <Icon size={20} name={asks ? 'key' : view === 'full' ? 'users' : view === 'missing' ? 'search' : 'triangle-exclamation-point'} />
           {/if}
         </span>
         {#if room}<p class="room-gate__room">{room}</p>{/if}
       </div>
 
-      {#if asksHere}
+      {#if asks}
         {#if gate === 'entered'}
           {@render says(doingText, '')}
         {:else if gate === 'missing' && !typed}
-          {@render says(t(dict, `${texts}.boardMissingTitle`), t(dict, `${texts}.boardMissingDetail`))}
+          {@render missing()}
         {:else}
           {@render says(t(dict, `${texts}.roomRequiresPassword`), t(dict, `${texts}.roomPasswordHint`))}
         {/if}
-        <form
-          class="room-gate__form"
-          novalidate
-          onsubmit={(event) => {
-            if (trying || passing) return event.preventDefault();
-            typed = Boolean(password.trim());
-            tried = password.trim();
-            void submit(event);
-          }}
-        >
+        <form class="room-gate__form" novalidate onsubmit={submit}>
+          {#if onpasskey}
+            <button type="button" class="btn btn-block" onclick={() => run(onpasskey)}>{t(dict, 'rooms.unlock')}</button>
+          {/if}
           <Field id={FIELD} label={t(dict, `${texts}.password`)} hideLabel={appMode} error={refused ? t(dict, `${texts}.wrongPassword`) : error} required>
             {#snippet children(control)}
               <PassphraseField {dict} mode="enter" id={control.id} bind:value={password} describedby={control['aria-describedby']} invalid={Boolean(control['aria-invalid'])} required />
             {/snippet}
           </Field>
-          <button type="submit" class="btn btn-block" aria-busy={doing ? 'true' : undefined} data-progress={doing ? '' : undefined} style:--progress={doing ? STEPS[doing] : undefined}>
+          <button
+            type="submit"
+            class={onpasskey ? 'btn-secondary btn-block' : 'btn btn-block'}
+            aria-busy={doing ? 'true' : undefined}
+            data-progress={doing ? '' : undefined}
+            style:--progress={doing ? STEPS[doing] : undefined}
+          >
             {#key doing}<span class:swap-in={Boolean(doing)}>{doing ? doingText : t(dict, `${texts}.enterRoom`)}</span>{/key}
           </button>
-          {#if passing && note}<p class="hint" role="status">{note}</p>{/if}
+          {#if slow}<p class="hint" role="status">{t(dict, `${texts}.door.slow`)}</p>{/if}
         </form>
         {#if gate === 'missing'}
           <div class="room-gate__else">
-            {#if typed}<p class="hint">{t(dict, `${texts}.emptyBoard`)}</p>{/if}
+            {#if typed}<p class="hint">{t(dict, `${texts}.emptyRoomsGo`)}</p>{/if}
             {#if appMode}
               <button type="button" class="btn-secondary btn-block" onclick={onleave}>{t(dict, 'common.back')}</button>
             {:else}
-              <a class="btn-link" href={`/whiteboard?name=${encodeURIComponent(room)}`}>{t(dict, `${texts}.boardMissingCreate`)}</a>
+              <a class="btn-link" href={newRoom}>{t(dict, `${texts}.roomMissingCreate`)}</a>
             {/if}
           </div>
         {/if}
       {:else if passing && !held}
         <div class="room-gate__steps">
-          {@render says(doingText, note || (doing === 'key' ? t(dict, `${texts}.door.keySub`) : doing === 'knock' ? people ? t(dict, `${texts}.door.knockPeople`) : t(dict, `${texts}.door.knockSub`) : ''))}
+          {@render says(doingText, slow ? t(dict, `${texts}.door.slow`) : doing === 'key' ? t(dict, `${texts}.door.keySub`) : doing === 'knock' ? people ? t(dict, `${texts}.door.knockPeople`) : t(dict, `${texts}.door.knockSub`) : '')}
+        </div>
+      {:else if view === 'missing'}
+        {@render missing()}
+        <div class="room-gate__acts">
+          {#if appMode}
+            <button type="button" class="btn btn-block" onclick={onretry}>{t(dict, `${texts}.typePassword`)}</button>
+            <button type="button" class="btn-secondary btn-block" onclick={onleave}>{t(dict, 'common.back')}</button>
+          {:else}
+            <a class="btn btn-block" href="/chat">{t(dict, `${texts}.roomMissingCreate`)}</a>
+            <button type="button" class="btn-link" onclick={onretry}>{t(dict, `${texts}.typePassword`)}</button>
+          {/if}
+        </div>
+      {:else if view === 'unsupported'}
+        {@render says(t(dict, `${texts}.unsupportedBrowser`), t(dict, `${texts}.unsupportedDetail`))}
+        <div class="room-gate__acts">
+          {#if link}<CopyButton text={link} label={t(dict, `${texts}.inviteCard.copyInvite`)} copiedLabel={t(dict, `${texts}.inviteCard.copiedInvite`)} errorLabel={t(dict, `${texts}.tryAgain`)} variant="primary" size="md" block />{/if}
+          {#if appMode}<button type="button" class="btn-secondary btn-block" onclick={onleave}>{t(dict, 'common.back')}</button>{/if}
+        </div>
+        <Disclosure title={t(dict, `${texts}.unsupportedWhyTitle`)}><p class="hint">{t(dict, `${texts}.unsupportedWhy`)}</p></Disclosure>
+      {:else if view === 'changed'}
+        {@render says(t(dict, `${texts}.configChanged`), t(dict, `${texts}.configChangedDetail`))}
+        <div class="room-gate__acts">
+          {#if appMode}
+            <button type="button" class="btn btn-block" onclick={onleave}>{t(dict, 'common.back')}</button>
+          {:else}
+            <a class="btn btn-block" href="/chat">{t(dict, `${texts}.roomMissingCreate`)}</a>
+          {/if}
         </div>
       {:else}
-        {@render says(t(dict, view === 'locked' ? `${texts}.lockedOut` : `${texts}.roomFull`), t(dict, view === 'locked' ? `${texts}.lockedOutDetail` : `${texts}.roomFullDetail`))}
+        {@render says(view === 'locked' ? t(dict, kind === 'board' ? 'common.roomLock.outTitleBoard' : 'common.roomLock.outTitle') : t(dict, `${texts}.roomFull`), view === 'locked' ? t(dict, 'common.roomLock.outDetail') : t(dict, `${texts}.roomFullDetail`))}
         <div class="room-gate__acts">
           <button type="button" class="btn btn-block" aria-busy={held ? 'true' : undefined} onclick={askAgain}>{t(dict, `${texts}.roomFullRetry`)}</button>
           {#if appMode}<button type="button" class="btn-secondary btn-block" onclick={onleave}>{t(dict, 'common.back')}</button>{/if}
           <p class="hint room-gate__answer" role="status">
-            {#if held}{note}{:else if still}<span class="swap-in">{t(dict, view === 'locked' ? `${texts}.lockedOutStill` : `${texts}.roomFullStill`)}</span>{/if}
+            {#if held && slow}{t(dict, `${texts}.door.slow`)}{:else if still && !held}<span class="swap-in">{view === 'locked' ? t(dict, 'common.roomLock.still') : t(dict, `${texts}.roomFullStill`)}</span>{/if}
           </p>
         </div>
       {/if}
@@ -349,21 +282,25 @@
 {/if}
 
 <style>
-  .chat-center,
-  .wb-center {
+  .room-gate {
     flex: 1;
     display: flex;
     align-items: center;
     justify-content: center;
+    padding: 2rem 1rem;
   }
-  .chat-center { padding: 2rem 1rem; }
-  :global(.page .chat-container):has(> .room-gate) {
+  .room-gate:not(.room-gate--app) {
+    align-items: flex-start;
+    padding: clamp(0.25rem, calc(12dvh - 3rem), 5rem) 0 2rem;
+  }
+  @media (max-width: 639px) {
+    .room-gate:not(.room-gate--app) { padding-inline: 1rem; }
+  }
+  :global(.page :is(.chat-container, .wb-container)):has(> .room-gate) {
     height: auto;
     border: 0;
     border-radius: 0;
     background: none;
     overflow: visible;
   }
-  .room-gate:not(.room-gate--app) { align-items: flex-start; padding: clamp(0.25rem, calc(12dvh - 3rem), 5rem) 0 2rem; }
-  .wb-center { padding: 2rem 1rem; }
 </style>

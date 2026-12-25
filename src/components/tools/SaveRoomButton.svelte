@@ -175,7 +175,7 @@
 </script>
 
 {#snippet forgetAction()}
-  <button type="button" class="btn-ghost btn-sm text-danger" disabled={busy} onclick={forget}>{t(dict, 'rooms.forgetRoom')}</button>
+  <button type="button" class="btn-ghost btn-sm text-danger" disabled={busy} onclick={forget}>{t(dict, 'rooms.forget')}</button>
 {/snippet}
 
 {#if ready && usable}

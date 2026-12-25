@@ -133,7 +133,6 @@
   const BACK_MS = 1500;
   const ARRIVED_MS = 2000;
   const ARRIVED_WARN_MS = 5000;
-  const SLOW_MS = 8000;
   const DOOR_MS = 300;
   const NARROW_PX = 640;
   const FACES = 4;
@@ -389,7 +388,6 @@
   let gate: GateState | null = null;
   $: gate = lockedOut ? 'locked' : roomFull ? 'full' : needsPassword ? (boardMissing ? 'missing' : 'password') : verifying ? 'opening' : null;
 
-  let typedAtDoor = false;
   let atDoor = true;
   let doorTimer: ReturnType<typeof setTimeout> | undefined;
   $: if (gate) atDoor = true;
@@ -402,33 +400,6 @@
     atDoor = false;
     setTimeout(() => { hintReady = true; }, serverPresence > 1 ? 2500 : 0);
     void tick().then(() => growFrom(rootEl, card));
-  }
-
-  function doorField(): HTMLInputElement | null | undefined {
-    return rootEl?.querySelector<HTMLInputElement>('.room-gate .input');
-  }
-
-  $: if (gate === 'missing' && typedAtDoor) void tick().then(() => {
-    const field = doorField();
-    field?.focus({ preventScroll: true });
-    field?.select();
-    refuse(field);
-  });
-  let greeted = false;
-  $: if (gate === 'password' && !greeted) {
-    greeted = true;
-    if (window.matchMedia('(pointer: fine)').matches) void tick().then(() => doorField()?.focus({ preventScroll: true }));
-  }
-
-  let doorSlow = false;
-  let slowTimer: ReturnType<typeof setTimeout> | undefined;
-  $: knocking = gate === 'opening' && !!cryptoKey && !connected;
-  $: followKnock(knocking);
-
-  function followKnock(waiting: boolean) {
-    clearTimeout(slowTimer);
-    doorSlow = false;
-    if (waiting) slowTimer = setTimeout(() => { doorSlow = true; }, SLOW_MS);
   }
 
   let link: 'fine' | 'lost' | 'back' = 'fine';
@@ -569,12 +540,9 @@
     passwordError = '';
     if (!passwordInput.trim()) {
       passwordError = t(dict, 'whiteboard.errorEnterPassword');
-      await tick();
-      doorField()?.focus();
       return;
     }
     boardMissing = false;
-    typedAtDoor = true;
     const typed = passwordInput.trim();
     if (typed === linkedPassword) void notePasswordFromLink('whiteboard', roomId, typed);
     else vouchForPassword('whiteboard', roomId);
@@ -2183,7 +2151,7 @@
     if (persistTimer) clearTimeout(persistTimer);
     if (laserTimer) clearTimeout(laserTimer);
     if (noticeTimer) clearTimeout(noticeTimer);
-    for (const timer of [readyTimer, doorTimer, slowTimer, linkTimer, nameTimer, pictureTimer, arrivedTimer]) clearTimeout(timer);
+    for (const timer of [readyTimer, doorTimer, linkTimer, nameTimer, pictureTimer, arrivedTimer]) clearTimeout(timer);
     clearTimeout(refetchTimer);
     ydoc?.destroy();
   });
@@ -2226,7 +2194,7 @@
   {/if}
 {/snippet}
 
-<div class="wb-container" class:wb-container--door={(gate || atDoor) && !appMode} class:wb-container--fullscreen={isFullscreen} class:wb-container--settling={lockSettling} bind:this={rootEl} on:animationend={(e) => { if (e.target === rootEl) lockSettling = false; }}>
+<div class="wb-container" class:wb-container--fullscreen={isFullscreen} class:wb-container--settling={lockSettling} bind:this={rootEl} on:animationend={(e) => { if (e.target === rootEl) lockSettling = false; }}>
   {#if gate || atDoor}
     <RoomGate
       {dict}
@@ -2239,7 +2207,6 @@
       step={gate !== 'opening' ? '' : cryptoKey ? 'knock' : passwordInput ? 'key' : ''}
       {connected}
       people={serverPresence > 1}
-      note={doorSlow ? t(dict, 'whiteboard.door.slow') : ''}
       onsubmit={submitPassword}
       onretry={() => { roomFull = false; lockedOut = false; verifying = true; try { ws?.reconnect(); } catch {} }}
       onleave={() => onExitApp?.()}
@@ -2694,16 +2661,6 @@
     border: 0;
   }
 
-  .wb-container--door {
-    height: auto;
-    border: 0;
-    border-radius: 0;
-    background: none;
-    overflow: visible;
-  }
-  @media (max-width: 639px) {
-    .wb-container--door { padding-inline: 1rem; }
-  }
   .wb-container--settling {
     outline: 1px solid transparent;
     outline-offset: -1px;
