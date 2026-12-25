@@ -683,6 +683,8 @@
   let fileInputEl: HTMLInputElement | undefined;
   let sharePassword = '';
   let shareCopiedLink = false;
+  /** The invite has left this room at least once, here or on the way in. */
+  let inviteSent = false;
   let inviteOpen = false;
   let exportFlash = false;
   let exportFlashTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2872,6 +2874,7 @@
           pendingRoomConfig = normalizeRoomConfig(stored);
           if (pendingRoomConfig) roomConfig = pendingRoomConfig;
           if (stored.created === true && kept) sharePassword = kept;
+          inviteSent = stored.inviteCopied === true;
         }
       } catch {}
     }
@@ -2897,7 +2900,7 @@
     if (roomLocked) { openInvite(); return; }
     try {
       await navigator.clipboard.writeText(inviteMessage);
-      shareCopiedLink = true;
+      shareCopiedLink = inviteSent = true;
       setTimeout(() => { shareCopiedLink = false; }, 1500);
     } catch {
       if (!appMode) openInvite();
@@ -7121,6 +7124,7 @@
             password={invitePassword}
             onUnlock={roomLocked ? toggleRoomLock : null}
             onDismiss={() => { inviteOpen = false; }}
+            oncopied={() => { inviteSent = true; }}
           />
         </div>
       </Sheet>
@@ -7134,7 +7138,7 @@
         initialFocus="[data-handoff-copy]"
         onclose={() => { inviteOpen = false; }}
       >
-        <RoomInviteCard {dict} kind={inviteKind} url={shareUrl} password={invitePassword} onUnlock={roomLocked ? toggleRoomLock : null} />
+        <RoomInviteCard {dict} kind={inviteKind} url={shareUrl} password={invitePassword} onUnlock={roomLocked ? toggleRoomLock : null} oncopied={() => { inviteSent = true; }} />
       </Modal>
     {/if}
 
@@ -7234,7 +7238,7 @@
       <div class="chat-thread" class:chat-thread--drop={dragDepth > 0} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop}>
         <div class="chat-messages-shell">
         <div class="chat-messages" bind:this={messagesEl} on:scroll={updateStickToBottom} use:watchHeight={holdEnd} use:revealSpoilers role="log" aria-live="polite" aria-label={t(dict, 'chat.messagesLabel')} tabindex="0">
-      {#if threadEmpty && historyReady && !allGone}
+      {#if threadEmpty && historyReady && !allGone && !splitShown}
         <EmptyRoom
           {dict}
           {locale}
@@ -7246,7 +7250,7 @@
           locked={roomLocked}
           fresh={messages.length > 0 && messages.every((m) => m.notice?.kind === 'joined' && m.notice.who === mySignerId)}
           invite={inviteMessage}
-          copied={shareCopiedLink}
+          copied={inviteSent}
           ttl={chatModeTtlSeconds(roomConfig.mode)}
           onreroll={nickname ? undefined : rerollName}
           oninvite={openInvite}

@@ -816,7 +816,6 @@
   "chat.callYouShare": "Sdílíš obrazovku",
   "chat.callStop": "Ukončit",
   "chat.callInProgress": "Probíhá hovor",
-  "chat.callInProgressBy": "Volá {name}",
   "chat.callJoin": "Připojit",
   "chat.callFrom": "{name} volá",
   "chat.callWith": "Hovor: {name}",

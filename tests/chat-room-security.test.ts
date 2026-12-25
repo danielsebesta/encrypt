@@ -2477,7 +2477,7 @@ test('settings left by a room that never opened reach no other room', async () =
     const noted: string[] = [];
     const scope: any = {
       window: {}, appShotsEnabled: () => false, sessionStorage: storage, roomId, takeRoomKeyFromHash: () => link, isAppLocked: () => false, appMode, savedPasswordReady: false,
-      checkingRoom: false, needsPassword: false, passwordInput: '', sharePassword: '', weakOk: false, pendingRoomConfig: null, roomConfig: { mode: 'live' }, normalizeChatMode,
+      checkingRoom: false, needsPassword: false, passwordInput: '', sharePassword: '', weakOk: false, inviteSent: false, pendingRoomConfig: null, roomConfig: { mode: 'live' }, normalizeChatMode,
       notePasswordFromLink: async (...args: string[]) => { noted.push(args.join(' ')); }, enterWithPassword: async (password: string) => { entered.push(password); },
     };
     await load(['initChat', 'normalizeRoomConfig'], scope).initChat();
