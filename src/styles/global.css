@@ -2,6 +2,13 @@
 @source "../";
 @source "../../public";
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant hover {
+    @media (hover: hover) and (pointer: fine) {
+        &:hover {
+            @slot;
+        }
+    }
+}
 
 @font-face {
     font-display: swap;
@@ -81,6 +88,7 @@
     --bg: #f9faef;
     --surface: #f3f5ea;
     --surface-2: #edefe4;
+    --hover: #e2e3d9;
     --line: #dfe1d6;
     --line-soft: #eaece1;
     --control-line: #74796d;
@@ -106,6 +114,26 @@
     --ring: color-mix(in srgb, var(--accent) 35%, transparent);
     --ring-danger: color-mix(in srgb, var(--danger) 30%, transparent);
     --on-danger: var(--danger-weak);
+    --field: var(--bg);
+    --press: color-mix(in srgb, var(--hover) 92%, var(--text));
+    --placeholder: color-mix(in srgb, var(--muted) 45%, var(--control-line));
+    --chat-pad: 1rem;
+    /* A finger gets the fill in the first frame and sees it leave; a pointer has already had the hover. */
+    --tint-in: var(--duration-fast);
+    --tint-out: var(--duration-fast);
+}
+
+@media (hover: none), (pointer: coarse) {
+    :root {
+        --tint-in: 0ms;
+        --tint-out: var(--duration-base);
+    }
+}
+
+@media (max-width: 639px) {
+    :root {
+        --chat-pad: 0.75rem;
+    }
 }
 
 html.dark {
@@ -114,6 +142,7 @@ html.dark {
     --bg: #11140e;
     --surface: #1a1d16;
     --surface-2: #1e211a;
+    --hover: #282b24;
     --line: #33362e;
     --line-soft: #282b24;
     --control-line: #8e9286;
@@ -150,6 +179,11 @@ html.dark {
     --duration-base: 180ms;
     --duration-slow: 320ms;
     --duration-dialog: 180ms;
+    --duration-menu: 140ms;
+    --duration-menu-out: 100ms;
+    --duration-sheet: 240ms;
+    --duration-sheet-out: 160ms;
+    --duration-spin: 900ms;
     --radius-xs: 4px;
     --radius-sm: 6px;
     --radius-md: 6px;
@@ -188,6 +222,10 @@ html.dark {
     --color-danger: var(--danger);
     --color-danger-weak: var(--danger-weak);
     --color-on-danger: var(--on-danger);
+    --color-field: var(--field);
+    --color-hover: var(--hover);
+    --color-press: var(--press);
+    --color-placeholder: var(--placeholder);
 }
 
 @layer base {
@@ -209,8 +247,10 @@ html.dark {
         transition: text-decoration-color var(--duration-fast) var(--ease-out);
     }
 
-    a:hover {
-        text-decoration-color: currentColor;
+    @media (hover: hover) and (pointer: fine) {
+        a:hover {
+            text-decoration-color: currentColor;
+        }
     }
 
     body {
@@ -267,7 +307,7 @@ html.dark {
         --btn-inset: calc(1rem + 1px);
         @apply relative inline-flex min-h-10 min-w-0 items-center justify-center gap-2 rounded-md border border-transparent px-4 py-2 text-center text-sm font-medium leading-5;
         color: var(--btn-fg);
-        transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
+        transition: background-color var(--tint-out) var(--ease-out), border-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
     .btn {
@@ -296,25 +336,64 @@ html.dark {
         background: transparent;
     }
 
-    .btn:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):hover {
-        background: var(--accent-strong);
+    @media (hover: hover) and (pointer: fine) {
+        .btn:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):hover {
+            background: var(--accent-strong);
+        }
+
+        :is(.btn-secondary, .btn-ghost, button.chip):not(:disabled, [aria-disabled="true"], [aria-busy="true"], [aria-pressed="true"], [aria-checked="true"]):hover {
+            --btn-fg: var(--text);
+            background: var(--hover);
+        }
+
+        :is(.btn-secondary, button.chip):not(:disabled, [aria-disabled="true"], [aria-busy="true"], [aria-pressed="true"], [aria-checked="true"]):hover {
+            border-color: var(--muted);
+        }
+
+        :is(.btn-secondary, .btn-ghost, button.chip):is([aria-pressed="true"], [aria-checked="true"]):not(:disabled, [aria-disabled="true"]):hover {
+            border-color: var(--accent);
+        }
+
+        .btn-danger:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):hover {
+            background: color-mix(in srgb, var(--danger) 85%, var(--text));
+        }
+
+        .btn-link:not(:disabled, [aria-disabled="true"]):hover {
+            @apply underline;
+        }
     }
 
-    :is(.btn-secondary, .btn-ghost):not(:disabled, [aria-disabled="true"], [aria-busy="true"], [aria-pressed="true"], [aria-checked="true"]):hover {
-        --btn-fg: var(--text);
-        background: var(--surface-2);
-    }
-
-    .btn-danger:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):hover {
-        background: color-mix(in srgb, var(--danger) 85%, var(--text));
-    }
-
-    .btn-link:not(:disabled, [aria-disabled="true"]):hover {
-        @apply underline;
-    }
-
+    /* Press. Buttons sink most, wide boxes a little, text only changes colour. Down in 100 ms, back up with the spring. */
     :is(.btn, .btn-secondary, .btn-ghost, .btn-danger, button.chip, .tab):not(:disabled, [aria-disabled="true"], [aria-busy="true"]):active {
         transform: scale(0.97);
+        transition: background-color var(--tint-in) var(--ease-out), border-color var(--tint-in) var(--ease-out), color var(--tint-in) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+    }
+
+    .btn:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):active {
+        background: color-mix(in srgb, var(--accent-strong) 85%, var(--text));
+    }
+
+    :is(.btn-secondary, .btn-ghost, button.chip):not(:disabled, [aria-disabled="true"], [aria-busy="true"], [aria-pressed="true"], [aria-checked="true"]):active {
+        --btn-fg: var(--text);
+        background: var(--press);
+    }
+
+    .btn-danger:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):active {
+        background: color-mix(in srgb, var(--danger) 72%, var(--text));
+    }
+
+    :is(.menu__item, .nav__link, .nav__brand, .more > summary, .dropzone, .choice, .home-tools a, .person:is(a, button)):not(:disabled, [aria-disabled="true"], [aria-busy="true"], :has(button:active)):active {
+        transform: scale(0.985);
+        background-color: var(--press);
+        transition: background-color var(--tint-in) var(--ease-out), border-color var(--tint-in) var(--ease-out), color var(--tint-in) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+    }
+
+    .btn-link:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):active {
+        --btn-fg: var(--text);
+    }
+
+    :is(.link, .site-footer a, .sec-toc a):active {
+        color: var(--text);
     }
 
     :is(.btn-secondary, .btn-ghost):is([aria-pressed="true"], [aria-checked="true"]) {
@@ -323,28 +402,47 @@ html.dark {
         background: var(--accent-weak);
     }
 
+    /* The button of an open menu stays lit for as long as the menu is there. */
+    :is(.btn-secondary, .btn-ghost)[aria-haspopup][aria-expanded="true"] {
+        --btn-fg: var(--text);
+        background: var(--hover);
+    }
+
     :is(.btn, .btn-secondary, .btn-ghost, .btn-danger, .btn-link):is(:disabled, [aria-disabled="true"]) {
         cursor: not-allowed;
     }
 
-    :is(.btn, .btn-danger):is(:disabled, [aria-disabled="true"]) {
+    :is(.btn, .btn-danger):is(:disabled, [aria-disabled="true"]):not([aria-busy="true"]) {
         --btn-fg: var(--muted);
         background: var(--surface-2);
     }
 
     /* Nothing to work with yet, but pressing it leads to the field, so it is not grey. */
-    .btn[data-waiting]:is(*, :hover) {
+    .btn[data-waiting]:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) {
         --btn-fg: var(--accent);
         border-color: var(--accent-line);
         background: var(--accent-weak);
     }
 
-    .btn-secondary:is(:disabled, [aria-disabled="true"]) {
+    .btn[data-waiting]:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):active {
+        --btn-fg: var(--accent-strong);
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent-weak) 85%, var(--accent));
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .btn[data-waiting]:not(:disabled, [aria-disabled="true"], [aria-busy="true"]):hover {
+            --btn-fg: var(--accent-strong);
+            border-color: var(--accent);
+        }
+    }
+
+    .btn-secondary:is(:disabled, [aria-disabled="true"]):not([aria-busy="true"]) {
         --btn-fg: var(--muted);
         border-color: var(--line-soft);
     }
 
-    :is(.btn-ghost, .btn-link):is(:disabled, [aria-disabled="true"]) {
+    :is(.btn-ghost, .btn-link):is(:disabled, [aria-disabled="true"]):not([aria-busy="true"]) {
         opacity: 0.5;
     }
 
@@ -425,8 +523,9 @@ html.dark {
         }
     }
 
+    /* When the row has to stack, the main action ends up at the bottom, where the thumb already is. */
     .form-actions {
-        @apply flex flex-wrap-reverse gap-2;
+        @apply flex flex-wrap gap-2;
     }
 
     .form-actions > * {
@@ -439,22 +538,43 @@ html.dark {
     }
 
     :is(.btn, .btn-secondary, .btn-ghost, .btn-danger, .btn-link)[aria-busy="true"] {
-        color: transparent !important;
         cursor: progress;
     }
 
-    :is(.btn, .btn-secondary, .btn-ghost, .btn-danger, .btn-link)[aria-busy="true"]::after {
+    :is(.btn, .btn-secondary, .btn-ghost, .btn-danger, .btn-link)[aria-busy="true"]:not([data-progress]) {
+        color: transparent !important;
+    }
+
+    :is(.btn, .btn-secondary, .btn-ghost, .btn-danger, .btn-link)[aria-busy="true"]:not([data-progress])::after {
         content: "";
         @apply absolute inset-0 m-auto h-4 w-4 rounded-full border-2;
         border-color: var(--btn-fg);
         border-right-color: transparent;
-        animation: spin 0.8s linear infinite;
+        animation: spin var(--duration-spin) linear infinite;
+    }
+
+    /* The label says how far the work is, the line shows it. --progress runs from 0 to 1. */
+    :is(.btn, .btn-secondary, .btn-ghost, .btn-danger)[data-progress] {
+        overflow: clip;
+        font-variant-numeric: tabular-nums;
+    }
+
+    :is(.btn, .btn-secondary, .btn-ghost, .btn-danger)[data-progress]::after {
+        content: "";
+        @apply absolute inset-x-0 bottom-0 h-0.5 origin-left;
+        background: var(--btn-fg);
+        transform: scaleX(var(--progress, 0));
+        transition: transform var(--duration-base) var(--ease-out);
+    }
+
+    :is(.btn-secondary, .btn-ghost)[data-progress]::after {
+        background: var(--accent);
     }
 
     .spinner {
         @apply inline-block h-4 w-4 shrink-0 rounded-full border-2 border-current;
         border-right-color: transparent;
-        animation: spin 0.8s linear infinite;
+        animation: spin var(--duration-spin) linear infinite;
     }
 
     @media (forced-colors: active) {
@@ -474,7 +594,7 @@ html.dark {
             color: GrayText;
         }
 
-        :is(.btn, .btn-secondary, .btn-ghost, .btn-danger, .btn-link)[aria-busy="true"]::after {
+        :is(.btn, .btn-secondary, .btn-ghost, .btn-danger, .btn-link)[aria-busy="true"]:not([data-progress])::after {
             border-color: ButtonText;
             border-right-color: transparent;
         }
@@ -497,19 +617,32 @@ html.dark {
     }
 
     .field:has(:is(input, select, textarea):disabled) .label {
-        @apply cursor-not-allowed opacity-50;
+        @apply cursor-not-allowed text-muted;
+    }
+
+    .label__optional {
+        @apply ml-1.5 font-normal text-muted;
     }
 
     .hint {
         @apply text-sm leading-snug text-muted;
     }
 
+    /* Every field is required unless its label says otherwise. */
     .label__required {
-        @apply ml-0.5 text-danger;
+        display: none;
     }
 
     .field-error {
         @apply flex items-start gap-1.5 text-sm font-medium leading-snug text-danger;
+        animation: error-in var(--duration-base) var(--ease-out);
+    }
+
+    @keyframes error-in {
+        from {
+            opacity: 0;
+            transform: translateY(-0.25rem);
+        }
     }
 
     .field-error::before,
@@ -520,27 +653,33 @@ html.dark {
         mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0m9-4v4m0 4h.01'/%3E%3C/svg%3E") center / contain no-repeat;
     }
 
+    /* A field is a well cut into the panel. It lifts its edge for the pointer, closes a double line around the caret
+       and never changes its size. */
     .input {
-        @apply w-full min-w-0 min-h-10 rounded-md border border-control-line bg-transparent px-3 py-1.5 text-base leading-6 text-text placeholder:text-muted;
-        transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+        @apply w-full min-w-0 min-h-10 rounded-md border border-control-line bg-field px-3 py-[7px] text-base leading-6 text-text placeholder:text-placeholder;
+        transition: border-color var(--duration-fast) var(--ease-out);
     }
 
     @media (pointer: coarse) {
         .input {
-            @apply min-h-11;
+            @apply min-h-11 py-[9px];
         }
     }
 
-    html.dark .input {
-        background-color: color-mix(in srgb, var(--control-line) 12%, transparent);
+    @media (hover: hover) and (pointer: fine) {
+        :is(.input, .passphrase, .composer):where(:not(:disabled, [readonly], :has(:disabled))):hover {
+            border-color: var(--muted);
+        }
     }
 
     .input:focus-visible,
-    .input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"]):focus-within,
-    .passphrase:focus-within {
+    .input:where([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"]):focus-within,
+    .passphrase:has(.input:focus),
+    .composer:has(.composer__text:focus) {
         border-color: var(--accent);
         outline: none;
-        box-shadow: 0 0 0 3px var(--ring);
+        box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--ring);
+        transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
     }
 
     .input[aria-invalid="true"],
@@ -548,25 +687,29 @@ html.dark {
         border-color: var(--danger);
     }
 
-    .input[aria-invalid="true"]:is(:focus-visible, [type="date"]:focus-within, [type="time"]:focus-within, [type="datetime-local"]:focus-within),
-    .passphrase:has([aria-invalid="true"]):focus-within {
-        box-shadow: 0 0 0 3px var(--ring-danger);
+    .input[aria-invalid="true"]:where(:focus-visible, :is([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"]):focus-within),
+    .passphrase:has(.input[aria-invalid="true"]:focus) {
+        border-color: var(--danger);
+        box-shadow: inset 0 0 0 1px var(--danger), 0 0 0 3px var(--ring-danger);
     }
 
     .input::-webkit-calendar-picker-indicator {
         @apply cursor-pointer rounded-sm;
     }
 
-    .input:disabled {
-        @apply cursor-not-allowed opacity-50;
+    .input:disabled,
+    .passphrase:has(.input:disabled) {
+        @apply cursor-not-allowed border-line bg-surface-2 text-muted opacity-100;
+        -webkit-text-fill-color: var(--muted);
     }
 
+    /* Read-only is something to take away, not to fill in. */
     .input[readonly] {
-        @apply bg-surface-2;
+        @apply border-line bg-surface-2;
     }
 
     textarea.input {
-        @apply min-h-32 resize-y py-2 leading-relaxed;
+        @apply min-h-32 resize-y py-2;
     }
 
     select.input {
@@ -587,8 +730,9 @@ html.dark {
 
     input[type="checkbox"],
     input[type="radio"] {
-        @apply h-4 w-4 shrink-0 cursor-pointer appearance-none border bg-transparent bg-center bg-no-repeat;
+        @apply h-[18px] w-[18px] shrink-0 cursor-pointer appearance-none border bg-center bg-no-repeat;
         border-color: var(--control-line);
+        background-color: var(--field);
         transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
     }
 
@@ -604,7 +748,7 @@ html.dark {
     input[type="radio"]:focus-visible {
         border-color: var(--accent);
         outline: none;
-        box-shadow: 0 0 0 3px var(--ring);
+        box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--ring);
     }
 
     input[type="checkbox"][aria-invalid="true"],
@@ -618,6 +762,8 @@ html.dark {
         -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12l5 5L20 7'/%3E%3C/svg%3E") center / contain no-repeat;
         mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12l5 5L20 7'/%3E%3C/svg%3E") center / contain no-repeat;
         visibility: hidden;
+        transform: scale(0.7);
+        transition: transform var(--duration-base) var(--ease-spring);
     }
 
     input[type="checkbox"]:indeterminate::before {
@@ -633,11 +779,28 @@ html.dark {
 
     html:not([data-app-platform]) input[type="checkbox"]:is(:checked, :indeterminate)::before {
         visibility: visible;
+        transform: none;
     }
 
     input[type="radio"]:checked {
         border-color: var(--accent);
-        background-image: radial-gradient(circle, var(--accent) 0 3.5px, transparent 4px);
+        background-image: radial-gradient(circle, var(--accent) 0 4px, transparent 4.5px);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        :is(input[type="checkbox"], input[type="radio"]):not(:disabled, :checked, :indeterminate, [role="switch"]):is(:hover, label:hover > *) {
+            border-color: var(--muted);
+            background-color: var(--hover);
+        }
+
+        :is(input[type="checkbox"]:is(:checked, :indeterminate), input[type="checkbox"][role="switch"]:checked):not(:disabled):is(:hover, label:hover > *) {
+            border-color: var(--accent-strong);
+            background-color: var(--accent-strong);
+        }
+
+        input[type="checkbox"][role="switch"]:not(:disabled, :checked):is(:hover, label:hover > *) {
+            background-color: var(--muted);
+        }
     }
 
     input[type="checkbox"][role="switch"] {
@@ -646,7 +809,7 @@ html.dark {
         background-image: radial-gradient(circle at 10px 50%, var(--bg) 0 7px, transparent 7.5px);
         background-size: auto;
         background-position: 0 0;
-        transition: background-color var(--duration-fast) var(--ease-out), background-position var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+        transition: background-color var(--duration-fast) var(--ease-out), background-position var(--duration-base) var(--ease-spring), box-shadow var(--duration-fast) var(--ease-out);
     }
 
     input[type="checkbox"][role="switch"]::before {
@@ -658,27 +821,75 @@ html.dark {
         background-position: 16px 0;
     }
 
-    input[type="checkbox"]:disabled,
-    input[type="radio"]:disabled {
-        @apply cursor-not-allowed opacity-50;
+    :is(input[type="checkbox"], input[type="radio"]):disabled {
+        cursor: not-allowed;
+        border-color: color-mix(in srgb, var(--control-line) 55%, transparent);
+        background-color: var(--surface-2);
+    }
+
+    input[type="checkbox"]:is(:checked, :indeterminate):disabled {
+        border-color: var(--muted);
+        background-color: var(--muted);
+    }
+
+    input[type="checkbox"]:is(:checked, :indeterminate):disabled::before {
+        background: var(--surface);
+    }
+
+    input[type="radio"]:checked:disabled {
+        background-image: radial-gradient(circle, var(--muted) 0 4px, transparent 4.5px);
+    }
+
+    input[type="checkbox"][role="switch"]:disabled {
+        border-color: transparent;
+        background-color: color-mix(in srgb, var(--control-line) 45%, var(--surface));
     }
 
     .check {
-        @apply flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-medium text-text select-none;
+        @apply flex min-h-10 cursor-pointer items-center gap-2.5 text-sm font-medium text-text select-none;
+    }
+
+    @media (pointer: coarse) {
+        .check {
+            @apply min-h-11;
+        }
+    }
+
+    /* With a hint under the label the box stands on the first line, and the words share one edge. */
+    .check--hint {
+        @apply items-start py-2.5;
+    }
+
+    .check--hint > input {
+        margin-top: 1px;
+    }
+
+    .check__text {
+        @apply grid min-w-0 flex-1 gap-0.5 leading-5;
+    }
+
+    .check__hint {
+        @apply font-normal leading-5 text-muted;
+    }
+
+    .check--switch {
+        @apply justify-between gap-4;
+    }
+
+    .check--switch > input {
+        order: 1;
+        margin-top: 0;
     }
 
     .check:has(input:disabled) {
-        @apply cursor-not-allowed opacity-50;
-    }
-
-    .check:has(input:disabled) input {
-        opacity: 1;
+        @apply cursor-not-allowed text-muted;
     }
 
     @media (forced-colors: active) {
         .input:focus-visible,
         .input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"]):focus-within,
-        .passphrase:focus-within,
+        .passphrase:has(.input:focus),
+        .composer:has(.composer__text:focus),
         input[type="checkbox"]:focus-visible,
         input[type="radio"]:focus-visible {
             outline: 2px solid Highlight;
@@ -769,18 +980,22 @@ html.dark {
         outline: none;
     }
 
-    input[type="range"]:not(:disabled):hover::-webkit-slider-thumb,
-    input[type="range"]:focus-visible::-webkit-slider-thumb {
+    input[type="range"]:is(:focus-visible, :active):not(:disabled)::-webkit-slider-thumb {
         box-shadow: 0 0 0 4px var(--ring);
     }
 
-    input[type="range"]:not(:disabled):hover::-moz-range-thumb,
-    input[type="range"]:focus-visible::-moz-range-thumb {
+    input[type="range"]:is(:focus-visible, :active):not(:disabled)::-moz-range-thumb {
         box-shadow: 0 0 0 4px var(--ring);
     }
 
-    input[type="range"]:disabled {
-        opacity: 0.5;
+    @media (hover: hover) and (pointer: fine) {
+        input[type="range"]:not(:disabled):hover::-webkit-slider-thumb {
+            box-shadow: 0 0 0 4px var(--ring);
+        }
+
+        input[type="range"]:not(:disabled):hover::-moz-range-thumb {
+            box-shadow: 0 0 0 4px var(--ring);
+        }
     }
 
     @media (forced-colors: active) {
@@ -831,6 +1046,250 @@ html.dark {
 
     .icon-tile--accent {
         @apply border-accent-line bg-accent-weak text-accent-strong;
+    }
+
+    /* The one drawing of a person: 24 px in rows of text, 36 in lists, 56 on a card, 16 in a notice. */
+    .avatar {
+        @apply relative inline-block shrink-0 rounded-full bg-surface-2 bg-cover;
+        width: var(--avatar-size, 2.25rem);
+        height: var(--avatar-size, 2.25rem);
+    }
+
+    .avatar__dot {
+        @apply absolute -right-px -bottom-px size-[11px] rounded-full border-2 border-surface bg-accent;
+    }
+
+    /* A saved room, a person, a contact, a file: the whole row is the target. It is a link or a button itself, or holds
+       a .person__main that stretches over the row and leaves the button at the end on top. */
+    .person {
+        @apply relative flex min-h-14 w-full min-w-0 items-center gap-3 px-3 py-2 text-left text-text no-underline;
+        transition: background-color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
+    }
+
+    .person + .person,
+    li + li > .person {
+        @apply border-t border-line-soft;
+    }
+
+    .person__main {
+        @apply min-w-0 flex-1 text-left text-text no-underline;
+    }
+
+    .person__main::after {
+        content: "";
+        @apply absolute inset-0;
+    }
+
+    .person__main:focus-visible {
+        outline: none;
+    }
+
+    .person:focus-visible,
+    .person:has(.person__main:focus-visible) {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+    }
+
+    .person__text {
+        @apply grid min-w-0 flex-1;
+    }
+
+    .person__name {
+        @apply truncate text-sm font-medium;
+    }
+
+    .person__sub {
+        @apply truncate text-xs text-muted;
+    }
+
+    .person > :is(.btn-ghost, .btn-secondary, .btn-sm, .menu-anchor) {
+        @apply relative z-1;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .person:is(a, button, :has(> .person__main)):hover {
+            @apply bg-hover;
+        }
+    }
+
+    .person:has(> .person__main:active) {
+        transform: scale(0.985);
+        background-color: var(--press);
+        transition: background-color var(--tint-in) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+    }
+
+    /* Everything that slides in below a room's header shares its two edges. */
+    .room-strip {
+        @apply flex min-h-14 items-center gap-3 border-b border-line bg-surface py-2 text-sm text-text;
+        padding-inline: var(--chat-pad);
+    }
+
+    .room-strip > .icon {
+        @apply size-5 shrink-0 text-muted;
+    }
+
+    .room-strip__text {
+        @apply grid min-w-0 flex-1;
+    }
+
+    .room-strip__title {
+        @apply m-0 truncate font-medium;
+    }
+
+    .room-strip__sub {
+        @apply m-0 text-xs text-muted;
+    }
+
+    .room-strip--warn {
+        @apply border-transparent bg-warn-weak text-warn;
+    }
+
+    .room-strip--warn :is(.icon, .room-strip__sub) {
+        @apply text-current;
+    }
+
+    /* True, short, and quiet: when it ends, how often it opens, when it unlocks. */
+    .facts {
+        @apply m-0 flex list-none flex-wrap items-center gap-x-4 gap-y-1 p-0 text-sm text-muted;
+    }
+
+    .facts > * {
+        @apply m-0 inline-flex min-w-0 items-center gap-1.5;
+    }
+
+    .facts .icon {
+        @apply size-4 shrink-0;
+    }
+
+    .facts__item--warn .icon {
+        @apply text-warn;
+    }
+
+    .facts--inline {
+        @apply inline gap-0;
+    }
+
+    .facts--inline > * {
+        @apply inline;
+    }
+
+    .facts--inline > * + *::before {
+        content: " · ";
+    }
+
+    .settle {
+        @apply relative;
+    }
+
+    .settle__text--veiled {
+        color: transparent;
+        -webkit-text-fill-color: transparent;
+    }
+
+    .settle__veil {
+        @apply pointer-events-none absolute inset-x-0 top-0 overflow-hidden font-mono whitespace-pre text-accent;
+    }
+
+    .safety-grid {
+        --cell: 2rem;
+        @apply m-0 inline-grid list-none justify-items-start gap-1 p-0;
+    }
+
+    .safety-grid--compact {
+        --cell: 1.5rem;
+        @apply gap-0;
+    }
+
+    .safety-grid__row {
+        @apply grid items-center rounded-md;
+        grid-template-columns: 1.25rem repeat(7, var(--cell));
+        height: calc(var(--cell) + 0.25rem);
+        border: 1px solid transparent;
+    }
+
+    .safety-grid__n {
+        @apply font-mono text-xs text-muted;
+    }
+
+    .safety-grid__cell {
+        @apply text-center;
+        font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+        font-size: calc(var(--cell) * 0.75);
+        line-height: 1;
+    }
+
+    .fingerprint {
+        @apply m-0 inline-grid grid-cols-4 gap-x-4 gap-y-2 font-mono font-medium tabular-nums text-text;
+    }
+
+    .fingerprint ~ .btn-ghost {
+        margin-inline-start: calc(-1 * var(--btn-inset));
+    }
+
+    .fingerprint--lg {
+        @apply text-xl leading-7;
+    }
+
+    .fingerprint--sm {
+        @apply gap-x-3 gap-y-1 text-sm font-normal;
+    }
+
+    @media (max-width: 359px) {
+        .fingerprint--lg {
+            @apply gap-x-3 text-base leading-6;
+        }
+    }
+
+    /* Something two people check together: a row or a group is ticked off while the other one reads. */
+    .tick {
+        @apply cursor-pointer rounded-md border border-line bg-surface;
+        transition: background-color var(--duration-base) var(--ease-out), border-color var(--duration-base) var(--ease-out), color var(--duration-base) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
+    }
+
+    .tick[aria-pressed="true"] {
+        @apply border-accent bg-accent-weak text-accent-strong;
+    }
+
+    .tick__mark {
+        @apply text-accent;
+        animation: ring-mark var(--duration-base) var(--ease-spring);
+    }
+
+    .tick:active {
+        transform: scale(0.985);
+        background: var(--press);
+        transition: background-color var(--tint-in) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .tick:hover {
+            @apply border-muted;
+        }
+
+        .tick:not([aria-pressed="true"]):hover {
+            @apply bg-hover;
+        }
+    }
+
+    .safety-grid__row.tick {
+        padding-inline: 0.5rem 0.75rem;
+        grid-template-columns: 1.5rem repeat(7, var(--cell));
+        height: calc(var(--cell) + 0.625rem);
+    }
+
+    .fingerprint--tick {
+        @apply gap-2;
+    }
+
+    .fingerprint .tick {
+        @apply min-h-10 px-2;
+    }
+
+    @media (pointer: coarse) {
+        .safety-grid__row.tick,
+        .fingerprint .tick {
+            @apply min-h-11;
+        }
     }
 
     .page {
@@ -936,17 +1395,8 @@ html.dark {
     }
 
     .composer {
-        @apply relative grid min-h-36 rounded-md border border-control-line;
-        transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
-    }
-
-    html.dark .composer {
-        background-color: color-mix(in srgb, var(--control-line) 12%, transparent);
-    }
-
-    .composer:focus-within {
-        border-color: var(--accent);
-        box-shadow: 0 0 0 3px var(--ring);
+        @apply relative grid min-h-36 rounded-md border border-control-line bg-field;
+        transition: border-color var(--duration-fast) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
     .composer--dragging {
@@ -954,7 +1404,7 @@ html.dark {
     }
 
     .composer__text {
-        @apply min-h-36 w-full resize-y rounded-md bg-transparent px-3 pt-2 pb-14 text-base leading-relaxed text-text outline-none placeholder:text-muted;
+        @apply min-h-36 w-full resize-y rounded-md bg-transparent px-3 pt-2 pb-14 text-base leading-6 text-text outline-none placeholder:text-placeholder;
     }
 
     .composer__foot {
@@ -1002,20 +1452,69 @@ html.dark {
         @apply grid w-full gap-6;
     }
 
+    /* While the height runs from one step to the next, the page gives way and the buttons ride along the bottom. */
+    .wizard--moving {
+        grid-template-rows: minmax(0, 1fr) auto;
+        overflow-y: clip;
+    }
+
+    .wizard--moving > .wizard__page {
+        overflow-y: clip;
+    }
+
+    /* In a dialog the title and the buttons stand still from step to step, and the buttons never scroll away. */
     .modal .wizard {
-        @apply pb-5;
+        --edge: 1.25rem;
+        @apply gap-3;
+    }
+
+    .modal .wizard:not([data-single]) .wizard__body {
+        min-height: 13rem;
+    }
+
+    @media (min-width: 640px) {
+        .modal .wizard:not([data-single]) .wizard__body {
+            min-height: 14.5rem;
+        }
+    }
+
+    .modal .wizard > .form-actions {
+        @apply sticky bottom-0 z-1 border-t border-transparent bg-surface pt-3;
+        margin-inline: calc(-1 * var(--edge));
+        padding-inline: var(--edge);
+        padding-bottom: calc(var(--edge) + env(safe-area-inset-bottom));
+        transition: border-color var(--duration-fast) var(--ease-out);
+    }
+
+    .modal__panel[data-under] .wizard > .form-actions {
+        border-color: var(--line);
+    }
+
+    @media (min-width: 768px) {
+        .modal .wizard {
+            --edge: 1.5rem;
+        }
     }
 
     .wizard__page {
-        @apply grid gap-5;
+        @apply grid content-start gap-5;
         animation: wizard-in var(--duration-base) var(--ease-out);
     }
 
     @keyframes wizard-in {
         from {
             opacity: 0;
-            transform: translateX(0.5rem);
+            transform: translateX(var(--wizard-from, 0.5rem));
         }
+    }
+
+    .wizard[data-dir="back"] {
+        --wizard-from: -0.5rem;
+    }
+
+    /* What the last step decided, in one quiet row; pressing it goes back there. */
+    .wizard__recap {
+        @apply flex min-w-0 items-center gap-3 border-b border-line-soft pb-3 text-sm text-muted;
     }
 
     .wizard__head {
@@ -1053,29 +1552,44 @@ html.dark {
     }
 
     .wizard__body {
-        @apply grid gap-4;
+        @apply grid content-start gap-4;
     }
 
     .wizard__picture {
         @apply max-h-72 w-full rounded-lg border border-line object-contain;
     }
 
-    /* Equal columns, so no choice is left alone at the edge of a ragged row. */
+    /* Up to four choices share one row at every width, so none is left alone on a second one. */
     .choice-chips {
         @apply relative isolate grid gap-2;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.25rem), 1fr));
+        grid-auto-columns: minmax(0, 1fr);
+        grid-auto-flow: column;
     }
 
     .choice-chips .chip {
-        @apply min-h-10 justify-center px-2 text-center;
+        @apply min-h-10 justify-center border-control-line px-2 py-1 text-center text-balance;
     }
 
-    .choice-chips--wide {
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    .choice-chips .chip:is([aria-checked="true"], [aria-pressed="true"]) {
+        @apply border-accent;
     }
 
-    .choice-chips--four {
-        @apply grid-cols-2 sm:grid-cols-4;
+    @media (max-width: 359px) {
+        .choice-chips .chip {
+            @apply px-1;
+        }
+    }
+
+    /* More than four do not fit. Use a stepped slider or a select instead; this only keeps the older rows in shape. */
+    .choice-chips:has(> button:nth-of-type(5)) {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.25rem), 1fr));
+        grid-auto-flow: row;
+    }
+
+    @media (max-width: 479px) {
+        .choice-chips--four {
+            @apply grid-flow-row grid-cols-2;
+        }
     }
 
     /* On a phone each row stretches to the edges instead. */
@@ -1090,7 +1604,7 @@ html.dark {
     }
 
     @media (pointer: coarse) {
-        button.chip {
+        :is(button.chip, .choice-chips .chip) {
             @apply min-h-11;
         }
     }
@@ -1149,7 +1663,7 @@ html.dark {
 
     .tab {
         @apply relative -mb-px flex min-h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-t-md border-b-2 border-transparent px-3 text-center text-sm font-medium leading-tight text-muted;
-        transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+        transition: background-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out), border-color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
     @media (pointer: coarse) {
@@ -1164,8 +1678,18 @@ html.dark {
         }
     }
 
-    .tab:hover {
-        @apply text-text;
+    @media (hover: hover) and (pointer: fine) {
+        .tab:not([aria-selected="true"]):hover {
+            @apply border-control-line text-text;
+        }
+
+        .tabs--slide .tab:not([aria-selected="true"]):hover {
+            @apply bg-hover;
+        }
+    }
+
+    .tabs--slide .tab:not([aria-selected="true"]):active {
+        @apply bg-press text-text;
     }
 
     .tab[aria-selected="true"] {
@@ -1178,7 +1702,7 @@ html.dark {
     }
 
     .tabs--slide .tab {
-        @apply mb-0 rounded-md border-b-0;
+        @apply mb-0 flex-auto rounded-md border-b-0;
     }
 
     .tabs--slide .tab[aria-selected="true"] {
@@ -1262,7 +1786,7 @@ html.dark {
         content: "";
         @apply mt-0.5 h-4 w-4 shrink-0 rounded-full border-2 border-accent;
         border-right-color: transparent;
-        animation: spin 0.8s linear infinite;
+        animation: spin var(--duration-spin) linear infinite;
     }
 
     .status--orb::before {
@@ -1281,7 +1805,7 @@ html.dark {
 
     .status__ring--loading {
         border-top-color: var(--accent);
-        animation: spin 0.9s linear infinite;
+        animation: spin var(--duration-spin) linear infinite;
     }
 
     .status__ring--success {
@@ -1374,7 +1898,7 @@ html.dark {
     }
 
     .output {
-        @apply block w-full rounded-lg border border-line-soft bg-surface p-4 font-mono text-sm leading-relaxed text-text whitespace-pre-wrap break-all select-text;
+        @apply block w-full rounded-md border border-line-soft bg-surface p-4 font-mono text-sm leading-relaxed text-text whitespace-pre-wrap break-all select-text;
     }
 
     .output--ok {
@@ -1385,8 +1909,19 @@ html.dark {
         @apply max-h-72 overflow-auto;
     }
 
+    /* The small button may be taller than the label, but the label stays 6 px above its field. */
     .output-head {
-        @apply flex min-h-9 items-center justify-between gap-2;
+        @apply -my-1 flex min-h-7 items-center justify-between gap-2;
+    }
+
+    .output-head > :is(.btn-ghost, .btn-link) {
+        margin-block: -0.25rem;
+    }
+
+    .output--prose {
+        @apply rounded-lg border-line bg-surface font-sans text-base leading-[1.625] text-text;
+        overflow-wrap: anywhere;
+        word-break: normal;
     }
 
     /* Privacy, not decoration: whoever walks past the screen must not be able to read or recognise anything. */
@@ -1402,6 +1937,10 @@ html.dark {
         filter: blur(28px);
     }
 
+    .glide {
+        @apply relative isolate;
+    }
+
     .glide-thumb {
         @apply pointer-events-none absolute top-0 left-0 rounded-md border border-accent-line bg-accent-weak opacity-0;
         z-index: -1;
@@ -1415,17 +1954,24 @@ html.dark {
         transition: transform var(--duration-spring) var(--ease-spring), width var(--duration-spring) var(--ease-spring), height var(--duration-spring) var(--ease-spring);
     }
 
-    .glides > .chip:not(:hover),
-    .glides > .chip[aria-checked="true"] {
-        @apply bg-transparent;
+    .choice-chips > .glide-thumb {
+        @apply border-accent;
     }
 
-    .glides > .chip[aria-checked="true"] {
-        @apply border-transparent;
+    .glides :is([aria-checked="true"], [aria-pressed="true"]) {
+        @apply border-transparent bg-transparent;
     }
 
     .reel {
         @apply whitespace-nowrap;
+    }
+
+    .reel--wrap {
+        @apply whitespace-normal;
+    }
+
+    .reel__word {
+        @apply inline-block whitespace-nowrap;
     }
 
     .reel__cell {
@@ -1441,6 +1987,10 @@ html.dark {
 
     @keyframes reel-spin {
         from { transform: translateY(-80%); }
+    }
+
+    .odometer__word {
+        @apply whitespace-nowrap;
     }
 
     .odometer__wheel {
@@ -1496,18 +2046,6 @@ html.dark {
         image-rendering: pixelated;
     }
 
-    .btn-feedback--done .btn-feedback__layer:nth-child(2) .icon {
-        animation: check-in var(--duration-spring) var(--ease-spring);
-    }
-
-    @keyframes check-in {
-        from {
-            clip-path: inset(0 100% 0 0);
-            transform: scale(0.6);
-        }
-        to { clip-path: inset(0); }
-    }
-
     .swap-in {
         animation: swap-in var(--duration-base) var(--ease-out);
     }
@@ -1525,12 +2063,17 @@ html.dark {
         vertical-align: -0.1em;
     }
 
-    .btn-feedback__layer {
-        transition: opacity var(--duration-fast) var(--ease-out);
+    /* The widest label holds the place, so the button keeps its width when the words change. */
+    .swap {
+        @apply inline-grid justify-items-start;
     }
 
-    .btn-feedback--error {
-        @apply text-danger;
+    .swap > * {
+        grid-area: 1 / 1;
+    }
+
+    .swap__hold {
+        visibility: hidden;
     }
 
     .file-chip--enter {
@@ -1565,8 +2108,8 @@ html.dark {
     }
 
     .dropzone {
-        @apply relative flex min-h-36 w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-control-line bg-surface p-4 text-center text-sm text-muted;
-        transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
+        @apply relative flex min-h-36 w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-md border border-dashed border-control-line bg-field p-4 text-center text-sm text-muted;
+        transition: border-color var(--tint-out) var(--ease-out), background-color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
     .dropzone > .icon {
@@ -1581,14 +2124,20 @@ html.dark {
         transform: translateY(-4px) scale(1.15);
     }
 
-    .dropzone:hover {
-        @apply border-muted text-text;
+    @media (hover: hover) and (pointer: fine) {
+        .dropzone:hover {
+            @apply border-muted bg-hover text-text;
+        }
+
+        .dropzone:hover > .icon {
+            transform: translateY(-2px);
+        }
     }
 
     .dropzone:has(input:focus-visible) {
-        @apply border-solid text-text;
+        @apply text-text;
         border-color: var(--accent);
-        box-shadow: 0 0 0 3px var(--ring);
+        box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--ring);
     }
 
     @media (forced-colors: active) {
@@ -1599,15 +2148,68 @@ html.dark {
     }
 
     .dropzone--dragging {
-        @apply border-solid border-muted bg-surface-2 text-text;
+        @apply border-accent bg-accent-weak text-text;
     }
 
     .dropzone--active {
-        @apply border-solid border-control-line bg-surface text-text;
+        @apply border-solid border-control-line bg-field text-text;
     }
 
     .dropzone:has(input[aria-invalid="true"]) {
-        @apply border-solid border-danger;
+        @apply border-danger;
+    }
+
+    /* The same zone as one row, where the file is only one of the fields. */
+    .dropzone--row {
+        @apply min-h-14 flex-row justify-start gap-3 px-3 py-2 text-left font-medium text-text;
+    }
+
+    .dropzone--row > input[type="file"] {
+        @apply absolute inset-0 cursor-pointer opacity-0;
+        font-size: 0;
+    }
+
+    .dropzone--row:not(.dropzone--active) > .morph {
+        @apply text-muted;
+    }
+
+    .dropzone--row > .morph {
+        @apply text-accent;
+    }
+
+    .dropzone--row > .btn-ghost {
+        @apply relative z-1 -mr-1;
+    }
+
+    /* Nothing can be dragged with a finger, so a phone is only asked to choose. */
+    .dropzone__choose {
+        display: none;
+    }
+
+    @media (pointer: coarse) {
+        .dropzone__choose {
+            display: block;
+        }
+
+        .dropzone__drop {
+            display: none;
+        }
+    }
+
+    .file-name {
+        @apply flex min-w-0 flex-1;
+    }
+
+    .file-name__head {
+        @apply overflow-hidden text-ellipsis whitespace-pre;
+    }
+
+    .file-name__tail {
+        @apply shrink-0 whitespace-pre;
+    }
+
+    .dropzone__meta {
+        @apply shrink-0 font-mono text-sm font-normal whitespace-nowrap text-muted tabular-nums;
     }
 
     .dropzone__title {
@@ -1660,11 +2262,7 @@ html.dark {
 
     .chip {
         @apply inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 text-sm font-medium leading-5 text-text;
-        transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
-    }
-
-    button.chip:not(:disabled, [aria-disabled="true"], [aria-pressed="true"], [aria-checked="true"]):hover {
-        @apply bg-surface-2;
+        transition: background-color var(--tint-out) var(--ease-out), border-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
     .chip[aria-pressed="true"],
@@ -1673,7 +2271,7 @@ html.dark {
     }
 
     .chip:is(:disabled, [aria-disabled="true"]) {
-        @apply cursor-not-allowed opacity-50;
+        @apply cursor-not-allowed border-line bg-surface-2 text-muted;
     }
 
     .chip .icon {
@@ -1719,7 +2317,15 @@ html.dark {
     .more > summary {
         @apply -mx-3 flex min-h-10 w-fit cursor-pointer list-none items-center gap-1 rounded-md py-1 pr-3 pl-2 text-sm font-semibold text-muted select-none;
         max-width: calc(100% + 1.5rem);
-        transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+        transition: background-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
+    }
+
+    .more--value > summary {
+        width: calc(100% + 1.5rem);
+    }
+
+    .more__value {
+        @apply ml-auto min-w-0 truncate pl-3 font-normal text-muted;
     }
 
     .more > summary::-webkit-details-marker {
@@ -1735,8 +2341,10 @@ html.dark {
         transform: rotate(180deg);
     }
 
-    .more > summary:hover {
-        @apply bg-surface-2 text-text;
+    @media (hover: hover) and (pointer: fine) {
+        .more > summary:hover {
+            @apply bg-hover text-text;
+        }
     }
 
     @media (pointer: coarse) {
@@ -1783,44 +2391,117 @@ html.dark {
     }
 
     .passphrase {
-        @apply flex items-center gap-1 rounded-md border border-control-line bg-transparent pr-1;
-        transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+        @apply flex items-start rounded-md border border-control-line bg-field pr-[3px];
+        container-type: inline-size;
+        transition: border-color var(--duration-fast) var(--ease-out);
     }
 
-    html.dark .passphrase {
-        background-color: color-mix(in srgb, var(--control-line) 12%, transparent);
+    .passphrase__field {
+        @apply relative flex min-w-0 flex-1;
     }
 
-    /* The box draws the ring; doubled class to outrank the ring of a lone invalid field. */
-    .passphrase .input.input[aria-invalid="true"]:focus-visible,
-    .passphrase .input[aria-invalid="true"] {
-        box-shadow: none;
-    }
-
-    .passphrase .input {
+    /* The box draws the edge, the ring and the fill; the control in it draws nothing. */
+    .passphrase .input.input {
         @apply min-w-0 flex-1 border-0 bg-transparent pr-1 font-mono;
         min-height: calc(2.5rem - 2px);
+        padding-block: 7px;
+        outline: none;
+        box-shadow: none;
     }
 
     .passphrase .input::placeholder {
         @apply font-sans;
     }
 
-    .passphrase .input,
-    html.dark .passphrase .input,
-    .passphrase .input:focus-visible {
-        outline: none;
-        box-shadow: none;
+    /* A readable password shows every letter, broken after a hyphen where there is one. What we generate fits three
+       lines on nearly every phone; the box scrolls only for something much longer. */
+    .passphrase textarea.input {
+        @apply resize-none overflow-y-auto;
+        max-height: calc(5 * 1.5rem + 14px);
+        field-sizing: content;
+        overflow-wrap: anywhere;
+        scrollbar-width: none;
+    }
+
+    .passphrase__spin {
+        @apply pointer-events-none absolute inset-0 overflow-hidden py-[7px] pr-1 pl-3 font-mono text-base leading-6 text-accent;
+        overflow-wrap: anywhere;
+    }
+
+    .passphrase__spin .reel__strip {
+        @apply text-accent;
+    }
+
+    .passphrase--rolling .input.input {
+        color: transparent;
+        -webkit-text-fill-color: transparent;
+        caret-color: transparent;
+    }
+
+    .passphrase > button.btn-ghost {
+        margin-top: 3px;
+        touch-action: manipulation;
+        -webkit-touch-callout: none;
+    }
+
+    /* The icon already says it: no tile inside the box. */
+    .passphrase > button.btn-ghost[aria-pressed="true"] {
+        --btn-fg: var(--muted);
+        border-color: transparent;
         background: transparent;
     }
 
+    @media (hover: hover) and (pointer: fine) {
+        .passphrase > button.btn-ghost[aria-pressed="true"]:hover {
+            --btn-fg: var(--text);
+            border-color: transparent;
+            background: var(--hover);
+        }
+    }
+
+    .passphrase > button.btn-ghost[aria-pressed="true"]:active {
+        --btn-fg: var(--text);
+        border-color: transparent;
+        background: var(--press);
+    }
+
     @media (pointer: coarse) {
-        .passphrase .input {
-            min-height: calc(2.75rem - 2px);
+        .passphrase {
+            @apply pr-0;
         }
 
-        .passphrase .btn-icon {
+        .passphrase .input.input {
+            min-height: calc(2.75rem - 2px);
+            padding-block: 9px;
+        }
+
+        .passphrase textarea.input {
+            max-height: calc(5 * 1.5rem + 18px);
+        }
+
+        .passphrase__spin {
+            @apply py-[9px];
+        }
+
+        .passphrase > button.btn-ghost {
+            @apply w-10;
             margin-block: -1px;
+        }
+    }
+
+    /* On a phone the room goes to the letters. iOS zooms the page into anything below 16 px, so it keeps the large ones. */
+    @container (max-width: 22rem) {
+        @supports not (-webkit-touch-callout: none) {
+            .passphrase textarea.input.input,
+            .passphrase__spin {
+                @apply text-sm leading-6;
+            }
+        }
+    }
+
+    @container (max-width: 19rem) {
+        .passphrase__copy {
+            display: none;
         }
     }
 
@@ -1845,6 +2526,7 @@ html.dark {
 
     .nav__brand {
         @apply inline-flex min-h-11 shrink-0 items-center gap-2.5 rounded-md pr-2 text-lg font-semibold tracking-tight text-text;
+        transition: background-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
     .nav .nav__brand {
@@ -1871,7 +2553,7 @@ html.dark {
 
     .nav__link {
         @apply relative inline-flex min-h-10 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-muted;
-        transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+        transition: background-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
     @media (pointer: coarse) {
@@ -1880,13 +2562,22 @@ html.dark {
         }
     }
 
-    .nav__link:hover,
     .nav__link[aria-expanded="true"] {
         @apply bg-surface-2 text-text;
     }
 
     .nav__link[aria-current="page"] {
         @apply bg-surface-2 text-text;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .nav__link:hover {
+            @apply bg-hover text-text;
+        }
+
+        .nav__brand:hover {
+            @apply text-accent-strong;
+        }
     }
 
     .nav__icon {
@@ -1927,20 +2618,38 @@ html.dark {
     .popover,
     .menu {
         border: 1px solid var(--line);
-        border-radius: 8px;
+        border-radius: var(--radius-lg);
         background: var(--surface);
         color: var(--text);
         box-shadow: var(--shadow-float);
+        transition: opacity var(--duration-menu) var(--ease-out), translate var(--duration-menu) var(--ease-out);
     }
 
+    /* Layers that open upwards set --menu-from to 0.25rem. */
     .menu {
         @apply absolute left-0 top-full mt-2 min-w-56 gap-0.5 p-1.5;
         display: none;
+        opacity: 0;
+        translate: 0 var(--menu-from, -0.25rem);
+        pointer-events: none;
+        transition: opacity var(--duration-menu-out) var(--ease-out), translate var(--duration-menu-out) var(--ease-out), display var(--duration-menu-out) allow-discrete;
         z-index: var(--z-menu);
     }
 
     .menu--open {
         display: grid;
+        opacity: 1;
+        translate: none;
+        pointer-events: auto;
+        transition-duration: var(--duration-menu);
+    }
+
+    @starting-style {
+        .popover,
+        .menu--open {
+            opacity: 0;
+            translate: 0 var(--menu-from, -0.25rem);
+        }
     }
 
     .menu--end {
@@ -1955,7 +2664,7 @@ html.dark {
         @apply relative flex min-h-10 items-center justify-start gap-2.5 rounded-md px-3 py-1.5 text-left text-sm font-medium text-text;
         line-height: 1.35;
         text-wrap: pretty;
-        transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+        transition: background-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
     @media (pointer: coarse) {
@@ -1964,30 +2673,42 @@ html.dark {
         }
     }
 
-    .menu__item:hover,
-    .menu__item:focus-visible {
-        @apply bg-surface-2 text-text;
-    }
-
-    .menu__item:is(:disabled, [aria-disabled="true"]) {
-        @apply cursor-not-allowed opacity-50;
-    }
-
-    .menu__item:is(:disabled, [aria-disabled="true"]):hover {
-        @apply bg-transparent;
-    }
-
     .menu__item[aria-checked="true"] {
         @apply text-text;
+    }
+
+    .menu__item:is([aria-current="page"], [aria-current="true"]) {
+        @apply bg-accent-weak text-accent-strong;
+    }
+
+    .menu__item:focus-visible {
+        @apply bg-hover text-text;
     }
 
     .menu__item--danger {
         @apply text-danger;
     }
 
-    .menu__item--danger:hover,
     .menu__item--danger:focus-visible {
         @apply bg-danger-weak text-danger;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .menu__item:not(:disabled, [aria-disabled="true"]):hover {
+            @apply bg-hover text-text;
+        }
+
+        .menu__item--danger:not(:disabled, [aria-disabled="true"]):hover {
+            @apply bg-danger-weak text-danger;
+        }
+    }
+
+    .menu__item--danger.menu__item:not(:disabled, [aria-disabled="true"], [aria-busy="true"], :has(button:active)):active {
+        background-color: color-mix(in srgb, var(--danger-weak) 90%, var(--danger));
+    }
+
+    .menu__item:is(:disabled, [aria-disabled="true"]) {
+        @apply cursor-not-allowed opacity-50;
     }
 
     .menu__item .icon {
@@ -1998,10 +2719,6 @@ html.dark {
 
     .menu__sep {
         @apply my-1 h-px border-0 bg-line;
-    }
-
-    .menu__item:is([aria-current="page"], [aria-current="true"]) {
-        @apply bg-surface-2;
     }
 
     @media (forced-colors: active) {
@@ -2102,8 +2819,20 @@ html.dark {
         display: none;
     }
 
-    html:not(.js) .nav__group:is(:hover, :focus-within) > .menu {
+    html:not(.js) .nav__group:focus-within > .menu {
         display: grid;
+        opacity: 1;
+        translate: none;
+        pointer-events: auto;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        html:not(.js) .nav__group:hover > .menu {
+            display: grid;
+            opacity: 1;
+            translate: none;
+            pointer-events: auto;
+        }
     }
 
     @media (max-width: 1023px) {
@@ -2291,12 +3020,14 @@ html.dark {
         @apply inline-flex min-h-11 items-center gap-1.5 hover:underline;
     }
 
-    .site-footer__nav a:has(.site-footer__label):hover {
-        @apply no-underline;
-    }
+    @media (hover: hover) and (pointer: fine) {
+        .site-footer__nav a:has(.site-footer__label):hover {
+            @apply no-underline;
+        }
 
-    .site-footer__nav a:hover .site-footer__label {
-        @apply underline;
+        .site-footer__nav a:hover .site-footer__label {
+            @apply underline;
+        }
     }
 
     .site-footer__deploy--dark,
@@ -2314,6 +3045,13 @@ html.dark {
 
     .site-footer__legal a {
         @apply inline-flex min-h-6 items-center text-muted hover:text-text hover:underline;
+    }
+
+    @media (pointer: coarse) {
+        .site-footer__legal a,
+        .sec-toc a {
+            @apply min-h-11;
+        }
     }
 
     .site-footer__stars {
@@ -2466,11 +3204,17 @@ html.dark {
 
     .home-tools a {
         @apply flex h-full items-start gap-3 rounded-lg border border-line bg-surface p-4 text-text no-underline lg:flex-col;
-        transition: border-color var(--duration-fast) var(--ease-out);
+        transition: border-color var(--tint-out) var(--ease-out), background-color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
-    .home-tools a:is(:hover, :focus-visible) {
+    .home-tools a:focus-visible {
         @apply border-accent-line;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .home-tools a:hover {
+            @apply border-muted bg-hover;
+        }
     }
 
     .home-tools .icon {
@@ -2620,13 +3364,14 @@ html.dark {
         color: var(--text);
         text-align: left;
         box-shadow: var(--shadow-float);
+        --modal-time: var(--duration-dialog);
         opacity: 0;
         transform: translateY(0.5rem);
         transition:
-            opacity var(--duration-dialog) var(--ease-out),
-            transform var(--duration-dialog) var(--ease-out),
-            overlay var(--duration-dialog) allow-discrete,
-            display var(--duration-dialog) allow-discrete;
+            opacity var(--modal-time) var(--ease-out),
+            transform var(--modal-time) var(--ease-out),
+            overlay var(--modal-time) allow-discrete,
+            display var(--modal-time) allow-discrete;
     }
     .modal--sm { --modal-w: 24rem; }
     .modal--md { --modal-w: 32rem; }
@@ -2670,11 +3415,21 @@ html.dark {
         outline: none;
     }
 
+    /* The two lines show up only while something is hidden behind them (Modal.svelte sets the attributes). */
     .modal__header {
         display: flex;
         align-items: flex-start;
         gap: 0.75rem;
-        padding: 1.25rem 1.25rem 0;
+        padding: 1.25rem 1.25rem 0.75rem;
+        border-bottom: 1px solid transparent;
+        transition: border-color var(--duration-fast) var(--ease-out);
+    }
+    .modal__panel[data-over] .modal__header,
+    .modal__panel[data-under] .modal__footer {
+        border-color: var(--line);
+    }
+    .modal__step {
+        @apply m-0 text-sm leading-6 text-muted tabular-nums;
     }
     .modal__titles {
         display: grid;
@@ -2741,9 +3496,12 @@ html.dark {
         display: grid;
         gap: 1rem;
         min-height: 0;
-        padding: 1rem 1.25rem 0;
+        padding: 0.1875rem 1.25rem 0;
         overflow-y: auto;
         overscroll-behavior: contain;
+    }
+    .modal__body:not(:last-child) {
+        padding-bottom: 0.4375rem;
     }
 
     .modal__footer {
@@ -2751,7 +3509,9 @@ html.dark {
         flex-wrap: wrap;
         align-items: center;
         gap: 0.5rem 0.75rem;
-        padding: 1.25rem;
+        padding: 0.75rem 1.25rem 1.25rem;
+        border-top: 1px solid transparent;
+        transition: border-color var(--duration-fast) var(--ease-out);
     }
     .modal__actions {
         flex: 1;
@@ -2764,9 +3524,9 @@ html.dark {
     }
 
     @media (min-width: 768px) {
-        .modal__header { padding: 1.5rem 1.5rem 0; }
-        .modal__body { padding: 1rem 1.5rem 0; }
-        .modal__footer { padding: 1.5rem; }
+        .modal__header { padding: 1.5rem 1.5rem 0.75rem; }
+        .modal__body { padding-inline: 1.5rem; }
+        .modal__footer { padding: 1rem 1.5rem 1.5rem; }
     }
 
     @media (max-width: 639px) {
@@ -2775,12 +3535,18 @@ html.dark {
             max-height: calc(100dvh - 1rem);
             margin: auto 0 0;
             border-width: 1px 0 0;
-            border-radius: 8px 8px 0 0;
-            transform: translateY(1.5rem);
+            border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+            --modal-time: var(--duration-sheet-out);
+            opacity: 1;
+            transform: translateY(100%);
+        }
+        .modal[open] {
+            --modal-time: var(--duration-sheet);
         }
         @starting-style {
             .modal[open] {
-                transform: translateY(1.5rem);
+                opacity: 1;
+                transform: translateY(100%);
             }
         }
         .modal__footer {
@@ -2905,12 +3671,14 @@ html.dark {
     }
 
     .choice {
-        @apply flex cursor-pointer items-start gap-3 rounded-lg border border-line bg-surface px-3.5 py-3;
-        transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+        @apply flex cursor-pointer items-start gap-3 rounded-md border border-control-line bg-surface px-3.5 py-3;
+        transition: border-color var(--tint-out) var(--ease-out), background-color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
-    .choice:hover {
-        @apply border-accent;
+    @media (hover: hover) and (pointer: fine) {
+        .choice:not(.choice--active):hover {
+            @apply border-muted bg-hover;
+        }
     }
 
     .choice--active {
@@ -3182,8 +3950,10 @@ html.dark {
         overflow-wrap: anywhere;
     }
 
-    .chat-md .chat-link:hover {
-        text-decoration-color: currentColor;
+    @media (hover: hover) and (pointer: fine) {
+        .chat-md .chat-link:hover {
+            text-decoration-color: currentColor;
+        }
     }
 
     .chat-md .chat-spoiler {

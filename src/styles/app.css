@@ -947,6 +947,9 @@ html[data-app-platform] ::selection {
         font-size: 13px;
     }
 }
+:root[data-app-platform] .check:has(input:disabled) {
+    opacity: 0.5;
+}
 :root[data-app-platform] .k-navbar-back-link:focus-visible {
     outline: 2px solid var(--app-tint);
     outline-offset: 2px;

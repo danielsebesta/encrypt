@@ -17,6 +17,7 @@ function build(seed, dark) {
     '--bg': role('surface'),
     '--surface': role('surfaceContainerLow'),
     '--surface-2': role('surfaceContainer'),
+    '--hover': pal(s.neutralPalette, 90, 17),
     '--line': pal(s.neutralPalette, 89, 22),
     '--line-soft': pal(s.neutralPalette, 93, 17),
     '--control-line': role('outline'),

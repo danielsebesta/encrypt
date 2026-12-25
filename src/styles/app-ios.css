@@ -333,6 +333,10 @@
 :root[data-app-platform="ios"] .attach-badge--schedule { background: var(--app-fill); color: var(--app-label); }
 
 :root[data-app-platform="ios"] {
+    --field: var(--app-fill);
+    --hover: var(--app-fill);
+    --press: var(--app-fill-2);
+    --placeholder: var(--app-label-3);
     .btn {
         background: var(--app-tint);
         color: var(--app-on-tint);
@@ -406,6 +410,26 @@
     }
     textarea.input {
         border-radius: 12px;
+    }
+    .passphrase,
+    .composer {
+        border: 0;
+        border-radius: 12px;
+    }
+    .passphrase:has(.input:focus),
+    .composer:has(.composer__text:focus) {
+        outline: 1.5px solid var(--app-tint);
+        box-shadow: none;
+    }
+    .passphrase:has([aria-invalid="true"]) {
+        outline: 1.5px solid var(--app-error);
+        box-shadow: none;
+    }
+    .passphrase .input.input {
+        border-radius: 0;
+        background: transparent;
+        outline: none;
+        box-shadow: none;
     }
     select.input {
         background-color: var(--app-fill);
@@ -1364,6 +1388,15 @@
 :root[data-app-platform="ios"] .app-upload-wrapper :is(.input, .dropzone) {
     background: var(--app-surface);
     border-radius: 12px;
+}
+:root[data-app-platform="ios"] .app-upload-wrapper {
+    --field: var(--app-surface);
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .passphrase .input {
+    background: transparent;
+}
+:root[data-app-platform="ios"] .app-upload-wrapper .passphrase textarea.input {
+    padding: 9px 0.25rem 9px 0.75rem;
 }
 :root[data-app-platform="ios"] .app-upload-wrapper textarea.input {
     padding: 0.75rem 1rem;

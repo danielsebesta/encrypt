@@ -19,8 +19,11 @@ const ratio = (a, b) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
+const mix = (a, share, b) => `#${[1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * share + parseInt(b.slice(i, i + 2), 16) * (1 - share)).toString(16).padStart(2, '0')).join('')}`;
+
 const pairs = [
   ['text', 'bg', 4.5], ['text', 'surface', 4.5], ['text', 'surface-2', 4.5],
+  ['text', 'hover', 4.5], ['muted', 'hover', 4.5], ['text', 'press', 4.5], ['muted', 'press', 4.5], ['placeholder', 'field', 4.5],
   ['muted', 'bg', 4.5], ['muted', 'surface', 4.5], ['muted', 'surface-2', 4.5],
   ['accent', 'bg', 4.5], ['accent', 'surface', 4.5], ['accent-strong', 'bg', 4.5],
   ['accent', 'accent-weak', 4.5], ['text', 'accent-weak', 4.5], ['on-accent', 'accent', 4.5],
@@ -31,6 +34,10 @@ const pairs = [
 let failures = 0;
 for (const [name, selector] of [['light', ':root {\n    color-scheme: only light'], ['dark', 'html.dark {\n    color-scheme: only dark']]) {
   const t = block(selector);
+  // The same mixes as in global.css, where these three follow the theme on their own.
+  t.field = t.bg;
+  t.press = mix(t.hover, 0.92, t.text);
+  t.placeholder = mix(t.muted, 0.45, t['control-line']);
   for (const [fg, bg, min] of pairs) {
     if (!t[fg] || !t[bg]) throw new Error(`${name}: token --${fg} or --${bg} missing`);
     const r = ratio(t[fg], t[bg]);

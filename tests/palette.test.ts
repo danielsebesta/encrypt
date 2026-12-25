@@ -53,12 +53,15 @@ for (const [mode, scope] of [['light', /:root/], ['dark', /html\.dark/]] as cons
       ['muted on bg', p['--muted'], p['--bg'], 4.5],
       ['accent on bg', p['--accent'], p['--bg'], 4.5],
       ['on-accent on accent', p['--on-accent'], p['--accent'], 4.5],
+      ['text on hover', p['--text'], p['--hover'], 7],
+      ['muted on hover', p['--muted'], p['--hover'], 4.5],
       ['control-line on bg', p['--control-line'], p['--bg'], 3],
     ];
     for (const [name, fg, bg, min] of pairs) {
       const ratio = contrast(fg, bg);
       assert.ok(ratio >= min, `${mode}: ${name} is ${ratio.toFixed(2)}:1, needs ${min}:1`);
     }
+    assert.ok(contrast(p['--hover'], p['--surface']) >= 1.15, `${mode}: a hovered control must look different from one at rest`);
   });
 }
 
