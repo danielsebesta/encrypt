@@ -22,9 +22,9 @@ export const prerender = true;
       <div class="install-hero__copy">
         <h1 class="page-title">{t(dict, 'install.h1')}</h1>
         <p class="page-lead">{t(dict, 'install.subtitle')}</p>
-        <ul class="home-app__perks install-hero__perks">
+        <ul class="home-app__perks">
           {perks.map(([icon, n]) => (
-            <li><Icon name={icon} />{t(dict, `pwa.feature.${n}.title`)}</li>
+            <li><Icon name={icon} size={20} />{t(dict, `pwa.feature.${n}.title`)}</li>
           ))}
         </ul>
       </div>

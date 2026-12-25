@@ -106,7 +106,7 @@ const jsonLdExtra = [
       <div class="home-app__copy">
         <h2 id="home-app-title" class="home-title">{t(dict, 'pwa.promo.title')}</h2>
         <p class="home-app__lead">{t(dict, 'pwa.promo.lead')}</p>
-        <ul class="home-app__perks home-app__perks--list">
+        <ul class="home-app__perks">
           {appPerks.map(([icon, n]) => (
             <li><Icon name={icon} size={20} />{t(dict, `pwa.feature.${n}.title`)}</li>
           ))}

@@ -1642,6 +1642,7 @@ html.dark {
 
     .page-lead {
         @apply mt-2 max-w-prose text-base leading-relaxed text-muted;
+        text-wrap: pretty;
     }
 
     .section-title {
@@ -2511,13 +2512,9 @@ html.dark {
         margin-inline: calc(-1 * var(--btn-inset));
     }
 
-    .tool-foot__note,
-    .tool-foot__raw {
-        flex-basis: 100%;
-    }
-
     .tool-foot__note {
         @apply py-1;
+        flex-basis: 100%;
     }
 
     .capsule-open {
@@ -4340,6 +4337,10 @@ html.dark {
             display: grid;
         }
 
+        .nav__actions .menu {
+            margin-top: 1rem;
+        }
+
         .nav__links .menu__item {
             @apply min-h-11 gap-3 text-base text-muted;
         }
@@ -4457,23 +4458,15 @@ html.dark {
     }
 
     .install-hero {
-        @apply grid items-center gap-8 md:grid-cols-[minmax(0,1fr)_auto] md:gap-12;
+        @apply grid items-start gap-8 md:grid-cols-[minmax(0,1fr)_auto] md:gap-12;
     }
 
-    .install-hero__copy {
-        @apply grid gap-4;
-    }
-
-    .install-hero__copy .page-lead {
-        @apply mt-0;
-    }
-
-    .install-hero .install-hero__perks {
-        @apply justify-start;
+    .install-hero__copy .home-app__perks {
+        @apply mt-6 mb-0;
     }
 
     .install-hero__showcase {
-        @apply w-full max-w-[21rem] justify-self-center md:w-[26rem] md:max-w-none;
+        @apply w-full max-w-[21rem] justify-self-center md:w-[22rem] md:max-w-none;
     }
 
     .app-showcase {
@@ -4750,7 +4743,7 @@ html.dark {
     }
 
     .home-hero__points {
-        @apply m-0 grid list-none content-start gap-x-6 gap-y-3 p-0 text-text sm:grid-cols-2 lg:grid-cols-1 lg:gap-y-4 lg:border-t lg:border-line lg:pt-6;
+        @apply m-0 grid list-none content-start gap-x-6 gap-y-3 p-0 text-text sm:grid-cols-2 lg:grid-cols-1 lg:gap-y-6 lg:border-t lg:border-line lg:pt-6;
     }
 
     .home-hero__points li {
@@ -4833,6 +4826,7 @@ html.dark {
     /* A trick is played over the line and takes exactly its room. */
     .home-tools__line {
         @apply relative block text-sm text-muted;
+        text-wrap: balance;
     }
 
     .home-tools__text {
@@ -4951,23 +4945,15 @@ html.dark {
     }
 
     .home-app__perks {
-        @apply m-0 grid list-none justify-center gap-x-6 gap-y-2 p-0 text-sm text-muted sm:grid-cols-[repeat(2,minmax(0,max-content))];
+        @apply m-0 mb-2 grid list-none gap-3 p-0 text-base text-text;
     }
 
     .home-app__perks li {
-        @apply inline-flex items-center gap-1.5;
+        @apply flex items-center gap-3;
     }
 
     .home-app__perks svg {
         @apply text-accent;
-    }
-
-    .home-app__perks--list {
-        @apply mb-2 justify-start gap-y-3 text-base text-text sm:grid-cols-1;
-    }
-
-    .home-app__perks--list li {
-        @apply gap-3;
     }
 
     .home-app__showcase {
