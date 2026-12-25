@@ -26,17 +26,21 @@ export function peek(node: HTMLElement, options: PeekOptions) {
     clearTimeout(timer);
     if (!shown) return;
     shown = false;
-    // The click that belongs to the release comes at once. One that never comes must not cost the next Enter.
     swallow = true;
-    setTimeout(() => { swallow = false; }, CLICK_MS);
     opts.onpeek(false);
+  }
+
+  // The click that belongs to the release comes at once. One that never comes must not cost the next Enter.
+  function release() {
+    end();
+    if (swallow) setTimeout(() => { swallow = false; }, CLICK_MS);
   }
 
   // Taking the button away blurs it first, in the middle of an update that must not be answered with another change.
   const onblur = () => queueMicrotask(() => { if (node.isConnected) end(); });
   const onpointerdown = (event: PointerEvent) => { if (event.button === 0) start(); };
   const onkeydown = (event: KeyboardEvent) => { if (event.key === ' ' && !event.repeat) start(); };
-  const onkeyup = (event: KeyboardEvent) => { if (event.key === ' ') end(); };
+  const onkeyup = (event: KeyboardEvent) => { if (event.code === 'Space') release(); };
   const oncontextmenu = (event: Event) => { if (shown || timer) event.preventDefault(); };
   const onclick = (event: Event) => {
     if (!swallow) return;
@@ -47,12 +51,12 @@ export function peek(node: HTMLElement, options: PeekOptions) {
 
   node.addEventListener('pointerdown', onpointerdown);
   node.addEventListener('keydown', onkeydown);
-  node.addEventListener('keyup', onkeyup);
+  addEventListener('keyup', onkeyup);
   node.addEventListener('contextmenu', oncontextmenu);
   node.addEventListener('blur', onblur);
   node.addEventListener('click', onclick, true);
-  addEventListener('pointerup', end);
-  addEventListener('pointercancel', end);
+  addEventListener('pointerup', release);
+  addEventListener('pointercancel', release);
   document.addEventListener('visibilitychange', end);
 
   return {
@@ -62,12 +66,12 @@ export function peek(node: HTMLElement, options: PeekOptions) {
       shown = false;
       node.removeEventListener('pointerdown', onpointerdown);
       node.removeEventListener('keydown', onkeydown);
-      node.removeEventListener('keyup', onkeyup);
+      removeEventListener('keyup', onkeyup);
       node.removeEventListener('contextmenu', oncontextmenu);
       node.removeEventListener('blur', onblur);
       node.removeEventListener('click', onclick, true);
-      removeEventListener('pointerup', end);
-      removeEventListener('pointercancel', end);
+      removeEventListener('pointerup', release);
+      removeEventListener('pointercancel', release);
       document.removeEventListener('visibilitychange', end);
     },
   };

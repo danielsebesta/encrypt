@@ -122,6 +122,7 @@
   function show(next: boolean) {
     return swap(() => {
       masked = peeking = false;
+      if (!next) stopRoll();
       revealed = next;
       const made = mode === 'new' ? madePassword(value) : undefined;
       if (made) made.hidden = !next;

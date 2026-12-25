@@ -147,6 +147,14 @@ test('holding the eye changes nothing that is remembered, and a button that is t
   left.button.dispatchEvent(new Event('blur'));
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(left.calls, [true, false], 'losing focus still ends the look');
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  listeners.dispatchEvent(new Event('pointerup'));
+  const late = new Event('click', { cancelable: true });
+  left.button.dispatchEvent(late);
+  assert.equal(late.defaultPrevented, true, 'the click of a late release does not open what the look had closed');
+  const next = new Event('click', { cancelable: true });
+  left.button.dispatchEvent(next);
+  assert.equal(next.defaultPrevented, false, 'the click after that is a click again');
   left.action.destroy();
 });
 
