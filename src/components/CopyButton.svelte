@@ -1,58 +1,42 @@
 <script lang="ts">
-  import Icon from './Icon.svelte';
+  import { onDestroy } from 'svelte';
   import { copyText } from '../lib/clipboard';
   import { buttonClass, type ButtonSize, type ButtonVariant } from './ui/button';
+  import MorphIcon from './ui/MorphIcon.svelte';
 
-  export let text = '';
-  export let label = '';
-  export let copiedLabel = '';
-  export let errorLabel = '';
-  export let variant: ButtonVariant = 'ghost';
-  export let size: ButtonSize | undefined = undefined;
-  export let block = false;
+  interface Props {
+    text?: string;
+    label?: string;
+    copiedLabel?: string;
+    errorLabel?: string;
+    variant?: ButtonVariant;
+    size?: ButtonSize;
+    block?: boolean;
+  }
 
-  let status: 'idle' | 'copied' | 'error' = 'idle';
-  let timeout: ReturnType<typeof setTimeout>;
+  let { text = '', label = '', copiedLabel = '', errorLabel = '', variant = 'ghost', size, block = false }: Props = $props();
+
+  const HOLD_MS = 1500;
+  let status = $state<'idle' | 'copied' | 'error'>('idle');
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  onDestroy(() => clearTimeout(timeout));
 
   async function copy() {
     if (!text) return;
     clearTimeout(timeout);
-    const ok = await copyText(text);
-    status = ok ? 'copied' : 'error';
-    timeout = setTimeout(() => { status = 'idle'; }, 1500);
+    status = (await copyText(text)) ? 'copied' : 'error';
+    timeout = setTimeout(() => { status = 'idle'; }, HOLD_MS);
   }
 
-  $: resolvedSize = size ?? (variant === 'ghost' ? 'sm' : 'md');
-  $: doneText = copiedLabel || label;
-  $: failText = errorLabel || label;
-  $: labels = [
-    { state: 'idle', icon: 'copy', text: label },
-    { state: 'copied', icon: 'check', text: doneText },
-    { state: 'error', icon: 'x', text: failText },
-  ] as const;
+  const words = $derived({ idle: label, copied: copiedLabel || label, error: errorLabel || label });
+  const failed = $derived(status === 'error' && (variant === 'ghost' || variant === 'secondary'));
 </script>
 
-<button
-  type="button"
-  class="{buttonClass({ variant, size: resolvedSize, block })} btn-feedback"
-  class:btn-feedback--done={status === 'copied'}
-  class:btn-feedback--error={status === 'error'}
-  on:click={copy}
-  disabled={!text}
->
-  {#if variant === 'ghost'}
-    <span class="btn-feedback__icon inline-grid shrink-0" aria-hidden="true">
-      {#each labels as l (l.state)}
-        <span class="btn-feedback__layer col-start-1 row-start-1" class:opacity-0={status !== l.state}><Icon name={l.icon} /></span>
-      {/each}
-    </span>
-    <span>{labels.find((l) => l.state === status)?.text}</span>
-  {:else}
-    <span class="inline-grid justify-items-center">
-      {#each labels as l (l.state)}
-        <span class="btn-feedback__layer col-start-1 row-start-1 inline-flex items-center gap-2" class:opacity-0={status !== l.state} aria-hidden={status !== l.state}><Icon name={l.icon} />{l.text}</span>
-      {/each}
-    </span>
-  {/if}
+<button type="button" class={buttonClass({ variant, size: size ?? (variant === 'ghost' ? 'sm' : 'md'), block, class: failed ? 'text-danger' : '' })} onclick={copy} disabled={!text}>
+  <MorphIcon done={status !== 'idle'} to={status === 'error' ? 'x' : 'check'} />
+  <span class="swap">
+    {#each new Set(Object.values(words)) as word (word)}<span class="swap__hold" aria-hidden="true">{word}</span>{/each}
+    {#key status}<span class:swap-in={status !== 'idle'}>{words[status]}</span>{/key}
+  </span>
 </button>
-<span class="sr-only" role="status">{status === 'copied' ? doneText : status === 'error' ? failText : ''}</span>
+<span class="sr-only" role="status">{status === 'idle' ? '' : words[status]}</span>

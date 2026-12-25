@@ -13,6 +13,8 @@
     iconEnd?: IconName;
     label?: string;
     busy?: boolean;
+    /** 0 to 1. The label then carries the number ("Uploading 42 %") and a line along the bottom edge shows it. */
+    progress?: number;
     pressed?: boolean;
     class?: string;
     children?: Snippet;
@@ -29,6 +31,7 @@
     iconEnd,
     label,
     busy = false,
+    progress,
     pressed,
     class: className = '',
     children,
@@ -42,7 +45,9 @@
   const iconOnly = $derived(!children);
   const cls = $derived(buttonClass({ variant, size, icon: iconOnly, block, class: className }));
   const ariaDisabled = $derived((rest as HTMLButtonAttributes)['aria-disabled']);
-  const inert = $derived(Boolean(disabled) || busy || ariaDisabled === true || ariaDisabled === 'true');
+  const inert = $derived(Boolean(disabled) || busy || progress !== undefined || ariaDisabled === true || ariaDisabled === 'true');
+
+  const working = $derived(busy || progress !== undefined);
 
   $effect(() => {
     if (iconOnly && !label) console.error('Button: icon-only buttons need a label');
@@ -73,7 +78,9 @@
     aria-label={iconOnly ? label : (rest as HTMLAnchorAttributes)['aria-label']}
     title={iconOnly ? label : (rest as HTMLAnchorAttributes).title}
     aria-disabled={disabled || ariaDisabled || undefined}
-    aria-busy={busy || undefined}
+    aria-busy={working || undefined}
+    data-progress={progress === undefined ? undefined : ''}
+    style:--progress={progress}
     onclick={guard}
   >{@render content()}</a>
 {:else}
@@ -81,12 +88,14 @@
     {...rest as HTMLButtonAttributes}
     {type}
     class={cls}
-    disabled={disabled && !busy ? true : undefined}
+    disabled={disabled && !working ? true : undefined}
     aria-label={iconOnly ? label : (rest as HTMLButtonAttributes)['aria-label']}
     title={iconOnly ? label : (rest as HTMLButtonAttributes).title}
     aria-pressed={pressed === undefined ? undefined : pressed}
-    aria-busy={busy || undefined}
-    aria-disabled={busy || ariaDisabled || undefined}
+    aria-busy={working || undefined}
+    data-progress={progress === undefined ? undefined : ''}
+    style:--progress={progress}
+    aria-disabled={working || ariaDisabled || undefined}
     onclick={guard}
   >{@render content()}</button>
 {/if}

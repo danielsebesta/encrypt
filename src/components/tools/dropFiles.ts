@@ -1,31 +1,83 @@
-export function dropFiles(node: HTMLElement) {
+export type FileKind = 'image' | 'audio' | 'file';
+
+export interface DropOptions {
+  /** A file may be let go anywhere on the page, not only over this element. */
+  page?: boolean;
+  /** What is being dragged, before it is dropped. Browsers give away the type by then, never the name. */
+  onkind?: (kind: FileKind | null) => void;
+}
+
+function kindOf(data: DataTransfer): FileKind {
+  const types = [...data.items].filter((item) => item.kind === 'file').map((item) => item.type);
+  for (const kind of ['image', 'audio'] as const) if (types.length && types.every((type) => type.startsWith(`${kind}/`))) return kind;
+  return 'file';
+}
+
+export function dropFiles(node: HTMLElement, options: DropOptions = {}) {
+  let opts = options;
+  let kind: FileKind | null = null;
   const input = () => node.querySelector<HTMLInputElement>('input[type=file]');
+
+  function tell(next: FileKind | null) {
+    node.classList.toggle('dropzone--dragging', next !== null);
+    if (next === kind) return;
+    kind = next;
+    opts.onkind?.(next);
+  }
+
+  /** A zone on a hidden tab or behind an open dialog must not catch what was meant for something else. */
+  function reachable(): boolean {
+    if (!node.offsetParent) return false;
+    const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+    return !dialog || dialog.contains(node);
+  }
+
   const over = (e: DragEvent) => {
-    if (!e.dataTransfer?.types.includes('Files')) return;
+    if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files')) return;
+    if (e.currentTarget === window && !reachable()) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
-    node.classList.add('dropzone--dragging');
+    tell(kindOf(e.dataTransfer));
   };
-  const leave = () => node.classList.remove('dropzone--dragging');
+  const leave = (e: DragEvent) => {
+    const to = e.relatedTarget as Node | null;
+    if (to && (opts.page ? document.contains(to) : node.contains(to))) return;
+    tell(null);
+  };
   const drop = (e: DragEvent) => {
-    leave();
+    const mine = kind !== null;
+    tell(null);
+    if (e.defaultPrevented || (e.currentTarget === window && !mine)) return;
     const files = e.dataTransfer?.files;
     const el = input();
-    if (!files?.length || !el) return;
+    if (!files?.length || !el || el.disabled) return;
     e.preventDefault();
     const accepted = new DataTransfer();
     for (const file of el.multiple ? Array.from(files) : [files[0]]) accepted.items.add(file);
     el.files = accepted.files;
     el.dispatchEvent(new Event('change', { bubbles: true }));
   };
-  node.addEventListener('dragover', over);
-  node.addEventListener('dragleave', leave);
-  node.addEventListener('drop', drop);
+
+  let target: HTMLElement | Window;
+  function listen() {
+    target = opts.page ? window : node;
+    target.addEventListener('dragover', over as EventListener);
+    target.addEventListener('dragleave', leave as EventListener);
+    target.addEventListener('drop', drop as EventListener);
+  }
+  function stop() {
+    target.removeEventListener('dragover', over as EventListener);
+    target.removeEventListener('dragleave', leave as EventListener);
+    target.removeEventListener('drop', drop as EventListener);
+  }
+  listen();
+
   return {
-    destroy() {
-      node.removeEventListener('dragover', over);
-      node.removeEventListener('dragleave', leave);
-      node.removeEventListener('drop', drop);
+    update(next: DropOptions = {}) {
+      stop();
+      opts = next;
+      listen();
     },
+    destroy: stop,
   };
 }

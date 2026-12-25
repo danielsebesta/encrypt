@@ -1,7 +1,10 @@
 import { prefersReducedMotion } from './appPrefs';
 import { haptic } from './haptics';
+import { burnFrame, playFrames } from './scramble';
 
 const SPRING = 'cubic-bezier(0.3, 1.35, 0.5, 1)';
+const EASE_OUT = 'cubic-bezier(0.2, 0, 0, 1)';
+const BURN_MS = 180;
 const REVEAL_COLUMNS = [9, 16, 30, 54];
 const REVEAL_STEP_MS = 70;
 
@@ -35,6 +38,49 @@ export function hop(node: HTMLElement, key: unknown) {
       ], { duration: 280, easing: SPRING });
     },
   };
+}
+
+/** Something new comes in from the side it belongs to: 8 px at most, never with an overshoot. */
+export function arrive(el: Element | null | undefined, { x = 0, y = 0 }: { x?: number; y?: number } = {}) {
+  animate(el, [{ opacity: 0, transform: `translate(${x}px, ${y}px)` }, { opacity: 1, transform: 'none' }], { duration: 180, easing: EASE_OUT });
+}
+
+/** One ring of a phone, for a call that has just come in. */
+export function ring(el: Element | null | undefined) {
+  animate(el, [0, -14, 12, -9, 6, 0].map((deg) => ({ transform: `rotate(${deg}deg)` })), { duration: 280, easing: 'ease-in-out' });
+}
+
+/** The text is eaten from its end, then the row closes. Remove the element once this resolves. */
+export async function burnAway(el: HTMLElement | null | undefined): Promise<void> {
+  if (!el || prefersReducedMotion() || document.hidden) return;
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const pieces: { node: Text; length: number }[] = [];
+  let text = '';
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    if (!node.data.trim() || node.parentElement?.closest('.sr-only')) continue;
+    pieces.push({ node, length: Array.from(node.data).length });
+    text += node.data;
+  }
+  const box = el.getBoundingClientRect();
+  el.style.overflow = 'clip';
+  el.style.minHeight = `${box.height}px`;
+  await new Promise<void>((resolve) => {
+    const cancel = playFrames(BURN_MS, (progress) => {
+      const left = Array.from(burnFrame(text, progress));
+      for (const { node, length } of pieces) node.data = left.splice(0, length).join('');
+    }, resolve);
+    setTimeout(() => { cancel(); resolve(); }, BURN_MS + 100);
+  });
+  el.style.minHeight = '0';
+  const { marginTop, marginBottom, paddingTop, paddingBottom } = getComputedStyle(el);
+  await Promise.race([
+    el.animate([
+      { height: `${box.height}px`, marginTop, marginBottom, paddingTop, paddingBottom, opacity: 1 },
+      { height: '0px', marginTop: '0px', marginBottom: '0px', paddingTop: '0px', paddingBottom: '0px', opacity: 0 },
+    ], { duration: 120, easing: EASE_OUT, fill: 'forwards' }).finished,
+    new Promise((resolve) => setTimeout(resolve, 250)),
+  ]).catch(() => {});
 }
 
 /** `use:pixelReveal` brings a freshly opened picture into focus from a coarse grid. */

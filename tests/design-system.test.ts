@@ -93,9 +93,8 @@ test('theme-color meta tags match the --bg token of each theme', () => {
 
 const VARIANTS: readonly string[] = BUTTON_VARIANTS;
 const MODIFIERS: readonly string[] = BUTTON_MODIFIERS;
-const CONTROL_CLASSES = ['menu__item', 'chip', 'badge', 'tab', 'nav__link', 'dropzone'];
+const CONTROL_CLASSES = ['menu__item', 'chip', 'badge', 'tab', 'nav__link', 'dropzone', 'person', 'person__main', 'tick'];
 const CANONICAL = [...VARIANTS, ...CONTROL_CLASSES];
-const BTN_INTERNAL = /^btn-feedback(?:__|--|$)/;
 const APP_ONLY_BTN: Record<string, string[]> = { 'src/components/tools/ChatRoom.svelte': ['btn-outline'] };
 
 const COMPUTED_CLASS: Record<string, string> = {
@@ -103,7 +102,7 @@ const COMPUTED_CLASS: Record<string, string> = {
   'src/components/ui/Menu.svelte': 'trigger class from buttonClass()',
   'src/components/ui/Tabs.svelte': 'renders class="tab"',
   'src/components/tools/ChatMembers.svelte': "btn() returns 'btn btn-sm' / 'btn-secondary btn-sm' outside /app",
-  'src/components/CopyButton.svelte': "baseClass is 'btn' or 'btn-ghost btn-sm'",
+  'src/components/CopyButton.svelte': 'class from buttonClass()',
 };
 
 const PENDING: Record<string, string[]> = {
@@ -163,7 +162,7 @@ test('btn-* classes are canonical, with exactly one variant', () => {
   for (const file of files) {
     for (const m of file.text.matchAll(/(["'`])([^"'`\n]*)\1/g)) {
       const words = tokens(m[2]);
-      const btn = words.filter((w) => /^btn(-|$)/.test(w) && !BTN_INTERNAL.test(w));
+      const btn = words.filter((w) => /^btn(-|$)/.test(w));
       const appOnly = APP_ONLY_BTN[file.path] ?? [];
       if (!btn.length) continue;
       const where = `${file.path}:${lineOf(file.text, m.index!)}`;
@@ -174,14 +173,14 @@ test('btn-* classes are canonical, with exactly one variant', () => {
       if (variants.length && words.includes('w-full')) problems.push(`${where} use btn-block instead of w-full`);
     }
     for (const m of file.text.matchAll(/\.(btn-[a-z][a-z0-9-]*)/g)) {
-      if (!VARIANTS.includes(m[1]) && !MODIFIERS.includes(m[1]) && !BTN_INTERNAL.test(m[1])) problems.push(`${file.path}:${lineOf(file.text, m.index!)} styles unknown .${m[1]}`);
+      if (!VARIANTS.includes(m[1]) && !MODIFIERS.includes(m[1])) problems.push(`${file.path}:${lineOf(file.text, m.index!)} styles unknown .${m[1]}`);
     }
   }
   assert.deepEqual(problems, []);
 });
 
 test('global.css defines exactly the canonical button classes', () => {
-  const defined = new Set([...css.matchAll(/\.(btn(?:-[a-z][a-z0-9-]*)?)(?![\w-])/g)].map((m) => m[1]).filter((c) => !BTN_INTERNAL.test(c)));
+  const defined = new Set([...css.matchAll(/\.(btn(?:-[a-z][a-z0-9-]*)?)(?![\w-])/g)].map((m) => m[1]));
   assert.deepEqual([...defined].sort(), [...VARIANTS, ...MODIFIERS].sort());
 });
 
@@ -217,7 +216,8 @@ test('button sizes: 40 px default, 32 px small, 44 px on coarse pointers', () =>
 });
 
 test('busy, disabled, pressed and forced-colors states exist for buttons', () => {
-  assert.match(css, /\[aria-busy="true"\]::after/);
+  assert.match(css, /\[aria-busy="true"\]:not\(\[data-progress\]\)::after/);
+  assert.match(css, /\[data-progress\]::after \{[^}]*scaleX\(var\(--progress/, 'a busy button that knows how far it is shows a line instead of the spinner');
   assert.match(css, /:is\(:disabled, \[aria-disabled="true"\]\)/);
   assert.match(css, /\[aria-pressed="true"\]/);
   const forced = css.slice(css.indexOf('@media (forced-colors: active)', css.indexOf('.spinner')));
@@ -228,7 +228,7 @@ test('one class per pattern: badge, chip, toast, field-error, progress, empty, p
   for (const selector of ['.badge', '.chip', '.toast', '.field-error', '.progress', '.empty', '.panel', '.spinner', '.menu__item', '.tab', '.link']) {
     assert.ok(new RegExp(`\\${selector}\\s*\\{`).test(css), `${selector} missing from global.css`);
   }
-  for (const legacy of ['.btn-outline', '.btn-lg', '.tab-btn', '.tab-bar', '.result-box', '.error-box', '.status__bar', '.card {']) {
+  for (const legacy of ['.btn-outline', '.btn-lg', '.tab-btn', '.tab-bar', '.btn-feedback', '.result-box', '.error-box', '.status__bar', '.card {']) {
     assert.ok(!css.includes(legacy), `legacy ${legacy} is back in global.css`);
   }
 });
@@ -266,4 +266,49 @@ test('expanding sections and form footers go through the shared primitives', () 
 
 test('every slider tells its track how far it is filled', () => {
   for (const file of files) for (const [tag] of file.text.matchAll(/<input[^\n]*type="range"[^\n]*/g)) assert.match(tag, /style="--fill: \{/, `${file.path}: ${tag.trim().slice(0, 80)}`);
+});
+
+test('a shared control answers hover only where there is a pointer that can hover', () => {
+  const problems: string[] = [];
+  let depth = 0;
+  const fine: number[] = [];
+  css.split('\n').forEach((line, i) => {
+    if (/@media \(hover: hover\) and \(pointer: fine\)/.test(line)) fine.push(depth);
+    if (/:hover/.test(line) && !fine.length) problems.push(`global.css:${i + 1} ${line.trim()}`);
+    depth += (line.match(/\{/g)?.length ?? 0) - (line.match(/\}/g)?.length ?? 0);
+    while (fine.length && depth <= fine.at(-1)!) fine.pop();
+  });
+  assert.deepEqual(problems, [], 'a tapped button would stay lit: put :hover into @media (hover: hover) and (pointer: fine)');
+});
+
+test('fields share one fill, one edge and one disabled look in both themes', () => {
+  assert.doesNotMatch(css, /html\.dark \.(?:input|passphrase|composer)/, 'fields use --field, which follows the theme on its own');
+  for (const selector of ['.input', '.passphrase', '.composer', '.dropzone']) assert.match(rule(`    ${selector}`), /bg-field/, selector);
+  for (const [block] of css.matchAll(/\n {4}[^\n{}]*(?:\.input|\.check|\.label|\.chip)[^\n{}]*disabled[^{}]*\{[^}]*\}/g)) assert.doesNotMatch(block, /opacity-(?!100)\d/, block.trim());
+});
+
+const FIELD_PENDING: Record<string, number> = {
+  'src/components/keys/Contacts.svelte': 2,
+  'src/components/keys/MyKey.svelte': 4,
+  'src/components/share/RecipientPicker.svelte': 1,
+  'src/components/tools/ChatCipher.svelte': 1,
+  'src/components/tools/ChatRoom.svelte': 1,
+  'src/components/tools/DecryptForm.svelte': 2,
+  'src/components/tools/PhotoCipher.svelte': 1,
+  'src/components/tools/Steganography.svelte': 1,
+  'src/components/tools/TimeCapsule.svelte': 1,
+  'src/components/tools/Whiteboard.svelte': 3,
+};
+
+test('passwords and files are asked for through the shared fields', () => {
+  const found: Record<string, number> = {};
+  for (const file of files) {
+    if (file.path === 'src/components/PassphraseField.svelte' || file.path.startsWith('src/components/ui/')) continue;
+    const count = [...file.text.matchAll(/<input\b/g)].filter((m) => {
+      const tag = readTag(file.text, m.index!);
+      return /type="password"/.test(tag) || (/type="file"/.test(tag) && literalsOf(classValue(tag) ?? '""').flatMap(tokens).includes('input'));
+    }).length;
+    if (count) found[file.path] = count;
+  }
+  assert.deepEqual(found, FIELD_PENDING, 'use PassphraseField (mode="enter" for an existing password) and ui/FileField.svelte; lower the number in FIELD_PENDING when one is replaced');
 });

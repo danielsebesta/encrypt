@@ -13,8 +13,10 @@ import {
 test('formatBytes uses decimal units', () => {
   assert.equal(formatBytes(0), '0 B');
   assert.equal(formatBytes(999), '999 B');
-  assert.equal(formatBytes(1000), '1 KB');
+  assert.equal(formatBytes(1000), '1 kB');
   assert.equal(formatBytes(1_500_000), '1.5 MB');
+  assert.equal(formatBytes(999_960), '1 MB');
+  assert.equal(formatBytes(39_100, 'cs').replace(/\s/g, ' '), '39,1 kB');
 });
 
 test('formatSpeed and formatEta handle empty and large values', () => {
@@ -45,15 +47,14 @@ test('TransferMeter reports online and a non-negative speed', () => {
 
 test('formatTransferLine fills locale templates', () => {
   const dict = {
-    'common.transfer.stats': '{loaded} / {total} · {speed} · {eta} left · {online}',
-    'common.transfer.indeterminate': '{loaded} · {speed} · {online}',
-    'common.transfer.online': 'Online',
+    'common.transfer.stats': '{loaded} / {total} · {speed} · {eta} left',
+    'common.transfer.indeterminate': '{loaded} · {speed}',
     'common.transfer.offline': 'Offline',
   };
   const t = (d: Record<string, string>, key: string) => d[key] ?? key;
   const line = formatTransferLine(dict, t, { loaded: 1000, total: 2000, speed: 1000, online: true });
-  assert.match(line, /1 KB \/ 2 KB/);
-  assert.match(line, /Online/);
+  assert.equal(line, '1 kB / 2 kB · 1 kB/s · 1s left');
+  assert.match(formatTransferLine(dict, t, { loaded: 1000, total: 0, speed: 0, online: false }), / · Offline$/, 'the connection is named only when it is gone');
 });
 
 test('mapPool runs workers with bounded concurrency and preserves order', async () => {

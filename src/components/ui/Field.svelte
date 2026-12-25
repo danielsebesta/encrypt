@@ -16,6 +16,10 @@
     hint?: string;
     error?: string;
     required?: boolean;
+    /** "optional" in the page language. Everything else is required and needs no mark. */
+    optional?: string;
+    /** The hint holds a rule needed to fix the error, so it stays beside it. */
+    keepHint?: boolean;
     hideLabel?: boolean;
     id?: string;
     class?: string;
@@ -24,16 +28,18 @@
     children: Snippet<[FieldControl]>;
   }
 
-  let { label, hint = '', error = '', required = false, hideLabel = false, id, class: className = '', aside, below, children }: Props = $props();
+  let { label, hint = '', error = '', required = false, optional = '', keepHint = false, hideLabel = false, id, class: className = '', aside, below, children }: Props = $props();
 
   const autoId = $props.id();
   const controlId = $derived(id ?? `field-${autoId}`);
   const hintId = $derived(`${controlId}-hint`);
   const errorId = $derived(`${controlId}-error`);
 
+  const showHint = $derived(!!hint && (!error || keepHint));
+
   const control = $derived<FieldControl>({
     id: controlId,
-    'aria-describedby': [error && errorId, hint && hintId].filter(Boolean).join(' ') || undefined,
+    'aria-describedby': [error && errorId, showHint && hintId].filter(Boolean).join(' ') || undefined,
     'aria-invalid': error ? 'true' : undefined,
     'aria-errormessage': error ? errorId : undefined,
     required: required || undefined,
@@ -43,14 +49,14 @@
 <div class="field {className}">
   {#if aside}
     <div class="flex items-center justify-between gap-2">
-      <label class="label" class:sr-only={hideLabel} for={controlId}>{label}{#if required}<span class="label__required" aria-hidden="true">*</span>{/if}</label>
+      <label class="label" class:sr-only={hideLabel} for={controlId}>{label}{#if optional}<span class="label__optional">{optional}</span>{/if}</label>
       {@render aside()}
     </div>
   {:else}
-    <label class="label" class:sr-only={hideLabel} for={controlId}>{label}{#if required}<span class="label__required" aria-hidden="true">*</span>{/if}</label>
+    <label class="label" class:sr-only={hideLabel} for={controlId}>{label}{#if optional}<span class="label__optional">{optional}</span>{/if}</label>
   {/if}
   {@render children(control)}
   {#if error}<p id={errorId} class="field-error">{error}</p>{/if}
   {@render below?.()}
-  {#if hint}<p id={hintId} class="hint">{hint}</p>{/if}
+  {#if showHint}<p id={hintId} class="hint">{hint}</p>{/if}
 </div>

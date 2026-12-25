@@ -21,7 +21,7 @@ const components = walk(join(root, 'src/components')).map((full) => ({
 }));
 
 test('every form that creates a password shows the live PasswordChecklist', () => {
-  const creators = components.filter((file) => /<PassphraseField\b/.test(file.text));
+  const creators = components.filter((file) => (file.text.match(/<PassphraseField\b[^>]*>/g) ?? []).some((tag) => !tag.includes('mode="enter"')));
   assert.ok(creators.length >= 7, 'expected the share form, both room wizards and the four tools');
   for (const file of creators) {
     assert.match(file.text, /<PasswordChecklist\b/, `${file.path} lets people choose a password without the checklist`);
@@ -99,7 +99,9 @@ test('field errors are visible, sit under their control and are linked to it', (
   const field = read('src/components/ui/Field.svelte');
   assert.ok(field.indexOf('class="field-error"') < field.indexOf('class="hint"'), 'Field renders the error directly under the control');
   assert.match(field, /'aria-invalid': error \? 'true' : undefined/);
-  assert.match(field, /\[error && errorId, hint && hintId\]/);
+  assert.match(field, /\[error && errorId, showHint && hintId\]/);
+  assert.match(field, /showHint = \$derived\(!!hint && \(!error \|\| keepHint\)\)/, 'the error takes the place of the hint');
+  assert.doesNotMatch(field, /label__required/, 'only optional fields are marked');
 });
 
 test('validation forms re-check live after the first submit instead of on the first keystroke', () => {
@@ -129,4 +131,18 @@ test('every locale has the checklist strings', () => {
       assert.ok(dict[key], `${locale} is missing ${key}`);
     }
   }
+});
+
+test('a password we made is readable, a typed one is hidden, an existing one starts hidden', () => {
+  const field = read('src/components/PassphraseField.svelte');
+  assert.match(field, /const made = !!next && !typing && mode === 'new';/);
+  assert.match(field, /function write\(next: string\) \{[^}]*typing = true;/, 'typing is noted before the value changes, not in the later input event');
+  assert.match(field, /if \(mode === 'enter'\) revealed = false;/, 'an entered password is hidden again when the form is sent');
+  assert.doesNotMatch(field, /memory\.set\(id, \{[^}]*value[,:} ](?!\))/, 'the module remembers a check number, never the password');
+});
+
+test('the strength line owns the id the field points at and carries the reason of a refusal', () => {
+  const list = read('src/components/PasswordChecklist.svelte');
+  assert.match(list, /<div \{id\} class="strength__about">[\s\S]*\{#if reason\}\s*<p class="field-error strength__text">\{reason\}<\/p>/);
+  assert.match(list, /strengthStep\(password\)/);
 });

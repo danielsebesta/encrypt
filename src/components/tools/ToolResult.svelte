@@ -9,6 +9,7 @@
     label: string;
     text?: string;
     copy?: boolean;
+    /** Words somebody wrote, to be read. Without it the text is a technical value: Commit Mono on the accent tint. */
     prose?: boolean;
     class?: string;
     output?: Snippet;
@@ -28,7 +29,7 @@
   {#if output}
     {@render output()}
   {:else}
-    <output {id} class="output output--ok {prose ? '[overflow-wrap:anywhere] [word-break:normal]' : ''} {className}" aria-labelledby="{id}-label">{text}</output>
+    <output {id} class="output {prose ? 'output--prose' : 'output--ok'} {className}" aria-labelledby="{id}-label">{text}</output>
   {/if}
   {@render children?.()}
 </div>

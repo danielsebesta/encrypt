@@ -1,3 +1,5 @@
+import { pageLocale } from './plural';
+
 export type TransferSnapshot = {
   loaded: number;
   total: number;
@@ -5,25 +7,23 @@ export type TransferSnapshot = {
   online: boolean;
 };
 
-const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
+const UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte'] as const;
 
-export function formatBytes(bytes: number): string {
-  const n = Math.max(0, Number.isFinite(bytes) ? bytes : 0);
-  if (n < 1000) return `${Math.round(n)} B`;
-  let value = n;
+export function formatBytes(bytes: number, locale = pageLocale()): string {
+  let value = Math.max(0, Number.isFinite(bytes) ? bytes : 0);
   let unit = 0;
-  while (value >= 1000 && unit < UNITS.length - 1) {
+  while (value >= 999.5 && unit < UNITS.length - 1) {
     value /= 1000;
     unit++;
   }
-  const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
-  const text = value.toFixed(digits).replace(/\.?0+$/, '');
-  return `${text} ${UNITS[unit]}`;
+  const format = (options: Intl.NumberFormatOptions) => new Intl.NumberFormat(locale, options).format(value);
+  if (!unit) return `${format({ maximumFractionDigits: 0 })} ${locale.startsWith('fr') ? 'o' : 'B'}`;
+  return format({ style: 'unit', unit: UNITS[unit], unitDisplay: 'short', maximumFractionDigits: value >= 100 ? 0 : 1 });
 }
 
-export function formatSpeed(bytesPerSec: number): string {
+export function formatSpeed(bytesPerSec: number, locale = pageLocale()): string {
   if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return '—';
-  return `${formatBytes(bytesPerSec)}/s`;
+  return `${formatBytes(bytesPerSec, locale)}/s`;
 }
 
 export function formatEta(seconds: number): string {
@@ -42,26 +42,20 @@ export function transferRatio(snap: TransferSnapshot | null | undefined): number
   return Math.min(1, Math.max(0, snap.loaded / snap.total));
 }
 
+/** The connection is worth a word only when it is gone. */
 export function formatTransferLine(
   dict: Record<string, string>,
   t: (dict: Record<string, string>, key: string) => string,
   snap: TransferSnapshot,
+  locale = pageLocale(),
 ): string {
-  const online = t(dict, snap.online ? 'common.transfer.online' : 'common.transfer.offline');
-  if (!(snap.total > 0)) {
-    return t(dict, 'common.transfer.indeterminate')
-      .replace('{loaded}', formatBytes(snap.loaded))
-      .replace('{speed}', formatSpeed(snap.speed))
-      .replace('{online}', online);
-  }
-  const remain = Math.max(0, snap.total - snap.loaded);
-  const eta = snap.speed > 0 ? remain / snap.speed : Infinity;
-  return t(dict, 'common.transfer.stats')
-    .replace('{loaded}', formatBytes(snap.loaded))
-    .replace('{total}', formatBytes(snap.total))
-    .replace('{speed}', formatSpeed(snap.speed))
-    .replace('{eta}', formatEta(eta))
-    .replace('{online}', online);
+  const offline = snap.online ? '' : ` · ${t(dict, 'common.transfer.offline')}`;
+  const line = t(dict, snap.total > 0 ? 'common.transfer.stats' : 'common.transfer.indeterminate')
+    .replace('{loaded}', formatBytes(snap.loaded, locale))
+    .replace('{total}', formatBytes(snap.total, locale))
+    .replace('{speed}', formatSpeed(snap.speed, locale))
+    .replace('{eta}', formatEta(snap.speed > 0 ? Math.max(0, snap.total - snap.loaded) / snap.speed : Infinity));
+  return line + offline;
 }
 
 export class TransferMeter {
