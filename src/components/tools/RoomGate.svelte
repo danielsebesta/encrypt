@@ -132,7 +132,7 @@
   });
 
   $effect(() => {
-    if (gate === 'entered') untrack(() => pulse(card));
+    if (gate === 'entered' && !appMode) untrack(() => pulse(card));
     if (gate === 'missing' && untrack(() => typed)) void tick().then(() => refuse(toField()));
     if (gate === 'password' && !greeted) {
       greeted = true;
