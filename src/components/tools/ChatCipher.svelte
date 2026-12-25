@@ -302,7 +302,7 @@
           {:else}
             <CoverStream text={chat} label={t(dict, 'tools.chatCipher.coverText')} />
             <TwoStepCopy {dict} shown={passwordRevealed} link={chat} {password} firstLabel={t(dict, 'tools.chatCipher.copyChat')} doneNote={t(dict, 'tools.chatCipher.copiedBoth')} />
-            <div class="cover-chat__foot">
+            <div class="tool-foot">
               <button type="button" class="btn-ghost btn-sm" on:click={seeItTurnBack}><Icon name="undo-2" />{t(dict, 'tools.chatCipher.seeBack')}</button>
               <button type="button" class="btn-ghost btn-sm" on:click={hideAnother}><Icon name="plus" />{t(dict, 'tools.chatCipher.again')}</button>
             </div>
@@ -316,10 +316,10 @@
       </div>
       <ToolResult {dict} id="chat-cipher-out" label={t(dict, 'tools.chatCipher.inputText')} text={opened}>
         {#snippet output()}
-          <output id="chat-cipher-out" class="output output--prose cover-chat-opened" aria-labelledby="chat-cipher-out-label"><Settle from={cover} to={opened} run reverse>{opened}</Settle></output>
+          <output id="chat-cipher-out" class="output output--prose" aria-labelledby="chat-cipher-out-label"><Settle from={cover} to={opened} run reverse>{opened}</Settle></output>
         {/snippet}
       </ToolResult>
-      <div class="cover-chat__foot">
+      <div class="tool-foot">
         <button type="button" class="btn-ghost btn-sm" on:click={revealAnother}><Icon name="plus" />{t(dict, 'tools.chatCipher.openAnother')}</button>
       </div>
     {:else}

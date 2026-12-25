@@ -507,7 +507,7 @@
 
 {#snippet capsule()}
   <form class="capsule-open" novalidate on:submit|preventDefault={submitOpen}>
-    <div class="grid gap-1">
+    <div class="flex flex-col gap-1">
       <h2 class="wizard__title"><span class="wizard__seal"><LockIcon locked={!unlocked} size={20} /></span>{t(dict, stage === 'opened' ? 'tools.timeCapsule.opened.title' : stage === 'waiting' || stage === 'form' ? 'tools.timeCapsule.arrived.title' : 'tools.timeCapsule.arrived.now')}</h2>
       {#if stage === 'opened'}
         <p class="wizard__sub">{t(dict, 'tools.timeCapsule.opened.sub').replace('{time}', formatMoment(opensAt, locale, now, 'short'))}</p>
@@ -542,14 +542,14 @@
       </ToolResult>
     {/if}
     <span class="sr-only" role="status">{stage === 'opened' ? t(dict, 'tools.timeCapsule.opened.title') : stage === 'opening' ? t(dict, 'tools.timeCapsule.arrived.now') : ''}</span>
-    <div class="capsule-foot">
+    <div class="tool-foot">
       {#if stage === 'waiting'}{@render calendar(opensAt)}{/if}
       {#if arrived}
         <button type="button" class="btn-ghost btn-sm" on:click={makeOwn}><Icon name="plus" />{t(dict, 'tools.timeCapsule.makeOwn')}</button>
       {:else}
         <button type="button" class="btn-ghost btn-sm" on:click={openAnother}><Icon name="plus" />{t(dict, 'tools.timeCapsule.openAnother')}</button>
       {/if}
-      {#if calendarNote && stage === 'waiting'}<p class="hint capsule-foot__note swap-in" role="status">{t(dict, 'tools.timeCapsule.calendar.note')}</p>{/if}
+      {#if calendarNote && stage === 'waiting'}<p class="hint tool-foot__note swap-in" role="status">{t(dict, 'tools.timeCapsule.calendar.note')}</p>{/if}
     </div>
   </form>
 {/snippet}
@@ -635,11 +635,11 @@
               copyLabel={t(dict, 'tools.timeCapsule.copyLink')}
               note={t(dict, 'tools.timeCapsule.linkHint')}
             />
-            <div class="capsule-foot">
+            <div class="tool-foot">
               {@render calendar(sealedAt)}
               <button type="button" class="btn-ghost btn-sm" on:click={again}><Icon name="plus" />{t(dict, 'tools.timeCapsule.again')}</button>
-              {#if calendarNote}<p class="hint capsule-foot__note swap-in" role="status">{t(dict, 'tools.timeCapsule.calendar.note')}</p>{/if}
-              <Disclosure title={t(dict, 'tools.timeCapsule.raw')} class="capsule-foot__raw">
+              {#if calendarNote}<p class="hint tool-foot__note swap-in" role="status">{t(dict, 'tools.timeCapsule.calendar.note')}</p>{/if}
+              <Disclosure title={t(dict, 'tools.timeCapsule.raw')} class="tool-foot__raw">
                 <ToolResult {dict} id="tc-output" label={t(dict, 'tools.timeCapsule.ciphertext')} text={ciphertext} class="output--scroll" />
               </Disclosure>
             </div>

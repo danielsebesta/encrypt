@@ -362,7 +362,7 @@
 {/snippet}
 
 {#snippet another(side: Mode, accept: string, label: string)}
-  <label class="btn-ghost btn-sm sound-foot__pick">
+  <label class="btn-ghost btn-sm tool-foot__pick">
     <input type="file" {accept} class="sr-only" aria-label={label} onchange={(event) => pick(event, side)} />
     <Icon name="plus" />{label}
   </label>
@@ -401,7 +401,7 @@
               </div>
             {/if}
             {#if pictureError}<p class="field-error" role="alert">{pictureError}</p>{/if}
-            <div class="sound-foot">
+            <div class="tool-foot">
               <Button variant="ghost" size="sm" icon="undo-2" disabled={!soundUrl} onclick={turnBack}>{t(dict, 'tools.imageInSound.turnBack')}</Button>
               {@render another('encode', 'image/*', t(dict, 'tools.imageInSound.anotherImage'))}
             </div>
@@ -433,7 +433,7 @@
             {@render player()}
           {/if}
           {#if soundError}<p class="field-error" role="alert">{soundError}</p>{/if}
-          <div class="sound-foot">
+          <div class="tool-foot">
             <Button variant="ghost" size="sm" icon="image-plus" onclick={() => go('encode')}>{t(dict, 'tools.imageInSound.makeOwn')}</Button>
             {@render another('decode', '.wav,audio/wav', t(dict, 'tools.imageInSound.anotherSound'))}
           </div>

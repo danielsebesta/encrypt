@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
   import { checkRoomPassword, passwordLongEnough } from '../../lib/chatRoomSettings';
-  import { copyText } from '../../lib/clipboard';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
   import { haptic } from '../../lib/haptics';
   import { madePassword } from '../../lib/madePassword';
@@ -10,6 +9,7 @@
   import { pageLocale, plural } from '../../lib/plural';
   import { t } from '../../lib/t';
   import { formatBytes } from '../../lib/transferProgress';
+  import TwoStepCopy from '../share/TwoStepCopy.svelte';
   import Icon from '../Icon.svelte';
   import PassphraseField from '../PassphraseField.svelte';
   import PasswordChecklist from '../PasswordChecklist.svelte';
@@ -17,8 +17,6 @@
   import Disclosure from '../ui/Disclosure.svelte';
   import Field from '../ui/Field.svelte';
   import LockIcon from '../ui/LockIcon.svelte';
-  import MorphIcon from '../ui/MorphIcon.svelte';
-  import { peek } from '../ui/peek';
   import Settle from '../ui/Settle.svelte';
   import Steps from '../ui/Steps.svelte';
   import Tabs from '../ui/Tabs.svelte';
@@ -41,7 +39,6 @@
 
   let { dict, prefix, codec, otherHref }: Props = $props();
 
-  const DOTS = '•'.repeat(16);
   const LOCK_MS = 140;
   const base = $derived(prefix.split('.').pop()!);
 
@@ -65,10 +62,7 @@
   let results = $state.raw<Result[]>([]);
   let seen = $state(false);
   let saved = $state(false);
-  let copied = $state(false);
-  let looking = $state(false);
-  let downloadButton = $state<HTMLButtonElement>();
-  let copyButton = $state<HTMLButtonElement>();
+  let handover = $state<TwoStepCopy>();
 
   let given = $state.raw<Picked[]>([]);
   let givenProblem = $state('');
@@ -99,8 +93,6 @@
   const passwordValue = $derived(password ? t(dict, madePassword(password) ? 'common.password.made' : 'common.password.own') : '');
 
   const batch = $derived(results.length > 1);
-  const passwordShown = $derived(passwordRevealed || looking);
-  const note = $derived(saved && copied ? t(dict, 'tools.picture.done') : saved ? t(dict, 'common.send.next') : '');
   const [otherBefore, otherName, otherAfter] = $derived(t(dict, `${prefix}.other`).split(/[[\]]/));
 
   $effect(() => { if (openPassword) refused = ''; });
@@ -205,11 +197,11 @@
       return;
     }
     leftOut = lost.length ? t(dict, 'tools.picture.lost').replace('{names}', () => lost.join(', ')) : '';
-    seen = copied = false;
+    seen = false;
     saved = total > 1;
     step = 2;
     // The guide gives focus to the first button it finds, which only compares the pictures.
-    setTimeout(() => (saved ? copyButton : downloadButton)?.focus({ preventScroll: true }));
+    setTimeout(() => handover?.focusStep(saved ? 2 : 1));
   }
 
   async function save() {
@@ -220,13 +212,7 @@
     if (saved) return;
     saved = true;
     haptic('light');
-    copyButton?.focus();
-  }
-
-  async function copyPassword() {
-    if (!(await copyText(password))) return;
-    copied = true;
-    haptic(saved ? 'success' : 'light');
+    handover?.focusStep(2);
   }
 
   function hideAnother() {
@@ -377,20 +363,15 @@
               <PictureCompare {dict} {prefix} result={results[0]} bind:seen />
             {/if}
             {#if leftOut}<ToolStatus tone="warn">{leftOut}</ToolStatus>{/if}
-            <div class="two-step">
-              <button type="button" class={saved ? 'btn-secondary btn-block two-step__done' : 'btn btn-block'} bind:this={downloadButton} onclick={save}>
-                <MorphIcon done={saved && !batch} name="download" />{#key saved}<span class:swap-in={saved && !batch}>{batch ? t(dict, 'tools.picture.downloadAgain') : t(dict, saved ? `${prefix}.downloaded` : `${prefix}.download`)}</span>{/key}
-              </button>
-              <div class="two-step__secret">
-                <code class:two-step__hidden={!passwordShown} aria-hidden={!passwordShown}>{passwordShown ? password : DOTS}</code>
-                <button type="button" class="btn-ghost btn-sm btn-icon" aria-label={t(dict, 'common.showPassword')} title={t(dict, passwordRevealed ? 'common.hidePassword' : 'common.showPassword')} aria-pressed={passwordRevealed} use:peek={{ onpeek: (on) => { looking = on; } }} onclick={() => { passwordRevealed = !passwordRevealed; }}><Icon name={passwordRevealed ? 'eye-off' : 'eye'} /></button>
-              </div>
-              <button type="button" class={saved && !copied ? 'btn btn-block' : 'btn-secondary btn-block'} class:two-step__done={copied} bind:this={copyButton} onclick={copyPassword}>
-                <MorphIcon done={copied} name="key" />{#key copied}<span class:swap-in={copied}>{t(dict, copied ? 'common.send.step2Done' : 'common.send.step2')}</span>{/key}
-              </button>
-              <p class="hint two-step__note" role="status">{note}</p>
-            </div>
-            <div class="cover-chat__foot">
+            <TwoStepCopy
+              {dict}
+              {password}
+              bind:this={handover}
+              bind:shown={passwordRevealed}
+              first={{ icon: 'download', text: batch ? t(dict, 'tools.picture.downloadAgain') : t(dict, saved ? `${prefix}.downloaded` : `${prefix}.download`), done: saved, ticked: saved && !batch, run: save }}
+              doneNote={t(dict, 'tools.picture.done')}
+            />
+            <div class="tool-foot">
               <button type="button" class="btn-ghost btn-sm" onclick={seeItComeBack}><Icon name="undo-2" />{t(dict, 'tools.picture.seeBack')}</button>
               <button type="button" class="btn-ghost btn-sm" onclick={hideAnother}><Icon name="plus" />{t(dict, 'tools.picture.again')}</button>
             </div>
@@ -404,10 +385,10 @@
       </div>
       <ToolResult {dict} id="{base}-out" label={t(dict, 'tools.picture.message')} text={opened}>
         {#snippet output()}
-          <output id="{base}-out" class="output output--prose cover-chat-opened" aria-labelledby="{base}-out-label"><Settle from={openedFrom} to={opened} run reverse>{opened}</Settle></output>
+          <output id="{base}-out" class="output output--prose" aria-labelledby="{base}-out-label"><Settle from={openedFrom} to={opened} run reverse>{opened}</Settle></output>
         {/snippet}
       </ToolResult>
-      <div class="cover-chat__foot">
+      <div class="tool-foot">
         <button type="button" class="btn-ghost btn-sm" onclick={revealAnother}><Icon name="plus" />{t(dict, 'tools.picture.openAnother')}</button>
       </div>
     {:else}

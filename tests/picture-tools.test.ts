@@ -52,7 +52,7 @@ test('a finished picture is a PNG file, and an empty canvas is an error', async 
 test('both picture tools are the same guide, and the password is on the last step', () => {
   for (const file of ['Steganography.svelte', 'PhotoCipher.svelte']) assert.match(read(file), /<PictureGuide \{dict\} prefix="tools\.\w+" \{codec\} \{otherHref\} \/>/, file);
   const guide = read('PictureGuide.svelte');
-  assert.match(guide, /class="two-step"[\s\S]*passwordShown \? password : DOTS[\s\S]*onclick=\{copyPassword\}/);
+  assert.match(guide, /<TwoStepCopy\s+\{dict\}\s+\{password\}[\s\S]*?bind:shown=\{passwordRevealed\}/);
   assert.match(guide, /Tabs [^\n]*bind:value=\{mode\}/, 'changing the tab only changes the tab');
   assert.doesNotMatch(guide, /<Tabs[^\n]*onchange/);
 });

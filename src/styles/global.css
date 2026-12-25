@@ -2481,23 +2481,21 @@ html.dark {
     }
 
     /* The quiet ways on, under a line, at the end of a finished tool. */
-    .capsule-foot,
-    .cover-chat__foot,
-    .sound-foot {
+    .tool-foot {
         @apply flex flex-wrap items-center justify-between gap-x-4 border-t border-line-soft pt-3;
     }
 
     /* Both labels sit on the edges of the content, also when the second button has to go below the first. */
-    :is(.capsule-foot, .cover-chat__foot, .sound-foot) > .btn-ghost {
+    .tool-foot > .btn-ghost {
         margin-inline: calc(-1 * var(--btn-inset));
     }
 
-    .capsule-foot__note,
-    .capsule-foot__raw {
+    .tool-foot__note,
+    .tool-foot__raw {
         flex-basis: 100%;
     }
 
-    .capsule-foot__note {
+    .tool-foot__note {
         @apply py-1;
     }
 
@@ -2506,7 +2504,7 @@ html.dark {
     }
 
     /* The line that settles needs the width of the box, not of the words under it. */
-    :is(.capsule-open, .cover-chat-opened) .settle {
+    :is(.capsule-open, .output--prose) .settle {
         display: block;
     }
 
@@ -2632,7 +2630,7 @@ html.dark {
     }
 
     /* The input is hidden from sight only, so its label has to show where the focus is. */
-    .sound-foot__pick:has(input:focus-visible) {
+    .tool-foot__pick:has(input:focus-visible) {
         outline: 2px solid var(--accent);
         outline-offset: 2px;
     }
@@ -3483,6 +3481,10 @@ html.dark {
 
     .dropzone:has(input[aria-invalid="true"]) {
         @apply border-danger;
+    }
+
+    .dropzone:has(input[aria-invalid="true"]:focus-visible) {
+        box-shadow: inset 0 0 0 1px var(--danger), 0 0 0 3px var(--ring-danger);
     }
 
     /* The same zone as one row, where the file is only one of the fields. */
