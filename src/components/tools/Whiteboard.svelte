@@ -3,7 +3,7 @@
   import MorphIcon from '../ui/MorphIcon.svelte';
   import { pulse } from '../../lib/motion';
   import { haptic } from '../../lib/haptics';
-  import { ListItem, MenuList, MenuListItem, Popover, Sheet } from 'konsta/svelte';
+  import { Sheet } from 'konsta/svelte';
   import { syncAnswerDelay } from '../../lib/whiteboardSyncElection';
   import { ReplayWindow, safeColor } from "../../lib/roomAccess";
   import { newAlias, parseAlias, aliasWire, aliasKey, aliasName, aliasColor, aliasGradient, gradientFor, loadLabel, saveLabel, takeChosenLabel, nicknameKey, parseNickname, type Alias, type RoomLabel } from "../../lib/alias";
@@ -36,6 +36,7 @@
   import type { IconName } from '../../lib/iconManifest';
   import SaveRoomButton from './SaveRoomButton.svelte';
   import RoomInviteCard from './RoomInviteCard.svelte';
+  import BoardMenu from './board/BoardMenu.svelte';
   import { takeRoomKeyFromHash, withRoomKey } from '../../lib/roomLinkKey';
   import { copyText } from '../../lib/clipboard';
   import { dropLockPass, readLockPass, saveLockPass } from '../../lib/roomLock';
@@ -43,8 +44,6 @@
   import Icon from '../Icon.svelte';
   import Modal from '../Modal.svelte';
   import Field from '../ui/Field.svelte';
-  import PasswordChecklist from '../PasswordChecklist.svelte';
-  import { menu } from '../ui/menu';
   import { roving } from '../ui/roving';
   import { focusFirstInvalid } from '../../lib/focusInvalid';
   import ToolStatus from './ToolStatus.svelte';
@@ -2238,89 +2237,40 @@
           >
             <Icon name="ellipsis-vertical" size={20} />
           </button>
-          {#if appMode}
-            <Popover id="wb-menu" opened={menuOpen} inert={!menuOpen} target={wbMenuEl} angle onBackdropClick={() => { menuOpen = false; }}>
-              <MenuList>
-                <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: shapeCount === 0 }} title={t(dict, 'whiteboard.exportPng')} onClick={exportPng}>
-                  {#snippet media()}<Icon name="download" size={20} />{/snippet}
-                </MenuListItem>
-                <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: shapeCount === 0 }} title={t(dict, 'whiteboard.exportBoard')} onClick={exportBoard}>
-                  {#snippet media()}<Icon name="save" size={20} />{/snippet}
-                </MenuListItem>
-                <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: shapeCount === 0 }} title={t(dict, 'whiteboard.exportEncrypted')} onClick={chooseEncryptedExport}>
-                  {#snippet media()}<Icon name="save" size={20} />{/snippet}
-                </MenuListItem>
-                <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button' }} title={t(dict, 'whiteboard.importBoard')} onClick={chooseImport}>
-                  {#snippet media()}<Icon name="upload" size={20} />{/snippet}
-                </MenuListItem>
-                <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button' }} title={t(dict, 'whiteboard.importEncrypted')} onClick={chooseEncryptedImport}>
-                  {#snippet media()}<Icon name="upload" size={20} />{/snippet}
-                </MenuListItem>
-                <ListItem text={t(dict, 'whiteboard.backupHint')} />
-                <div on:click={() => { menuOpen = false; }} role="presentation">
-                  <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} variant="konsta" onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
-                </div>
-                <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: shapeCount === 0 }} title={t(dict, 'whiteboard.zoomFit')} onClick={zoomFit}>
-                  {#snippet media()}<Icon name="maximize" size={20} />{/snippet}
-                </MenuListItem>
-                <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', role: 'menuitemcheckbox', 'aria-checked': gridOn }} title={t(dict, 'whiteboard.grid')} onClick={toggleGrid}>
-                  {#snippet media()}<Icon name="grid-3x3" size={20} />{/snippet}
-                  {#snippet after()}{#if gridOn}<Icon name="check" size={20} />{/if}{/snippet}
-                </MenuListItem>
-                {#if fullscreenSupported}
-                  <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button' }} title={t(dict, isFullscreen ? 'whiteboard.exitFullscreen' : 'whiteboard.fullscreen')} onClick={toggleFullscreen}>
-                    {#snippet media()}<Icon name={isFullscreen ? 'minimize-2' : 'maximize-2'} size={20} />{/snippet}
-                  </MenuListItem>
-                {/if}
-                <MenuListItem link chevron={false} linkComponent="button" linkProps={{ type: 'button', disabled: !shapeCount && !entryCount }} title={t(dict, 'whiteboard.clear')} colors={{ menuListItemTextIos: 'text-ios-danger', menuListItemTextMaterial: 'text-md-light-error dark:text-md-dark-error' }} onClick={clearAll}>
-                  {#snippet media()}<Icon name="trash" size={20} />{/snippet}
-                </MenuListItem>
-              </MenuList>
-            </Popover>
-          {:else}
-            <div
-              id="wb-menu"
-              class="menu menu--end wb-menu-panel"
-              class:menu--open={menuOpen}
-              role="menu"
-              tabindex="-1"
-              aria-label={t(dict, 'whiteboard.menu')}
-              use:menu={{ open: menuOpen, onclose: () => { menuOpen = false; }, trigger: wbMenuEl }}
-            >
-              <button type="button" class="menu__item" role="menuitem" on:click={exportPng} disabled={shapeCount === 0}>
-                <Icon name="download" />{t(dict, 'whiteboard.exportPng')}
-              </button>
-              <button type="button" class="menu__item" role="menuitem" on:click={exportBoard} disabled={shapeCount === 0} aria-describedby="wb-backup-hint">
-                <Icon name="save" />{t(dict, 'whiteboard.exportBoard')}
-              </button>
-              <button type="button" class="menu__item" role="menuitem" on:click={chooseEncryptedExport} disabled={shapeCount === 0} aria-describedby="wb-backup-hint">
-                <Icon name="save" />{t(dict, 'whiteboard.exportEncrypted')}
-              </button>
-              <button type="button" class="menu__item" role="menuitem" on:click={chooseImport} aria-describedby="wb-backup-hint">
-                <Icon name="upload" />{t(dict, 'whiteboard.importBoard')}
-              </button>
-              <button type="button" class="menu__item" role="menuitem" on:click={chooseEncryptedImport} aria-describedby="wb-backup-hint">
-                <Icon name="upload" />{t(dict, 'whiteboard.importEncrypted')}
-              </button>
-              <p id="wb-backup-hint" class="hint wb-menu-hint" role="presentation">{t(dict, 'whiteboard.backupHint')}</p>
-              <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} variant="menu" onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
-              <button type="button" class="menu__item" role="menuitem" on:click={zoomFit} disabled={shapeCount === 0}>
-                <Icon name="maximize" />{t(dict, 'whiteboard.zoomFit')}
-              </button>
-              <button type="button" class="menu__item" role="menuitemcheckbox" aria-checked={gridOn} on:click={toggleGrid}>
-                <Icon name="grid-3x3" />{t(dict, 'whiteboard.grid')}
-                {#if gridOn}<Icon name="check" class="wb-menu-check" />{/if}
-              </button>
-              {#if fullscreenSupported}
-                <button type="button" class="menu__item" role="menuitem" on:click={toggleFullscreen}>
-                  <Icon name={isFullscreen ? 'minimize-2' : 'maximize-2'} />{t(dict, isFullscreen ? 'whiteboard.exitFullscreen' : 'whiteboard.fullscreen')}
-                </button>
-              {/if}
-              <button type="button" class="menu__item menu__item--danger" role="menuitem" on:click={clearAll} disabled={!shapeCount && !entryCount}>
-                <Icon name="trash" />{t(dict, 'whiteboard.clear')}
-              </button>
-            </div>
-          {/if}
+          <BoardMenu
+            {dict}
+            {appMode}
+            bind:open={menuOpen}
+            trigger={wbMenuEl}
+            {shapeCount}
+            {entryCount}
+            {gridOn}
+            {isFullscreen}
+            {fullscreenSupported}
+            {backupMode}
+            bind:backupOpen
+            bind:backupPassword
+            bind:backupPasswordConfirm
+            bind:backupWeakOk
+            bind:backupFieldsEl
+            {backupPasswordRules}
+            {backupPasswordError}
+            {backupRules}
+            {backupConfirmError}
+            {backupError}
+            {backupBusy}
+            bind:clearConfirmOpen
+            commands={{
+              exportPng, exportBoard, chooseEncryptedExport, chooseImport, chooseEncryptedImport, zoomFit, toggleGrid, toggleFullscreen, clearAll, confirmBackupPassword, closeBackupDialog,
+              retypeBackupPassword: () => { backupWrongPassword = false; },
+              confirmClear: () => { clearConfirmed = true; clearConfirmOpen = false; },
+              closeClear: () => { if (clearConfirmed) pendingClear?.(); clearConfirmed = false; pendingClear = null; },
+            }}
+          >
+            {#snippet saveRoom(variant)}
+              <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} {variant} onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
+            {/snippet}
+          </BoardMenu>
         </div>
       </div>
 
@@ -2419,63 +2369,6 @@
       <input bind:this={imageInput} type="file" accept="image/*" multiple class="sr-only" tabindex="-1" aria-hidden="true" on:change={onImagePicked} />
       <input bind:this={importInput} type="file" accept="application/json,.json" class="sr-only" tabindex="-1" aria-hidden="true" on:change={importBoard} />
       <input bind:this={encryptedImportInput} type="file" accept="application/json,.json" class="sr-only" tabindex="-1" aria-hidden="true" on:change={onEncryptedImportPicked} />
-      <Modal
-        bind:open={backupOpen}
-        {dict}
-        icon="lock"
-        title={t(dict, backupMode === 'export' ? 'whiteboard.exportEncrypted' : 'whiteboard.importEncrypted')}
-        description={t(dict, 'whiteboard.passwordPrompt')}
-        busy={backupBusy}
-        onsubmit={confirmBackupPassword}
-        onclose={closeBackupDialog}
-      >
-        <div class="stack" bind:this={backupFieldsEl}>
-          <Field label={t(dict, 'whiteboard.password')} error={backupPasswordError} required>
-            {#snippet children(control)}
-              <input {...control} aria-describedby={[control['aria-describedby'], backupMode === 'export' && 'wb-backup-pw-rules'].filter(Boolean).join(' ') || undefined} class="input" type="password" bind:value={backupPassword} on:input={() => (backupWrongPassword = false)} autocomplete={backupMode === 'export' ? 'new-password' : 'current-password'} spellcheck="false" disabled={backupBusy} />
-            {/snippet}
-            {#snippet below()}
-              {#if backupMode === 'export'}
-                <PasswordChecklist id="wb-backup-pw-rules" label={t(dict, 'common.passwordRules')} rules={backupPasswordRules} {dict} invalid={!!backupPasswordError} filled={!!backupPassword.trim()} password={backupPassword} bind:weakOk={backupWeakOk} />
-              {/if}
-            {/snippet}
-          </Field>
-          {#if backupMode === 'export'}
-            <Field label={t(dict, 'whiteboard.passwordConfirm')} error={backupConfirmError} required>
-              {#snippet children(control)}
-                <input {...control} aria-describedby={[control['aria-describedby'], 'wb-backup-rules'].filter(Boolean).join(' ')} class="input" type="password" bind:value={backupPasswordConfirm} autocomplete="new-password" spellcheck="false" disabled={backupBusy} />
-              {/snippet}
-              {#snippet below()}
-                <PasswordChecklist id="wb-backup-rules" label={t(dict, 'common.passwordRules')} rules={backupRules} {dict} invalid={!!backupConfirmError} />
-              {/snippet}
-            </Field>
-          {/if}
-          {#if backupError}
-            <ToolStatus tone="error">{backupError}</ToolStatus>
-          {/if}
-        </div>
-        {#snippet actions()}
-          <button type="button" class="btn-secondary" disabled={backupBusy} on:click={closeBackupDialog}>{t(dict, 'rooms.cancel')}</button>
-          <button type="submit" class="btn" aria-busy={backupBusy} disabled={backupBusy}>{t(dict, backupMode === 'export' ? 'whiteboard.encryptedExportAction' : 'whiteboard.encryptedImportAction')}</button>
-        {/snippet}
-      </Modal>
-      <Modal
-        bind:open={clearConfirmOpen}
-        {dict}
-        role="alertdialog"
-        tone="danger"
-        icon="trash"
-        size="sm"
-        title={t(dict, 'whiteboard.clearConfirm')}
-        initialFocus=".modal__actions .btn-secondary"
-        onsubmit={() => { clearConfirmed = true; clearConfirmOpen = false; }}
-        onclose={() => { if (clearConfirmed) pendingClear?.(); clearConfirmed = false; pendingClear = null; }}
-      >
-        {#snippet actions()}
-          <button type="button" class="btn-secondary" on:click={() => { clearConfirmOpen = false; }}>{t(dict, 'rooms.cancel')}</button>
-          <button type="submit" class="btn-danger">{t(dict, 'whiteboard.clear')}</button>
-        {/snippet}
-      </Modal>
       {#if shownNotice}
         <div class="wb-notice status" class:status--error={shownNotice.error} class:status--ok={!shownNotice.error} role={shownNotice.error ? 'alert' : 'status'}>
           <span class="min-w-0 flex-1">{shownNotice.text}</span>
@@ -2700,12 +2593,6 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     text-align: left;
-  }
-  .wb-menu-panel :global(.menu__item .wb-menu-check) { margin-left: auto; color: var(--accent); }
-  .wb-menu-hint {
-    max-width: 15rem;
-    padding: 0 0.75rem 0.375rem;
-    font-size: 0.75rem;
   }
 
   .wb-panel {

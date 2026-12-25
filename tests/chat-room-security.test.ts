@@ -2693,8 +2693,14 @@ test('an open room listens for being forgotten elsewhere and hands both ends to 
   for (const [text, kind] of [[component, 'chat'], [board, 'whiteboard']]) {
     assert.match(text, new RegExp(`stopWatchingForgotten = watchRoomForgotten\\('${kind}', roomId, forgottenElsewhere, savedElsewhere\\);`));
     assert.match(text, /onDestroy\(\(\) => \{\r?\n    stopWatchingWipe\?\.\(\);\r?\n    stopWatchingForgotten\?\.\(\);/);
-    assert.equal(text.match(/<SaveRoomButton [^\n]*onforget=\{stopKeepingRecords\} onsaved=\{keepRecordsAgain\} \/>/g)?.length, 2);
+    const buttons = text.match(/<SaveRoomButton /g)?.length;
+    assert.equal(text.match(/<SaveRoomButton [^\n]*onforget=\{stopKeepingRecords\} onsaved=\{keepRecordsAgain\} \/>/g)?.length, buttons);
+    assert.equal(buttons, kind === 'chat' ? 2 : 1);
   }
+  const boardMenu = readFileSync(new URL('../src/components/tools/board/BoardMenu.svelte', import.meta.url), 'utf8');
+  assert.match(board, /<BoardMenu\b[^]*?\{#snippet saveRoom\(variant\)\}\s*<SaveRoomButton [^\n]*\{variant\}[^\n]*\s*\{\/snippet\}\s*<\/BoardMenu>/);
+  assert.deepEqual(boardMenu.match(/\{@render saveRoom\([^)]*\)\}/g), ["{@render saveRoom('konsta')}", "{@render saveRoom('menu')}"], 'both menus draw the button of the board');
+  assert.doesNotMatch(boardMenu, /SaveRoomButton/);
   assert.equal(component.match(/<SaveRoomButton [^\n]*away=\{blurWhenAway && blurred\}/g)?.length, 2, 'its dialog leaves the chat for document.body');
 });
 

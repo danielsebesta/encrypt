@@ -33,9 +33,10 @@ test('every form that creates a password shows the live PasswordChecklist', () =
   const app = read('src/components/app/MobileApp.svelte');
   assert.match(app, /<PasswordChecklist id="app-new-pw-rules"[^>]*invalid=\{newPwInvalid\}/, '/app new room shows the checklist');
   assert.match(app, /aria-describedby=\{newPwInvalid \? 'app-new-pw-error app-new-pw-rules' : 'app-new-pw-rules'\}/);
-  const board = read('src/components/tools/Whiteboard.svelte');
+  const board = read('src/components/tools/board/BoardMenu.svelte');
   assert.match(board, /<PasswordChecklist id="wb-backup-rules"/, 'encrypted board export shows whether both passwords match');
   assert.match(board, /<PasswordChecklist id="wb-backup-pw-rules"[^>]*rules=\{backupPasswordRules\}[^>]*invalid=\{!!backupPasswordError\}/, 'encrypted board export shows the password rules');
+  assert.match(read('src/components/tools/Whiteboard.svelte'), /\{backupPasswordRules\}\s*\{backupPasswordError\}\s*\{backupRules\}\s*\{backupConfirmError\}/);
   assert.match(app, /<PasswordChecklist id="app-vault-export-rules"[^>]*invalid=\{!!vaultExportPwError\}/, 'saved rooms export shows the password rules');
   assert.match(app, /aria-describedby=\{vaultExportPwError \? 'app-vault-export-error app-vault-export-rules' : 'app-vault-export-rules'\}/);
 });
