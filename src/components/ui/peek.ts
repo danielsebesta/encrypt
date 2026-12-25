@@ -10,12 +10,16 @@ const CLICK_MS = 100;
 export function peek(node: HTMLElement, options: PeekOptions) {
   let opts = options;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let pressed: number | undefined;
+  let released = Infinity;
   let shown = false;
   let swallow = false;
 
-  function start() {
+  function start(event: Event) {
     clearTimeout(timer);
     swallow = false;
+    pressed = event.timeStamp;
+    released = Infinity;
     timer = setTimeout(() => {
       shown = true;
       opts.onpeek(true);
@@ -24,27 +28,35 @@ export function peek(node: HTMLElement, options: PeekOptions) {
 
   function end() {
     clearTimeout(timer);
+    pressed = undefined;
     if (!shown) return;
     shown = false;
     swallow = true;
     opts.onpeek(false);
   }
 
-  // The click that belongs to the release comes at once. One that never comes must not cost the next Enter.
-  function release() {
+  // The times are those of the events. On a busy phone the timer comes late, and a long press must not count as a tap.
+  function release(event: Event) {
+    const held = pressed !== undefined && event.timeStamp - pressed >= HOLD_MS;
     end();
-    if (swallow) setTimeout(() => { swallow = false; }, CLICK_MS);
+    if (held) swallow = true;
+    released = event.timeStamp;
   }
 
   // Taking the button away blurs it first, in the middle of an update that must not be answered with another change.
   const onblur = () => queueMicrotask(() => { if (node.isConnected) end(); });
-  const onpointerdown = (event: PointerEvent) => { if (event.button === 0) start(); };
-  const onkeydown = (event: KeyboardEvent) => { if (event.key === ' ' && !event.repeat) start(); };
-  const onkeyup = (event: KeyboardEvent) => { if (event.code === 'Space') release(); };
-  const oncontextmenu = (event: Event) => { if (shown || timer) event.preventDefault(); };
+  const onpointerdown = (event: PointerEvent) => { if (event.button === 0) start(event); };
+  const onkeydown = (event: KeyboardEvent) => {
+    if (event.key !== ' ') swallow = false;
+    else if (!event.repeat) start(event);
+  };
+  const onkeyup = (event: KeyboardEvent) => { if (event.code === 'Space') release(event); };
+  const oncontextmenu = (event: Event) => { if (pressed !== undefined) event.preventDefault(); };
+  // The click that belongs to the release carries its time. One that never comes must not cost the next.
   const onclick = (event: Event) => {
-    if (!swallow) return;
+    const mine = swallow && event.timeStamp - released < CLICK_MS;
     swallow = false;
+    if (!mine) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   };

@@ -141,6 +141,20 @@ test('holding the eye changes nothing that is remembered, and a button that is t
   left.button.dispatchEvent(next);
   assert.equal(next.defaultPrevented, false, 'the click after that is a click again');
   left.action.destroy();
+
+  const at = (type: string, timeStamp: number, more = {}) => {
+    const event = Object.assign(new Event(type, { cancelable: true }), more);
+    Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+    return event;
+  };
+  const busy = new EventTarget();
+  const slow = peek(Object.assign(busy, { isConnected: true }) as unknown as HTMLElement, { onpeek: () => assert.fail('nothing was drawn') });
+  busy.dispatchEvent(at('pointerdown', 1000, { button: 0 }));
+  listeners.dispatchEvent(at('pointerup', 1400));
+  const tap = at('click', 1401);
+  busy.dispatchEvent(tap);
+  assert.equal(tap.defaultPrevented, true, 'a long press stays a look when the page was too busy to show it');
+  slow.destroy();
 });
 
 test('the page keeps a few marks of what it generated, never the passwords', () => {
