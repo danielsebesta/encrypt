@@ -48,5 +48,6 @@ test('the icon credit names Paweł Kuna and links the license in every locale', 
     const credits = dict(locale)['licenses.icons.body'];
     assert.match(credits, /Paweł Kuna|Pawła Kun[yu]/, locale);
     assert.match(credits, /\{license\}/, locale);
+    assert.equal(dict(locale)['licenses.link.license'], 'MIT', locale);
   }
 });

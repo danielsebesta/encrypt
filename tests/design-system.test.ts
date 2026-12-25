@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { BUTTON_MODIFIERS, BUTTON_VARIANTS } from '../src/components/ui/button';
+import { assertPending } from './pending';
 
 const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 const css = readFileSync(join(root, 'src/styles/global.css'), 'utf8');
@@ -105,16 +106,6 @@ const COMPUTED_CLASS: Record<string, string> = {
   'src/components/CopyButton.svelte': 'class from buttonClass()',
 };
 
-const PENDING: Record<string, string[]> = {
-  'src/components/tools/ChatCall.svelte': ['call-mini__btn', 'call__btn'],
-  'src/components/tools/ChatRoom.svelte': [
-    'chat-react-btn', 'app-incoming__btn', 'chat-key-warn', 'chat-once-reveal', 'chat-file__dl', 'chat-whiteboard-card__btn',
-    'chat-preview-img-btn', 'chat-preview-expand', 'chat-kmsg-actions__btn', 'chat-kmsg-pending', 'chat-lightbox__close',
-  ],
-  'src/components/tools/ChatVoiceMessage.svelte': ['voice-msg__rate'],
-  'src/components/tools/ChatVoiceRecorder.svelte': ['voice-rec-app__cancel', 'voice-rec-app__send'],
-};
-
 const FOREIGN_DOCUMENT = { path: 'src/components/tools/ChatRoom.svelte', marker: 'd.body.innerHTML = `' };
 
 function buttons() {
@@ -135,26 +126,16 @@ const literalsOf = (cls: string) => (cls.startsWith('"') ? [cls.slice(1, -1)] : 
 const tokens = (s: string) => s.split(/\s+/).filter(Boolean);
 
 test('every <button> uses a canonical class or a primitive', () => {
-  const problems: string[] = [];
+  const found: Record<string, string[]> = {};
   for (const b of buttons()) {
     if (COMPUTED_CLASS[b.path]) continue;
     const cls = b.cls ?? '';
     const words = literalsOf(cls).flatMap(tokens);
     if (words.some((w) => CANONICAL.includes(w))) continue;
     if (cls.includes('buttonClass(')) continue;
-    const pending = PENDING[b.path] ?? [];
-    if (pending.some((p) => (p.startsWith('{') ? cls === p : words.includes(p)))) continue;
-    problems.push(`${b.path}:${b.line} class=${cls || '(none)'}`);
+    (found[b.path] ??= []).push(`${b.line} class=${cls || '(none)'}`);
   }
-  assert.deepEqual(problems, [], `use .btn / .btn-secondary / .btn-ghost / .btn-danger / .btn-link (+ .btn-sm, .btn-icon, .btn-block), ${CONTROL_CLASSES.join(', ')} or src/components/ui/Button.svelte`);
-});
-
-test('pending one-off button classes still exist (remove migrated entries)', () => {
-  for (const [path, classes] of Object.entries(PENDING)) {
-    const file = files.find((f) => f.path === path);
-    assert.ok(file, `${path} no longer exists; drop it from PENDING`);
-    for (const cls of classes) assert.ok(file.text.includes(cls), `${path} no longer uses ${cls}; drop it from PENDING`);
-  }
+  assertPending('button-class', found, `use .btn / .btn-secondary / .btn-ghost / .btn-danger / .btn-link (+ .btn-sm, .btn-icon, .btn-block), ${CONTROL_CLASSES.join(', ')} or src/components/ui/Button.svelte`);
 });
 
 test('btn-* classes are canonical, with exactly one variant', () => {
@@ -287,28 +268,25 @@ test('fields share one fill, one edge and one disabled look in both themes', () 
   for (const [block] of css.matchAll(/\n {4}[^\n{}]*(?:\.input|\.check|\.label|\.chip)[^\n{}]*disabled[^{}]*\{[^}]*\}/g)) assert.doesNotMatch(block, /opacity-(?!100)\d/, block.trim());
 });
 
-const FIELD_PENDING: Record<string, number> = {
-  'src/components/keys/Contacts.svelte': 2,
-  'src/components/keys/MyKey.svelte': 4,
-  'src/components/share/RecipientPicker.svelte': 1,
-  'src/components/tools/ChatCipher.svelte': 1,
-  'src/components/tools/ChatRoom.svelte': 1,
-  'src/components/tools/DecryptForm.svelte': 2,
-  'src/components/tools/PhotoCipher.svelte': 1,
-  'src/components/tools/Steganography.svelte': 1,
-  'src/components/tools/TimeCapsule.svelte': 1,
-  'src/components/tools/Whiteboard.svelte': 3,
-};
-
 test('passwords and files are asked for through the shared fields', () => {
-  const found: Record<string, number> = {};
+  const found: Record<string, string[]> = {};
   for (const file of files) {
     if (file.path === 'src/components/PassphraseField.svelte' || file.path.startsWith('src/components/ui/')) continue;
-    const count = [...file.text.matchAll(/<input\b/g)].filter((m) => {
+    for (const m of file.text.matchAll(/<input\b/g)) {
       const tag = readTag(file.text, m.index!);
-      return /type="password"/.test(tag) || (/type="file"/.test(tag) && literalsOf(classValue(tag) ?? '""').flatMap(tokens).includes('input'));
-    }).length;
-    if (count) found[file.path] = count;
+      if (/type="password"/.test(tag) || (/type="file"/.test(tag) && literalsOf(classValue(tag) ?? '""').flatMap(tokens).includes('input'))) (found[file.path] ??= []).push(`${lineOf(file.text, m.index!)} ${tag.replace(/\s+/g, ' ').slice(0, 100)}`);
+    }
   }
-  assert.deepEqual(found, FIELD_PENDING, 'use PassphraseField (mode="enter" for an existing password) and ui/FileField.svelte; lower the number in FIELD_PENDING when one is replaced');
+  assertPending('plain-field', found, 'use PassphraseField (mode="enter" for an existing password) and ui/FileField.svelte');
+});
+
+test('a refused password is explained in the strength line, not above it as well', () => {
+  const found: Record<string, string[]> = {};
+  for (const file of files) {
+    for (const m of file.text.matchAll(/<PasswordChecklist\b/g)) {
+      const tag = readTag(file.text, m.index!);
+      if (!/\sreason=|\{reason\}/.test(tag)) (found[file.path] ??= []).push(`${lineOf(file.text, m.index!)} ${tag.match(/id="[^"]*"/)?.[0]}`);
+    }
+  }
+  assertPending('password-reason', found, 'pass the error as reason={…} to PasswordChecklist and draw no field-error of your own');
 });

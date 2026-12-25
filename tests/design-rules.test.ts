@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
+import { GUARDS, SHARED_FILES, assertPending, pending } from './pending';
 
 const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
@@ -83,4 +84,104 @@ test('a chat that opens in an unfocused window starts blurred', () => {
   const mount = room.slice(room.indexOf('  onMount(() => {'));
   const check = mount.indexOf('blurred = document.hidden || !document.hasFocus();');
   assert.ok(check > 0 && check < mount.indexOf('void initChat();'));
+});
+
+function sources(): { path: string; text: string }[] {
+  return readdirSync(join(root, 'src'), { recursive: true, encoding: 'utf8' })
+    .filter((name) => /\.(svelte|astro|css|ts)$/.test(name))
+    .map((name) => ({ path: `src/${name.split(sep).join('/')}`, text: read(`src/${name}`).replace(/\/\*[^]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' ')) }));
+}
+
+const src = sources();
+
+/** Every match of a pattern that a rule turns down, by file, with its line. */
+function scan(pattern: RegExp, refuse: (m: RegExpMatchArray, path: string) => boolean = () => true): Record<string, string[]> {
+  const found: Record<string, string[]> = {};
+  for (const { path, text } of src) {
+    for (const m of text.matchAll(pattern)) if (refuse(m, path)) (found[path] ??= []).push(`${text.slice(0, m.index).split('\n').length} ${m[0].trim().replace(/\s+/g, ' ').slice(0, 120)}`);
+  }
+  return found;
+}
+
+const px = (value: string) => {
+  const m = value.match(/^(-?\d*\.?\d+)(px|rem)$/);
+  return m ? Number(m[1]) * (m[2] === 'rem' ? 16 : 1) : null;
+};
+
+const TYPE_SCALE = [12, 14, 16, 18, 20, 24];
+/** Sizes outside the scale that mean it: the fluid page title and hero, and a message that is only emoji. */
+const OWN_SIZE: Record<string, RegExp> = { 'src/styles/global.css': /^(?:clamp\((?:1\.75|2\.125)rem, .*, 2\.75rem\)|2\.5rem|1em|0|calc\(var\(--cell\) \* 0\.75\))$/ };
+
+test('text has the sizes of the type scale', () => {
+  assertPending('font-size', scan(/(?<![\w-])font-size:\s*([^;}"\n]+)|\btext-\[(-?[\d.]+(?:px|rem|em))\]|(?<![\w-])text-([3-9]xl)(?![\w-])/g, (m, path) => {
+    const value = (m[1] ?? m[2] ?? m[3]).trim();
+    return !/^(?:inherit|var\(--[\w-]+\))$/.test(value) && !TYPE_SCALE.includes(px(value) ?? 0) && !OWN_SIZE[path]?.test(value);
+  }), 'use 12, 14, 16, 18, 20 or 24 px (text-xs to text-2xl); in /app also var(--app-type-…)');
+});
+
+test('type is 400, 500 or 600; 700 is only for <strong> in a message', () => {
+  const ruleOf = (m: RegExpMatchArray) => m.input!.slice(0, m.index).match(/([^{}]*)\{[^{}]*$/)?.[1] ?? '';
+  assertPending('font-weight', scan(/(?<![\w-])font-weight:\s*([^;}"\n]+)|(?<![\w.-])font-(?:thin|light|bold|extrabold|black)(?![\w-])/g, (m) => {
+    if (!m[1]) return true;
+    return !/^(?:400|500|600|inherit)$/.test(m[1].trim()) && !/@font-face|\.chat-md strong/.test(ruleOf(m));
+  }), 'use 400, 500 or 600');
+});
+
+test('corners come from the radius tokens', () => {
+  assertPending('radius', scan(/border(?:-[a-z]+)*-radius:\s*([^;}"\n]+)|\brounded(?:-[a-z]+)?-\[[^\]]+\]/g, (m, path) => {
+    const value = (m[1] ?? m[0]).replace(/!important/, '').trim();
+    if (path === 'src/components/PasswordChecklist.svelte' && value === '2px') return false;
+    return !value.split(/\s+(?![^(]*\))/).every((part) => /^(?:0|50%|inherit|var\(--[\w-]+\))$/.test(part));
+  }), 'use var(--radius-xs), var(--radius-md) or var(--radius-lg); 50% for a picture of a person');
+});
+
+test('gaps, paddings and margins sit on whole pixels', () => {
+  assertPending('spacing', scan(/(?<![\w-])(?:(?:row-|column-)?gap|(?:padding|margin)(?:-[a-z]+)*):\s*([^;}"\n]+)/g, (m) => [...m[1].matchAll(/(?<![\w.-])-?\d*\.?\d+(?:px|rem)\b/g)].some(([v]) => Math.abs(px(v)! - Math.round(px(v)!)) > 0.01)), 'round to the 4 px grid, or 6 and 10 px inside a control');
+});
+
+test('transitions and animations take their time from the motion tokens', () => {
+  assertPending('duration', scan(/(?<![\w-])(?:transition|animation)(?:-duration)?:\s*([^;}]+)/g, (m) => [...m[1].replace(/var\([^()]*\)|\* \d+ms/g, '').matchAll(/(?<![\w.-])(\d*\.?\d+)m?s\b/g)].some(([, n]) => Number(n) > 0.01)), 'use var(--duration-fast), -base, -spring, … from global.css');
+});
+
+test('nobody asks for reduced motion on their own', () => {
+  assertPending('reduced-motion', scan(/matchMedia\(\s*['"`]\(prefers-reduced-motion/g, (_, path) => path !== 'src/lib/appPrefs.ts'), 'call prefersReducedMotion() from lib/appPrefs.ts, which also knows the switch in /app');
+});
+
+test('component styles answer hover only where a pointer can hover', () => {
+  const found: Record<string, string[]> = {};
+  for (const { path, text } of src) {
+    if (path.endsWith('.ts')) continue;
+    let depth = 0;
+    const fine: number[] = [];
+    text.split('\n').forEach((line, i) => {
+      if (/@media[^{]*\(hover: hover\)/.test(line)) fine.push(depth);
+      if (/[\w\])]:hover(?![\w:-]*:)/.test(line) && !fine.length) (found[path] ??= []).push(`${i + 1} ${line.trim().slice(0, 120)}`);
+      depth += (line.match(/\{/g)?.length ?? 0) - (line.match(/\}/g)?.length ?? 0);
+      while (fine.length && depth <= fine.at(-1)!) fine.pop();
+    });
+  }
+  assertPending('hover', found, 'put :hover into @media (hover: hover) and (pointer: fine)');
+});
+
+test('a missing value is named, not called "this field"', () => {
+  assertPending('generic-error', scan(/common\.fieldRequired/g), 'use common.error.message, .picture, .sound, .file, .chatText, .password or .newPassword');
+});
+
+test('required fields carry no mark', () => {
+  assertPending('required-mark', scan(/label__required/g, (_, path) => path !== 'src/styles/global.css'), 'delete the span; a field that may stay empty says so with optional={…} on Field');
+});
+
+test('user-facing text in the source uses the ellipsis character', () => {
+  assertPending('ellipsis', scan(/^(?!\s*(?:\/\/|\*)).*[\p{L}\p{N}} ]\.\.\.(?=['"`<]).*$/gmu, (m) => !/pushDebug\(/.test(m[0])), 'write … instead of three dots');
+});
+
+test('the waiting list is sorted, names guards that exist and holds no shared file', () => {
+  const keys = Object.keys(pending);
+  assert.deepEqual(keys, [...keys].sort(), 'sort tests/pending.json by key');
+  for (const key of keys) {
+    const [guard, path, ...rest] = key.split(' ');
+    assert.ok(GUARDS.includes(guard), `${key}: there is no guard called ${guard}`);
+    assert.ok(path && !rest.length && Number.isInteger(pending[key]) && pending[key] > 0, `${key}: "<guard> <path>": <count above zero>`);
+    assert.doesNotMatch(path, SHARED_FILES, `${key}: a shared file may not wait`);
+  }
 });
