@@ -49,6 +49,7 @@
   let sample = '';
   let sampling = false;
   let password = '';
+  let passwordRevealed = true;
   let result = '';
   let error = '';
   let errorKey: ChatCipherErrorKey | '' = '';
@@ -307,7 +308,7 @@
             <Button variant="secondary" size="sm" icon="eye" busy={sampling} onclick={showSample}>{t(dict, sample ? 'tools.chatCipher.sampleAgain' : 'tools.chatCipher.sample')}</Button>
             <Field label={t(dict, 'tools.chatCipher.password')} error={passwordError} required>
               {#snippet children(control)}
-                  <PassphraseField {dict} plain id={control.id} bind:value={password} placeholder={t(dict, 'tools.chatCipher.passwordPlaceholder')} describedby={[control['aria-describedby'], 'chat-cipher-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
+                  <PassphraseField {dict} plain id={control.id} bind:value={password} bind:revealed={passwordRevealed} placeholder={t(dict, 'tools.chatCipher.passwordPlaceholder')} describedby={[control['aria-describedby'], 'chat-cipher-password-rules'].filter(Boolean).join(' ')} invalid={!!passwordError} required generate={generatePassphrase} />
               {/snippet}
               {#snippet below()}
                   <PasswordChecklist id="chat-cipher-password-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordError} filled={!!password} {password} bind:weakOk />

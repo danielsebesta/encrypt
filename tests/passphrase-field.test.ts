@@ -1,42 +1,55 @@
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build, type Plugin } from 'esbuild';
 import { compile } from 'svelte/compiler';
+import { peek } from '../src/components/ui/peek';
 import { afterTyping } from '../src/lib/madePassword';
 import { dropFiles } from '../src/components/tools/dropFiles';
 
 const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
-const dir = mkdtempSync(join(root, 'node_modules/.passphrase-field-'));
-after(() => rmSync(dir, { recursive: true, force: true }));
 
+const WITHOUT_ID = `<script lang="ts">
+  import Field from './src/components/ui/Field.svelte';
+  import PassphraseField from './src/components/PassphraseField.svelte';
+  let props = $props();
+</script>
+<Field label="Password">{#snippet children(control)}<PassphraseField {...props} id={control.id} />{/snippet}</Field>`;
+
+/** Compiles the real components. The bundle goes to the system's temporary directory, never into the checkout. */
 const svelte: Plugin = {
   name: 'svelte',
   setup(b) {
-    b.onLoad({ filter: /\.svelte$/ }, ({ path }) => ({ contents: compile(readFileSync(path, 'utf8'), { filename: path, generate: 'server' }).js.code, loader: 'js' }));
+    const server = (source: string, filename: string) => compile(source, { filename, generate: 'server' }).js.code;
+    b.onResolve({ filter: /^without-id$/ }, () => ({ path: join(root, 'WithoutId.svelte'), namespace: 'memory' }));
+    b.onLoad({ filter: /.*/, namespace: 'memory' }, ({ path }) => ({ contents: server(WITHOUT_ID, path), loader: 'js', resolveDir: root }));
+    b.onLoad({ filter: /\.svelte$/ }, ({ path }) => ({ contents: server(readFileSync(path, 'utf8'), path), loader: 'js' }));
   },
 };
 
-writeFileSync(join(dir, 'WithoutId.svelte'), `<script lang="ts">
-  import Field from '../../src/components/ui/Field.svelte';
-  import PassphraseField from '../../src/components/PassphraseField.svelte';
-  let props = $props();
-</script>
-<Field label="Password">{#snippet children(control)}<PassphraseField {...props} id={control.id} />{/snippet}</Field>`);
-writeFileSync(join(dir, 'entry.ts'), `
-  export { render } from 'svelte/server';
-  export { default as WithoutId } from './WithoutId.svelte';
-  export { default as PassphraseField } from '../../src/components/PassphraseField.svelte';
-  export { default as PasswordChecklist } from '../../src/components/PasswordChecklist.svelte';
-  export { generatePassphrase } from '../../src/lib/passphrase';
-  export { genRoomPassphrase } from '../../src/lib/roomPassphrase';
-  export { madePassword, markMade } from '../../src/lib/madePassword';
-`);
-await build({ entryPoints: [join(dir, 'entry.ts')], outfile: join(dir, 'out.mjs'), bundle: true, format: 'esm', platform: 'node', external: ['svelte', 'svelte/*'], plugins: [svelte], logLevel: 'silent' });
-const app = await import(pathToFileURL(join(dir, 'out.mjs')).href);
+const dir = mkdtempSync(join(tmpdir(), 'passphrase-field-'));
+const outfile = join(dir, 'out.mjs');
+await build({
+  stdin: {
+    contents: `
+      export { render } from 'svelte/server';
+      export { default as WithoutId } from 'without-id';
+      export { default as PassphraseField } from './src/components/PassphraseField.svelte';
+      export { default as PasswordChecklist } from './src/components/PasswordChecklist.svelte';
+      export { generatePassphrase } from './src/lib/passphrase';
+      export { genRoomPassphrase } from './src/lib/roomPassphrase';
+      export { madePassword, markMade, startsReadable } from './src/lib/madePassword';
+    `,
+    resolveDir: root,
+    loader: 'ts',
+  },
+  outfile, bundle: true, format: 'esm', platform: 'node', plugins: [svelte], logLevel: 'silent',
+});
+const app = await import(pathToFileURL(outfile).href).finally(() => rmSync(dir, { recursive: true, force: true }));
 
 const dict = JSON.parse(read('src/locales/en.json')) as Record<string, string>;
 /** Every render is a new mount, as after Next and Back in a guide. */
@@ -55,7 +68,7 @@ test('a field never uncovers a password it does not know to be generated, howeve
   }
   const source = read('src/components/PassphraseField.svelte');
   const onMount = source.match(/\n  onMount\([\s\S]*?\n  \}\);/)![0];
-  assert.doesNotMatch(onMount, /revealed = (?!false)|show\(/, 'mounting decides once, before the first paint, and nothing uncovers the value afterwards');
+  assert.doesNotMatch(onMount, /revealed = |show\((?!false\))/, 'mounting decides once, before the first paint, and nothing uncovers the value afterwards');
 });
 
 test('a generated password is readable on every mount until somebody covers it or changes it', () => {
@@ -67,6 +80,74 @@ test('a generated password is readable on every mount until somebody covers it o
     app.madePassword(made).hidden = true;
     assert.equal(mount(app.WithoutId, { value: made }), 'hidden');
   }
+});
+
+test('a field that shows typed passwords on purpose stops as soon as the person has covered one', () => {
+  for (const [name, component, props] of [['without an id', app.WithoutId, {}], ['with a fixed id', app.PassphraseField, { id: 'pw' }]] as const) {
+    assert.equal(mount(component, { ...props, plain: true, value: 'my own password', revealed: true }), 'readable', name);
+    assert.equal(mount(component, { ...props, plain: true, value: 'my own password', revealed: false }), 'hidden', name);
+    const made = app.generatePassphrase() as string;
+    assert.equal(mount(component, { ...props, plain: true, value: made, revealed: false }), 'readable', `${name}: a new generated one after an old one was covered`);
+    app.madePassword(made).hidden = true;
+    assert.equal(mount(component, { ...props, plain: true, value: made, revealed: true }), 'hidden', name);
+  }
+  const components = (readdirSync(join(root, 'src/components'), { recursive: true, encoding: 'utf8' })).filter((file) => file.endsWith('.svelte'));
+  let callers = 0;
+  for (const file of components) {
+    const text = read(join('src/components', file));
+    for (const [tag] of text.matchAll(/<PassphraseField\b[^\n]*/g)) {
+      if (!/\splain[\s=]/.test(tag)) continue;
+      callers++;
+      const name = tag.match(/bind:revealed=\{(\w+)\}/)?.[1];
+      assert.ok(name && new RegExp(`let ${name} = (?:\\$state\\()?true`).test(text), `${file}: plain needs bind:revealed, starting at true, to remember that the person covered the password`);
+    }
+  }
+  assert.ok(callers >= 1);
+});
+
+test('one rule decides on mount and when a parent hands over a value, and a covered generated password obeys it', () => {
+  const made = app.generatePassphrase() as string;
+  const field = { value: made, mode: 'new', plain: false, revealed: false };
+  assert.equal(app.startsReadable(field), true);
+  assert.equal(app.startsReadable({ ...field, mode: 'enter', plain: true, revealed: true }), false);
+  app.madePassword(made).hidden = true;
+  assert.equal(app.startsReadable({ ...field, revealed: true }), false);
+  assert.equal(app.startsReadable({ ...field, value: '', revealed: true }), false);
+  assert.equal(read('src/components/PassphraseField.svelte').match(/startsReadable\(\{/g)?.length, 2);
+});
+
+test('holding the eye changes nothing that is remembered, and a button that is taken away stays silent', async (t) => {
+  const source = read('src/components/PassphraseField.svelte');
+  const look = source.match(/\n  function look\([\s\S]*?\n  \}\n/)![0];
+  assert.doesNotMatch(look, /revealed = |hidden = |shownByUser/, 'a look only sets peeking');
+  assert.match(source, /shownByUser = !readable && !madePassword\(value\);/, 'showing a generated password is not asking to see a typed one');
+  assert.match(source, /const hide = \(\) => \{ if \(mode === 'enter'\) void show\(false\); \};/, 'through show(), which keeps the focus');
+
+  const page = globalThis as Record<string, any>;
+  const listeners = new EventTarget();
+  const fakes = { document: new EventTarget(), addEventListener: listeners.addEventListener.bind(listeners), removeEventListener: listeners.removeEventListener.bind(listeners) };
+  Object.assign(page, fakes);
+  t.after(() => { for (const name of Object.keys(fakes)) delete page[name]; });
+  const hold = async () => {
+    const button = Object.assign(new EventTarget(), { isConnected: true });
+    const calls: boolean[] = [];
+    const action = peek(button as unknown as HTMLElement, { onpeek: (shown) => calls.push(shown) });
+    button.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 0 }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.deepEqual(calls, [true]);
+    return { button, calls, action };
+  };
+  const taken = await hold();
+  taken.button.dispatchEvent(new Event('blur'));
+  taken.button.isConnected = false;
+  taken.action.destroy();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(taken.calls, [true], 'the blur of a removed button comes in the middle of an update');
+  const left = await hold();
+  left.button.dispatchEvent(new Event('blur'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(left.calls, [true, false], 'losing focus still ends the look');
+  left.action.destroy();
 });
 
 test('the page keeps a few marks of what it generated, never the passwords', () => {
@@ -110,9 +191,10 @@ test('the strength line names the rule that is really broken', () => {
   assert.match(line(true), /more word/);
 });
 
-test('a file dropped on a zone that is switched off neither opens nor counts', () => {
+test('a file dropped on a zone that is switched off neither opens nor counts', (t) => {
   const page = globalThis as { window?: unknown };
-  page.window ??= {};
+  page.window = {};
+  t.after(() => { delete page.window; });
   const zone = new EventTarget() as EventTarget & Record<string, any>;
   const lit = new Set<string>();
   let changes = 0;

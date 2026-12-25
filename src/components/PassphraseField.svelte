@@ -2,7 +2,7 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { copyText } from '../lib/clipboard';
   import { prefersReducedMotion } from '../lib/appPrefs';
-  import { afterTyping, madePassword, markMade } from '../lib/madePassword';
+  import { afterTyping, madePassword, markMade, startsReadable } from '../lib/madePassword';
   import { t } from '../lib/t';
   import Icon from './Icon.svelte';
   import MorphIcon from './ui/MorphIcon.svelte';
@@ -22,7 +22,8 @@
     disabled?: boolean;
     autocomplete?: AutoFill;
     generate?: () => string;
-    /** Stays readable, also while someone types their own. The eye still hides it. */
+    /** Stays readable, also while someone types their own. The eye still hides it: bind `revealed` as well, starting at
+        true, or the field forgets that when it is mounted again. */
     plain?: boolean;
     revealed?: boolean;
     /** Enter. Without it, Enter sends the form the field stands in. */
@@ -39,18 +40,20 @@
   let copied = $state(false);
   let rolling = $state(false);
   let masked = $state(false);
+  // Held open by the eye. Kept apart from `revealed`, because a look must not change what anybody remembers.
+  let peeking = $state(false);
   let shownByUser = false;
   let typing = false;
   let seen = untrack(() => value);
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
   let rollTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const readable = $derived(revealed && !masked);
+  const readable = $derived(peeking || (revealed && !masked));
+  const open = $derived(peeking || revealed);
 
   // Whatever the page around it remembers, a field that appears uncovers only what this page has generated itself.
   untrack(() => {
-    const made = mode === 'new' ? madePassword(value) : undefined;
-    const start = plain || (!!made && !made.hidden);
+    const start = startsReadable({ value, mode, plain, revealed });
     if (revealed !== start) revealed = start;
   });
 
@@ -75,11 +78,6 @@
     roll();
   }
 
-  function remember() {
-    const made = mode === 'new' ? madePassword(value) : undefined;
-    if (made) made.hidden = !readable;
-  }
-
   // What we made is readable; what someone typed is hidden until they press the eye.
   $effect.pre(() => {
     const next = value;
@@ -91,7 +89,7 @@
       stopRoll();
       if (byHand) return;
       shownByUser = masked = false;
-      revealed = plain || (mode === 'new' && !!madePassword(next));
+      revealed = startsReadable({ value: next, mode, plain, revealed });
       rollOnce();
     });
   });
@@ -99,7 +97,7 @@
   onMount(() => {
     if (readable) rollOnce();
     const form = control?.form;
-    const hide = () => { if (mode === 'enter') revealed = false; };
+    const hide = () => { if (mode === 'enter') void show(false); };
     form?.addEventListener('submit', hide);
     return () => form?.removeEventListener('submit', hide);
   });
@@ -110,17 +108,32 @@
   });
 
   // The readable value needs several lines and the hidden one a password field, so the control is swapped under the caret.
-  async function show(next: boolean) {
-    masked = false;
-    if (next === revealed) return remember();
-    const focused = !!control && control === document.activeElement;
-    const range = focused ? [control!.selectionStart, control!.selectionEnd] : null;
-    revealed = next;
-    remember();
+  async function swap(change: () => void) {
+    const before = control;
+    const range = before && before === document.activeElement ? [before.selectionStart, before.selectionEnd] : null;
+    change();
     if (!range) return;
     await tick();
-    control?.focus({ preventScroll: true });
-    control?.setSelectionRange(range[0], range[1]);
+    if (!control || control === before) return;
+    control.focus({ preventScroll: true });
+    control.setSelectionRange(range[0], range[1]);
+  }
+
+  function show(next: boolean) {
+    return swap(() => {
+      masked = peeking = false;
+      revealed = next;
+      const made = mode === 'new' ? madePassword(value) : undefined;
+      if (made) made.hidden = !next;
+    });
+  }
+
+  function look(shown: boolean) {
+    if (shown) {
+      if (!readable) void swap(() => { peeking = true; });
+    } else if (peeking) void swap(() => { peeking = false; });
+    // There was nothing to look at: a long press on a readable value covers it, like a short one.
+    else void show(false);
   }
 
   // The value changes before the input event arrives, so this is the place that knows a person did it.
@@ -146,7 +159,7 @@
       event.preventDefault();
       if (mode === 'enter') void show(false);
       onsubmit();
-    } else if (revealed) {
+    } else if (open) {
       event.preventDefault();
       const button = control?.form?.querySelector<HTMLButtonElement>('button[type="submit"], button:not([type])');
       if (button) button.click();
@@ -155,7 +168,8 @@
   }
 
   function toggle() {
-    shownByUser = !readable;
+    // Asking for a generated password is not asking to see the next one typed over it.
+    shownByUser = !readable && !madePassword(value);
     void show(!readable);
   }
 
@@ -167,16 +181,16 @@
   }
 
   $effect(() => {
-    if (!revealed || !control || CSS.supports('field-sizing', 'content')) return;
+    if (!open || !control || CSS.supports('field-sizing', 'content')) return;
     void value;
     control.style.height = 'auto';
     control.style.height = `${control.scrollHeight}px`;
   });
 </script>
 
-<div class="passphrase" class:passphrase--rolling={rolling} class:passphrase--masked={masked}>
+<div class="passphrase" class:passphrase--rolling={rolling} class:passphrase--masked={masked && !peeking}>
   <div class="passphrase__field">
-    {#if revealed}
+    {#if open}
       <textarea
         {id} {placeholder} {disabled} {autocomplete}
         class="input"
@@ -218,7 +232,7 @@
     type="button"
     class="btn-ghost btn-sm btn-icon"
     onclick={toggle}
-    use:peek={{ onpeek: (shown) => { shownByUser = shown; void show(shown); } }}
+    use:peek={{ onpeek: look }}
     {disabled}
     aria-label={t(dict, 'common.showPassword')}
     aria-pressed={readable}

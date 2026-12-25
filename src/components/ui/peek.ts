@@ -1,5 +1,5 @@
 export interface PeekOptions {
-  /** true while the button is held, false once it is let go. */
+  /** true while the button is held, false once it is let go. Not called any more when the button is taken away. */
   onpeek: (shown: boolean) => void;
 }
 
@@ -32,6 +32,8 @@ export function peek(node: HTMLElement, options: PeekOptions) {
     opts.onpeek(false);
   }
 
+  // Taking the button away blurs it first, in the middle of an update that must not be answered with another change.
+  const onblur = () => queueMicrotask(() => { if (node.isConnected) end(); });
   const onpointerdown = (event: PointerEvent) => { if (event.button === 0) start(); };
   const onkeydown = (event: KeyboardEvent) => { if (event.key === ' ' && !event.repeat) start(); };
   const onkeyup = (event: KeyboardEvent) => { if (event.key === ' ') end(); };
@@ -47,7 +49,7 @@ export function peek(node: HTMLElement, options: PeekOptions) {
   node.addEventListener('keydown', onkeydown);
   node.addEventListener('keyup', onkeyup);
   node.addEventListener('contextmenu', oncontextmenu);
-  node.addEventListener('blur', end);
+  node.addEventListener('blur', onblur);
   node.addEventListener('click', onclick, true);
   addEventListener('pointerup', end);
   addEventListener('pointercancel', end);
@@ -56,12 +58,13 @@ export function peek(node: HTMLElement, options: PeekOptions) {
   return {
     update(next: PeekOptions) { opts = next; },
     destroy() {
-      end();
+      clearTimeout(timer);
+      shown = false;
       node.removeEventListener('pointerdown', onpointerdown);
       node.removeEventListener('keydown', onkeydown);
       node.removeEventListener('keyup', onkeyup);
       node.removeEventListener('contextmenu', oncontextmenu);
-      node.removeEventListener('blur', end);
+      node.removeEventListener('blur', onblur);
       node.removeEventListener('click', onclick, true);
       removeEventListener('pointerup', end);
       removeEventListener('pointercancel', end);

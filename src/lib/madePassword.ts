@@ -44,6 +44,17 @@ export function madePassword(value: string): MadePassword | undefined {
 }
 
 /**
+ * Whether a field may show this value when it appears or is handed the value. A generated one is readable until somebody
+ * covers it. Any other stays covered; only a field that shows typed passwords on purpose (`plain`) follows what its parent
+ * remembers, and that turns false as soon as the person covers the value.
+ */
+export function startsReadable(field: { value: string; mode: 'new' | 'enter'; plain: boolean; revealed: boolean }): boolean {
+  if (field.mode !== 'new') return false;
+  const known = madePassword(field.value);
+  return known ? !known.hidden : field.plain && field.revealed;
+}
+
+/**
  * What a field does after someone typed into it. A readable field has to swap its element to hide the text, and that would
  * break off a running composition, so the letters are masked in place until it ends.
  */
