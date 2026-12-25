@@ -29,9 +29,10 @@ test('a decrypted file is shown once, not also as a decrypted message', () => {
 });
 
 test('the time capsule countdown is a timer, not a live region that speaks every second', () => {
-  const text = read('TimeCapsule.svelte');
-  assert.match(text, /role="timer"><Odometer text=\{countdownDisplay\}/);
-  assert.doesNotMatch(text, /<div class="status status--warn" role="status">/);
+  const clock = read('CapsuleClock.svelte');
+  assert.match(clock, /role="timer"/);
+  assert.match(clock, /<Odometer text=\{part\.digits\}/);
+  assert.doesNotMatch(clock, /role="status"|aria-live/);
 });
 
 test('share and tool components format dates in the page language and keep to the type scale', () => {

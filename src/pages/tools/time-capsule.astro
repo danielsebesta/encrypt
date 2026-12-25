@@ -15,6 +15,9 @@ const clientDict = toolClientDict(dict, 'tools.timeCapsule');
   app={t(dict, 'tools.timeCapsule.h1')}
   invite="capsule"
 >
+  <script is:inline>
+    if (location.hash.startsWith('#c=')) document.documentElement.classList.add('capsule-arriving');
+  </script>
   <div class="page page--form">
     <header class="page-head">
       <h1 class="page-title">{t(dict, 'tools.timeCapsule.h1')}</h1>
@@ -22,7 +25,7 @@ const clientDict = toolClientDict(dict, 'tools.timeCapsule');
       <ToolAbout dict={dict} prefix="tools.timeCapsule" />
     </header>
     <div class="panel">
-      <TimeCapsuleView client:idle dict={clientDict} />
+      <TimeCapsuleView client:idle dict={clientDict} {locale} />
     </div>
   </div>
 </Layout>
