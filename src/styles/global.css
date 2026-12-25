@@ -4908,6 +4908,17 @@ html.dark {
         min-height: var(--above-button);
     }
 
+    /* On a phone the button in sight is worth more than a button that never moves. */
+    @media (max-width: 479px) {
+        .home-hero__form {
+            min-height: 0;
+        }
+
+        .home-hero__form .composer {
+            @apply min-h-36;
+        }
+    }
+
     .home-hero__form .sentence {
         @apply content-start;
     }
