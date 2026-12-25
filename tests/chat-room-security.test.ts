@@ -1096,7 +1096,7 @@ function sender() {
     transmit: (wire: string) => { sent.push(wire); return true; },
     sendFile: async (_file: unknown, { queued }: any) => { sent.push(queued.msgId); }, uploading: false,
   };
-  const fns = load([...BURNS, 'flushOutbox', 'cancelOutgoing', 'seenKey', 'unsentEntries', 'writeOutbox', 'persistOutboxNow', 'burnDelivered'], scope);
+  const fns = load([...BURNS, 'flushOutbox', 'sendWaitingFiles', 'filesLeaving', 'fileNotSent', 'cancelOutgoing', 'seenKey', 'unsentEntries', 'writeOutbox', 'persistOutboxNow', 'burnDelivered'], scope);
   const queue = (...ids: string[]) => { scope.outbox = ids.map((id) => ({ type: 'chat-message', id, text: id, createdAt: Date.now() })); };
   return Object.assign(fns, { scope, sent, storage, building, queue });
 }
@@ -1107,6 +1107,7 @@ test('a message burned while queued, or while being sealed, is never sent or kep
   app.building.set('a', slow.wait);
   app.queue('a', 'b', 'c');
   app.scope.fileOutbox = [{ msgId: 'f', file: {} }];
+  app.scope.messages = [{ id: 'f', pending: true }];
   const flushing = app.flushOutbox();
   app.cancelOutgoing('a');
   app.cancelOutgoing('b');
@@ -1374,7 +1375,7 @@ function burner(storage = memoryStorage()) {
     transmit: (wire: string) => { if (scope.netOffline || !scope.joinedRoom) return false; sent.push(wire); return true; },
   });
   const fns = load([
-    ...BURNS, 'cancelOutgoing', 'unsentEntries', 'writeOutbox', 'persistOutboxNow', 'flushOutbox', 'seenKey', 'genMessageId', 'removeBurnedMessage', 'burnPayload', 'sendMessageBurn',
+    ...BURNS, 'cancelOutgoing', 'unsentEntries', 'writeOutbox', 'persistOutboxNow', 'flushOutbox', 'sendWaitingFiles', 'filesLeaving', 'fileNotSent', 'seenKey', 'genMessageId', 'removeBurnedMessage', 'burnPayload', 'sendMessageBurn',
     'burnDelivered', 'noteBurnWaiting', 'queueOwedBurns', 'confirmBurnOwnMessage', 'awaitAck', 'onRelayAck', 'sendFailed', 'requeueInflight', 'revealOnce',
   ], scope);
   const confirm = async () => { scope.burnConfirmMsg = scope.messages[0]; await fns.confirmBurnOwnMessage(); };
@@ -1471,7 +1472,7 @@ function uploader() {
     sendMessage: async () => { payloads.push('text'); }, clock: Date.now(), scheduleClock: Date.now(), scheduledDrafts: [], clearOnceTimer: noop, previewAborts: new Map(), releasePreview: noop, reactionBook: { forget: noop },
   };
   const fns = load([
-    'sendFile', 'queueFileMessage', 'sendFileMessage', 'sendWaitingFiles', 'filesLeaving', 'queueFiles', 'retryFile', 'removeUnsentFile', 'flushOutbox', 'messageLifetime', 'soleRecipient', 'membersKnown', 'cancelled', 'seenKey', 'genMessageId', 'handleSend', 'tick', 'retryQueued', 'markSlowLater', 'SLOW_SEND_MS', 'slowTimers', 'failedPayloads',
+    'sendFile', 'queueFileMessage', 'sendFileMessage', 'sendWaitingFiles', 'filesLeaving', 'fileNotSent', 'queueFiles', 'retryFile', 'removeUnsentFile', 'flushOutbox', 'messageLifetime', 'soleRecipient', 'membersKnown', 'cancelled', 'seenKey', 'genMessageId', 'handleSend', 'tick', 'retryQueued', 'markSlowLater', 'SLOW_SEND_MS', 'slowTimers', 'failedPayloads',
   ], scope);
   return Object.assign(fns, { scope, payloads, uploads, stored });
 }
@@ -1506,9 +1507,11 @@ test('a failed view-once attachment is retried as view once, and an unsent one g
   assert.equal(app.scope.messages[0].failed, true);
   app.scope.refuse = false;
   app.scope.transmit = () => false;
-  await app.flushOutbox();
+  app.retryFile(app.scope.messages[0]);
+  await settled();
   app.scope.transmit = () => true;
-  await app.flushOutbox();
+  app.retryFile(app.scope.messages[0]);
+  await settled();
   assert.ok(app.payloads.every((payload) => payload.once === true && payload.ttl === 60));
   assert.equal(app.payloads.length, 2);
 
@@ -1589,6 +1592,8 @@ test('a file that failed waits to be asked for again, and a removed one never le
   await app.sendFileMessage(file());
   assert.deepEqual(app.scope.messages.map((m: any) => m.failed), [true, true]);
   app.scope.refuse = false;
+  await app.flushOutbox();
+  assert.equal(app.payloads.length, 0, 'the connection coming back does not send them either');
   await app.sendFileMessage(file());
   assert.equal(app.payloads.length, 1, 'sending something else does not send the failed ones');
   const [again, gone] = app.scope.messages;
@@ -1598,6 +1603,17 @@ test('a file that failed waits to be asked for again, and a removed one never le
   await app.flushOutbox();
   assert.deepEqual(app.payloads.map((payload) => payload.id).slice(1), [again.id]);
   assert.equal(app.scope.messages.length, 2);
+});
+
+test('a file whose upload broke with the connection leaves again with the connection', async () => {
+  const app = uploader();
+  Object.assign(app.scope, { uploadFirstParty: async () => { app.scope.netOffline = true; return null; } });
+  await app.sendFileMessage(file());
+  assert.deepEqual(app.scope.messages.map((m: any) => [m.pending, Boolean(m.failed)]), [[true, false]]);
+  Object.assign(app.scope, { netOffline: false, uploadFirstParty: async () => ({ url: 'u' }) });
+  await app.flushOutbox();
+  assert.equal(app.payloads.length, 1);
+  assert.equal(app.scope.messages[0].pending, undefined);
 });
 
 test('turning view once on during an upload does not change that upload or get lost', async () => {

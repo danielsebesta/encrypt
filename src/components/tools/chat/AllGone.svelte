@@ -2,14 +2,14 @@
   import Icon from '../../Icon.svelte';
   import { t } from '../../../lib/t';
 
-  let { dict }: { dict: Record<string, string> } = $props();
+  let { dict, files = false }: { dict: Record<string, string>; files?: boolean } = $props();
 </script>
 
 <div class="all-gone swap-in" role="status">
   <span class="icon-tile" aria-hidden="true"><Icon name="timer" size={20} /></span>
   <div>
     <p class="all-gone__title">{t(dict, 'chat.allGone')}</p>
-    <p class="all-gone__text">{t(dict, 'chat.allGoneText')}</p>
+    <p class="all-gone__text">{t(dict, 'chat.allGoneText')}{#if files}{' '}{t(dict, 'chat.allGoneFiles')}{/if}</p>
   </div>
 </div>
 

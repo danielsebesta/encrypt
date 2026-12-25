@@ -321,6 +321,7 @@
     title={t(dict, 'rooms.forgetConfirm').replace('{name}', leavingShown?.label ?? '')}
     description={t(dict, leavingShown?.kind === 'whiteboard' ? 'rooms.forgetBoardNote' : 'rooms.forgetNote')}
     onsubmit={() => { if (leaving) void forget(leaving); }}
+    onclose={() => { leavingShown = null; }}
   >
     {#snippet actions()}
       <button type="button" class="btn-secondary" onclick={() => { confirming = null; }}>{t(dict, 'rooms.cancel')}</button>

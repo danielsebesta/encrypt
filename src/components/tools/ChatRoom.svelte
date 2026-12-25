@@ -542,6 +542,8 @@
   $: threadEmpty = !messages.some((m) => m.sender);
   let spokenHere = false;
   $: if (!threadEmpty) spokenHere = true;
+  let filesWereHere = false;
+  $: if (messages.some((m) => m.file)) filesWereHere = true;
   let freshFrom = '';
   let freshTimer: ReturnType<typeof setTimeout> | undefined;
   const FRESH_MS = 5000;
@@ -2618,18 +2620,6 @@
         }
       }
       if (requeue.length) outbox = [...requeue.filter((payload) => !cancelled(payload.id!)), ...outbox];
-
-      const files = fileOutbox;
-      fileOutbox = [];
-      for (const item of files) {
-        if (cancelled(item.msgId)) continue;
-        if (netOffline || uploading || !ws || ws.readyState !== 1 || !joinedRoom) { fileOutbox = [item, ...fileOutbox]; continue; }
-        try {
-          await sendFile(item.file, { voiceSeconds: item.voiceSeconds, queued: item });
-        } catch {
-          if (!cancelled(item.msgId)) fileOutbox = [...fileOutbox, item];
-        }
-      }
     } finally {
       outboxFlush = false;
       if (flushAgain) {
@@ -2637,6 +2627,7 @@
         void flushOutbox();
       }
     }
+    await sendWaitingFiles();
   }
 
   type FileOutboxItem = { msgId: string; file: File; voiceSeconds?: number; once: boolean; ttl?: number };
@@ -2699,14 +2690,19 @@
         try {
           await sendFile(item.file, { voiceSeconds: item.voiceSeconds, queued: item });
         } catch {
-          if (cancelled(item.msgId)) continue;
-          fileOutbox = [...fileOutbox, item];
-          messages = messages.map((m) => (m.id === item.msgId ? { ...m, pending: false, failed: true } : m));
+          if (!cancelled(item.msgId)) fileNotSent(item);
         }
       }
     } finally {
       filesLeaving = false;
     }
+  }
+
+  /** Lost with the connection, it leaves again with the connection. Refused, it waits to be asked for. */
+  function fileNotSent(item: FileOutboxItem) {
+    fileOutbox = [...fileOutbox, item];
+    const waits = netOffline || !ws || ws.readyState !== 1;
+    messages = messages.map((m) => (m.id === item.msgId ? { ...m, pending: waits, failed: !waits } : m));
   }
 
   function retryFile(msg: Message) {
@@ -4129,7 +4125,7 @@
   }
 
   const BURN_MS = 300;
-  const DELETED_WORD_MS = 2000;
+  const DELETED_WORD_MS = 3500;
   let deleting: { id: string; time: number } | null = null;
 
   // Stands where the message was, and only once the relay has taken the request.
@@ -4138,7 +4134,7 @@
     const { time } = deleting;
     deleting = null;
     const id = `deleted:${target}`;
-    const line: Message = { id, text: t(dict, 'chat.deletedForAll'), sender: '', initials: '', color: '', mine: false, time, ttl: 0, remaining: 0 };
+    const line: Message = { id, text: t(dict, 'chat.deletedDone'), sender: '', initials: '', color: '', mine: false, time, ttl: 0, remaining: 0 };
     setTimeout(() => {
       if (isWipeInProgress() || destroyed) return;
       const at = messages.findIndex((msg) => msg.time > time);
@@ -4324,8 +4320,8 @@
 
   function editScheduled(draft: ScheduledDraft) {
     cancelScheduled(draft.id);
+    onceEnabled = draft.once || (onceEnabled && Boolean(inputText.trim()));
     inputText = inputText.trim() ? `${draft.text}\n${inputText}` : draft.text;
-    onceEnabled = draft.once;
     replyTarget = (draft.replyTo && messageIndex.get(draft.replyTo)) || replyTarget;
     void settled().then(() => inputEl?.focus());
   }
@@ -4632,8 +4628,7 @@
 
       if (uploadUrls.length === 0) {
         if (queued) {
-          fileOutbox = [...fileOutbox, queued];
-          messages = messages.map((m) => (m.id === queueId ? { ...m, pending: false, failed: true } : m));
+          fileNotSent(queued);
         } else {
           fileError = t(dict, 'chat.fileUploadFailed');
         }
@@ -4665,8 +4660,7 @@
         if (!transmit(built.wire, msgId, createdAt)) throw new Error('send');
       } catch {
         if (queued) {
-          fileOutbox = [...fileOutbox, queued];
-          messages = messages.map((m) => (m.id === queueId ? { ...m, pending: false, failed: true } : m));
+          fileNotSent(queued);
         } else {
           fileError = t(dict, 'chat.sendFailed');
         }
@@ -6551,6 +6545,10 @@
     return member?.trusted ? member.name : `${member?.name ?? name} (${t(dict, 'chat.keyNew')})`;
   }
 
+  function nameShared(name: string, pk: string, mine: string, members: Member[], online: Set<string>): boolean {
+    return name === mine || members.some((m) => m.pk !== pk && m.name === name && online.has(m.pk));
+  }
+
   function noticeFlagged(notice: MemberNotice, _members: Member[]): boolean {
     return notice.who !== mySignerId && !trustTable[notice.key]?.includes(notice.who);
   }
@@ -7172,7 +7170,7 @@
 
     {#if safetyPrompt}
       {@const { pk, name } = safetyPrompt}
-      <KeyStrip {dict} {appMode} {name} shared={name === identity.name || memberList.some((m) => m.pk !== pk && m.name === name && onlinePks.has(m.pk))} oncompare={() => { openPeople(pk); dismissSafetyPrompt(); }} onclose={dismissSafetyPrompt} />
+      <KeyStrip {dict} {appMode} {name} shared={nameShared(name, pk, identity.name, memberList, onlinePks)} oncompare={() => { openPeople(pk); dismissSafetyPrompt(); }} onclose={dismissSafetyPrompt} />
     {/if}
 
     {#if blurWhenAway && blurred}<p class="badge chat-away-label"><Icon name="eye-off" />{t(dict, 'chat.away')}</p>{/if}
@@ -7394,7 +7392,7 @@
         {/if}
         {#if spot?.hidden}
         {:else if !msg.sender}
-          <Notice {dict} {locale} text={msg.text} kind={msg.notice?.kind} people={spot?.notices.flatMap((row) => row.about ?? []) ?? []} warn={Boolean(msg.notice && noticeFlagged(msg.notice, memberList))} live={entersNow(msg)} oncompare={msg.notice ? () => openPeople(msg.notice?.who) : undefined} />
+          <Notice {dict} {locale} text={msg.text} kind={msg.notice?.kind} people={spot?.notices.flatMap((row) => row.about ?? []) ?? []} warn={Boolean(msg.notice && noticeFlagged(msg.notice, memberList))} shared={(name) => nameShared(name, msg.notice?.who ?? '', identity.name, memberList, onlinePks)} live={entersNow(msg)} oncompare={msg.notice ? () => openPeople(msg.notice?.who) : undefined} />
         {:else if appMode}
         {@const groupStart = !messages[i - 1]?.sender || messages[i - 1]?.sender !== msg.sender}
         {@const groupEnd = !messages[i + 1] || messages[i + 1]?.sender !== msg.sender}
@@ -7551,7 +7549,7 @@
         {/if}
       {/each}
 
-      {#if allGone}<AllGone {dict} />{/if}
+      {#if allGone}<AllGone {dict} files={filesWereHere} />{/if}
       {#if !appMode && typers.length}
         <TypingRow {dict} {named} people={typers.map(({ id, sender, alias }) => ({ id, name: sender, alias, shown: shownName(id, sender, memberList) }))} />
       {/if}

@@ -14,11 +14,13 @@
     people?: { name: string; alias?: Alias }[];
     /** The name is used by a key it was not known for. */
     warn?: boolean;
+    /** Somebody else here has the same name right now. */
+    shared?: (name: string) => boolean;
     live?: boolean;
     oncompare?: () => void;
   }
 
-  let { dict, locale, text, kind = '', people = [], warn = false, live = false, oncompare }: Props = $props();
+  let { dict, locale, text, kind = '', people = [], warn = false, shared = () => false, live = false, oncompare }: Props = $props();
 
   const MANY: Record<string, string> = { joined: 'chat.joinedMany', left: 'chat.leftMany' };
   const words = $derived(people.length > 1 && MANY[kind] ? t(dict, MANY[kind]).replace('{names}', nameList(people.map(({ name }) => name), locale)) : text);
@@ -36,7 +38,7 @@
   {#if warn && people[0]}
     <span class="notice__alarm">
       <Icon name="shield" />
-      <span>{t(dict, 'chat.sameNameTitle').replace('{name}', people[0].name)}</span>
+      <span>{t(dict, shared(people[0].name) ? 'chat.sameNameTitle' : 'chat.keyNewTitle').replace('{name}', people[0].name)}</span>
       {#if oncompare}<button type="button" class="btn-link" onclick={oncompare}>{t(dict, 'chat.compare')}</button>{/if}
     </span>
   {/if}

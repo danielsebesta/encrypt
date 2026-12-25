@@ -459,7 +459,9 @@ export async function touchRoom(kind: RoomKind, roomId: string): Promise<RoomEnt
 
 /** Like the other changes to a stored room, resolves with null when the room is no longer saved, and never saves it again. */
 export async function renameRoom(entry: RoomEntry, label: string): Promise<RoomEntry | null> {
-  return mutateRoom(entry.id, (e) => ({ ...e, label: cleanLabel(label, e.roomId) }), getWipeEpoch());
+  const renamed = await mutateRoom(entry.id, (e) => ({ ...e, label: cleanLabel(label, e.roomId) }), getWipeEpoch());
+  if (renamed) announce({ kind: entry.kind, roomId: entry.roomId, saved: true });
+  return renamed;
 }
 
 /** The secret is sealed to the entry id only, so the mode can follow what the room reports. */

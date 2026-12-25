@@ -20,6 +20,7 @@
   } = $props();
 
   let starting = false;
+  let left = false;
   let elapsed = $state(0);
   let recorder: VoiceRecorder | null = null;
   let ticker: ReturnType<typeof setInterval> | undefined;
@@ -31,6 +32,7 @@
   });
 
   onDestroy(() => {
+    left = true;
     clearInterval(ticker);
     clearInterval(meterTimer);
     recorder?.cancel();
@@ -48,6 +50,10 @@
       return;
     } finally {
       starting = false;
+    }
+    if (left) {
+      next.cancel();
+      return;
     }
     recorder = next;
     elapsed = 0;
