@@ -19,10 +19,10 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-const files = ['src/components', 'src/pages', 'src/layouts']
+const everyFile = ['src/components', 'src/pages', 'src/layouts']
   .flatMap((dir) => walk(join(root, dir)))
-  .map((full) => ({ path: relative(root, full).split(sep).join('/'), text: readFileSync(full, 'utf8') }))
-  .filter((file) => !OUT_OF_SCOPE.some((prefix) => file.path.startsWith(prefix)));
+  .map((full) => ({ path: relative(root, full).split(sep).join('/'), text: readFileSync(full, 'utf8') }));
+const files = everyFile.filter((file) => !OUT_OF_SCOPE.some((prefix) => file.path.startsWith(prefix)));
 
 const lineOf = (text: string, index: number) => text.slice(0, index).split('\n').length;
 
@@ -270,11 +270,11 @@ test('fields share one fill, one edge and one disabled look in both themes', () 
 
 test('passwords and files are asked for through the shared fields', () => {
   const found: Record<string, string[]> = {};
-  for (const file of files) {
+  for (const file of everyFile) {
     if (file.path === 'src/components/PassphraseField.svelte' || file.path.startsWith('src/components/ui/')) continue;
     for (const m of file.text.matchAll(/<input\b/g)) {
       const tag = readTag(file.text, m.index!);
-      if (/type="password"/.test(tag) || (/type="file"/.test(tag) && literalsOf(classValue(tag) ?? '""').flatMap(tokens).includes('input'))) (found[file.path] ??= []).push(`${lineOf(file.text, m.index!)} ${tag.replace(/\s+/g, ' ').slice(0, 100)}`);
+      if (/\stype=(?:"password"|'password'|\{[^}]*(['"`])password\1)/.test(tag) || (/type="file"/.test(tag) && literalsOf(classValue(tag) ?? '""').flatMap(tokens).includes('input'))) (found[file.path] ??= []).push(`${lineOf(file.text, m.index!)} ${tag.replace(/\s+/g, ' ').slice(0, 100)}`);
     }
   }
   assertPending('plain-field', found, 'use PassphraseField (mode="enter" for an existing password) and ui/FileField.svelte');

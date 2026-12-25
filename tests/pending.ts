@@ -8,7 +8,7 @@ export const pending: Record<string, number> = JSON.parse(readFileSync(new URL(F
 /** The parts every screen is built from. They are never on the list. */
 export const SHARED_FILES = /^src\/(?:styles\/|locales\/|components\/(?:ui\/|Modal\.svelte|CopyButton\.svelte|PassphraseField\.svelte|PasswordChecklist\.svelte|ProgressPulse\.svelte|Icon\.(?:astro|svelte)|share\/ShareLinkFacts\.svelte|tools\/(?:ToolResult\.svelte|ToolStatus\.svelte|dropFiles\.ts))|lib\/(?:motion|plural|when)\.ts)/;
 
-export const GUARDS = ['button-class', 'duration', 'ellipsis', 'font-size', 'font-weight', 'generic-error', 'hover', 'password-reason', 'plain-field', 'radius', 'reduced-motion', 'required-mark', 'spacing'];
+export const GUARDS = ['button-class', 'duration', 'ellipsis', 'font-shorthand', 'font-size', 'font-weight', 'generic-error', 'hover', 'password-reason', 'plain-field', 'radius', 'reduced-motion', 'required-mark', 'spacing'];
 
 /**
  * Compares what a guard found (file to places) with the files still waiting in tests/pending.json, where the number is

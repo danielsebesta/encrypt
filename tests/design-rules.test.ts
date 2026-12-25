@@ -113,17 +113,22 @@ const TYPE_SCALE = [12, 14, 16, 18, 20, 24];
 const OWN_SIZE: Record<string, RegExp> = { 'src/styles/global.css': /^(?:clamp\((?:1\.75|2\.125)rem, .*, 2\.75rem\)|2\.5rem|1em|0|calc\(var\(--cell\) \* 0\.75\))$/ };
 
 test('text has the sizes of the type scale', () => {
-  assertPending('font-size', scan(/(?<![\w-])font-size:\s*([^;}"\n]+)|\btext-\[(-?[\d.]+(?:px|rem|em))\]|(?<![\w-])text-([3-9]xl)(?![\w-])/g, (m, path) => {
-    const value = (m[1] ?? m[2] ?? m[3]).trim();
+  assertPending('font-size', scan(/(?<![\w-])font-size:\s*([^;}"\n]+)|\btext-\[(-?[\d.]+(?:px|rem|em))\]|(?<![\w-])text-([3-9]xl)(?![\w-])|\btext-\[length:([^\]]+)\]|(?<![\w-])style:font-size=["'{]*([^"'}]+)/g, (m, path) => {
+    const value = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]).trim();
     return !/^(?:inherit|var\(--[\w-]+\))$/.test(value) && !TYPE_SCALE.includes(px(value) ?? 0) && !OWN_SIZE[path]?.test(value);
   }), 'use 12, 14, 16, 18, 20 or 24 px (text-xs to text-2xl); in /app also var(--app-type-…)');
 });
 
+test('the font shorthand brings no size or weight of its own', () => {
+  assertPending('font-shorthand', scan(/(?<![\w-])font:\s*([^;}"\n]+)|(?<![\w-])style:font=["'{]*([^"'}]+)/g, (m) => /\d/.test((m[1] ?? m[2]).replace(/var\([^()]*\)/g, ''))), 'write font-size and font-weight from the scale, or font: inherit; in /app also font: var(--md-type-…)');
+});
+
 test('type is 400, 500 or 600; 700 is only for <strong> in a message', () => {
   const ruleOf = (m: RegExpMatchArray) => m.input!.slice(0, m.index).match(/([^{}]*)\{[^{}]*$/)?.[1] ?? '';
-  assertPending('font-weight', scan(/(?<![\w-])font-weight:\s*([^;}"\n]+)|(?<![\w.-])font-(?:thin|light|bold|extrabold|black)(?![\w-])/g, (m) => {
-    if (!m[1]) return true;
-    return !/^(?:400|500|600|inherit)$/.test(m[1].trim()) && !/@font-face|\.chat-md strong/.test(ruleOf(m));
+  assertPending('font-weight', scan(/(?<![\w-])font-weight:\s*([^;}"\n]+)|(?<![\w.-])font-(?:thin|light|bold|extrabold|black)(?![\w-])|(?<![\w-])font-\[(?:weight:)?(\d+)\]|(?<![\w-])style:font-weight=["'{]*([^"'}]+)/g, (m) => {
+    const value = m[1] ?? m[2] ?? m[3];
+    if (!value) return true;
+    return !/^(?:400|500|600|inherit)$/.test(value.trim()) && !/@font-face|\.chat-md strong/.test(ruleOf(m));
   }), 'use 400, 500 or 600');
 });
 
@@ -131,7 +136,7 @@ test('corners come from the radius tokens', () => {
   assertPending('radius', scan(/border(?:-[a-z]+)*-radius:\s*([^;}"\n]+)|\brounded(?:-[a-z]+)?-\[[^\]]+\]/g, (m, path) => {
     const value = (m[1] ?? m[0]).replace(/!important/, '').trim();
     if (path === 'src/components/PasswordChecklist.svelte' && value === '2px') return false;
-    return !value.split(/\s+(?![^(]*\))/).every((part) => /^(?:0|50%|inherit|var\(--[\w-]+\))$/.test(part));
+    return !value.split(/\s+(?![^(]*\))/).every((part) => /^(?:0|50%|inherit|var\(--[\w-]+\)|calc\(var\(--[\w-]+\) [+-] [12]px\))$/.test(part));
   }), 'use var(--radius-xs), var(--radius-md) or var(--radius-lg); 50% for a picture of a person');
 });
 
@@ -147,18 +152,51 @@ test('nobody asks for reduced motion on their own', () => {
   assertPending('reduced-motion', scan(/matchMedia\(\s*['"`]\(prefers-reduced-motion/g, (_, path) => path !== 'src/lib/appPrefs.ts'), 'call prefersReducedMotion() from lib/appPrefs.ts, which also knows the switch in /app');
 });
 
+/** The selectors of a stylesheet that answer hover outside a hover media query, with their place in the text. */
+function bareHovers(css: string): { at: number; selector: string }[] {
+  const out: { at: number; selector: string }[] = [];
+  const open: string[] = [];
+  let start = 0;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (c === '"' || c === "'") {
+      while (++i < css.length && css[i] !== c && css[i] !== '\n') if (css[i] === '\\') i++;
+    } else if (c === '{') {
+      const prelude = css.slice(start, i).trim();
+      if (!prelude.startsWith('@') && /:hover(?![\w-])/.test(prelude) && !open.some((rule) => /^@media\b[^]*\(\s*hover\s*:\s*hover\s*\)/.test(rule))) {
+        const selectors = prelude.split(/,(?![^(]*\))/).map((selector) => selector.trim().replace(/\s+/g, ' '));
+        for (const selector of selectors) {
+          if (!/:hover(?![\w-])/.test(selector.replace(/:not\(:hover\)/g, ''))) continue;
+          // Listed together with its resting form it only repeats what is there without a pointer.
+          if (selectors.includes(selector.replace(/:hover(?:(?<=:hover):not\([^()]*\))?/g, ''))) continue;
+          out.push({ at: start + css.slice(start).search(/\S/), selector });
+        }
+      }
+      open.push(prelude);
+      start = i + 1;
+    } else if (c === '}') {
+      open.pop();
+      start = i + 1;
+    } else if (c === ';') start = i + 1;
+  }
+  return out;
+}
+
+test('the hover guard sees every way to write a hover and no Tailwind class', () => {
+  const caught = (css: string) => bareHovers(css).length;
+  for (const css of ['.a:hover {}', '.a:hover:not(:disabled) {}', '.a:hover::before {}', '.a { &:hover {} }', '.a *:hover {}', '.a:hover:focus-visible {}', ':global(.a:hover) .b {}', '.a:hover .b {}', '.a:is(:hover, :focus) {}', '.a:hover,\n.b {}', '@media (max-width: 10px) { .a:hover {} }', '.a { content: "}"; } .a:hover {}']) assert.equal(caught(css), 1, css);
+  for (const css of ['@media (hover: hover) { .a:hover {} }', '@media (hover:hover) and (pointer: fine) { .a { &:hover::after {} } }', '@media (min-width: 10px) { @media (hover: hover) { .a:hover {} } }', '.a { @apply dark:hover:underline; color: red; }', '.a,\n.a:hover:not(:disabled) {}', '.a:not(:hover) {}', '.hover-card {}']) assert.equal(caught(css), 0, css);
+});
+
 test('component styles answer hover only where a pointer can hover', () => {
   const found: Record<string, string[]> = {};
   for (const { path, text } of src) {
-    if (path.endsWith('.ts')) continue;
-    let depth = 0;
-    const fine: number[] = [];
-    text.split('\n').forEach((line, i) => {
-      if (/@media[^{]*\(hover: hover\)/.test(line)) fine.push(depth);
-      if (/[\w\])]:hover(?![\w:-]*:)/.test(line) && !fine.length) (found[path] ??= []).push(`${i + 1} ${line.trim().slice(0, 120)}`);
-      depth += (line.match(/\{/g)?.length ?? 0) - (line.match(/\}/g)?.length ?? 0);
-      while (fine.length && depth <= fine.at(-1)!) fine.pop();
-    });
+    const add = (at: number, what: string) => (found[path] ??= []).push(`${text.slice(0, at).split('\n').length} ${what.slice(0, 120)}`);
+    if (path.endsWith('.css')) for (const { at, selector } of bareHovers(text)) add(at, selector);
+    else {
+      for (const m of text.matchAll(/<style\b[^>]*>([^]*?)<\/style>/g)) for (const { at, selector } of bareHovers(m[1])) add(m.index + m[0].indexOf('>') + 1 + at, selector);
+      for (const m of text.matchAll(/\[&[^\]\s]*:hover[^\]\s]*\]:/g)) add(m.index, m[0]);
+    }
   }
   assertPending('hover', found, 'put :hover into @media (hover: hover) and (pointer: fine)');
 });
@@ -172,7 +210,7 @@ test('required fields carry no mark', () => {
 });
 
 test('user-facing text in the source uses the ellipsis character', () => {
-  assertPending('ellipsis', scan(/^(?!\s*(?:\/\/|\*)).*[\p{L}\p{N}} ]\.\.\.(?=['"`<]).*$/gmu, (m) => !/pushDebug\(/.test(m[0])), 'write … instead of three dots');
+  assertPending('ellipsis', scan(/^(?!\s*(?:\/\/|\*)).*(?:[\p{L}\p{N}} ]\.\.\.(?=['"`<])|[\p{L}\p{N}]\.\.\.(?=\s+\p{L}|\s*$)).*$/gmu, (m) => !/pushDebug\(/.test(m[0])), 'write … instead of three dots');
 });
 
 test('the waiting list is sorted, names guards that exist and holds no shared file', () => {
