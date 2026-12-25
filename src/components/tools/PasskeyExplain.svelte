@@ -17,7 +17,7 @@
   <ul class="panel panel--flush m-0 grid list-none p-0">
     {#each ITEMS as item, i}
       <li class="flex items-start gap-3 px-4 py-3" class:border-t={i > 0} class:border-line-soft={i > 0}>
-        <span class="icon-tile icon-tile--accent">
+        <span class="icon-tile">
           <Icon name={item.icon} />
         </span>
         <div class="grid min-w-0 gap-0.5">

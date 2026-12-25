@@ -3,12 +3,15 @@
   import { onMount, tick } from 'svelte';
   import { t } from '../../lib/t';
   import PasskeyExplain from './PasskeyExplain.svelte';
+  import Modal from '../Modal.svelte';
+  import Menu from '../ui/Menu.svelte';
   import {
     LABEL_MAX, compareRooms, forgetEverything, forgetRoom, listRooms, lockVaultSession, openRoom, relativeTime, renameRoom, setRoomPinned, unlockVault, vaultState,
     type RoomEntry, type VaultState,
   } from '../../lib/roomVault';
   import { getWipeEpoch, watchDeviceWipe, wipedSince } from '../../lib/appWipe';
   import Icon from '../Icon.svelte';
+  import LockIcon from '../ui/LockIcon.svelte';
 
   let { dict, locale = 'en', kind }: { dict: Record<string, string>; locale?: string; kind: RoomEntry['kind'] } = $props();
 
@@ -25,17 +28,25 @@
   let confirming = $state<string | null>(null);
   let confirmAll = $state(false);
   let now = $state(Date.now());
+  /** On its own page the list is whole, anywhere else it shows the way back to the last rooms. */
+  let brief = $state(false);
   let headingEl = $state<HTMLHeadingElement>();
   let retry: ReturnType<typeof setTimeout> | undefined;
 
   const locked = $derived(vault === 'locked' && rooms.some((room) => room.secret));
-  const relative = $derived(new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }));
+  const relative = $derived(new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' }));
   const needle = $derived(query.trim().toLocaleLowerCase(locale));
+  const SEARCH_FROM = 8;
+  const BRIEF_ROWS = 2;
+  const searchable = $derived(!brief && rooms.length >= SEARCH_FROM);
   const filtered = $derived(
-    needle
-      ? rooms.filter((room) => room.label.toLocaleLowerCase(locale).includes(needle))
+    brief ? rooms.slice(0, BRIEF_ROWS)
+      : searchable && needle ? rooms.filter((room) => room.label.toLocaleLowerCase(locale).includes(needle))
       : rooms,
   );
+  const leaving = $derived(rooms.find((room) => room.id === confirming));
+  let leavingShown = $state<RoomEntry | null>(null);
+  $effect(() => { if (leaving) leavingShown = leaving; });
 
   async function refresh() {
     const epoch = getWipeEpoch();
@@ -59,12 +70,15 @@
     query = '';
     renaming = null;
     renameValue = '';
+    confirming = null;
+    leavingShown = null;
     error = '';
     notice = '';
   }
 
   onMount(() => {
     const stopWatching = watchDeviceWipe(dropRooms);
+    brief = !location.pathname.replace(/\/$/, '').endsWith(`/${kind}`);
     void refresh();
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) void refresh(); };
     const onVisible = () => { if (document.visibilityState === 'visible' && !busy) void refresh(); };
@@ -89,7 +103,7 @@
 
   function visited(room: RoomEntry): string {
     const { value, unit } = relativeTime(room.lastSeen, now);
-    return t(dict, 'rooms.lastVisit').replace('{time}', relative.format(value, unit));
+    return relative.format(value, unit);
   }
 
   async function unlock() {
@@ -151,7 +165,7 @@
     }
     renaming = null;
     await tick();
-    document.getElementById(`my-room-${index}-rename`)?.focus();
+    document.getElementById(`my-room-${index}`)?.querySelector<HTMLElement>('[aria-haspopup]')?.focus();
   }
 
   async function forget(room: RoomEntry) {
@@ -198,19 +212,53 @@
   }
 </script>
 
-{#if loaded && (rooms.length || notice || error)}
-  <section class="stack border-t border-line-soft pt-5" aria-labelledby="my-rooms-title">
-    <div>
-      <h2 id="my-rooms-title" class="section-title" tabindex="-1" bind:this={headingEl}>{t(dict, 'rooms.title')}</h2>
-      <p class="hint mt-1">{t(dict, 'rooms.intro')}</p>
-      <div class="grid gap-3" class:mt-4={Boolean(notice || error)} aria-live="polite">
-        {#if notice}
-          <p class="status status--ok">{notice}</p>
-        {/if}
-        {#if error}
-          <p class="status status--error">{error}</p>
+{#snippet row(room: RoomEntry, i: number)}
+  <li id="my-room-{i}">
+    {#if renaming === room.id}
+      <form class="my-rooms__rename" onsubmit={(event) => { event.preventDefault(); void finishRename(room, i, true); }}>
+        <label class="label" for="my-room-{i}-input">{t(dict, 'rooms.renameLabel')}</label>
+        <input id="my-room-{i}-input" class="input" type="text" maxlength={LABEL_MAX} bind:value={renameValue} autocomplete="off" spellcheck="false" onkeydown={(event) => { if (event.key === 'Escape') { event.preventDefault(); void finishRename(room, i, false); } }} />
+        <div class="form-actions">
+          <button type="button" class="btn-secondary" onclick={() => finishRename(room, i, false)}>{t(dict, 'rooms.cancel')}</button>
+          <button type="submit" class="btn">{t(dict, 'rooms.save')}</button>
+        </div>
+      </form>
+    {:else}
+      <div class="person my-rooms__row">
+        <button type="button" class="person__main" onclick={() => open(room)} aria-disabled={busy || undefined} aria-busy={opening === room.id || undefined}>
+          <span class="person__text">
+            <span class="person__name">{#if room.pinned}<span class="my-rooms__pin" title={t(dict, 'rooms.pinned')}><Icon name="pin" /><span class="sr-only">{t(dict, 'rooms.pinned')}</span></span>{/if}{room.label}</span>
+            <span class="person__sub my-rooms__facts">{visited(room)} · {secretLabel(room)}<span class="max-sm:hidden">{' · '}{modeLabel(room)}</span></span>
+          </span>
+        </button>
+        {#if opening === room.id}<span class="spinner" aria-hidden="true"></span>{:else}<Icon name="chevron-right" class="my-rooms__go" />{/if}
+        {#if !brief}
+          <Menu label={t(dict, 'rooms.options').replace('{name}', room.label)}>
+            {#snippet children(close)}
+              <button type="button" class="menu__item" role="menuitem" onclick={() => { close(); void togglePin(room); }}><Icon name={room.pinned ? 'pin-off' : 'pin'} />{t(dict, room.pinned ? 'rooms.unpin' : 'rooms.pin')}</button>
+              <button type="button" class="menu__item" role="menuitem" onclick={() => { close(); void startRename(room, i); }}><Icon name="pencil" />{t(dict, 'rooms.rename')}</button>
+              <div class="menu__sep" role="separator"></div>
+              <button type="button" class="menu__item menu__item--danger" role="menuitem" onclick={() => { close(); renaming = null; confirming = room.id; }}><Icon name="trash" />{t(dict, 'rooms.forget')}</button>
+            {/snippet}
+          </Menu>
         {/if}
       </div>
+    {/if}
+  </li>
+{/snippet}
+
+{#if loaded && (rooms.length || (!brief && (notice || error)))}
+  <section class="my-rooms" aria-labelledby="my-rooms-title">
+    <div>
+    <div class="my-rooms__head">
+      <h2 id="my-rooms-title" class="section-title" tabindex="-1" bind:this={headingEl}>{t(dict, 'rooms.title')}</h2>
+      {#if brief && rooms.length > BRIEF_ROWS}
+        <a class="btn-link" href="/{kind}">{t(dict, 'rooms.all')}</a>
+      {:else}
+        <p class="my-rooms__where">{t(dict, 'rooms.onDevice')}</p>
+      {/if}
+    </div>
+    <div class="grid gap-3" class:mt-4={Boolean(notice || error)} aria-live="polite">{#if notice}<p class="status">{notice}</p>{/if}{#if error}<p class="status status--error">{error}</p>{/if}</div>
     </div>
 
     {#if rooms.length === 0}
@@ -220,30 +268,12 @@
         <p>{t(dict, 'rooms.emptyHint')}</p>
       </div>
     {:else}
-      {#if vault === 'names'}
-        <p class="status status--warn">{t(dict, 'rooms.namesOnly')}</p>
-      {:else if locked}
-        <div class="status items-center justify-between gap-3">
-          <p class="flex items-center gap-2 font-semibold">
-            <Icon name="lock" size={20} class="shrink-0 text-accent-strong" />
-            {t(dict, 'rooms.locked')}
-          </p>
-          <button type="button" class="btn btn-sm shrink-0" onclick={unlock} aria-busy={busy && !opening ? 'true' : undefined}>{t(dict, 'rooms.unlock')}</button>
+      {#if searchable}
+        <div class="my-rooms__search">
+          <Icon name="search" />
+          <input class="input" type="search" aria-label={t(dict, 'rooms.search')} placeholder={t(dict, 'rooms.search')} bind:value={query} autocomplete="off" spellcheck="false" enterkeyhint="search" />
         </div>
       {/if}
-
-      <div class="field">
-        <label class="label" for="my-rooms-search">{t(dict, 'rooms.search')}</label>
-        <input
-          id="my-rooms-search"
-          class="input"
-          type="search"
-          bind:value={query}
-          autocomplete="off"
-          spellcheck="false"
-          enterkeyhint="search"
-        />
-      </div>
 
       {#if filtered.length === 0}
         <div class="empty" role="status">
@@ -252,91 +282,56 @@
           <p>{t(dict, 'rooms.searchEmptyHint')}</p>
         </div>
       {:else}
-        <ul class="panel panel--flush">
-          {#each filtered as room, i (room.id)}
-            <li class="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line-soft px-4 py-3 first:border-t-0">
-              {#if renaming === room.id}
-                <form class="field basis-full" onsubmit={(event) => { event.preventDefault(); void finishRename(room, i, true); }}>
-                  <label class="label" for="my-room-{i}-input">{t(dict, 'rooms.renameLabel')}</label>
-                  <input id="my-room-{i}-input" class="input" type="text" maxlength={LABEL_MAX} bind:value={renameValue} autocomplete="off" spellcheck="false" onkeydown={(event) => { if (event.key === 'Escape') { event.preventDefault(); void finishRename(room, i, false); } }} />
-                  <div class="actions mt-1">
-                    <button type="button" class="btn-secondary btn-sm" onclick={() => finishRename(room, i, false)}>{t(dict, 'rooms.cancel')}</button>
-                    <button type="submit" class="btn btn-sm">{t(dict, 'rooms.save')}</button>
-                  </div>
-                </form>
-              {:else}
-                <div class="min-w-0 flex-1 basis-48">
-                  <p id="my-room-{i}-label" class="font-semibold text-text break-words">
-                    {#if room.pinned}
-                      <span class="mr-1.5 inline-flex align-middle text-accent-strong" title={t(dict, 'rooms.pinned')}>
-                        <Icon name="pin" />
-                        <span class="sr-only">{t(dict, 'rooms.pinned')}</span>
-                      </span>
-                    {/if}
-                    {room.label}
-                  </p>
-                  <p class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
-                    <span>{modeLabel(room)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{visited(room)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span class="inline-flex items-center gap-1" class:text-accent-strong={Boolean(room.secret)}>
-                      <Icon name={room.secret ? 'check' : 'x'} />
-                      {secretLabel(room)}
-                    </span>
-                  </p>
-                </div>
-                {#if confirming === room.id}
-                  <div class="grid basis-full gap-2">
-                    <p class="text-sm text-text">{t(dict, 'rooms.forgetConfirm').replace('{name}', room.label)}</p>
-                    <p class="hint">{t(dict, room.kind === 'whiteboard' ? 'rooms.forgetBoardNote' : 'rooms.forgetNote')}</p>
-                    <div class="actions">
-                      <button type="button" class="btn-secondary btn-sm" onclick={() => { confirming = null; }}>{t(dict, 'rooms.cancel')}</button>
-                      <button type="button" class="btn-secondary btn-sm text-danger" onclick={() => forget(room)}>{t(dict, 'rooms.forget')}</button>
-                    </div>
-                  </div>
-                {:else}
-                  <div class="ml-auto flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      class="btn-ghost btn-sm btn-icon"
-                      aria-label={t(dict, room.pinned ? 'rooms.unpin' : 'rooms.pin')}
-                      title={t(dict, room.pinned ? 'rooms.unpin' : 'rooms.pin')}
-                      aria-describedby="my-room-{i}-label"
-                      aria-pressed={Boolean(room.pinned)}
-                      onclick={() => togglePin(room)}
-                    ><Icon name={room.pinned ? 'pin-off' : 'pin'} /></button>
-                    <button type="button" id="my-room-{i}-rename" class="btn-ghost btn-sm btn-icon" aria-label={t(dict, 'rooms.rename')} title={t(dict, 'rooms.rename')} aria-describedby="my-room-{i}-label" onclick={() => startRename(room, i)}><Icon name="pencil" /></button>
-                    <button type="button" class="btn-ghost btn-sm btn-icon text-danger" aria-label={t(dict, 'rooms.forget')} title={t(dict, 'rooms.forget')} aria-describedby="my-room-{i}-label" onclick={() => { renaming = null; confirming = room.id; }}><Icon name="trash" /></button>
-                    <button type="button" class="btn btn-sm btn-icon ml-1" aria-label={t(dict, 'rooms.open')} title={t(dict, 'rooms.open')} aria-describedby="my-room-{i}-label" onclick={() => open(room)} disabled={busy && opening !== room.id} aria-busy={opening === room.id ? 'true' : undefined}><Icon name="log-in" /></button>
-                  </div>
-                {/if}
-              {/if}
-            </li>
-          {/each}
+        <ul class="my-rooms__list">
+          {#each filtered as room, i (room.id)}{@render row(room, i)}{/each}
         </ul>
       {/if}
 
-      <Disclosure title={t(dict, 'rooms.aboutTitle')}>
-        {#if vault !== 'names'}
-          <PasskeyExplain {dict} />
-        {/if}
-        <ul class="grid gap-2 text-sm text-muted">
-          <li>{t(dict, 'rooms.about1')}</li>
-          <li>{t(dict, 'rooms.about2')}</li>
-        </ul>
-        {#if confirmAll}
-          <div class="grid gap-2">
-            <p class="text-sm text-text">{t(dict, 'rooms.forgetAllConfirm')}</p>
-            <div class="actions">
-              <button type="button" class="btn-secondary btn-sm" onclick={() => { confirmAll = false; }}>{t(dict, 'rooms.cancel')}</button>
-              <button type="button" class="btn-secondary btn-sm text-danger" onclick={forgetAll}>{t(dict, 'rooms.forgetAll')}</button>
-            </div>
+      {#if !brief}
+        {#if vault === 'names'}
+          <p class="hint">{t(dict, 'rooms.namesOnly')}</p>
+        {:else if locked}
+          <div class="my-rooms__vault">
+            <p><LockIcon locked />{t(dict, 'rooms.locked')}</p>
+            <button type="button" class="btn-secondary" onclick={unlock} aria-busy={busy && !opening ? 'true' : undefined}>{t(dict, 'rooms.unlockShort')}</button>
           </div>
-        {:else}
-          <button type="button" class="btn-ghost btn-sm flush-start justify-self-start text-danger" onclick={() => { confirmAll = true; }}>{t(dict, 'rooms.forgetAll')}</button>
         {/if}
-      </Disclosure>
+
+        <Disclosure title={t(dict, 'rooms.aboutTitle')}>
+          {#if vault !== 'names'}
+            <PasskeyExplain {dict} />
+          {/if}
+          <ul class="grid gap-2 text-sm text-muted">
+            <li>{t(dict, 'rooms.about1')}</li>
+            <li>{t(dict, 'rooms.about2')}</li>
+          </ul>
+          <button type="button" class="btn-ghost btn-sm flush-start justify-self-start text-danger" onclick={() => { confirmAll = true; }}>{t(dict, 'rooms.forgetAll')}</button>
+        </Disclosure>
+      {/if}
     {/if}
   </section>
+
+  <Modal
+    bind:open={() => Boolean(leaving), (next) => { if (!next) confirming = null; }}
+    {dict}
+    role="alertdialog"
+    tone="danger"
+    icon="trash"
+    size="sm"
+    title={t(dict, 'rooms.forgetConfirm').replace('{name}', leavingShown?.label ?? '')}
+    description={t(dict, leavingShown?.kind === 'whiteboard' ? 'rooms.forgetBoardNote' : 'rooms.forgetNote')}
+    onsubmit={() => { if (leaving) void forget(leaving); }}
+  >
+    {#snippet actions()}
+      <button type="button" class="btn-secondary" onclick={() => { confirming = null; }}>{t(dict, 'rooms.cancel')}</button>
+      <button type="submit" class="btn-danger">{t(dict, 'rooms.forget')}</button>
+    {/snippet}
+  </Modal>
+
+  <Modal bind:open={confirmAll} {dict} role="alertdialog" tone="danger" icon="trash" size="sm" title={t(dict, 'rooms.forgetAllConfirm')} onsubmit={() => { void forgetAll(); }}>
+    {#snippet actions()}
+      <button type="button" class="btn-secondary" onclick={() => { confirmAll = false; }}>{t(dict, 'rooms.cancel')}</button>
+      <button type="submit" class="btn-danger">{t(dict, 'rooms.forgetAll')}</button>
+    {/snippet}
+  </Modal>
 {/if}
