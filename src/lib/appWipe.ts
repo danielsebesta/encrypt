@@ -3,7 +3,7 @@ const PASSWORD_SS_KEYS: readonly string[] = ['whiteboard-share'];
 
 export const WIPE_LS_PREFIXES: readonly string[] = ['encrypt.click:chat-', 'encrypt.click:alias:', 'encrypt.click:nick:', 'encrypt:joined:'];
 export const WIPE_SS_PREFIXES: readonly string[] = [...PASSWORD_SS_PREFIXES, 'encrypt-click:once:', 'encrypt.click:chat-', 'wb-weak-ok:', 'room-lock:'];
-export const WIPE_SS_KEYS: readonly string[] = [...PASSWORD_SS_KEYS, 'chat-room-config'];
+export const WIPE_SS_KEYS: readonly string[] = [...PASSWORD_SS_KEYS, 'whiteboard-invite-copied', 'chat-room-config'];
 export const PANIC_FLAG = 'encrypt.click:panic-wipe';
 export const DEVICE_MARK = 'encrypt.click:device-mark';
 const STALE_FLAG_MS = 60_000;

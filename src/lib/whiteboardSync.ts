@@ -606,6 +606,13 @@ export function takeBoardPassword(
   return { password, share: created && !from.appMode ? password : '' };
 }
 
+/** Whether the start screen has already put the invite of this board on the clipboard. Read once, like the password beside it. */
+export function takeInviteCopied(storage: Pick<Storage, 'getItem' | 'removeItem'>, room: string): boolean {
+  const copied = storage.getItem('whiteboard-invite-copied') === room;
+  storage.removeItem('whiteboard-invite-copied');
+  return copied;
+}
+
 /**
  * What the others have shown of their boards since this member entered with one of its own. Each speaks only for itself, and no more
  * are heard than answer a join.

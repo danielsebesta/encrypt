@@ -1,10 +1,11 @@
 <script lang="ts">
   import LockIcon from '../ui/LockIcon.svelte';
   import MorphIcon from '../ui/MorphIcon.svelte';
-  import { pulse, refuse } from '../../lib/motion';
+  import { hop, pulse, refuse } from '../../lib/motion';
   import { prefersReducedMotion } from '../../lib/appPrefs';
   import { plural } from '../../lib/plural';
   import { glide } from '../ui/glide';
+  import Odometer from '../ui/Odometer.svelte';
   import Disclosure from '../ui/Disclosure.svelte';
   import { haptic } from '../../lib/haptics';
   import { Sheet } from 'konsta/svelte';
@@ -31,10 +32,10 @@
   import { acceptWeakBoard, checkRoomPassword, parseBurnSuffix, roomPasswordOk, weakBoardAccepted } from '../../lib/chatRoomSettings';
   import {
     DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES, BOARD_DOC_MAX_BYTES, BOARD_JOIN_MAX_BYTES,
-    admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, boardImportBytes, mergeBoardImport, takeBoardPassword, BoardSyncQueue, BoardSnapshot, BoardDocLimit,
+    admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, boardImportBytes, mergeBoardImport, takeBoardPassword, takeInviteCopied, BoardSyncQueue, BoardSnapshot, BoardDocLimit,
     BoardRefetch, BoardOffer, liveBoard,
   } from '../../lib/whiteboardSync';
-  import { encodeEncryptedBoardBackup, decodeEncryptedBoardBackup } from '../../lib/whiteboardBackupCrypto';
+  import { encodeEncryptedBoardBackup, decodeEncryptedBoardBackup, isSealedBoardBackup } from '../../lib/whiteboardBackupCrypto';
   import { isAppLocked } from '../../lib/appLock';
   import { t } from '../../lib/t';
   import type { IconName } from '../../lib/iconManifest';
@@ -43,8 +44,10 @@
   import RoomGate, { growFrom, type GateState } from './RoomGate.svelte';
   import BoardMenu from './board/BoardMenu.svelte';
   import BoardPeople from './board/BoardPeople.svelte';
+  import BoardFiles, { type FilesView, type SavedFile } from './board/BoardFiles.svelte';
   import StrokeSample from './board/StrokeSample.svelte';
   import { takeRoomKeyFromHash, withRoomKey } from '../../lib/roomLinkKey';
+  import { genRoomPassphrase } from '../../lib/roomPassphrase';
   import { copyText } from '../../lib/clipboard';
   import { dropLockPass, readLockPass, saveLockPass } from '../../lib/roomLock';
   import { inviteText } from '../../lib/inviteText';
@@ -62,7 +65,7 @@
   export let onPasswordAccepted: ((password: string) => void) | undefined = undefined;
   export let onForgotten: (() => void) | undefined = undefined;
   export let onRoomSaved: (() => void) | undefined = undefined;
-  export let onClearRequest: ((doClear: () => void) => void) | undefined = undefined;
+  export let onClearRequest: ((doClear: () => void, text: string) => void) | undefined = undefined;
   export let onConnStatus: ((status: 'connected' | 'connecting' | 'loading' | 'offline') => void) | undefined = undefined;
   export let onHaptic: ((type: 'light' | 'medium' | 'success' | 'warning') => void) | undefined = undefined;
   export let requestReconnect = () => {};
@@ -128,9 +131,12 @@
   };
   const LOST_MS = 1000;
   const BACK_MS = 1500;
+  const ARRIVED_MS = 2000;
+  const ARRIVED_WARN_MS = 5000;
   const SLOW_MS = 8000;
   const DOOR_MS = 300;
   const NARROW_PX = 640;
+  const FACES = 4;
 
   const TOOLS: { id: ToolId; key: string }[] = [
     { id: 'select', key: 'V' },
@@ -294,7 +300,8 @@
   let clearConfirmed = false;
   let backupMode: 'export' | 'import' = 'export';
   let backupPassword = '';
-  let backupPasswordConfirm = '';
+  let backupStep: 'choose' | 'password' | 'done' = 'choose';
+  let backupFile: SavedFile | null = null;
   let backupError = '';
   let backupAttempted = false;
   let backupWrongPassword = false;
@@ -306,13 +313,12 @@
     { ok: backupChecks.strength, label: t(dict, 'common.passwordRuleStrength') },
   ];
   $: backupTooWeak = backupMode === 'export' && !backupWeakOk && !roomPasswordOk(backupPassword, '');
-  $: backupPasswordError = !backupAttempted ? '' : !backupPassword.trim() ? t(dict, 'whiteboard.encryptedPasswordRequired') : backupTooWeak ? t(dict, 'common.passwordWeak') : backupWrongPassword ? t(dict, 'whiteboard.encryptedWrongPassword') : '';
-  $: backupConfirmError = backupAttempted && backupMode === 'export' && backupPassword.trim() !== backupPasswordConfirm.trim() ? t(dict, 'whiteboard.encryptedPasswordMismatch') : '';
-  $: backupRules = [{ ok: !!backupPasswordConfirm.trim() && backupPassword.trim() === backupPasswordConfirm.trim(), label: t(dict, 'common.passwordRuleMatch') }];
+  $: backupPasswordError = !backupAttempted ? '' : !backupPassword.trim() ? t(dict, backupMode === 'export' ? 'common.error.newPassword' : 'common.error.password') : backupTooWeak ? t(dict, 'common.passwordWeak') : backupWrongPassword ? t(dict, 'whiteboard.encryptedWrongPassword') : '';
+  let filesView: FilesView = 'save';
+  $: filesView = backupMode === 'import' ? 'open' : backupStep === 'choose' ? 'save' : backupStep === 'password' ? 'lock' : 'sealed';
   let backupFieldsEl: HTMLElement | undefined;
   let backupBusy = false;
   let pendingEncryptedImport = '';
-  let encryptedImportInput: HTMLInputElement;
 
   let ydoc: Y.Doc;
   let yrecords: Y.Map<ShapeRecord>;
@@ -348,8 +354,10 @@
   let themeId: 'light' | 'dark' = 'light';
   let styleOpen = false;
   let menuOpen = false;
-  $: if (appMode) onOverlayChange?.(menuOpen || styleOpen || inviteOpen);
+  $: if (appMode) onOverlayChange?.(menuOpen || styleOpen || inviteOpen || backupOpen || peopleOpen);
   closeOverlay = () => {
+    if (backupOpen) { if (!backupBusy) backupOpen = false; return true; }
+    if (peopleOpen) { peopleOpen = false; return true; }
     if (inviteOpen) { inviteOpen = false; return true; }
     if (menuOpen) { menuOpen = false; return true; }
     if (styleOpen) { styleOpen = false; return true; }
@@ -503,6 +511,7 @@
     });
     sharePassword = share;
     readyOpen = !!share;
+    readyCopied = takeInviteCopied(sessionStorage, roomId) && readyOpen;
     if (password) {
       if (password === linked) void notePasswordFromLink('whiteboard', roomId, linked);
       passwordInput = password;
@@ -584,6 +593,8 @@
     myPk = key.publicKey;
     memberList = [];
     memberCodes = {};
+    comparedKeys = new Set();
+    differingKeys = new Set();
     trustTable = loadTrustTable(room);
     trust = new BoardTrust(trustTable, { pk: myPk, key: identity.key, name: identity.name }, (table) => { if (keepsRecords && !isWipeInProgress()) saveTrustTable(room, table); }, onTrustChange, labelName);
     myKeyCode = await keyCode(myPk);
@@ -1355,7 +1366,7 @@
       if (data.kind === 'verify') {
         if (session !== peers || !session.greet(from)) return;
         const who = senderInfo(body);
-        addOnlineUser(from, who, signer, !trust.note(signer, who.key, who.name, who.alias));
+        addOnlineUser(from, who, signer, !trust.note(signer, who.key, who.name, who.alias), true);
         if (verified && ws) {
           const ack = await seal('verify-ack', me);
           if (!present()) return;
@@ -1376,7 +1387,20 @@
 
   type Who = { name: string; color: string; alias?: Alias; key: string };
 
-  function addOnlineUser(id: string, who: Who, pk: string, warn: boolean) {
+  let arrived: { pk: string; name: string; warn: boolean } | null = null;
+  let arrivedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function arriving(node: HTMLElement, pk: string) {
+    if (arrived?.pk === pk) hop(node, 0).update(1);
+  }
+
+  /** `knocked`: this member has just come, the others answered because this browser did. */
+  function addOnlineUser(id: string, who: Who, pk: string, warn: boolean, knocked = false) {
+    if (knocked && !onlineUsers.some((u) => u.pk === pk)) {
+      arrived = { pk, name: who.name, warn };
+      clearTimeout(arrivedTimer);
+      arrivedTimer = setTimeout(() => { arrived = null; }, warn ? ARRIVED_WARN_MS : ARRIVED_MS);
+    }
     const user = { id, name: who.name, color: who.color, alias: who.alias, pk, warn };
     onlineUsers = [...onlineUsers.filter(u => u.id !== id && u.pk !== pk), user];
   }
@@ -1414,6 +1438,28 @@
   }
 
   $: keyWarnings = memberList.filter((m) => !m.trusted).length;
+
+  // Kept for as long as the page is open. They only mark what somebody compared; whose key is accepted is up to `trust`.
+  let comparedKeys = new Set<string>();
+  let differingKeys = new Set<string>();
+  let comparePk = '';
+  $: keyAlarm = differingKeys.size ? 'danger' : keyWarnings ? 'warn' : '';
+
+  function mark(keys: Set<string>, pk: string, on: boolean): Set<string> {
+    const next = new Set(keys);
+    if (on) next.add(pk);
+    else next.delete(pk);
+    return next;
+  }
+
+  function openPeople(pk = '') {
+    const here = onlineUsers.map((u) => u.pk);
+    const pending = memberList.filter((m) => !m.trusted).sort((a, b) => Number(here.includes(b.pk)) - Number(here.includes(a.pk)))[0]?.pk;
+    comparePk = pk || pending || (here.length === 1 && !comparedKeys.has(here[0]) ? here[0] : '');
+    styleOpen = false;
+    menuOpen = false;
+    peopleOpen = true;
+  }
 
   function pushRemoteScribbles() {
     if (!editor) return;
@@ -1671,22 +1717,25 @@
       if (boardFull) noteBoardSize(docLimit.measure());
       if (boardSpent) fullNotice = true;
     };
-    if (appMode && onClearRequest) return onClearRequest(doClear);
+    if (appMode && onClearRequest) return onClearRequest(doClear, clearText);
     pendingClear = doClear;
     clearConfirmOpen = true;
   }
+
+  $: clearText = shapeCount ? plural(dict, locale, 'whiteboard.clear.text', shapeCount) : t(dict, 'whiteboard.clear.textAll');
 
   function toggleGrid() {
     editor?.setGrid(gridOn ? 'none' : 'dots');
   }
 
-  function saveFile(blob: Blob, name: string) {
+  function saveFile(blob: Blob, name: string): SavedFile {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return { name, size: blob.size };
   }
 
   function showNotice(text: string, error = true) {
@@ -1695,16 +1744,13 @@
     noticeTimer = setTimeout(() => { notice = null; noticeTimer = null; }, NOTICE_MS);
   }
 
-  async function exportPng() {
-    menuOpen = false;
-    if (!editor) return;
-    const blob = await editor.exportImage({ background: true, scale: 2 });
-    if (!blob) return;
-    saveFile(blob, `whiteboard-${new Date().toISOString().slice(0, 10)}.png`);
+  async function exportPng(): Promise<SavedFile | undefined> {
+    const blob = await editor?.exportImage({ background: true, scale: 2 }).catch(() => null);
+    const name = roomId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'whiteboard';
+    if (blob) return saveFile(blob, `${name}.png`);
   }
 
-  function exportBoard() {
-    menuOpen = false;
+  function exportBoard(): SavedFile | undefined {
     if (!ydoc) return;
     flushToDoc();
     const update = liveBoard(ydoc);
@@ -1713,7 +1759,7 @@
       return;
     }
     const name = roomId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'whiteboard';
-    saveFile(new Blob([encodeBoardBackup(update)], { type: 'application/json' }), `${name}.board.json`);
+    return saveFile(new Blob([encodeBoardBackup(update)], { type: 'application/json' }), `${name}.board.json`);
   }
 
   function chooseImport() {
@@ -1721,10 +1767,36 @@
     importInput?.click();
   }
 
+  // The menu gives the focus back to its button first, which is where the dialog returns it.
+  async function chooseExport() {
+    menuOpen = false;
+    if (!ydoc || shapeCount === 0) return;
+    await tick();
+    openBackupDialog('export');
+  }
+
+  /** A file that could not be made is explained on the board, which the dialog would cover. */
+  async function saveCopy(kind: 'picture' | 'copy'): Promise<SavedFile | undefined> {
+    const made = kind === 'picture' ? await exportPng() : exportBoard();
+    if (!made) {
+      backupOpen = false;
+      if (kind === 'picture') showNotice(t(dict, 'whiteboard.files.failed'));
+    }
+    return made;
+  }
+
+  // A made password can happen to break a rule, and nobody should be told off for it.
+  function makeBackupPassword(): string {
+    let phrase = genRoomPassphrase();
+    for (let tries = 0; tries < 20 && !roomPasswordOk(phrase, ''); tries++) phrase = genRoomPassphrase();
+    return phrase;
+  }
+
   function openBackupDialog(mode: 'export' | 'import') {
     backupMode = mode;
+    backupStep = 'choose';
+    backupFile = null;
     backupPassword = '';
-    backupPasswordConfirm = '';
     backupError = '';
     backupAttempted = false;
     backupWrongPassword = false;
@@ -1735,34 +1807,12 @@
   function closeBackupDialog() {
     backupOpen = false;
     backupPassword = '';
-    backupPasswordConfirm = '';
     backupError = '';
     backupAttempted = false;
     backupWrongPassword = false;
     backupBusy = false;
     pendingEncryptedImport = '';
     wbMenuEl?.focus();
-  }
-
-  function chooseEncryptedExport() {
-    menuOpen = false;
-    if (!ydoc || shapeCount === 0) return;
-    openBackupDialog('export');
-  }
-
-  function chooseEncryptedImport() {
-    menuOpen = false;
-    encryptedImportInput?.click();
-  }
-
-  async function onEncryptedImportPicked() {
-    const file = encryptedImportInput?.files?.[0];
-    if (encryptedImportInput) encryptedImportInput.value = '';
-    if (!file || !ydoc) return;
-    const tooLarge = t(dict, 'whiteboard.importTooLarge').replace('{size}', megabytes(BOARD_BACKUP_MAX_BYTES));
-    if (file.size > BOARD_BACKUP_MAX_BYTES * 3) { showNotice(tooLarge); return; }
-    pendingEncryptedImport = await file.text();
-    openBackupDialog('import');
   }
 
   async function applyBoardUpdate(update: Uint8Array) {
@@ -1788,10 +1838,27 @@
     if (importInput) importInput.value = '';
     if (!file || !ydoc) return;
     const tooLarge = t(dict, 'whiteboard.importTooLarge').replace('{size}', megabytes(BOARD_BACKUP_MAX_BYTES));
-    if (file.size > BOARD_BACKUP_MAX_BYTES * 2) { showNotice(tooLarge); return; }
-    const parsed = parseBoardBackup(await file.text());
+    if (file.size > BOARD_BACKUP_MAX_BYTES * 3) { showNotice(tooLarge); return; }
+    const text = await file.text();
+    if (destroyed) return;
+    if (isSealedBoardBackup(text)) {
+      openBackupDialog('import');
+      pendingEncryptedImport = text;
+      backupFile = { name: file.name, size: file.size };
+      return;
+    }
+    const parsed = parseBoardBackup(text);
     if ('error' in parsed) { showNotice(parsed.error === 'too-large' ? tooLarge : t(dict, 'whiteboard.importInvalid')); return; }
     await applyBoardUpdate(parsed.update);
+  }
+
+  async function refusePassword() {
+    await tick();
+    await tick();
+    const field = backupFieldsEl?.querySelector<HTMLInputElement>('.passphrase :is(input, textarea)');
+    field?.focus({ preventScroll: true });
+    field?.select();
+    refuse(field);
   }
 
   async function confirmBackupPassword() {
@@ -1805,7 +1872,7 @@
       return;
     }
     if (backupMode === 'export') {
-      if (backupTooWeak || password !== backupPasswordConfirm.trim()) {
+      if (backupTooWeak) {
         void focusFirstInvalid(backupFieldsEl);
         return;
       }
@@ -1815,11 +1882,10 @@
         flushToDoc();
         const name = roomId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'whiteboard';
         const text = await encodeEncryptedBoardBackup(liveBoard(ydoc), password);
-        saveFile(new Blob([text], { type: 'application/json' }), `${name}.board.sealed.json`);
-        closeBackupDialog();
-        showNotice(t(dict, 'whiteboard.encryptedExportDone'), false);
+        backupFile = saveFile(new Blob([text], { type: 'application/json' }), `${name}.board.sealed.json`);
+        backupStep = 'done';
       } catch {
-        backupError = t(dict, 'whiteboard.encryptedExportFailed');
+        backupError = t(dict, 'whiteboard.files.failed');
       } finally {
         backupBusy = false;
       }
@@ -1828,6 +1894,8 @@
     backupBusy = true;
     try {
       const update = await decodeEncryptedBoardBackup(pendingEncryptedImport, password);
+      backupStep = 'done';
+      if (!prefersReducedMotion()) await new Promise((resolve) => setTimeout(resolve, DOOR_MS));
       closeBackupDialog();
       await applyBoardUpdate(update);
     } catch (err) {
@@ -1836,9 +1904,9 @@
         backupError = t(dict, 'whiteboard.importTooLarge').replace('{size}', megabytes(BOARD_BACKUP_MAX_BYTES));
       } else if (message === 'Wrong password') {
         backupWrongPassword = true;
-        void focusFirstInvalid(backupFieldsEl);
+        void refusePassword();
       } else {
-        backupError = t(dict, 'whiteboard.encryptedImportInvalid');
+        backupError = t(dict, 'whiteboard.importInvalid');
       }
     } finally {
       backupBusy = false;
@@ -1867,15 +1935,10 @@
   }
 
   function onWindowKeydown(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || backupOpen || clearConfirmOpen || inviteOpen) return;
+    if (e.key !== 'Escape' || backupOpen || clearConfirmOpen || inviteOpen || peopleOpen) return;
     if (chatOpen) {
       chatOpen = false;
       document.getElementById('wb-chat-trigger')?.focus();
-      return;
-    }
-    if (peopleOpen) {
-      peopleOpen = false;
-      document.getElementById('wb-people-trigger')?.focus();
       return;
     }
     if (!styleOpen && !menuOpen) return;
@@ -1921,22 +1984,11 @@
     chatOpen = !chatOpen;
     styleOpen = false;
     menuOpen = false;
-    peopleOpen = false;
     if (!chatOpen) return;
     chatUnread = 0;
     await tick();
     if (chatListEl) chatListEl.scrollTop = chatListEl.scrollHeight;
     chatInputEl?.focus();
-  }
-
-  async function togglePeople() {
-    peopleOpen = !peopleOpen;
-    chatOpen = false;
-    styleOpen = false;
-    menuOpen = false;
-    if (!peopleOpen) return;
-    await tick();
-    document.getElementById('wb-people')?.querySelector<HTMLElement>('button')?.focus();
   }
 
   async function sendChat() {
@@ -2039,7 +2091,7 @@
     acceptedPassword = '';
     heldPass = undefined;
     backupPassword = '';
-    backupPasswordConfirm = '';
+    backupFile = null;
     pendingEncryptedImport = '';
     chatInput = '';
     connected = false;
@@ -2055,6 +2107,9 @@
     onlineUsers = [];
     memberList = [];
     memberCodes = {};
+    comparedKeys = new Set();
+    differingKeys = new Set();
+    arrived = null;
     trust = null;
     wipeRoomStorage(stage === 'running' ? localStorage : null, sessionStorage);
     if (stage === 'running') return forgetLocalBoards();
@@ -2126,7 +2181,7 @@
     if (persistTimer) clearTimeout(persistTimer);
     if (laserTimer) clearTimeout(laserTimer);
     if (noticeTimer) clearTimeout(noticeTimer);
-    for (const timer of [readyTimer, doorTimer, slowTimer, linkTimer, nameTimer, pictureTimer]) clearTimeout(timer);
+    for (const timer of [readyTimer, doorTimer, slowTimer, linkTimer, nameTimer, pictureTimer, arrivedTimer]) clearTimeout(timer);
     clearTimeout(refetchTimer);
     ydoc?.destroy();
   });
@@ -2236,7 +2291,7 @@
       {#if readyOpen}
         <div class="wb-pill wb-ready" role="group" aria-label={t(dict, 'whiteboard.ready')}>
           <span class="wb-ready__text" role="status">{t(dict, 'whiteboard.ready')}</span>
-          <button type="button" class="btn-secondary" on:click={copyInvite}><MorphIcon done={readyCopied} />{t(dict, readyCopied ? 'common.copied' : 'chat.inviteCard.copyInvite')}</button>
+          <button type="button" class="btn-secondary" on:click={copyInvite}><MorphIcon done={readyCopied} />{t(dict, readyCopied ? 'chat.inviteCard.copiedInvite' : 'chat.inviteCard.copyInvite')}</button>
           <button type="button" class="btn-ghost btn-icon" on:click={() => openInvite(true)} aria-label={t(dict, 'common.send.qr')} title={t(dict, 'common.send.qr')}><Icon name="qr-code" /></button>
           <button type="button" class="btn-ghost btn-icon" on:click={() => { readyOpen = false; }} aria-label={t(dict, 'chat.inviteCard.dismiss')} title={t(dict, 'chat.inviteCard.dismiss')}><Icon name="x" /></button>
         </div>
@@ -2288,28 +2343,16 @@
             {gridOn}
             {isFullscreen}
             {fullscreenSupported}
-            {backupMode}
-            bind:backupOpen
-            bind:backupPassword
-            bind:backupPasswordConfirm
-            bind:backupWeakOk
-            bind:backupFieldsEl
-            {backupPasswordRules}
-            {backupPasswordError}
-            {backupRules}
-            {backupConfirmError}
-            {backupError}
-            {backupBusy}
             bind:clearConfirmOpen
+            {clearText}
             commands={{
-              exportPng, exportBoard, chooseEncryptedExport, chooseImport, chooseEncryptedImport, zoomFit, toggleGrid, toggleFullscreen, clearAll, confirmBackupPassword, closeBackupDialog,
-              retypeBackupPassword: () => { backupWrongPassword = false; },
+              saveFile: chooseExport, openFile: chooseImport, zoomFit, toggleGrid, toggleFullscreen, clearAll,
               confirmClear: () => { clearConfirmed = true; clearConfirmOpen = false; },
               closeClear: () => { if (clearConfirmed) pendingClear?.(); clearConfirmed = false; pendingClear = null; },
             }}
           >
             {#snippet saveRoom(variant)}
-              <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} {variant} onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
+              <SaveRoomButton {dict} kind="whiteboard" {roomId} mode="live" password={passwordInput} ready={verified} {variant} onopen={() => { menuOpen = false; }} onforget={stopKeepingRecords} onsaved={keepRecordsAgain} />
             {/snippet}
           </BoardMenu>
         </div>
@@ -2328,7 +2371,7 @@
                   <span class="wb-chat__name">
                     <span class="wb-chat__swatch" style="background: {m.color}" aria-hidden="true"></span>
                     {m.name}
-                    {#if m.warn}<button type="button" class="btn-ghost btn-sm text-warn wb-key-btn" title={t(dict, 'whiteboard.keyNewHint')} aria-describedby="wb-key-hint-{m.id}" on:click={togglePeople}><Icon name="triangle-exclamation-point" />{t(dict, 'whiteboard.keyNew')}</button><span id="wb-key-hint-{m.id}" class="sr-only">{t(dict, 'whiteboard.keyNewHint')}</span>{/if}
+                    {#if m.warn}<button type="button" class="btn-ghost btn-sm text-warn wb-key-btn" title={t(dict, 'whiteboard.keyNewHint')} aria-describedby="wb-key-hint-{m.id}" on:click={() => openPeople(m.pk)}><Icon name="triangle-exclamation-point" />{t(dict, 'whiteboard.keyNew')}</button><span id="wb-key-hint-{m.id}" class="sr-only">{t(dict, 'whiteboard.keyNewHint')}</span>{/if}
                   </span>
                 {/if}
                 <div class="wb-chat__text">
@@ -2367,18 +2410,47 @@
 
       <BoardPeople
         {dict}
-        open={peopleOpen}
+        {appMode}
+        bind:open={peopleOpen}
         me={{ name: identity.name, alias, code: myKeyCode }}
         members={memberList.map((m) => ({ ...m }))}
         codes={memberCodes}
         online={onlineUsers.map((u) => u.pk)}
+        verified={comparedKeys}
+        differing={differingKeys}
+        focus={comparePk}
         ontrust={trustMember}
-        onclose={togglePeople}
+        onverify={(pk, ok) => { comparedKeys = mark(comparedKeys, pk, ok); }}
+        ondiffer={(pk, differs) => { differingKeys = mark(differingKeys, pk, differs); }}
+        oninvite={() => { peopleOpen = false; openInvite(); }}
+        onclose={() => { comparePk = ''; }}
+      />
+      <BoardFiles
+        {dict}
+        {locale}
+        {appMode}
+        bind:open={backupOpen}
+        view={filesView}
+        bind:password={backupPassword}
+        bind:weakOk={backupWeakOk}
+        bind:fieldsEl={backupFieldsEl}
+        rules={backupPasswordRules}
+        passwordError={backupPasswordError}
+        error={backupError}
+        busy={backupBusy}
+        file={backupFile}
+        unlocked={backupMode === 'import' && backupStep === 'done'}
+        generate={makeBackupPassword}
+        onsave={saveCopy}
+        onlock={() => { backupPassword ||= makeBackupPassword(); backupStep = 'password'; }}
+        onback={() => { backupStep = 'choose'; backupAttempted = false; backupError = ''; }}
+        onretype={() => { backupWrongPassword = false; backupError = ''; }}
+        onsubmit={confirmBackupPassword}
+        onclose={closeBackupDialog}
       />
 
       <input bind:this={imageInput} type="file" accept="image/*" multiple class="sr-only" tabindex="-1" aria-hidden="true" on:change={onImagePicked} />
       <input bind:this={importInput} type="file" accept="application/json,.json" class="sr-only" tabindex="-1" aria-hidden="true" on:change={importBoard} />
-      <input bind:this={encryptedImportInput} type="file" accept="application/json,.json" class="sr-only" tabindex="-1" aria-hidden="true" on:change={onEncryptedImportPicked} />
       {#if hintReady && !syncProgress}
         <div class="wb-hint" class:wb-hint--gone={hintDone} aria-hidden={hintDone}>
           <p>{t(dict, 'whiteboard.hint')}</p>
@@ -2525,37 +2597,41 @@
           id="wb-people-trigger"
           type="button"
           class="btn-ghost btn-sm wb-people-trigger"
+          aria-haspopup="dialog"
           aria-expanded={peopleOpen}
-          aria-controls="wb-people"
-          aria-label={keyWarnings ? `${t(dict, 'whiteboard.people')} (${t(dict, 'whiteboard.keyWarnings').replace('{n}', String(keyWarnings))})` : t(dict, 'whiteboard.people')}
+          aria-label={[t(dict, 'whiteboard.people'), people, keyWarnings ? t(dict, 'whiteboard.keyWarnings').replace('{n}', String(keyWarnings)) : '', keyAlarm === 'danger' ? t(dict, 'chat.verifyMismatchShort') : ''].filter(Boolean).join(', ')}
           title={t(dict, 'whiteboard.people')}
-          on:click={togglePeople}
+          on:click={() => openPeople()}
         >
-          <span class="flex items-center -space-x-1.5" aria-hidden="true">
+          <span class="wb-faces" aria-hidden="true">
             <span class="wb-avatar" style="background: {aliasGradient(alias, identity.name)}"></span>
-            {#each onlineUsers as user (user.id)}
-              <span class="wb-avatar" class:wb-avatar--warn={user.warn} style="background: {gradientFor(user.alias, user.name)}"></span>
+            {#each onlineUsers.slice(-FACES) as user (user.id)}
+              <span class="wb-avatar" class:wb-avatar--warn={user.warn} use:arriving={user.pk} style="background: {gradientFor(user.alias, user.name)}"></span>
             {/each}
           </span>
-          {#if keyWarnings}<Icon name="triangle-exclamation-point" class="wb-key-mark" />{/if}
+          {#if onlineUsers.length > FACES}<span class="wb-faces__more" aria-hidden="true">+<Odometer text={String(onlineUsers.length - FACES)} /></span>{/if}
+          {#if keyAlarm}<Icon name="shield" class="wb-alarm wb-alarm--{keyAlarm}" />{/if}
         </button>
         {#if !appMode}
-          <button type="button" class="btn-ghost btn-sm wb-room" class:wb-room--away={link !== 'fine'} title={t(dict, 'whiteboard.copyName')} aria-label={`${roomId}. ${t(dict, 'whiteboard.copyName')}`} on:click={copyName}>
+          <button type="button" class="btn-ghost btn-sm wb-room" class:wb-room--away={link !== 'fine' || arrived} title={t(dict, 'whiteboard.copyName')} aria-label={`${roomId}. ${t(dict, 'whiteboard.copyName')}`} on:click={copyName}>
             <span class="wb-room__name">{roomId}</span><MorphIcon done={nameCopied} />
           </button>
           <span class="sr-only" role="status">{nameCopied ? t(dict, 'common.copied') : ''}</span>
         {/if}
-        <span class="wb-says" class:wb-says--lost={link === 'lost'} class:wb-says--back={link === 'back'} role="status">
-          {#key link}
+        <span class="wb-says" class:wb-says--lost={link === 'lost'} class:wb-says--back={link === 'back' || (arrived && !arrived.warn && link === 'fine')} class:wb-says--warn={arrived?.warn && link === 'fine'} role="status">
+          {#key `${link}${arrived?.pk ?? ''}`}
             <span class="swap-in">
               {#if link === 'lost'}
                 <span class="wb-says__long">{t(dict, 'whiteboard.offline')}</span><span class="wb-says__short">{t(dict, 'whiteboard.offlineShort')}</span>
               {:else if link === 'back'}
                 {t(dict, 'whiteboard.backOnline')}
+              {:else if arrived}
+                {@const line = t(dict, arrived.warn ? 'chat.keyNewTitle' : 'whiteboard.arrived').replace('{name}', () => arrived?.name ?? '')}
+                {#if arrived.warn}<span class="wb-says__long">{line}</span><span class="wb-says__short">{t(dict, 'chat.keyNew')}: {arrived.name}</span>{:else}{line}{/if}
               {:else if syncProgress}
                 {t(dict, 'whiteboard.syncing').replace('{received}', String(syncProgress.received)).replace('{total}', String(syncProgress.total))}
               {:else}
-                <span class="wb-says__quiet">{people}</span>
+                <span class="wb-says__quiet"><Odometer text={people} /></span>
               {/if}
             </span>
           {/key}
@@ -3188,6 +3264,14 @@
     padding-inline: 0.25rem;
   }
   .wb-people-trigger[aria-expanded="true"] { background: var(--surface-2); }
+  .wb-faces { display: flex; }
+  .wb-faces > * + * { margin-inline-start: -0.375rem; }
+  .wb-faces__more {
+    display: inline-flex;
+    font-family: var(--font-mono);
+  }
+  .wb-people-trigger :global(.wb-alarm--warn) { color: var(--warn); }
+  .wb-people-trigger :global(.wb-alarm--danger) { color: var(--danger); }
 
   .wb-room {
     min-width: 0;
@@ -3204,9 +3288,15 @@
   }
   .wb-room :global(.morph) { color: var(--muted); }
   .wb-room :global(.morph--done) { color: var(--accent); }
-  .wb-says { min-width: 0; }
+  .wb-says {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .wb-says__short { display: none; }
-  .wb-says--lost { color: var(--warn); font-weight: 500; }
+  .wb-says--lost,
+  .wb-says--warn { color: var(--warn); font-weight: 500; }
   .wb-says--back { color: var(--accent-strong); font-weight: 500; }
   .wb-fill {
     flex: none;

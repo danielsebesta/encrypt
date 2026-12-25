@@ -32,8 +32,8 @@
   {/if}
   {#if onUnlock}
     <div class="handoff">
-      <p class="status status--warn" role="status">{t(dict, 'common.roomLock.invite')}</p>
-      <button type="button" class={appMode ? 'app-sheet-btn w-full' : 'btn btn-block'} on:click={() => onUnlock?.()}><Icon name="lock-open" />{t(dict, 'common.roomLock.unlock')}</button>
+      <p class="status status--warn" role="status">{t(dict, kind === 'board' ? 'common.roomLock.inviteBoard' : 'common.roomLock.invite')}</p>
+      <button type="button" class={appMode ? 'app-sheet-btn w-full' : 'btn btn-block'} on:click={() => onUnlock?.()}><Icon name="lock-open" />{t(dict, kind === 'board' ? 'common.roomLock.unlockBoard' : 'common.roomLock.unlock')}</button>
     </div>
   {:else}
     <HandOff
@@ -45,7 +45,7 @@
       plain={url}
       copyLabel={t(dict, 'chat.inviteCard.copyInvite')}
       {startQr}
-      note={t(dict, password ? 'common.invite.anyone' : 'chat.inviteNoPassword')}
+      note={t(dict, !password ? 'chat.inviteNoPassword' : kind === 'board' ? 'common.invite.anyoneBoard' : 'common.invite.anyone')}
       intro={(passwordFollows) => inviteIntro(dict, kind, passwordFollows)}
       {oncopied}
     />

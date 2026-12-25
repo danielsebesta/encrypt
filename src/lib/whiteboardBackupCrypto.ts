@@ -18,6 +18,12 @@ function fromBase64Url(text: string): Uint8Array | null {
   return b64ToBytes(text.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(text.length / 4) * 4, '='));
 }
 
+/** Tells a file that needs a password from a plain board file. Whether its content is sound shows only once it is opened. */
+export function isSealedBoardBackup(text: string): boolean {
+  if (text.length > SEALED_MAX_CHARS) return false;
+  try { return JSON.parse(text)?.format === SEALED_BOARD_BACKUP_FORMAT; } catch { return false; }
+}
+
 export async function encodeEncryptedBoardBackup(update: Uint8Array, password: string, options: SealOptions = {}): Promise<string> {
   if (update.length > BOARD_BACKUP_MAX_BYTES) throw new Error('too-large');
   if (!password) throw new Error('password-required');

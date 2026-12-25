@@ -18,7 +18,7 @@ import { bindLabel, labelSettled, noteLabel } from '../src/lib/chatIdentity';
 import { ReactionBook, validMessageRef } from '../src/lib/chatReactions';
 import { Absences, MEMBER_LEAVE_GRACE_MS, PRESENCE_ROUND_MS, RETURN_WORD_MS, announcedGone, isDuplicateMemberNotice, memberEventId, shouldSuppressJoin, stillAnnounced } from '../src/lib/chatMemberEvents';
 import { dropLockPass, readLockPass, saveLockPass } from '../src/lib/roomLock';
-import { takeBoardPassword } from '../src/lib/whiteboardSync';
+import { takeBoardPassword, takeInviteCopied } from '../src/lib/whiteboardSync';
 import { BoardTrust } from '../src/lib/whiteboardProtocol';
 import { ForwardSecrecySession, validEphemeralKey } from '../src/lib/chatRatchet';
 import { validKemKey } from '../src/lib/hybridKem';
@@ -1015,7 +1015,7 @@ for (const file of ['ChatRoom', 'Whiteboard']) {
       roomId: 'party', sharePassword: 'pw-a', dict: {}, destroyed: false, keepsRecords: true, isWipeInProgress, getWipeEpoch, wipedSince, loadLabel, takeChosenLabel, bindLabel, aliasName, aliasColor, aliasWire, aliasKey, nicknameKey,
       loadRoomIdentity: async (room: string) => ({ publicKey: `key of ${room}` }), loadTrustTable: (room: string) => tables.get(room) ?? {},
       saveTrustTable: (room: string, table: unknown) => { tables.set(room, table); }, keyCode: async () => '', loadVerified: () => new Set(), loadBurned: noop, genId: () => hex('g'), ownedId,
-      alias: newAlias(), nickname: null, identity: {}, me: {}, boardKey: null, identityRoom: '', roomIdentity: null, mySignerId: '', myPk: '', memberList: [], memberCodes: {}, trust: null, onTrustChange: noop,
+      alias: newAlias(), nickname: null, identity: {}, me: {}, boardKey: null, identityRoom: '', roomIdentity: null, mySignerId: '', myPk: '', memberList: [], memberCodes: {}, comparedKeys: new Set(), differingKeys: new Set(), trust: null, onTrustChange: noop,
       labelName: (key: string) => key, clientId: '', trustRoom: '', trustTable: {}, verifiedPks: new Set(), myKeyCode: '', checkingRoom: false, unsupportedBrowser: false, BoardTrust,
     };
     const { setupIdentity } = onBoard ? loadFrom(boardDeclarations, ['setupIdentity', 'useLabel'], scope) : load(['setupIdentity', 'myLabelKey'], scope);
@@ -2647,7 +2647,7 @@ test('a room asks for the password when it was forgotten while its tab was away'
     const entered: string[] = [];
     const scope: any = {
       window: {}, appShotsEnabled: () => false, sessionStorage: session, roomId: 'r', takeRoomKeyFromHash: () => linked, isAppLocked: () => false, appMode: true, savedPasswordReady: false, checkingRoom: false, needsPassword: false,
-      passwordInput: '', enterWithPassword: async (password: string) => { entered.push(password); }, entryRun: 0, takeBoardPassword, initialPassword: 'kept', sharePassword: '', readyOpen: false, destroyed: false, notePasswordFromLink: async () => {},
+      passwordInput: '', enterWithPassword: async (password: string) => { entered.push(password); }, entryRun: 0, takeBoardPassword, takeInviteCopied, initialPassword: 'kept', sharePassword: '', readyOpen: false, readyCopied: false, destroyed: false, notePasswordFromLink: async () => {},
       dropForgottenPassword: async (kind: string) => { session.removeItem(`${kind === 'chat' ? 'chat-pw' : 'wb-pw'}:r`); return 'kept'; },
     };
     await load(['initChat'], scope).initChat();

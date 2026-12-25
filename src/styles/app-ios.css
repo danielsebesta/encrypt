@@ -1220,8 +1220,8 @@
 :root[data-app-platform="ios"][data-app-scheme="dark"] .chat-me {
     --muted: color-mix(in srgb, var(--app-label) 72%, transparent);
 }
-:root[data-app-platform="ios"] .app-row-menu .app-menu-danger,
-:root[data-app-platform="ios"] .app-row-menu .app-menu-danger :is(button, span, div, svg) {
+:root[data-app-platform="ios"] :is(.app-row-menu, .board-menu-app) .app-menu-danger,
+:root[data-app-platform="ios"] :is(.app-row-menu, .board-menu-app) .app-menu-danger :is(button, span, div, svg) {
     color: var(--app-on-error-weak) !important;
 }
 
@@ -1439,6 +1439,16 @@
     box-shadow: none;
 }
 
+:root[data-app-platform="ios"] .board-people :is(.board-people__me, .chat-members__list),
+:root[data-app-platform="ios"] .board-files--app :is(.board-files__list, .board-files__file) {
+    border-color: transparent;
+    border-radius: var(--ios-shape-lg);
+    background: var(--app-surface);
+}
+:root[data-app-platform="ios"][data-app-scheme="dark"] .board-people :is(.board-people__me, .chat-members__list),
+:root[data-app-platform="ios"][data-app-scheme="dark"] .board-files--app :is(.board-files__list, .board-files__file) {
+    background: var(--app-fill);
+}
 :root[data-app-platform="ios"] div:has(+ .k-popover.app-row-menu) {
     background: var(--app-scrim);
 }

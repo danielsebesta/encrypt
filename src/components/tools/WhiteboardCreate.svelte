@@ -112,11 +112,11 @@
       return;
     }
     leaving = true;
-    if (copyInvite) await copyText(inviteText(dict, 'board', withRoomKey(`${location.origin}/whiteboard/${roomName}`, password.trim())));
-    openBoard();
+    const copied = copyInvite && await copyText(inviteText(dict, 'board', withRoomKey(`${location.origin}/whiteboard/${roomName}`, password.trim())));
+    openBoard(copied);
   }
 
-  function openBoard() {
+  function openBoard(inviteCopied: boolean) {
     const roomId = roomName || genRoomId();
     const strong = roomPasswordOk(password, roomId);
     if (!strong && !(weakOk && password.trim())) return;
@@ -124,6 +124,8 @@
     saveNickname(roomId, nick || null);
     handOffPassword('whiteboard', roomId, password.trim());
     sessionStorage.setItem('whiteboard-share', roomId);
+    if (inviteCopied) sessionStorage.setItem('whiteboard-invite-copied', roomId);
+    else sessionStorage.removeItem('whiteboard-invite-copied');
     if (!strong) acceptWeakBoard(sessionStorage, roomId);
     window.location.href = `${window.location.origin}/whiteboard/${roomId}`;
   }

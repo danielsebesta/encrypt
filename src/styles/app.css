@@ -2220,9 +2220,29 @@ html[data-app-platform] ::selection {
 .app-radio--on::after {
     transform: scale(1);
 }
-.app-row-menu .app-menu-danger,
-.app-row-menu .app-menu-danger :is(button, span, div, svg) {
+:is(.app-row-menu, .board-menu-app) .app-menu-danger,
+:is(.app-row-menu, .board-menu-app) .app-menu-danger :is(button, span, div, svg) {
     color: var(--app-error) !important;
+}
+:root[data-app-platform] .k-popover.board-menu-app .board-menu-app__next {
+    position: relative;
+    margin-top: 9px;
+}
+:root[data-app-platform] .k-popover.board-menu-app .board-menu-app__next::before {
+    content: "";
+    position: absolute;
+    inset: -5px 0.75rem auto;
+    height: 1px;
+    background: var(--app-separator);
+}
+.board-files--app .icon-tile {
+    border: 0;
+    border-radius: 50%;
+    background: var(--app-fill);
+}
+.board-files--app .icon-tile--accent {
+    background: var(--app-tint-container);
+    color: var(--app-on-tint-container);
 }
 .k-list-item.app-row-active > :is(a, button, label) {
     background-color: var(--app-fill);

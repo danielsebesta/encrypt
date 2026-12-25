@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { roomPasswordOk } from '../src/lib/chatRoomSettings';
 import { inviteText } from '../src/lib/inviteText';
 import { takeRoomKeyFromHash, withRoomKey } from '../src/lib/roomLinkKey';
-import { takeBoardPassword } from '../src/lib/whiteboardSync';
+import { takeBoardPassword, takeInviteCopied } from '../src/lib/whiteboardSync';
 
 const STRONG = 'Kx7!vQ2#mP9$wL4&tR8z';
 
@@ -45,12 +45,12 @@ test('emptying the export password always forgets that it was submitted', () => 
 });
 
 test('an encrypted board is exported only under a strong password or after opting out, and imports take any password', async () => {
-  const run = async (mode: 'export' | 'import', password: string, confirm: string, backupWeakOk = false) => {
+  const run = async (mode: 'export' | 'import', password: string, backupWeakOk = false) => {
     const used: string[] = [];
     const scope = {
-      backupBusy: false, backupError: '', backupAttempted: false, backupWrongPassword: false, backupMode: mode, backupPassword: password, backupPasswordConfirm: confirm,
+      backupBusy: false, backupError: '', backupAttempted: false, backupWrongPassword: false, backupMode: mode, backupPassword: password, backupStep: 'password', backupFile: null,
       backupTooWeak: mode === 'export' && !backupWeakOk && !roomPasswordOk(password, ''), backupFieldsEl: null, pendingEncryptedImport: 'file', roomId: 'r',
-      ydoc: {}, liveBoard: () => new Uint8Array(1), flushToDoc() {}, saveFile() {}, closeBackupDialog() {}, showNotice() {}, focusFirstInvalid() {},
+      ydoc: {}, liveBoard: () => new Uint8Array(1), flushToDoc() {}, saveFile() {}, closeBackupDialog() {}, prefersReducedMotion: () => true, focusFirstInvalid() {},
       encodeEncryptedBoardBackup: async (_: unknown, value: string) => { used.push(value); return '{}'; },
       decodeEncryptedBoardBackup: async (_: unknown, value: string) => { used.push(value); return new Uint8Array(1); },
       applyBoardUpdate: async () => {}, t: (_: unknown, key: string) => key, dict: {},
@@ -58,11 +58,11 @@ test('an encrypted board is exported only under a strong password or after optin
     await functions('tools/Whiteboard.svelte', ['confirmBackupPassword'], scope).confirmBackupPassword();
     return used;
   };
-  assert.deepEqual(await run('export', 'a', 'a'), []);
-  assert.deepEqual(await run('export', 'a', 'a', true), ['a']);
-  assert.deepEqual(await run('export', 'a', 'b', true), [], 'opting out of the rules still needs matching entries');
-  assert.deepEqual(await run('export', STRONG, STRONG), [STRONG]);
-  assert.deepEqual(await run('import', 'a', ''), ['a']);
+  assert.deepEqual(await run('export', 'a'), []);
+  assert.deepEqual(await run('export', 'a', true), ['a']);
+  assert.deepEqual(await run('export', '  ', true), [], 'opting out of the rules still needs a password');
+  assert.deepEqual(await run('export', STRONG), [STRONG]);
+  assert.deepEqual(await run('import', 'a'), ['a']);
 });
 
 function withAddress<T>(address: string, run: (address: URL) => T): T {
@@ -142,13 +142,13 @@ test('a board key pasted into an open tab leaves the address bar and is asked ab
 });
 
 test('a password in the link wins over one handed to a board that never opened, and leaves the address bar', async () => {
-  const stored = new Map([['whiteboard-share', 'team'], ['wb-pw:team', 'handed']]);
+  const stored = new Map([['whiteboard-share', 'team'], ['whiteboard-invite-copied', 'team'], ['wb-pw:team', 'handed']]);
   const entered: string[] = [];
   await withAddress(withRoomKey('https://x.test/whiteboard/team', 'from link'), async (address) => {
     const scope = {
-      window: {}, roomId: 'team', initialPassword: '', appMode: false, isAppLocked: () => false, takeRoomKeyFromHash, takeBoardPassword,
+      window: {}, roomId: 'team', initialPassword: '', appMode: false, isAppLocked: () => false, takeRoomKeyFromHash, takeBoardPassword, takeInviteCopied,
       sessionStorage: { getItem: (key: string) => stored.get(key) ?? null, removeItem: (key: string) => { stored.delete(key); } },
-      sharePassword: '', readyOpen: false, passwordInput: '', needsPassword: false, enterWithPassword: async (password: string) => { entered.push(password); },
+      sharePassword: '', readyOpen: false, readyCopied: false, passwordInput: '', needsPassword: false, enterWithPassword: async (password: string) => { entered.push(password); },
       notePasswordFromLink: async () => {}, entryRun: 0, destroyed: false,
     };
     await functions('tools/Whiteboard.svelte', ['initRoom'], scope).initRoom();
@@ -156,4 +156,18 @@ test('a password in the link wins over one handed to a board that never opened, 
   });
   assert.deepEqual(entered, ['from link']);
   assert.equal(stored.has('whiteboard-share'), false);
+  assert.equal(stored.has('whiteboard-invite-copied'), false);
+});
+
+test('a board knows once that its invite was copied on the start screen, and only for its own name', () => {
+  const session = (entries: [string, string][]) => {
+    const data = new Map(entries);
+    return { data, getItem: (key: string) => data.get(key) ?? null, removeItem: (key: string) => { data.delete(key); } };
+  };
+  const own = session([['whiteboard-invite-copied', 'team']]);
+  assert.equal(takeInviteCopied(own, 'team'), true);
+  assert.equal(takeInviteCopied(own, 'team'), false);
+  const other = session([['whiteboard-invite-copied', 'other']]);
+  assert.equal(takeInviteCopied(other, 'team'), false);
+  assert.equal(other.data.size, 0, 'nothing is left for a later visit');
 });

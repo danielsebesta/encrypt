@@ -10,6 +10,7 @@ import {
   SEALED_BOARD_BACKUP_VERSION,
   encodeEncryptedBoardBackup,
   decodeEncryptedBoardBackup,
+  isSealedBoardBackup,
 } from '../src/lib/whiteboardBackupCrypto';
 import { boardLocalKey, sealLocalBoard, openLocalBoard } from '../src/lib/whiteboardCrypto';
 import { hkdfKey } from '../src/lib/kdf';
@@ -261,6 +262,13 @@ test('an encrypted board backup round-trips and rejects a wrong password', async
   assert.equal((other.getMap('records').get('shape:a') as any).props.text, 'secret');
   await assert.rejects(decodeEncryptedBoardBackup(text, 'wrong-pass'), /Wrong password/);
   await assert.rejects(decodeEncryptedBoardBackup(JSON.stringify({ format: 'encrypt-click-board', v: 1, update: 'AAAA' }), 'board-pass'), /invalid/);
+});
+
+test('a saved board tells by itself whether it needs a password', async () => {
+  const update = Y.encodeStateAsUpdate(new Y.Doc());
+  const plain = encodeBoardBackup(update);
+  const sealed = await encodeEncryptedBoardBackup(update, 'board-pass', { params: FAST });
+  assert.deepEqual([plain, sealed, '', 'nope', 'null', '[]', '{}'].map(isSealedBoardBackup), [false, true, false, false, false, false, false]);
 });
 
 test('an encrypted backup of the largest board that can be exported opens again', async () => {

@@ -820,6 +820,12 @@
         background-image: linear-gradient(color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-state-hover), transparent), color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-state-hover), transparent));
     }
 }
+:root[data-app-platform="material"] .board-people :is(.board-people__me, .chat-members__list),
+:root[data-app-platform="material"] .board-files--app :is(.board-files__list, .board-files__file) {
+    border-color: transparent;
+    border-radius: var(--md-shape-lg);
+    background: var(--app-surface-3);
+}
 :root[data-app-platform="material"] div:has(+ .k-popover.app-row-menu) {
     background: transparent;
 }

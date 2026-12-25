@@ -69,19 +69,19 @@
     <div class="menu__sep" role="separator"></div>
     <button type="button" class="menu__item" role="menuitemcheckbox" data-item="lock" aria-checked={locked} disabled={!ready} onclick={onlock}>
       <LockIcon {locked} />
-      <span class="room-menu__text">{t(dict, 'common.roomLock.lock')}<span class="room-menu__sub">{t(dict, 'common.roomLock.lockShort')}</span></span>
-      <span class="room-menu__switch rounded-full" aria-hidden="true"></span>
+      <span class="menu__text">{t(dict, 'common.roomLock.lock')}<span class="menu__sub">{t(dict, 'common.roomLock.lockShort')}</span></span>
+      <span class="menu__switch" aria-hidden="true"></span>
     </button>
-    <button type="button" class="menu__item" role="menuitemcheckbox" data-item="blur" aria-checked={blur} onclick={onblur}><Icon name="eye" /><span class="room-menu__text">{t(dict, 'chat.blurWhenAway')}</span><span class="room-menu__switch rounded-full" aria-hidden="true"></span></button>
+    <button type="button" class="menu__item" role="menuitemcheckbox" data-item="blur" aria-checked={blur} onclick={onblur}><Icon name="eye" /><span class="menu__text">{t(dict, 'chat.blurWhenAway')}</span><span class="menu__switch" aria-hidden="true"></span></button>
     {#if notify !== undefined}
-      <button type="button" class="menu__item" role="menuitemcheckbox" data-item="notify" aria-checked={notify} onclick={onnotify}><Icon name="bell" /><span class="room-menu__text">{t(dict, 'chat.notifications')}</span><span class="room-menu__switch rounded-full" aria-hidden="true"></span></button>
+      <button type="button" class="menu__item" role="menuitemcheckbox" data-item="notify" aria-checked={notify} onclick={onnotify}><Icon name="bell" /><span class="menu__text">{t(dict, 'chat.notifications')}</span><span class="menu__switch" aria-hidden="true"></span></button>
     {/if}
     <div class="menu__sep" role="separator"></div>
     {@render save()}
     {#if exportable !== undefined}
       <button type="button" class="menu__item" role="menuitem" data-item="export" disabled={!exportable} title={exportable ? undefined : t(dict, 'chat.exportEmpty')} onclick={onexport}>
         <MorphIcon done={exported} name="download" />
-        <span class="room-menu__text">{t(dict, exported ? 'chat.exportDownloaded' : 'chat.exportHistory')}{#if !exportable}<span class="room-menu__sub">{t(dict, 'chat.exportEmpty')}</span>{/if}</span>
+        <span class="menu__text">{t(dict, exported ? 'chat.exportDownloaded' : 'chat.exportHistory')}{#if !exportable}<span class="menu__sub">{t(dict, 'chat.exportEmpty')}</span>{/if}</span>
       </button>
     {/if}
   </div>
@@ -95,41 +95,6 @@
     max-height: min(calc(100dvh - 9rem), 30rem);
     overflow-y: auto;
     overscroll-behavior: contain;
-  }
-  .room-menu__text {
-    flex: 1;
-    min-width: 0;
-    display: grid;
-  }
-  .room-menu__sub {
-    font-size: 0.75rem;
-    font-weight: 400;
-    line-height: 1rem;
-    color: var(--muted);
-  }
-  .room-menu__switch {
-    flex: none;
-    position: relative;
-    width: 2.25rem;
-    height: 1.25rem;
-    margin-inline-start: 0.5rem;
-    background: var(--control-line);
-    transition: background-color var(--duration-fast) var(--ease-out);
-  }
-  .room-menu__switch::before {
-    content: "";
-    position: absolute;
-    inset: 3px auto 3px 3px;
-    width: 14px;
-    border-radius: 50%;
-    background: var(--bg);
-    transition: translate var(--duration-base) var(--ease-spring);
-  }
-  [aria-checked="true"] > .room-menu__switch { background: var(--accent); }
-  [aria-checked="true"] > .room-menu__switch::before { translate: 1rem 0; }
-  @media (forced-colors: active) {
-    .room-menu__switch { border: 1px solid ButtonText; }
-    .room-menu__switch::before { inset-block: 2px; background: ButtonText; }
   }
   @container chat-body (min-width: 640px) {
     .room-menu__invite { display: none; }

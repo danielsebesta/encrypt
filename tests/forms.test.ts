@@ -33,10 +33,8 @@ test('every form that creates a password shows the live PasswordChecklist', () =
   const app = read('src/components/app/MobileApp.svelte');
   assert.match(app, /<PasswordChecklist id="app-new-pw-rules"[^>]*invalid=\{newPwInvalid\}/, '/app new room shows the checklist');
   assert.match(app, /aria-describedby=\{newPwInvalid \? 'app-new-pw-error app-new-pw-rules' : 'app-new-pw-rules'\}/);
-  const board = read('src/components/tools/board/BoardMenu.svelte');
-  assert.match(board, /<PasswordChecklist id="wb-backup-rules"/, 'encrypted board export shows whether both passwords match');
-  assert.match(board, /<PasswordChecklist id="wb-backup-pw-rules"[^>]*rules=\{backupPasswordRules\}[^>]*invalid=\{!!backupPasswordError\}/, 'encrypted board export shows the password rules');
-  assert.match(read('src/components/tools/Whiteboard.svelte'), /\{backupPasswordRules\}\s*\{backupPasswordError\}\s*\{backupRules\}\s*\{backupConfirmError\}/);
+  assert.match(read('src/components/tools/board/BoardFiles.svelte'), /<PasswordChecklist id="wb-backup-pw-rules"[^>]*\{rules\}[^>]*invalid=\{!!passwordError\}[^>]*reason=\{passwordError\}/, 'a board saved with a password shows the password rules');
+  assert.match(read('src/components/tools/Whiteboard.svelte'), /<BoardFiles\b[^]*?rules=\{backupPasswordRules\}\s*passwordError=\{backupPasswordError\}/);
   assert.match(app, /<PasswordChecklist id="app-vault-export-rules"[^>]*invalid=\{!!vaultExportPwError\}/, 'saved rooms export shows the password rules');
   assert.match(app, /<PassphraseField [^>]*id="app-vault-export-pw"[^>]*describedby="app-vault-export-rules" invalid=\{!!vaultExportPwError\}/);
   assert.match(app, /<PasswordChecklist id="app-vault-export-rules"[^>]*reason=\{vaultExportPwError\}/, 'the reason stands in the strength line');
@@ -70,7 +68,7 @@ test('every form that creates a password offers the same way past the rules, onc
   assert.match(list, /ignoreRules\(on\)/, 'the choice is remembered');
   for (const path of ['tools/ChatCreate', 'tools/WhiteboardCreate', 'app/MobileApp']) assert.match(read(`src/components/${path}.svelte`), /<PasswordChecklist[^>]* room \/>/, `${path} says that name and password are the key`);
   for (const file of components) {
-    for (const tag of (file.text.match(/<PasswordChecklist\b[^>]*\/>/g) ?? []).filter((found) => !found.includes('id="wb-backup-rules"'))) assert.match(tag, /filled=\{!!.*(?:password=\{\w+\}|\{password\}).*bind:weakOk/, file.path);
+    for (const tag of (file.text.match(/<PasswordChecklist\b[^>]*\/>/g) ?? [])) assert.match(tag, /filled=\{!!.*(?:password=\{\w+\}|\{password\}).*bind:weakOk/, file.path);
     assert.doesNotMatch(file.text, /weakOk = \$?(?:state\()?true|WeakOk = \$?(?:state\()?true/, `${file.path}: the rules apply until the user opts out`);
   }
 });
@@ -112,7 +110,7 @@ test('validation forms re-check live after the first submit instead of on the fi
     ['src/components/tools/ChatCreate.svelte', /\$: passwordError = passwordAttempted &&/],
     ['src/components/tools/WhiteboardCreate.svelte', /\$: passwordError = attempted &&/],
     ['src/components/tools/TimeCapsule.svelte', /\$: dateError = attempted \?/],
-    ['src/components/tools/Whiteboard.svelte', /\$: backupConfirmError = backupAttempted &&/],
+    ['src/components/tools/Whiteboard.svelte', /\$: backupPasswordError = !backupAttempted \?/],
     ['src/components/app/MobileApp.svelte', /const newPwInvalid = \$derived\(newRoomAttempted &&/],
     ['src/components/app/MobileApp.svelte', /const vaultExportPwError = \$derived\(!vaultExportAttempted \?/],
     ['src/components/app/MobileApp.svelte', /const joinIdError = \$derived\(joinAttempted &&/],
@@ -127,7 +125,7 @@ test('validation forms re-check live after the first submit instead of on the fi
 test('every locale has the checklist strings', () => {
   for (const locale of ['en', 'cs', 'de', 'es', 'fr', 'sk', 'pl']) {
     const dict = JSON.parse(read(`src/locales/${locale}.json`)) as Record<string, string>;
-    for (const key of ['common.rule.recommended', 'common.passwordRuleMatch', 'app.join.idRequired', 'common.passwordRules']) {
+    for (const key of ['common.rule.recommended', 'app.join.idRequired', 'common.passwordRules']) {
       assert.ok(dict[key], `${locale} is missing ${key}`);
     }
   }

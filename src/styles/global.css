@@ -4142,6 +4142,50 @@ html.dark {
         flex: none;
     }
 
+    /* A row with a second line, and the switch of a row that is on or off. */
+    .menu__text {
+        @apply grid min-w-0 flex-1;
+    }
+
+    .menu__sub {
+        @apply text-xs font-normal text-muted;
+    }
+
+    .menu__switch {
+        @apply relative ms-2 h-5 w-9 flex-none rounded-full;
+        background: var(--control-line);
+        transition: background-color var(--duration-fast) var(--ease-out);
+    }
+
+    .menu__switch::before {
+        content: "";
+        position: absolute;
+        inset: 3px auto 3px 3px;
+        width: 14px;
+        border-radius: 50%;
+        background: var(--bg);
+        transition: translate var(--duration-base) var(--ease-spring);
+    }
+
+    [aria-checked="true"] > .menu__switch {
+        background: var(--accent);
+    }
+
+    [aria-checked="true"] > .menu__switch::before {
+        translate: 1rem 0;
+    }
+
+    @media (forced-colors: active) {
+        .menu__switch {
+            border: 1px solid ButtonText;
+        }
+
+        .menu__switch::before {
+            inset-block: 2px;
+            background: ButtonText;
+        }
+    }
+
     .menu__sep {
         @apply my-1 h-px border-0 bg-line;
     }

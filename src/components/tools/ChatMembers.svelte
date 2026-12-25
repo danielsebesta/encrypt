@@ -17,6 +17,7 @@
 
   let {
     dict,
+    kind = 'chat',
     appMode = false,
     members,
     online,
@@ -30,6 +31,7 @@
     oninvite,
   }: {
     dict: Record<string, string>;
+    kind?: 'chat' | 'board';
     appMode?: boolean;
     members: Member[];
     online: Set<string>;
@@ -51,6 +53,8 @@
 
   $effect.pre(() => { if (focus) openPk = focus; });
 
+  /** The few texts that name the place come from the texts of that place. */
+  const place = $derived(kind === 'chat' ? 'chat' : 'whiteboard');
   const others = $derived(members.filter((member) => member.pk !== self));
   const here = $derived(others.filter((member) => online.has(member.pk)));
   const earlier = $derived(others.filter((member) => !online.has(member.pk)));
@@ -117,10 +121,10 @@
     {#if open}
       <div class="chat-member__panel" id="{domId(member.pk)}-panel">
         {#if state === 'danger'}
-          <p class="status status--error" role="alert">{t(dict, 'chat.verifyMismatchWarn')}</p>
+          <p class="status status--error" role="alert">{t(dict, `${place}.verifyMismatchWarn`)}</p>
           <div class="form-actions">
             <button type="button" class={secondary} onclick={() => mark(member.pk, false)}>{t(dict, 'chat.compareAgain')}</button>
-            {#if !appMode}<a class="btn" href="/chat">{t(dict, 'chat.startNewRoom')}</a>{/if}
+            {#if !appMode}<a class="btn" href="/{place}">{t(dict, `${place}.startNewRoom`)}</a>{/if}
           </div>
         {:else if state === 'verified'}
           <p class="chat-member__hint">{t(dict, 'chat.verifiedNote')}</p>
@@ -156,7 +160,7 @@
 {/if}
 {#if earlier.length > 0}
   <section>
-    <h3 class="chat-members__heading">{t(dict, 'chat.membersEarlier')}</h3>
+    <h3 class="chat-members__heading">{t(dict, `${place}.membersEarlier`)}</h3>
     <ul class="chat-members__list">{#each earlier as member (member.pk)}{@render row(member)}{/each}</ul>
   </section>
 {/if}

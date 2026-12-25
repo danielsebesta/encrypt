@@ -75,6 +75,7 @@ test('wipeRoomStorage removes room traces and keeps app preferences', () => {
     ...Object.fromEntries(WIPE_SS_KEYS.map((k) => [k, 'secret'])),
     'encrypt-app-redirect': 'install',
   });
+  assert.ok(WIPE_SS_KEYS.includes('whiteboard-invite-copied'), 'the name of a board is a trace too');
   wipeRoomStorage(local, session);
   assert.deepEqual(keys(local), ['chat-blur-when-away', 'encrypt-app-platform', 'encrypt-app-seed', PANIC_FLAG].sort());
   assert.deepEqual(keys(session), ['encrypt-app-redirect']);
