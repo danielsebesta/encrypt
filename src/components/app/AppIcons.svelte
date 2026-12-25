@@ -41,7 +41,11 @@
     | 'pin-off'
     | 'accessible'
     | 'contrast'
-    | 'lightbulb';
+    | 'lightbulb'
+    | 'download'
+    | 'lock-open'
+    | 'file-lock'
+    | 'leave';
 </script>
 
 <script lang="ts">
@@ -61,7 +65,7 @@
     haptic: 'vibrate',
     globe: 'globe',
     key: 'key',
-    share: 'share',
+    share: 'share-2',
     call: 'phone',
     more: 'ellipsis-vertical',
     dices: 'dices',
@@ -86,11 +90,15 @@
     database: 'database-x',
     close: 'x',
     'more-h': 'ellipsis',
-    'share-android': 'share-2',
+    'share-android': 'share',
     'pin-off': 'pin-off',
     accessible: 'accessibility',
     contrast: 'contrast',
     lightbulb: 'lightbulb',
+    download: 'download',
+    'lock-open': 'lock-open',
+    'file-lock': 'file-lock',
+    leave: 'arrow-up-right',
   };
 
   let {
