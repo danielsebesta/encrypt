@@ -1405,7 +1405,8 @@
   }
 
   function syncCallPeers() {
-    callPeers = Array.from(callPeerMap.values());
+    // The call view redraws a tile only for a new object, and the peers in the map change in place.
+    callPeers = Array.from(callPeerMap.values(), (peer) => ({ ...peer }));
   }
 
   function getAudioContextConstructor(): typeof AudioContext | null {
@@ -6327,18 +6328,18 @@
       const renamed = member.key !== who.key || member.name !== who.name || member.color !== who.color;
       if (member.trusted !== trusted || renamed) {
         Object.assign(member, { trusted, ...(member.key !== who.key ? { renamedAt: Date.now() } : {}), key: who.key, name: who.name, initials: who.initials, color: who.color, alias: who.alias });
-        memberList = [...members.values()];
+        memberList = Array.from(members.values(), (member) => ({ ...member }));
         // The banner shows this object, and only an assignment makes it show the new name.
         if (safetyPrompt?.pk === pk) safetyPrompt = member;
       }
     } else {
       const fresh: Member = { pk, key: who.key, name: who.name, initials: who.initials, color: who.color, alias: who.alias, trusted, safety: '', code: '' };
       members.set(pk, fresh);
-      memberList = [...members.values()];
+      memberList = Array.from(members.values(), (member) => ({ ...member }));
       void Promise.all([mySignerId ? safetyNumber(mySignerId, pk) : Promise.resolve(''), keyCode(pk)]).then(([safety, code]) => {
         fresh.safety = safety;
         fresh.code = code;
-        memberList = [...members.values()];
+        memberList = Array.from(members.values(), (member) => ({ ...member }));
         maybeOfferSafetyCompare(fresh);
       });
     }
@@ -6537,7 +6538,7 @@
     bindLabel(trustTable, member.key, pk);
     storeTrust(trustTable);
     member.trusted = true;
-    memberList = [...members.values()];
+    memberList = Array.from(members.values(), (member) => ({ ...member }));
     messages = messages.map((msg) => msg.pk === pk ? { ...msg, keyWarning: false } : msg);
     if (safetyPrompt?.pk === pk) dismissSafetyPrompt();
   }

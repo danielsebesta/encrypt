@@ -2076,6 +2076,35 @@ test('a media key still in use is not dropped for the one that will follow it', 
   }
 });
 
+test('every change of a call participant reaches the call view as a new object', () => {
+  const pc = {};
+  const peer: any = { id: 'p1', pc, stream: null, state: 'connecting', muted: true, cameraOff: true, screenSharing: false, volume: 1, audioMuted: false, audioLevel: 0, speaking: false };
+  const scope: Record<string, any> = { callPeerMap: new Map([['p1', peer]]), callPeers: [], peerAudioMonitors: new Map(), stopAudioLevelMonitor: noop };
+  Object.assign(scope, load(['syncCallPeers', 'setPeerVolume', 'setPeerAudioMuted', 'stopPeerAudioMonitor'], scope));
+  scope.syncCallPeers();
+  const stream = {};
+  const changes: [() => void, Record<string, unknown>][] = [
+    [() => { peer.stream = stream; scope.syncCallPeers(); }, { stream }],
+    [() => { peer.state = 'connected'; scope.syncCallPeers(); }, { state: 'connected' }],
+    [() => { peer.muted = false; peer.cameraOff = false; scope.syncCallPeers(); }, { muted: false, cameraOff: false }],
+    [() => { peer.speaking = true; peer.audioLevel = 0.5; scope.syncCallPeers(); }, { speaking: true, audioLevel: 0.5 }],
+    [() => scope.stopPeerAudioMonitor('p1'), { speaking: false, audioLevel: 0 }],
+    [() => scope.setPeerVolume('p1', 0.4), { volume: 0.4 }],
+    [() => scope.setPeerAudioMuted('p1', true), { audioMuted: true }],
+  ];
+  for (const [change, expected] of changes) {
+    const [shown] = scope.callPeers;
+    const before = { ...shown };
+    change();
+    const [next] = scope.callPeers;
+    assert.notEqual(next, shown, `${Object.keys(expected)} redraws the tile`);
+    assert.deepEqual(shown, before);
+    for (const [key, value] of Object.entries(expected)) assert.equal(next[key], value);
+  }
+  assert.equal(scope.callPeerMap.get('p1'), peer);
+  assert.equal(peer.pc, pc);
+});
+
 test('nothing of a call is sent after the leave that ends it', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
