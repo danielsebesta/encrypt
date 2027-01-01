@@ -301,6 +301,7 @@ html.dark {
     @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after {
             animation-duration: 0.01ms !important;
+            animation-delay: 0ms !important;
             animation-iteration-count: 1 !important;
             transition-duration: 0.01ms !important;
             scroll-behavior: auto !important;
@@ -2087,7 +2088,7 @@ html.dark {
 
     /* What will happen to the share, in the same words and with the same underline as the start of a room. Pressing it changes it. */
     .share-says {
-        @apply min-h-11 w-full items-end gap-1 whitespace-normal text-sm font-normal;
+        @apply -mt-2 min-h-11 w-full items-center gap-1 whitespace-normal text-sm font-normal;
     }
 
     .share-promise {
@@ -5020,6 +5021,36 @@ html.dark {
 
     .home-hero__form .sentence {
         min-height: var(--above-button);
+    }
+
+    /* The tabs stay where they are when the card turns into an envelope as wide as the card was. */
+    .home-hero__form.panel:has(.letter) {
+        @apply border border-transparent p-4 md:p-6;
+    }
+
+    .home-hero__form .share-result {
+        --out: calc(-1rem - 1px);
+        margin-inline: var(--out);
+    }
+
+    @media (min-width: 768px) {
+        .home-hero__form .share-result {
+            --out: calc(-1.5rem - 1px);
+        }
+    }
+
+    .home-hero__form .tab {
+        @apply flex-auto;
+    }
+
+    @media (max-width: 24rem) {
+        .home-hero__form .tab {
+            @apply px-1.5;
+        }
+
+        .home-hero__form .tab svg {
+            display: none;
+        }
     }
 
     /* The other tabs have a line of words above, this one has more paper. */
