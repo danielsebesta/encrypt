@@ -732,21 +732,36 @@ test('forgetting an emptied board or wiping the device deletes its copy for good
   installMemoryIdb();
   const key = await boardLocalKey(await hkdfKey(crypto.getRandomValues(new Uint8Array(32))));
   const channel = 'f'.repeat(64);
-  const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
   for (const forget of [() => clearLocalBoard(channel), async () => { await forgetLocalBoards(); allowLocalBoards(); }]) {
     const alice = client(new Set(), 'a');
     Object.assign(alice.scope, { keepsRecords: true, heldPass: undefined, roomPass: () => undefined, onForgotten: undefined });
     const page = run(['stopKeepingRecords', 'flushLocalBoardOnLeave'], alice.scope);
-    alice.scope.snapshot = new BoardSnapshot(key, channel);
+    const snapshot = new BoardSnapshot(key, channel);
+    let pending: Promise<void>[] = [];
+    const track = <A extends unknown[]>(fn: (...args: A) => Promise<void>) => (...args: A) => {
+      const task = fn(...args);
+      pending.push(task);
+      return task;
+    };
+    const settleSnapshot = async () => {
+      while (pending.length) {
+        const batch = pending;
+        pending = [];
+        await Promise.all(batch);
+      }
+    };
+    snapshot.save = track(snapshot.save.bind(snapshot));
+    snapshot.clear = track(snapshot.clear.bind(snapshot));
+    alice.scope.snapshot = snapshot;
     alice.draw('secret');
     alice.clear();
-    await pause();
+    await settleSnapshot();
     assert.ok(await loadLocalBoard(channel));
     void alice.scope.persistLocalBoard();
     page.stopKeepingRecords();
     await forget();
     page.flushLocalBoardOnLeave();
-    await pause();
+    await settleSnapshot();
     assert.equal(await loadLocalBoard(channel), null);
   }
 });
