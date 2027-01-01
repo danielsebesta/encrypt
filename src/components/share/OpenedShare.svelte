@@ -3,12 +3,11 @@
   import CopyButton from '../CopyButton.svelte';
   import Icon from '../Icon.svelte';
   import Modal from '../Modal.svelte';
+  import Disclosure from '../ui/Disclosure.svelte';
   import Fingerprint from '../ui/Fingerprint.svelte';
-  import LockIcon from '../ui/LockIcon.svelte';
   import MorphIcon from '../ui/MorphIcon.svelte';
   import Settle from '../ui/Settle.svelte';
   import { peek } from '../ui/peek';
-  import Receipt from './Receipt.svelte';
   import ShareLinkFacts from './ShareLinkFacts.svelte';
   import { parseMarkdown, revealSpoilers } from '../../lib/chatMarkdown';
   import { copyText } from '../../lib/clipboard';
@@ -28,8 +27,10 @@
     sender: { card: Card; print: string; contact: Contact | null; own: boolean } | null | undefined;
     /** The message, or with a file the text of its preview. */
     text: string;
-    /** The ciphertext that was on the sealed card, for the first line to turn out of. */
+    /** The ciphertext of the link, for the first line to turn out of. */
     sealed?: string;
+    /** That this was the only time it opens. Stands where the way to save it is. */
+    notice?: string;
     file: { name: string; url: string; size: number } | null;
     /** What the link said about itself; `null` for a file or picture opened without a link. */
     facts: { expires?: number; burn: boolean; unlock?: number } | null;
@@ -49,10 +50,14 @@
     onanother: () => void;
   }
 
-  let { dict, sender, text, sealed = '', file, facts, preview, env = $bindable(), ondownload, onanother }: Props = $props();
+  let { dict, sender, text, sealed = '', notice = '', file, facts, preview, env = $bindable(), ondownload, onanother }: Props = $props();
 
   const SAVED_MS = 1500;
   const NAME_TAIL = 9;
+  const SHORT_CHARS = 280;
+  const LONG_CHARS = 600;
+  const LONG_LINES = 12;
+  const DOUBLE_PRESS_MS = 500;
   const ICONS: Partial<Record<Props['preview']['type'], IconName>> = { image: 'image', video: 'video', audio: 'audio-lines', zip: 'folder', env: 'file-lock', text: 'file-text', code: 'code' };
 
   const locale = pageLocale();
@@ -61,6 +66,10 @@
   const subject = $derived(file ? `${file.name}/${file.url}` : message);
   const firstEnd = $derived(message.includes('\n') ? message.indexOf('\n') : message.length);
   const first = $derived(message.slice(0, firstEnd));
+  const short = $derived(message.length <= SHORT_CHARS);
+  // What does not fit the screen has the way to save it above, where it can be seen.
+  const long = $derived(!!file || message.length > LONG_CHARS || message.split('\n').length > LONG_LINES);
+  const time = $derived(new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(at));
   const markdown = $derived(!!file && preview.type === 'text' && /\.(?:md|markdown)$/i.test(file.name));
   const kind = $derived(file && /\.\w+$/.test(file.name) ? file.name.slice(file.name.lastIndexOf('.') + 1).toLowerCase() : 'txt');
   const secrets = $derived(env.filter((entry) => !entry.isComment));
@@ -69,7 +78,6 @@
 
   let head = $state<HTMLElement>();
   let at = $state(0);
-  let unlocked = $state(false);
   let started = $state(false);
   let peeked = $state(-1);
   let copiedRow = $state(-1);
@@ -83,13 +91,10 @@
   $effect(() => {
     if (!subject) return;
     at = Date.now();
-    unlocked = started = pictureOpen = false;
+    started = pictureOpen = false;
     peeked = -1;
     picture = '';
-    void tick().then(() => {
-      unlocked = true;
-      head?.focus({ preventScroll: true });
-    });
+    void tick().then(() => head?.focus({ preventScroll: true }));
   });
 
   $effect(() => {
@@ -98,6 +103,9 @@
   });
 
   onDestroy(() => { clearTimeout(savedTimer); clearTimeout(copyTimer); });
+
+  /** The second half of a double click on Open lands here, and a message that opens once would be gone. */
+  const meant = () => Date.now() - at > DOUBLE_PRESS_MS;
 
   function download() {
     ondownload();
@@ -127,23 +135,16 @@
   }
 </script>
 
-{#snippet lockLead()}
-  <span class="icon-tile icon-tile--accent"><LockIcon locked={!unlocked} size={20} /></span>
-{/snippet}
-
-{#snippet fileLead()}
-  <span class="icon-tile icon-tile--accent"><Icon name={ICONS[preview.type] ?? 'file'} size={20} /></span>
-{/snippet}
-
-{#snippet copyAction()}
-  <CopyButton {text} variant="primary" label={t(dict, 'common.copy')} copiedLabel={t(dict, 'common.copied')} />
-{/snippet}
-
-{#snippet downloadAction()}
-  <button type="button" class="btn" onclick={download}>
-    <MorphIcon done={started} name="download" />
-    {#key started}<span class:swap-in={started}>{t(dict, started ? 'tools.decryptForm.downloadStarted' : 'tools.decryptForm.download')}</span>{/key}
-  </button>
+{#snippet actions()}
+  {#if notice}<p class="status status--warn"><Icon name="flame" /><span>{notice}</span></p>{/if}
+  {#if !file}
+    <CopyButton {text} variant="primary" block label={t(dict, 'common.copy')} copiedLabel={t(dict, 'common.copied')} />
+  {:else if file.url}
+    <button type="button" class="btn btn-block" onclick={download}>
+      <MorphIcon done={started} name="download" />
+      {#key started}<span class:swap-in={started}>{t(dict, started ? 'tools.decryptForm.downloadStarted' : 'tools.decryptForm.download')}</span>{/key}
+    </button>
+  {/if}
 {/snippet}
 
 {#snippet words(value: string)}{#each splitLinks(value) as part}{#if part.href}<a class="link" href={part.href} target="_blank" rel="noopener noreferrer">{part.text}</a>{:else}{part.text}{/if}{/each}{/snippet}
@@ -182,19 +183,21 @@
     {/if}
 
     <div class="opened__head" tabindex="-1" bind:this={head}>
-      <Receipt
-        {dict}
-        name={file?.name}
-        size={file ? file.size : new TextEncoder().encode(message).byteLength}
-        {at}
-        state="opened"
-        lead={file ? fileLead : lockLead}
-        action={file ? (file.url ? downloadAction : undefined) : copyAction}
-      />
+      {#if file}
+        <span class="icon-tile icon-tile--accent"><Icon name={ICONS[preview.type] ?? 'file'} size={20} /></span>
+        <div class="opened__what">
+          <h1 class="opened__name">{file.name}</h1>
+          <p class="opened__size">{formatBytes(file.size, locale)}</p>
+        </div>
+      {:else}
+        <h1 class="opened__title">{t(dict, 'tools.decryptForm.opened.title')}</h1>
+      {/if}
     </div>
 
+    {#if long}{@render actions()}{/if}
+
     {#if text && !file}
-      <div class="output output--prose opened__message" class:opened__message--value={isSecretValue(message)}>
+      <div class="output output--prose opened__message" class:opened__message--short={short} class:opened__message--value={isSecretValue(message)}>
         {#key message}{#if first.trim()}<Settle from={sealed} to={first} run reverse children={firstLine} />{:else}{first}{/if}{@render words(message.slice(firstEnd))}{/key}
       </div>
     {:else if file}
@@ -304,16 +307,17 @@
       <p class="hint">{t(dict, 'tools.decryptForm.previewTruncated')}</p>
     {/if}
 
-    {#if sender === null || (facts?.expires && !facts.burn)}
-      <div class="share-result__facts">
-        {#if sender === null}<p class="facts"><span class="facts__item--warn"><Icon name="user-x" />{t(dict, 'tools.decryptForm.key.unsigned')}</span></p>{/if}
-        {#if facts?.expires && !facts.burn}<ShareLinkFacts {dict} {locale} expires={facts.expires} />{/if}
-      </div>
-    {/if}
-    <div class="share-result__next">
-      <button type="button" class="btn-secondary" onclick={onanother}><Icon name="lock" />{t(dict, 'tools.decryptForm.another')}</button>
-      <a class="btn-ghost" href="/share"><Icon name="corner-down-left" />{t(dict, 'tools.decryptForm.reply')}</a>
+    {#if !long}{@render actions()}{/if}
+
+    {#if sender === null}<p class="facts"><span class="facts__item--warn"><Icon name="user-x" />{t(dict, 'tools.decryptForm.key.unsigned')}</span></p>{/if}
+    <div class="opened__next">
+      <button type="button" class="btn-secondary" onclick={() => { if (meant()) onanother(); }}><Icon name="x" />{t(dict, file ? 'tools.decryptForm.closeFile' : 'tools.decryptForm.closeMessage')}</button>
+      <a class="btn-ghost" href="/share" onclick={(e) => { if (!meant()) e.preventDefault(); }}><Icon name="corner-down-left" />{t(dict, 'tools.decryptForm.reply')}</a>
     </div>
+    <Disclosure title={t(dict, 'tools.decryptForm.details')}>
+      <p class="sealed__line"><span>{t(dict, 'tools.decryptForm.opened.at').replace('{time}', time)}</span><span>{formatBytes(file ? file.size : new TextEncoder().encode(message).byteLength, locale)}</span><span>AES-256-GCM</span></p>
+      {#if facts?.expires && !facts.burn}<ShareLinkFacts {dict} {locale} expires={facts.expires} />{/if}
+    </Disclosure>
   </div>
 
   {#if file && preview.type === 'image'}

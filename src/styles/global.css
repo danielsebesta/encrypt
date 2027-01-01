@@ -2913,12 +2913,38 @@ html.dark {
         text-wrap: balance;
     }
 
+    /* The flap turns over the upper edge into the space above, so what was under it starts right at the top. */
+    .letter--open {
+        @apply overflow-visible rounded-t-none text-left;
+    }
+
     .letter--open .letter__flap {
-        transform: scaleY(0);
+        @apply pointer-events-none absolute z-1;
+        inset: -1px -1px auto;
+        transform: scaleY(-0.35);
     }
 
     .letter--open .letter__seal {
-        transform: translateX(-50%) translateY(calc(-1 * var(--flap) + 2.5rem));
+        @apply pointer-events-none z-1 opacity-0;
+        transform: translateX(-50%) translateY(calc(-1.35 * var(--flap)));
+        transition: transform var(--duration-slow) var(--ease-move), opacity var(--duration-base) var(--ease-out) var(--duration-menu);
+    }
+
+    .letter--open .letter__body {
+        @apply pt-4 sm:pt-6;
+    }
+
+    .letter--ended {
+        @apply border-line;
+    }
+
+    .letter--ended .letter__seal {
+        @apply static mx-auto mt-6 border border-line bg-surface-2 text-muted;
+        transform: none;
+    }
+
+    .letter--ended .letter__body {
+        @apply pt-4;
     }
 
     .letter--closing .letter__flap {
@@ -5728,52 +5754,65 @@ html.dark {
         @apply border-accent;
     }
 
-    /* What waits at /u: a sealed share, a lock that is still running, a link that has ended. The head has the size and the
-       place of the receipt of the opened share, so opening changes the card and never moves it. */
+    /* What waits at /u: a sealed share, a lock that is still running, a link that has ended. The envelope is .letter. */
     .sealed-view {
-        @apply scroll-mt-4;
+        @apply scroll-mt-10;
+    }
+
+    .sealed-view--arriving,
+    html[data-share-waiting] .decrypt-entry {
+        display: none;
+    }
+
+    html[data-share-waiting] .sealed-view--arriving {
+        display: block;
+    }
+
+    /* As tall as the button, the field and the lines that come once the page is ready. */
+    .sealed__hold {
+        --row: 2.5rem;
+        @apply invisible text-left;
+        padding-top: calc(3rem + var(--row) + var(--hold-facts, 0rem));
+    }
+
+    .sealed__hold > .hint {
+        display: none;
+    }
+
+    html[data-share-waiting~="password"] .sealed__hold > .hint {
+        @apply block;
+        margin-top: calc(1rem + 1.25rem + 0.375rem + var(--row) + 0.375rem);
+    }
+
+    html:is([data-share-waiting~="until"], [data-share-waiting~="once"]) .sealed__hold {
+        --hold-facts: 2.25rem;
+    }
+
+    html[data-share-waiting~="until"][data-share-waiting~="once"] .sealed__hold {
+        --hold-facts: 3.75rem;
+    }
+
+    @media (pointer: coarse) {
+        .sealed__hold {
+            --row: 2.75rem;
+        }
     }
 
     .sealed {
         @apply grid gap-4 *:min-w-0;
     }
 
-    .sealed--arriving,
-    html[data-share-waiting] .decrypt-entry {
-        display: none;
+    .sealed .field {
+        @apply text-left;
     }
 
-    html[data-share-waiting] .sealed--arriving {
-        @apply grid content-start;
-        min-height: 13rem;
+    .sealed__words {
+        @apply grid gap-1;
     }
 
-    .sealed__head {
-        @apply grid items-center gap-x-3;
-        grid-template-columns: auto minmax(0, 1fr);
-    }
-
-    .sealed__head--ended {
-        @apply items-start;
-    }
-
-    .sealed__text {
-        @apply grid min-w-0 gap-0.5;
-    }
-
-    .sealed__title {
-        @apply m-0 text-lg font-semibold text-text outline-none;
+    .sealed__file {
+        @apply font-medium text-text;
         overflow-wrap: anywhere;
-        text-wrap: balance;
-    }
-
-    .sealed__head--ended .sealed__title {
-        @apply flex min-h-10 items-center;
-    }
-
-    .sealed__sub {
-        @apply m-0 text-base text-muted;
-        text-wrap: pretty;
     }
 
     .sealed__line,
@@ -5781,7 +5820,41 @@ html.dark {
         @apply my-0 font-mono text-xs text-muted tabular-nums;
     }
 
-    /* Two whole lines of the seal itself, where the words will stand. */
+    .sealed__facts {
+        @apply justify-center text-left;
+    }
+
+    .sealed__once {
+        @apply font-medium text-text;
+    }
+
+    .sealed__go {
+        @apply grid gap-2;
+    }
+
+    /* The one thing to do here, for a thumb and for eyes without glasses. */
+    .sealed__go .btn {
+        @apply min-h-12 text-base;
+    }
+
+    .sealed__proof > summary {
+        @apply mx-auto;
+    }
+
+    /* The row has its own height for a finger, so it needs no gap around it. */
+    :is(.sealed, .opened) > .more {
+        @apply -my-2;
+    }
+
+    .sealed__how {
+        @apply gap-3 text-left text-sm text-muted;
+    }
+
+    .sealed__how > p {
+        margin-block: 0;
+    }
+
+    /* Two whole lines of the seal itself. */
     .sealed__cipher {
         @apply rounded-lg border border-line-soft bg-surface-2 px-4 py-3 font-mono text-sm leading-6 text-muted select-none;
         transition: color var(--tint-out) var(--ease-out), border-color var(--tint-out) var(--ease-out);
@@ -5798,37 +5871,17 @@ html.dark {
         }
     }
 
-    .sealed__facts {
-        @apply grid gap-1;
-    }
-
-    .sealed__facts:not(:has(*)) {
-        display: none;
-    }
-
-    .sealed__once {
-        @apply text-text;
-    }
-
-    .sealed__go {
-        @apply grid gap-2;
-    }
-
     .sealed__next {
-        @apply grid gap-2 border-t border-line-soft pt-4;
-    }
-
-    .sealed__burned {
-        @apply mb-4;
+        @apply grid gap-2;
     }
 
     @media (width >= 40rem) {
         .sealed__next {
-            @apply flex items-center;
+            @apply grid-flow-col auto-cols-fr;
         }
     }
 
-    .decrypt-entry {
+    .decrypt-entry__ways {
         @apply grid gap-5 *:min-w-0;
     }
 
@@ -5986,7 +6039,41 @@ html.dark {
     }
 
     .opened__head {
-        outline: none;
+        @apply flex items-start gap-3 outline-none;
+    }
+
+    .opened__head > .icon-tile {
+        @apply mt-1;
+    }
+
+    .opened__title {
+        @apply m-0 text-sm font-medium text-muted;
+    }
+
+    .opened__what {
+        @apply grid min-w-0;
+    }
+
+    .opened__name {
+        @apply m-0 text-lg font-semibold text-text;
+        overflow-wrap: anywhere;
+    }
+
+    .opened__size {
+        @apply m-0 text-sm text-muted tabular-nums;
+    }
+
+    .opened__next {
+        @apply grid gap-2 border-t border-line-soft pt-4 sm:flex;
+    }
+
+    /* The words lie on the envelope itself, without a box of their own. */
+    .opened__message {
+        @apply border-0 bg-transparent p-0;
+    }
+
+    .opened__message--short {
+        @apply text-xl;
     }
 
     .opened__sender {
