@@ -1661,7 +1661,7 @@ html.dark {
     }
 
     .sentence {
-        @apply grid text-xl font-medium text-muted;
+        @apply relative grid text-xl font-medium text-muted;
         letter-spacing: -0.01em;
     }
 
@@ -1785,51 +1785,6 @@ html.dark {
 
     .sentence__start {
         @apply grid justify-items-start gap-2;
-    }
-
-    /* The link is as tall as a button, its text is not: the card ends as far from the words as it begins. */
-    .sentence__start > .btn-link {
-        @apply -mb-2.5;
-    }
-
-    .sentence__panel {
-        @apply absolute inset-x-0 top-full mt-1 p-4 text-base font-normal text-text outline-none;
-        letter-spacing: normal;
-        z-index: var(--z-menu);
-    }
-
-    .sentence__line--name > .sentence__panel {
-        @apply mt-2;
-    }
-
-    .sentence__done {
-        @apply justify-self-end;
-    }
-
-    .sentence__own {
-        @apply flex items-center gap-3;
-    }
-
-    .sentence__dial {
-        @apply flex items-center gap-4;
-    }
-
-    .sentence__track {
-        @apply relative min-w-0 flex-1;
-    }
-
-    /* Under the stops of the thumb, which travels from half its width to half its width. */
-    .sentence__ticks {
-        @apply pointer-events-none absolute inset-x-2 bottom-2 flex justify-between;
-    }
-
-    .sentence__ticks > span {
-        @apply -mx-px size-0.5 rounded-full bg-control-line;
-    }
-
-    .sentence__time {
-        @apply shrink-0 text-right font-mono text-xl text-text;
-        min-width: 5.5rem;
     }
 
     @container (min-width: 31rem) {
@@ -2147,49 +2102,110 @@ html.dark {
         @apply text-warn;
     }
 
-    .share-says__menu {
-        @apply absolute grid grid-cols-[minmax(0,1fr)] gap-3 p-1.5 text-base outline-none;
+    /* The menu of a word in a sentence. A step above the card it opens over, with a tip that points at the word. */
+    .sentence-menu {
+        @apply absolute grid grid-cols-[minmax(0,1fr)] gap-1 p-1.5 text-sm font-normal text-text outline-none;
         z-index: var(--z-menu);
-        width: min(18rem, 100%);
+        width: max-content;
+        min-width: 11rem;
+        max-width: 100%;
+        letter-spacing: normal;
     }
 
-    .share-says__menu--wide {
-        width: min(26rem, 100%);
+    .popover.sentence-menu {
+        background: var(--field);
     }
 
-    /* A list to pick from, not a stack of cards: a row lights up only under the pointer and when it is the answer. */
-    .share-says__menu > .choice-list {
-        @apply gap-0.5;
+    html.dark .popover.sentence-menu {
+        background: var(--surface-2);
     }
 
-    .share-says__menu > .choice-list > .choice {
-        @apply border-transparent bg-transparent px-2.5;
+    .sentence-menu::before {
+        content: "";
+        @apply absolute size-2.5 rotate-45 border-t border-l border-line;
+        top: -0.375rem;
+        left: calc(var(--tip) - 0.3125rem);
+        background: inherit;
+        border-top-left-radius: var(--radius-xs);
     }
 
-    .share-says__menu > .choice-list > .choice--active {
-        @apply bg-accent-weak;
+    .sentence-menu--field {
+        width: min(17rem, 100%);
+    }
+
+    .sentence-menu--form {
+        width: min(23rem, 100%);
+    }
+
+    .sentence-menu__form {
+        display: contents;
+    }
+
+    .sentence-menu__typed {
+        @apply relative;
+    }
+
+    .sentence-menu__typed > .input {
+        @apply pr-11;
+    }
+
+    .sentence-menu__typed > .btn-icon {
+        @apply absolute inset-y-0 right-1 my-auto text-accent;
+    }
+
+    :is(.sentence-menu, .sentence-menu__form) > :not(.picks, .pick, .menu__sep, form) {
+        @apply m-1.5;
+    }
+
+    .sentence-menu .hint {
+        @apply max-w-72 text-xs;
+    }
+
+    .picks {
+        @apply grid;
+    }
+
+    .pick {
+        @apply relative flex min-h-9 cursor-pointer items-center gap-2 rounded-md py-1 pr-3 pl-1.5 font-medium text-text;
+        transition: background-color var(--tint-out) var(--ease-out);
+    }
+
+    .pick:active {
+        @apply bg-press;
+        transition-duration: var(--tint-in);
+    }
+
+    .pick:has(:focus-visible) {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+    }
+
+    .pick:has(:disabled) {
+        @apply cursor-not-allowed text-muted;
+    }
+
+    .pick__mark.icon {
+        @apply shrink-0 text-accent opacity-0;
+    }
+
+    .pick:has(:checked) .pick__mark.icon {
+        @apply opacity-100;
+    }
+
+    .pick__note {
+        @apply ml-auto pl-6 font-mono text-xs font-normal tabular-nums text-muted;
     }
 
     @media (hover: hover) and (pointer: fine) {
-        .share-says__menu > .choice-list > .choice:not(.choice--active):hover {
-            @apply border-transparent bg-hover;
+        .pick:not(:active, :has(:disabled)):hover {
+            @apply bg-hover;
         }
     }
 
-    .share-says__menu > :not(.choice-list) {
-        @apply mx-2.5 first:mt-2.5 last:mb-2.5;
-    }
-
-    .share-says__end {
-        @apply flex flex-wrap items-end justify-between gap-3;
-    }
-
-    .share-says__end > .demo {
-        flex: 1 1 16rem;
-    }
-
-    .share-says__end > .btn-secondary {
-        @apply ml-auto shrink-0;
+    @media (pointer: coarse) {
+        .pick {
+            @apply min-h-11;
+        }
     }
 
     /* On a phone the button in sight is worth more than the reading order. */

@@ -144,7 +144,6 @@
     bind:typedRoom={customRoomId}
     room={roomName}
     roomLabel={t(dict, 'whiteboard.start.roomLabel')}
-    roomTitle={t(dict, 'whiteboard.start.roomTitle')}
     roomAnother={t(dict, 'whiteboard.start.anotherRoom')}
     roomHint={t(dict, 'whiteboard.customRoomIdHint')}
     cleanRoom={sanitizeRoomId}

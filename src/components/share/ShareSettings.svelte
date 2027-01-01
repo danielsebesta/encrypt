@@ -1,9 +1,12 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
+  import Icon from '../Icon.svelte';
   import PassphraseField from '../PassphraseField.svelte';
   import PasswordChecklist from '../PasswordChecklist.svelte';
   import Check from '../ui/Check.svelte';
   import Disclosure from '../ui/Disclosure.svelte';
+  import Picks from '../ui/Picks.svelte';
+  import SentenceMenu from '../ui/SentenceMenu.svelte';
   import Tabs from '../ui/Tabs.svelte';
   import ShareDemo from './ShareDemo.svelte';
   import RecipientPicker from './RecipientPicker.svelte';
@@ -20,7 +23,7 @@
   import type { Contact } from '../../lib/contacts';
   import type { Card } from '../../lib/identity';
   import type { IdentityKind } from '../../lib/identityVault';
-  import type { Retention } from '../../lib/retention';
+  import { RETENTIONS, type Retention } from '../../lib/retention';
 
   interface Props {
     dict: Record<string, string>;
@@ -204,61 +207,24 @@
     { id: 'apart', text: mode === 'local' ? 'tools.shareForm.protection.withPassword' : 'tools.shareForm.protection.apart' },
     { id: 'contacts', text: 'tools.shareForm.protection.contacts' },
   ]);
-  /** The answer asks for something more or has something to show. A plain one is done with the press. */
-  const special = $derived(question === 'who' ? forContacts || apartOn : question === 'howLong' ? burn : laterOn);
+  /** The answer asks for something more. Any other one is done with the press. */
+  const special = $derived(question === 'who' ? forContacts || apartOn : question === 'howLong' ? burn : pick === 'own');
+  /** The words in the brackets of a sentence, as the row of a menu. */
+  const row = (key: string, time = '') => {
+    const value = (t(dict, `tools.shareForm.says.${key}`).match(/\[(.+)\]/)?.[1] ?? '').replace('{time}', time);
+    return value.charAt(0).toLocaleUpperCase(pageLocale()) + value.slice(1);
+  };
 
-  let menu = $state<HTMLElement>();
-  let place = $state({ left: 0, top: 0 });
-  let byPointer = false;
-  const trigger = () => (question ? root?.querySelector<HTMLElement>(`#${uid}-${question}`) : null);
+  let menu = $state<SentenceMenu>();
 
   function ask(next: Question | '') {
     question = next;
     if (next) open = true;
   }
 
-  function close(returnFocus = true) {
-    const from = trigger();
-    question = '';
-    if (returnFocus) from?.focus({ preventScroll: true });
-  }
-
-  /** Under the word that was pressed, moved aside where it would stick out. */
-  function settle() {
-    const from = trigger();
-    if (!from || !menu || !root) return;
-    const box = root.getBoundingClientRect();
-    const word = from.getBoundingClientRect();
-    place = { left: Math.max(0, Math.min(word.left - box.left, box.width - menu.offsetWidth)), top: word.bottom - box.top + 6 };
-  }
-
-  $effect(() => {
-    if (!question || !menu || !root) return;
-    settle();
-    const watch = new ResizeObserver(settle);
-    watch.observe(root);
-    watch.observe(menu);
-    untrack(() => {
-      if (!byPointer) (menu?.querySelector<HTMLElement>('input:checked, [aria-checked="true"]') ?? menu)?.focus({ preventScroll: true });
-      menu?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
-    });
-    return () => watch.disconnect();
-  });
-
-  function onOutside(event: PointerEvent) {
-    byPointer = true;
-    if (question && event.target instanceof Node && !menu?.contains(event.target) && !trigger()?.contains(event.target)) close(false);
-  }
-
-  function onLeave(event: FocusEvent) {
-    const next = event.relatedTarget;
-    if (next instanceof Node && !menu?.contains(next) && !trigger()?.contains(next)) close(false);
-  }
-
-  /** With the arrows one only looks around, so the menu closes by itself only under a finger or a mouse. */
   function picked() {
     replay();
-    void tick().then(() => { if (byPointer && !special) close(); });
+    void tick().then(() => { if (!special) menu?.picked(); });
   }
 
   /** What an answer does is played right below it. */
@@ -281,14 +247,12 @@
   onDestroy(() => clearTimeout(unfolding));
 </script>
 
-<svelte:document onpointerdowncapture={onOutside} onkeydowncapture={() => { byPointer = false; }} onkeydown={(event) => { if (question && event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); close(); } }} />
-
 {#snippet storage()}
-  {#if mode !== 'local'}<ShareOptions {dict} part="storage" {mode} {burn} named={appMode} bind:retention />{/if}
+  {#if mode !== 'local'}<ShareOptions {dict} part="storage" {mode} {burn} named bind:retention />{/if}
 {/snippet}
 
 {#snippet once()}
-  {#if mode !== 'local'}<ShareOptions {dict} part="once" {mode} {burnUnavailable} {forContacts} asSwitch={appMode} bind:burn onchange={(on) => { open = true; if (on) replay(); else demo?.stop(); }} />{/if}
+  {#if mode !== 'local'}<ShareOptions {dict} part="once" {mode} {burnUnavailable} {forContacts} asSwitch bind:burn onchange={() => { open = true; }} />{/if}
 {/snippet}
 
 {#snippet who()}
@@ -377,17 +341,9 @@
     </p>
     {#if question}
       {#key question}
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <div id="{uid}-answer" class="popover share-says__menu" class:share-says__menu--wide={question === 'howLong' || special} role="dialog" tabindex="-1" aria-labelledby="{uid}-{question}" style="left: {place.left}px; top: {place.top}px" bind:this={menu} onfocusout={onLeave}>
+        <SentenceMenu id="{uid}-answer" word="{uid}-{question}" size={special ? 'form' : 'list'} onclose={() => { question = ''; }} bind:this={menu}>
           {#if question === 'who'}
-            <div class="choice-list" role="radiogroup" aria-label={t(dict, 'tools.shareForm.protection.label')}>
-              {#each WHO as option (option.id)}
-                <label class="choice share-when" class:choice--active={opener === option.id}>
-                  <input type="radio" name="{uid}-who" value={option.id} checked={opener === option.id} onchange={() => choose(option.id)} />
-                  <span class="choice__title">{t(dict, option.text)}</span>
-                </label>
-              {/each}
-            </div>
+            <Picks label={t(dict, 'tools.shareForm.protection.label')} options={WHO.map(({ id, text }) => ({ id, text: t(dict, text) }))} value={opener} onpick={choose} />
             {#if !forContacts && (separate || mode === 'local' || passwordReason)}{@render secretField()}{/if}
             {#if forContacts}
               <div class="rp-list">
@@ -395,18 +351,27 @@
               </div>
             {/if}
           {:else if question === 'howLong'}
-            {@render storage()}
-            {@render once()}
+            {#if mode === 'upload'}
+              <Picks label={t(dict, 'tools.shareForm.options.retention')} options={RETENTIONS.map((id) => ({ id, text: row('deleted', t(dict, `tools.shareForm.options.retention${id}`)) }))} value={retention} onpick={(id) => { retention = id; picked(); }} />
+              <div class="menu__sep"></div>
+              <label class="pick">
+                <input type="checkbox" class="sr-only" disabled={burnUnavailable || forContacts} bind:checked={burn} onchange={() => { if (burn) replay(); }} />
+                <Icon name="check" class="pick__mark" />
+                <span>{t(dict, 'tools.shareForm.options.burn')}</span>
+              </label>
+              {#if burnUnavailable || forContacts}<p class="hint">{t(dict, forContacts ? 'tools.shareForm.options.recipientsHint' : 'tools.shareForm.options.burnUnavailable')}</p>{/if}
+            {:else}
+              <Picks label={t(dict, 'tools.shareForm.options.retention')} options={[{ id: 'stays', text: row('inline') }, { id: 'once', text: t(dict, 'tools.shareForm.options.burn') }]} value="stays" onpick={(id) => { burn = id === 'once' && !burnUnavailable; picked(); }} />
+              {#if burnUnavailable}<p class="hint">{t(dict, 'tools.shareForm.options.burnUnavailable')}</p>{/if}
+            {/if}
           {:else}
-            <ShareLater {dict} shown upload={mode === 'upload'} bind:unlockAt bind:pick raisedTo={mode === 'upload' && effectiveRetention !== retention ? effectiveRetention : null} error={unlockReason} onpick={picked} />
+            <ShareLater {dict} picks shown upload={mode === 'upload'} bind:unlockAt bind:pick raisedTo={mode === 'upload' && effectiveRetention !== retention ? effectiveRetention : null} error={unlockReason} onpick={picked} />
           {/if}
-          {#if special}
-            <div class="share-says__end">
-              <ShareDemo {dict} {sample} {filed} later={laterOn && !unlockProblem ? moment : ''} apart={apartOn} contacts={forContacts} once={burn} bind:this={demo} />
-              <button type="button" class="btn-secondary btn-sm" onclick={() => close()}>{t(dict, 'common.done')}</button>
-            </div>
+          {#if special && question !== 'when'}
+            <div class="menu__sep"></div>
+            <ShareDemo {dict} {sample} {filed} later={laterOn && !unlockProblem ? moment : ''} apart={apartOn} contacts={forContacts} once={burn} bind:this={demo} />
           {/if}
-        </div>
+        </SentenceMenu>
       {/key}
     {/if}
   </div>

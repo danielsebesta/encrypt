@@ -1,30 +1,26 @@
 <script lang="ts">
-  import { glide } from '../ui/glide';
   import { onMount } from 'svelte';
   import { t } from '../../lib/t';
   import PassphraseField from '../PassphraseField.svelte';
   import PasswordChecklist from '../PasswordChecklist.svelte';
-  import { RETENTION_CHOICES, checkRoomPassword, roomPasswordOk, formatDuration, type ChatMode } from '../../lib/chatRoomSettings';
+  import { RETENTION_CHOICES, checkRoomPassword, roomPasswordOk, type ChatMode } from '../../lib/chatRoomSettings';
   import { genRoomPassphrase } from '../../lib/roomPassphrase';
   import { markMade } from '../../lib/madePassword';
   import { suggestRoomName } from '../../lib/roomSuggestion';
   import MyRooms from './MyRooms.svelte';
   import RoomSentence from './RoomSentence.svelte';
-  import Odometer from '../ui/Odometer.svelte';
-  import { haptic } from '../../lib/haptics';
+  import Picks from '../ui/Picks.svelte';
   import { newAlias, saveAlias, saveNickname } from '../../lib/alias';
   import { copyText } from '../../lib/clipboard';
   import { withRoomKey } from '../../lib/roomLinkKey';
   import { handOffPassword } from '../../lib/roomVault';
   import { inviteText } from '../../lib/inviteText';
   import Field from '../ui/Field.svelte';
-  import { roving } from '../ui/roving';
 
   export let locale = 'en';
   export let dict: Record<string, string>;
 
-  const KEEPS = ['local', 'ttl'] as const;
-  type Keep = (typeof KEEPS)[number];
+  type Keep = 'local' | 'ttl';
 
   let ready = false;
   let leaving = false;
@@ -104,13 +100,11 @@
   $: accepted = roomPasswordOk(password, roomId) || !!(weakOk && password.trim());
   $: passwordNote = t(dict, password === generated ? 'common.setup.password.made' : password.trim() ? 'common.setup.password.own' : 'common.error.newPassword');
   $: retentionSeconds = RETENTION_CHOICES[retentionIndex];
-  $: example = keep === 'ttl' ? gone(retentionSeconds) : '';
-
-  function gone(seconds: number): string {
-    const now = Date.now();
-    const time = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', second: seconds < 60 ? '2-digit' : undefined });
-    return t(dict, seconds === 86400 ? 'chat.start.exampleDay' : 'chat.start.example').replace('{from}', time.format(now)).replace('{to}', time.format(now + seconds * 1000));
-  }
+  /** Nothing is 0 seconds: they stay. */
+  const keeps = [0, ...RETENTION_CHOICES].map((seconds) => {
+    const text = t(dict, seconds ? `chat.start.gone.${seconds}` : 'chat.start.stay');
+    return { id: seconds as number, text: text.charAt(0).toLocaleUpperCase(locale) + text.slice(1) };
+  });
 
   function accessOk(): boolean {
     passwordAttempted = true;
@@ -153,7 +147,6 @@
     bind:typedRoom={customRoomId}
     room={roomId}
     roomLabel={t(dict, 'chat.customRoomId')}
-    roomTitle={t(dict, 'chat.start.roomTitle')}
     roomAnother={t(dict, 'chat.start.anotherRoom')}
     roomHint={t(dict, 'chat.customRoomIdHint')}
     cleanRoom={sanitizeRoomId}
@@ -168,23 +161,10 @@
     onstart={start}
     onconfirm={accessOk}
   >
-    {#snippet answer(id)}
+    {#snippet answer(id, picked)}
       {#if id === 'keep'}
-        <div class="choice-chips" role="radiogroup" aria-label={t(dict, 'chat.setup.keep.title')} use:roving use:glide>
-          {#each KEEPS as option (option)}
-            <button type="button" class="chip" role="radio" aria-checked={keep === option} on:click={() => (keep = option)}>{t(dict, option === 'local' ? 'chat.start.choice.stay' : 'chat.start.choice.gone')}</button>
-          {/each}
-        </div>
-        {#if keep === 'ttl'}
-          <div class="sentence__dial">
-            <div class="sentence__track">
-              <input type="range" min="0" max={RETENTION_CHOICES.length - 1} step="1" bind:value={retentionIndex} style="--fill: {retentionIndex / (RETENTION_CHOICES.length - 1)}" on:input={() => haptic('light')} aria-label={t(dict, 'chat.modeTtlTitle')} aria-valuetext={formatDuration(retentionSeconds, locale)} />
-              <span class="sentence__ticks" aria-hidden="true">{#each RETENTION_CHOICES as seconds (seconds)}<span></span>{/each}</span>
-            </div>
-            <span class="sentence__time" aria-hidden="true"><Odometer text={formatDuration(retentionSeconds, locale, 'short')} /></span>
-          </div>
-        {/if}
-        <p class="hint">{keep === 'ttl' ? example : t(dict, 'chat.start.stayHint')}</p>
+        <Picks label={t(dict, 'chat.setup.keep.title')} options={keeps} value={keep === 'ttl' ? retentionSeconds : 0} onpick={(seconds) => { keep = seconds ? 'ttl' : 'local'; if (seconds) retentionIndex = RETENTION_CHOICES.indexOf(seconds as (typeof RETENTION_CHOICES)[number]); picked(); }} />
+        <p class="hint">{t(dict, 'chat.setup.keep.sub')}</p>
       {:else}
         <Field id="chat-pass" label={t(dict, 'chat.password')} required>
           {#snippet children(control)}
