@@ -369,8 +369,10 @@
     <p class="sr-only" role="status">{facts.map((fact) => plainFact(fact.text)).join(' ')}</p>
     <p class="share-says__text">
       {#each facts as fact (fact.id)}
-        {@const [before, value, after] = tiedFact(fact.text).split(/[[\]]/)}
-        <span class="share-says__one">{before}{#if fact.id === 'own'}<span class="text-text">{value}</span>{:else}<button type="button" id="{uid}-{fact.id}" class="btn-link sentence__value" class:share-says__open={fact.open} aria-haspopup="dialog" aria-expanded={question === fact.id} aria-controls={question === fact.id ? `${uid}-answer` : undefined} onclick={() => ask(question === fact.id ? '' : fact.id as Question)}><u>{#key value}<span class="swap-in">{value}</span>{/key}</u></button>{/if}{after}</span>{' '}
+        {@const [before, value, after = ''] = tiedFact(fact.text).split(/[[\]]/)}
+        {@const stop = /^[.,]/.exec(after)?.[0] ?? ''}
+        {@const rest = after.slice(stop.length)}
+        <span class="share-says__one">{before}{#if fact.id === 'own'}<span class="text-text">{value}</span>{stop}{:else}<button type="button" id="{uid}-{fact.id}" class="btn-link sentence__value" class:share-says__open={fact.open} aria-haspopup="dialog" aria-expanded={question === fact.id} aria-controls={question === fact.id ? `${uid}-answer` : undefined} onclick={() => ask(question === fact.id ? '' : fact.id as Question)}><u>{#key value}<span class="swap-in">{value}</span>{/key}</u>{#if stop}<span class="text-muted">{stop}</span>{/if}</button>{/if}{rest}</span>{' '}
       {/each}
     </p>
     {#if question}

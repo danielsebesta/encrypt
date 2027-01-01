@@ -5070,13 +5070,10 @@ html.dark {
         @apply flex-auto;
     }
 
-    @media (max-width: 24rem) {
+    /* Three things to do do not fit side by side on a phone, so each has its picture on top. */
+    @media (max-width: 639px) {
         .home-hero__form .tab {
-            @apply px-1.5;
-        }
-
-        .home-hero__form .tab svg {
-            display: none;
+            @apply min-h-16 flex-1 flex-col justify-start gap-1 px-1 pt-1.5 pb-2 text-xs text-balance;
         }
     }
 
