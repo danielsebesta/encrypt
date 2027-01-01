@@ -4,6 +4,7 @@ import AppShowcase from '../components/AppShowcase.astro';
 import Icon from '../components/Icon.astro';
 import HomeQuickStart from '../components/home/HomeQuickStart.svelte';
 import ToolTiles from '../components/home/ToolTiles.svelte';
+import { sharedStart } from '../lib/headline';
 import { tools } from '../lib/tools';
 import { getTranslations, t, pickDict, type Locale } from '../lib/i18n';
 import { siteOrigin } from '../lib/siteBrand';
@@ -36,8 +37,9 @@ const tryDict = pickDict(
   ],
 );
 
-const sentences = (key: string) => t(dict, key).split(/(?<=[.!?])\s+/).map((line) => (line.split(/\s+/).length > 3 ? line.replace(/\s+(\S+)$/, '\u00a0$1') : line));
-const headline = sentences('home.hero.title');
+const ways = t(dict, 'home.hero.ways');
+const start = sharedStart(ways.split('|'));
+const title = t(dict, 'home.hero.title');
 // What you do stands on one line, who can open it on the other.
 const [what, ...who] = t(dict, 'landing.hero.subtitle').split(/(?<=[.!?])\s+/);
 const features = [
@@ -84,7 +86,7 @@ const jsonLdExtra = [
     <section class="home-hero" aria-labelledby="home-hero-title">
       <div class="home-hero__columns">
         <div class="home-hero__copy">
-          <h1 id="home-hero-title" class="page-title home-hero__title" data-ways={t(dict, 'home.hero.ways')}>{headline.map((line) => <span class="block">{line}</span>)}</h1>
+          <h1 id="home-hero-title" class="page-title home-hero__title" data-ways={ways}><span>{start}</span> <span>{title.slice(start.length + 1)}</span></h1>
           <p class="page-lead"><span class="sm:inline-block">{what}</span> <span class="sm:inline-block">{who.join(' ')}</span></p>
         </div>
         <div class="home-hero__form panel" id="try">
@@ -120,11 +122,13 @@ const jsonLdExtra = [
 </Layout>
 
 <script>
+  import { headline } from '../lib/headline';
+
   const title = document.getElementById('home-hero-title');
   const form = document.getElementById('try');
+  // Somebody who writes or picks has other things to look at, so the words stay as they are until they are done.
+  const calm = () => !!form?.contains(document.activeElement);
   if (title) {
-    // Somebody who writes or picks has other things to look at, so the balloons hang still until they are done.
-    const calm = () => !!form?.contains(document.activeElement);
-    void Promise.all([document.fonts.load('700 40px Allo', 'Aě'), document.fonts.load('500 35px "Commit Mono"')]).catch(() => null).then(() => import('../lib/balloons')).then(({ balloons }) => balloons(title, title.dataset.ways!.split('|'), calm)).catch(() => {});
+    void Promise.all(['600 40px Allo', '500 30px "Commit Mono"'].map((font) => document.fonts.load(font, 'Aě#'))).catch(() => null).then(() => headline(title, title.dataset.ways!.split('|'), calm));
   }
 </script>

@@ -4880,38 +4880,34 @@ html.dark {
     }
 
     .home-hero .page-title {
-        @apply leading-none;
-        font-size: clamp(2.25rem, 1rem + 6.2vw, 4rem);
-        letter-spacing: -0.03em;
-        text-wrap: balance;
-    }
-
-    /* The capitals, not the line box, meet the top border of the card. */
-    @media (min-width: 1024px) {
-        .home-hero .page-title {
-            font-size: clamp(3rem, 5.2vw, 4.125rem);
-        }
+        font-size: clamp(2.5rem, 1.5rem + 5vw, 5rem);
+        line-height: 1.02;
+        letter-spacing: -0.04em;
     }
 
     .home-hero .page-lead {
-        @apply relative z-2 mt-0 text-lg;
+        @apply mt-0 text-lg;
     }
 
-    /* Room for the balloons from the start. They are drawn by lib/balloons.ts over the real words, which stay for everybody else. */
+    /* lib/headline.ts draws over the real words and lets pieces fall in front of everything below. */
     .home-hero__title {
-        @apply relative z-1 grid w-full content-center;
-        min-height: 7rem;
+        @apply relative z-3 w-full whitespace-nowrap;
         touch-action: manipulation;
     }
 
-    @media (min-width: 640px) {
-        .home-hero__title {
-            min-height: 7.5rem;
-        }
+    .home-hero__title[data-live] {
+        @apply select-none;
     }
 
-    .home-hero__title[data-balloons] > span {
+    .home-hero__title[data-live] > span {
         opacity: 0;
+    }
+
+    /* What stays and what is exchanged, one above the other on a phone. */
+    @media (max-width: 639px) {
+        .home-hero__title > span {
+            display: block;
+        }
     }
 
     .home-hero__points {
