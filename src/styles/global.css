@@ -1950,7 +1950,7 @@ html.dark {
         @apply border-t border-line-soft py-2;
     }
 
-    /* On the site the file has a line of its own under the text, as wide as the paper, so adding one is as plain as writing. */
+    /* On the site the file has a line of its own under the text, as wide as the box, so adding one is as plain as writing. */
     .composer__foot.composer__foot--row {
         @apply border-t border-line-soft py-0;
     }
@@ -2151,88 +2151,31 @@ html.dark {
 
     .demo {
         @apply grid items-center gap-x-4 gap-y-0;
-        grid-template-columns: 5.5rem minmax(0, 1fr);
+        grid-template-columns: 7.5rem minmax(0, 1fr);
     }
 
-    @media (min-width: 480px) {
-        .demo {
-            grid-template-columns: 6.5rem minmax(0, 1fr);
-        }
-    }
-
-    .demo__art {
-        @apply relative h-18;
+    /* The page of the recipient, as small as it can be and still be read. */
+    .demo__page {
+        @apply grid h-24 content-center justify-items-center gap-2 overflow-hidden rounded-md border border-line bg-field p-2 text-xs text-text;
         grid-row: 1 / span 2;
     }
 
-    .demo__back,
-    .demo__front {
-        @apply absolute inset-x-0 bottom-0 h-13 rounded-md border border-accent-line bg-field;
-        transition: border-color var(--duration-base) var(--ease-out);
+    .demo__marks {
+        @apply flex items-center gap-1.5 text-accent;
     }
 
-    .demo__front {
-        z-index: 3;
-        border-top: 0;
-        clip-path: polygon(0 0, 50% 55%, 100% 0, 100% 100%, 0 100%);
+    .demo__line {
+        @apply h-1.5 w-16 rounded-xs bg-line;
     }
 
-    .demo__flap {
-        @apply absolute inset-x-0 top-5 h-7 bg-accent-line;
-        z-index: 4;
-        clip-path: polygon(0 0, 100% 0, 50% 100%);
-        transform-origin: top;
-        transition: transform var(--duration-slow) var(--ease-move);
-    }
-
-    .demo__flap::before {
-        content: "";
-        @apply absolute inset-x-0 bottom-0.5 bg-accent-weak;
-        top: -2px;
-        clip-path: inherit;
-    }
-
-    .demo__paper {
-        @apply absolute inset-x-2 top-6 flex h-10 items-start gap-1 overflow-hidden rounded-xs border border-line bg-surface px-1.5 pt-0.5 text-xs text-text;
-        z-index: 2;
-        transition: transform var(--duration-slow) var(--ease-spring), opacity var(--duration-slow) var(--ease-out);
-    }
-
-    .demo__ink {
-        @apply truncate;
-    }
-
-    .demo__lines {
-        @apply mt-1.5 h-1.5 w-full border-y border-control-line;
-    }
-
-    .demo__seal {
-        @apply absolute left-1/2 top-9 grid size-6 place-items-center rounded-xs bg-accent text-on-accent;
-        z-index: 5;
-        translate: -50% 0;
-        transition: opacity var(--duration-base) var(--ease-out), scale var(--duration-base) var(--ease-out);
-    }
-
-    .demo__foot {
-        @apply absolute right-1.5 bottom-1 flex h-4 items-center gap-0.5 text-muted;
-        z-index: 6;
-    }
-
-    /* The password is typed on the envelope, where the lock was. */
     .demo__code {
-        @apply absolute bottom-1.5 left-1/2 flex h-5 items-center gap-1 rounded-xs border border-control-line bg-surface px-2;
-        z-index: 6;
-        translate: -50% 0;
-    }
-
-    .demo__art:has(.demo__code) .demo__seal {
-        opacity: 0;
+        @apply flex h-4 w-16 items-center justify-center gap-1 rounded-xs border border-control-line;
     }
 
     .demo__dot {
-        @apply size-1.5 rounded-full bg-accent;
+        @apply size-1 rounded-full bg-accent;
         animation: demo-dot var(--duration-fast) var(--ease-out) backwards;
-        animation-delay: calc(var(--duration-spring) * (var(--n) + 1));
+        animation-delay: calc(var(--duration-base) * (var(--n) + 1));
     }
 
     @keyframes demo-dot {
@@ -2241,24 +2184,25 @@ html.dark {
         }
     }
 
-    /* The flap stands up behind the paper, and the paper looks out. */
-    :is(.demo--open, .demo--gone) .demo__flap {
-        z-index: 1;
-        transform: scaleY(-0.7);
+    .demo__go {
+        @apply max-w-full truncate rounded-xs bg-accent px-2 py-0.5 font-medium text-on-accent;
     }
 
-    :is(.demo--open, .demo--gone) .demo__seal {
-        opacity: 0;
-        scale: 0.6;
+    .demo__go--waits {
+        @apply border border-line bg-surface-2 px-1 font-normal text-muted;
     }
 
-    .demo--open .demo__paper {
-        transform: translateY(-1.125rem);
+    .demo__inside {
+        @apply w-full self-start text-left;
+        overflow-wrap: anywhere;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 5;
+        overflow: hidden;
     }
 
-    .demo--gone .demo__paper {
-        opacity: 0;
-        transform: translateY(-1.5rem);
+    .demo__gone {
+        @apply text-muted;
     }
 
     .demo__words {
@@ -2284,16 +2228,6 @@ html.dark {
 
     .demo__play {
         @apply justify-self-start self-start text-sm;
-    }
-
-    @media (forced-colors: active) {
-        .demo__art {
-            display: none;
-        }
-
-        .demo {
-            grid-template-columns: minmax(0, 1fr);
-        }
     }
 
     .share-promise {
@@ -3040,111 +2974,48 @@ html.dark {
         }
     }
 
-    /* The envelope a share travels in. The flap is the one drawn thing on the page, and it says a state: closed or open. */
-    .letter {
-        --flap: 4.5rem;
-        @apply relative grid overflow-clip rounded-lg border border-accent-line bg-field text-center;
+    /* What both ends of a link see: a lock, one title, one sentence, one button. */
+    .link-card {
+        @apply grid gap-4 text-center *:min-w-0;
     }
 
-    /* The envelope is the frame. A panel around it would be a box in a box. */
-    .panel:has(.letter) {
-        @apply border-0 bg-transparent p-0;
+    .link-card__mark {
+        @apply mx-auto grid size-12 place-items-center rounded-lg bg-accent text-on-accent;
     }
 
-    .letter__flap {
-        @apply relative block bg-accent-line;
-        height: var(--flap);
-        clip-path: polygon(0 0, 100% 0, 50% 100%);
-        transform-origin: top;
-        transition: transform var(--duration-slow) var(--ease-move);
-    }
-
-    .letter__flap::before {
-        content: "";
-        @apply absolute inset-x-0 bottom-0.5 bg-accent-weak;
-        top: -2px;
-        clip-path: inherit;
-    }
-
-    .letter__seal {
-        @apply absolute left-1/2 grid size-12 place-items-center rounded-lg bg-accent text-on-accent;
-        top: calc(var(--flap) - 1.75rem);
-        transform: translateX(-50%);
-        transition: transform var(--duration-slow) var(--ease-move);
-    }
-
-    .letter__body {
-        @apply grid gap-4 px-4 pt-9 pb-4 *:min-w-0 sm:px-6 sm:pb-6;
-    }
-
-    .letter__title {
+    .link-card__title {
         @apply m-0 text-xl font-semibold text-text outline-none;
+        letter-spacing: -0.02em;
         overflow-wrap: anywhere;
         text-wrap: balance;
     }
 
-    .letter__text {
+    .link-card__text {
         @apply m-0 text-base text-muted;
         text-wrap: balance;
     }
 
-    /* The flap turns over the upper edge into the space above, so what was under it starts right at the top. */
-    .letter--open {
-        @apply overflow-visible rounded-t-none text-left;
+    .link-card--open {
+        @apply text-left;
     }
 
-    .letter--open .letter__flap {
-        @apply pointer-events-none absolute z-1;
-        inset: -1px -1px auto;
-        transform: scaleY(-0.35);
+    .link-card--ended .link-card__mark {
+        @apply border border-line bg-surface-2 text-muted;
     }
 
-    .letter--open .letter__seal {
-        @apply pointer-events-none z-1 opacity-0;
-        transform: translateX(-50%) translateY(calc(-1.35 * var(--flap)));
-        transition: transform var(--duration-slow) var(--ease-move), opacity var(--duration-base) var(--ease-out) var(--duration-menu);
+    .link-card--closing .link-card__mark {
+        animation: link-card-mark var(--duration-spring) var(--ease-spring) backwards;
     }
 
-    .letter--open .letter__body {
-        @apply pt-4 sm:pt-6;
-    }
-
-    .letter--ended {
-        @apply border-line;
-    }
-
-    .letter--ended .letter__seal {
-        @apply static mx-auto mt-6 border border-line bg-surface-2 text-muted;
-        transform: none;
-    }
-
-    .letter--ended .letter__body {
-        @apply pt-4;
-    }
-
-    .letter--closing .letter__flap {
-        animation: letter-flap var(--duration-slow) var(--ease-move) backwards;
-    }
-
-    .letter--closing .letter__seal {
-        animation: letter-seal var(--duration-spring) var(--ease-spring) var(--duration-base) backwards;
-    }
-
-    @keyframes letter-flap {
-        from {
-            transform: scaleY(0);
-        }
-    }
-
-    @keyframes letter-seal {
+    @keyframes link-card-mark {
         from {
             opacity: 0;
-            transform: translateX(-50%) scale(0.6);
+            transform: scale(0.6);
         }
     }
 
     @media (forced-colors: active) {
-        .letter__seal {
+        .link-card__mark {
             border: 1px solid;
         }
     }
@@ -5207,22 +5078,6 @@ html.dark {
         min-height: var(--above-button);
     }
 
-    /* The tabs stay where they are when the card turns into an envelope as wide as the card was. */
-    .home-hero__form.panel:has(.letter) {
-        @apply border border-transparent p-4 md:p-6;
-    }
-
-    .home-hero__form .share-result {
-        --out: calc(-1rem - 1px);
-        margin-inline: var(--out);
-    }
-
-    @media (min-width: 768px) {
-        .home-hero__form .share-result {
-            --out: calc(-1.5rem - 1px);
-        }
-    }
-
     .home-hero__form .tab {
         @apply flex-auto;
     }
@@ -5237,7 +5092,7 @@ html.dark {
         }
     }
 
-    /* The other tabs have a line of words above, this one has more paper. */
+    /* The other tabs have a line of words above, this one has more room to write. */
     .home-hero__form .composer {
         min-height: calc(var(--above-button) + 3.25rem);
     }
@@ -5916,7 +5771,7 @@ html.dark {
         @apply border-accent;
     }
 
-    /* What waits at /u: a sealed share, a lock that is still running, a link that has ended. The envelope is .letter. */
+    /* What waits at /u: a sealed share, a lock that is still running, a link that has ended. The card itself is .link-card. */
     .sealed-view {
         @apply scroll-mt-10;
     }
@@ -5934,7 +5789,7 @@ html.dark {
     .sealed__hold {
         --row: 2.5rem;
         @apply invisible text-left;
-        padding-top: calc(3rem + var(--row) + var(--hold-facts, 0rem));
+        padding-top: calc(3rem + var(--row));
     }
 
     .sealed__hold > .hint {
@@ -5946,12 +5801,19 @@ html.dark {
         margin-top: calc(1rem + 1.25rem + 0.375rem + var(--row) + 0.375rem);
     }
 
-    html:is([data-share-waiting~="until"], [data-share-waiting~="once"]) .sealed__hold {
-        --hold-facts: 2.25rem;
+    /* The same warning, unseen: it wraps where the real one will, in every language. */
+    .sealed__hold > .facts,
+    .sealed__hold > .facts > li {
+        display: none;
     }
 
-    html[data-share-waiting~="until"][data-share-waiting~="once"] .sealed__hold {
-        --hold-facts: 3.75rem;
+    html:is([data-share-waiting~="until"], [data-share-waiting~="once"]) .sealed__hold > .facts {
+        @apply grid pt-4;
+    }
+
+    html[data-share-waiting~="once"] .sealed__hold > .facts > .sealed__hold-once,
+    html[data-share-waiting~="until"] .sealed__hold > .facts > .sealed__hold-until {
+        display: inline-flex;
     }
 
     @media (pointer: coarse) {
@@ -5982,14 +5844,9 @@ html.dark {
         @apply my-0 font-mono text-xs text-muted tabular-nums;
     }
 
+    /* One under the other at every width, so the card knows its height before the facts are in. */
     .sealed__facts {
-        @apply justify-center text-left;
-    }
-
-    @media (max-width: 24rem) {
-        .sealed__facts {
-            @apply grid;
-        }
+        @apply grid justify-center text-left;
     }
 
     .sealed__once {
@@ -6235,7 +6092,7 @@ html.dark {
         @apply grid gap-2 border-t border-line-soft pt-4 sm:flex;
     }
 
-    /* The words lie on the envelope itself, without a box of their own. */
+    /* The words lie on the card itself, without a box of their own. */
     .opened__message {
         @apply border-0 bg-transparent p-0;
     }

@@ -19,7 +19,7 @@ export const prerender = true;
     {
       const link = location.hash + location.search;
       const has = (name) => new RegExp(`(?:[#&]|%26)${name}(?:=|%3D)`, 'i').test(link);
-      // The envelope is as tall from the first frame as it will be once its button works.
+      // The card is as tall from the first frame as it will be once its button works.
       if (location.hash.length > 1 || new URLSearchParams(location.search).has('p')) {
         document.documentElement.setAttribute('data-share-waiting', [!has('k') && !has('m') && 'password', has('x') && 'until', has('b') && 'once'].filter(Boolean).join(' '));
       }

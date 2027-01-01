@@ -6,7 +6,7 @@
   import Check from '../ui/Check.svelte';
   import Disclosure from '../ui/Disclosure.svelte';
   import Tabs from '../ui/Tabs.svelte';
-  import LetterDemo from './LetterDemo.svelte';
+  import ShareDemo from './ShareDemo.svelte';
   import RecipientPicker from './RecipientPicker.svelte';
   import ShareLater, { firstMoment, type LaterPick } from './ShareLater.svelte';
   import ShareOptions from './ShareOptions.svelte';
@@ -52,7 +52,7 @@
     keyPassword: string;
     contacts: Contact[];
     own: { kind: IdentityKind; card: Card } | null;
-    /** What is being sent, for the paper of the demonstration. */
+    /** What is being sent, for the demonstration. */
     sample?: string;
     filed?: boolean;
     recipientError: string;
@@ -101,7 +101,7 @@
   const UNFOLD_MS = 200;
   let section = $state<Section>('');
   let root = $state<HTMLElement>();
-  let demo = $state<LetterDemo>();
+  let demo = $state<ShareDemo>();
   let unfolding: ReturnType<typeof setTimeout> | undefined;
 
   const forContacts = $derived(protection === 'contacts');
@@ -199,7 +199,7 @@
     if (on && !prefersReducedMotion()) void tick().then(() => demo?.play());
   }
 
-  // A file that has just been added is put on the paper.
+  // A file that has just been added is shown the way it will arrive.
   let wasFiled = untrack(() => filed);
   $effect(() => {
     const came = filed && !wasFiled;
@@ -306,9 +306,9 @@
 {:else}
   <div class="share-extras" role="group" aria-label={t(dict, 'tools.shareForm.options.title')} bind:this={root}>
     <p class="sr-only" role="status">{facts.map((fact) => plainFact(fact.text)).join(' ')}</p>
-    <LetterDemo {dict} {sample} {filed} later={laterOn && !unlockProblem ? moment : ''} apart={!forContacts && (separate || mode === 'local')} contacts={forContacts} once={burn} bind:this={demo}>
+    <ShareDemo {dict} {sample} {filed} later={laterOn && !unlockProblem ? moment : ''} apart={!forContacts && (separate || mode === 'local')} contacts={forContacts} once={burn} bind:this={demo}>
       <SharePromise {facts} />
-    </LetterDemo>
+    </ShareDemo>
     <div class="share-extras__row">
       {#each extras as extra (extra.id)}
         <button type="button" class="chip share-extra" aria-pressed={extra.on} disabled={extra.off} onclick={() => turn(() => extra.turn(!extra.on), !extra.on)}><Icon name={extra.icon} size={20} />{t(dict, extra.text)}</button>

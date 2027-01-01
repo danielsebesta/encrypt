@@ -42,7 +42,7 @@ test('a password somebody typed never stays behind unseen and travels in the lin
   assert.match(settings, /\{#if !forContacts && \(separate \|\| mode === 'local' \|\| passwordReason\)\}[^\n]*secretField/, 'the field is there whenever somebody has to know the password');
 });
 
-test('the options of a share stand in the page, and the envelope plays what each of them does', () => {
+test('the options of a share stand in the page, and a small copy of the page plays what each of them does', () => {
   const settings = read('components/share/ShareSettings.svelte');
   assert.doesNotMatch(settings, /Modal/);
   assert.match(settings, /class="chip share-extra" aria-pressed=\{extra\.on\}/);

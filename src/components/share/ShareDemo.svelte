@@ -6,7 +6,7 @@
 
   interface Props {
     dict: Record<string, string>;
-    /** The first words of the message or the name of the file. They stand on the paper that comes out. */
+    /** The message, or the name of the file. It is what comes out. */
     sample?: string;
     filed?: boolean;
     /** When it opens, in words. Empty when it opens at once. */
@@ -18,7 +18,7 @@
     children: Snippet;
   }
 
-  /** A small envelope that plays what the recipient will go through with the options that are on. */
+  /** The page the recipient will get, in small. It looks as the options make it look, and plays what will happen on it. */
   let { dict, sample = '', filed = false, later = '', apart = false, contacts = false, once = false, children }: Props = $props();
 
   type Look = 'shut' | 'waiting' | 'asking' | 'open' | 'gone';
@@ -35,13 +35,13 @@
     if (once) list.push({ look: 'gone', text: say('gone') });
     return list;
   });
-  const stamps = $derived(([[later, 'clock'], [apart, 'key'], [contacts, 'users'], [once, 'flame']] as [unknown, IconName][]).filter(([on]) => on).map(([, icon]) => icon));
+  const marks = $derived<IconName[]>([later && look !== 'asking' ? 'clock' : 'lock', ...(contacts ? ['users' as const] : []), ...(once ? ['flame' as const] : [])]);
 
   let at = $state(-1);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const step = $derived(steps[at]);
   const look = $derived(step?.look ?? 'shut');
-  const words = $derived(sample.trim().split('\n')[0].slice(0, 24));
+  const words = $derived(sample.trim().slice(0, 90));
 
   function next() {
     at = at + 1 < steps.length ? at + 1 : -1;
@@ -62,22 +62,21 @@
   onDestroy(() => clearTimeout(timer));
 </script>
 
-<div class="demo demo--{look}">
-  <div class="demo__art" aria-hidden="true">
-    <span class="demo__back"></span>
-    <span class="demo__flap"></span>
-    <span class="demo__paper">
-      {#if filed}<Icon name="file" />{/if}
-      {#if words}<span class="demo__ink">{words}</span>{:else}<span class="demo__lines"></span>{/if}
-    </span>
-    <span class="demo__front"></span>
-    <span class="demo__foot">
-      {#each stamps as icon (icon)}<Icon name={icon} class="swap-in" />{/each}
-    </span>
-    {#if look === 'asking' && !contacts}
-      <span class="demo__code">{#each DOTS as dot (dot)}<span class="demo__dot" style:--n={dot}></span>{/each}</span>
+<div class="demo">
+  <div class="demo__page" aria-hidden="true">
+    {#if look === 'open'}
+      <span class="demo__inside swap-in">{#if filed}<Icon name="file" class="mr-1 inline align-text-bottom text-accent" />{/if}{words || '…'}</span>
+    {:else if look === 'gone'}
+      <span class="demo__gone swap-in"><Icon name="flame" size={20} /></span>
+    {:else}
+      <span class="demo__marks">{#each marks as icon (icon)}<Icon name={icon} class="swap-in" />{/each}</span>
+      {#if apart && !contacts}
+        <span class="demo__code">{#if look === 'asking'}{#each DOTS as dot (dot)}<span class="demo__dot" style:--n={dot}></span>{/each}{/if}</span>
+      {:else}
+        <span class="demo__line"></span>
+      {/if}
+      {#if later && look !== 'asking'}<span class="demo__go demo__go--waits">{later}</span>{:else}<span class="demo__go">{t(dict, 'tools.shareForm.demo.open')}</span>{/if}
     {/if}
-    <span class="demo__seal"><Icon name={look === 'waiting' ? 'clock' : 'lock'} /></span>
   </div>
   <div class="demo__words">
     <div class="demo__says" class:demo__says--away={step}>{@render children()}</div>

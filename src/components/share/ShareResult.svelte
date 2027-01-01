@@ -6,7 +6,7 @@
   import LockIcon from '../ui/LockIcon.svelte';
   import Odometer from '../ui/Odometer.svelte';
   import HandOff from './HandOff.svelte';
-  import Letter from './Letter.svelte';
+  import LinkCard from './LinkCard.svelte';
   import Receipt from './Receipt.svelte';
   import ShareLinkFacts from './ShareLinkFacts.svelte';
   import { t } from '../../lib/t';
@@ -105,14 +105,14 @@
     {@render receipt()}
     {@render hand()}
   {:else}
-    <Letter closing>
+    <LinkCard closing>
       <div>
-        <h2 class="letter__title">{t(dict, 'tools.shareForm.result.readyTitle')}</h2>
-        {#if name}<p class="letter__text sealed__file">{name}</p>{/if}
-        <p class="letter__text">{#each says as sentence, i (i)}{#if i}{' '}{/if}<span class="inline-block">{sentence}</span>{/each}</p>
+        <h2 class="link-card__title">{t(dict, 'tools.shareForm.result.readyTitle')}</h2>
+        {#if name}<p class="link-card__text sealed__file">{name}</p>{/if}
+        <p class="link-card__text">{#each says as sentence, i (i)}{#if i}{' '}{/if}<span class="inline-block">{sentence}</span>{/each}</p>
       </div>
       {@render hand()}
-    </Letter>
+    </LinkCard>
   {/if}
   <div class="share-result__facts">
     {#if urls.short && !facts.stored}

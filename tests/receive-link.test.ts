@@ -105,9 +105,9 @@ test('a share that opens once says so before the button that opens it', () => {
   assert.ok(once > page.indexOf('<form class="sealed"') && once < page.indexOf("'tools.decryptForm.open'"));
 });
 
-test('an ended letter has neither flap nor lock, and every face has one heading of the page', () => {
-  const letter = readFileSync(new URL('../src/components/share/Letter.svelte', import.meta.url), 'utf8');
-  assert.doesNotMatch(letter.slice(letter.indexOf('{#if ended}'), letter.indexOf('{:else}')), /letter__flap|LockIcon/);
+test('an ended link has no lock, and every face has one heading of the page', () => {
+  const card = readFileSync(new URL('../src/components/share/LinkCard.svelte', import.meta.url), 'utf8');
+  assert.doesNotMatch(card.slice(card.indexOf('{#if ended}'), card.indexOf('{:else')), /LockIcon/);
   const page = receivePage();
   const markup = page.slice(page.indexOf('<div class="sealed-view"'));
   const faces = markup.split(/\{:else if face === |\{:else\}\n\s+<div class="sealed__words">|\{#if face === 'entry'\}/);

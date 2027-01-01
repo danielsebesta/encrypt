@@ -22,7 +22,7 @@
   import Icon from '../Icon.svelte';
   import PassphraseField from '../PassphraseField.svelte';
   import QrScanner from '../QrScanner.svelte';
-  import Letter from '../share/Letter.svelte';
+  import LinkCard from '../share/LinkCard.svelte';
   import OpenedShare from '../share/OpenedShare.svelte';
   import Button from '../ui/Button.svelte';
   import Disclosure from '../ui/Disclosure.svelte';
@@ -955,7 +955,7 @@
   async function settle() {
     await tick();
     if (face === 'entry') return;
-    pulse(rootEl.querySelector('.letter'));
+    pulse(rootEl.querySelector('.link-card'));
     haptic('light');
     if (!(await focusPassword())) rootEl.querySelector<HTMLElement>('[data-face-focus]')?.focus({ preventScroll: true });
   }
@@ -1439,10 +1439,10 @@
 <div class="sealed-view" bind:this={rootEl}>
   <p class="sr-only" role="status">{resultAnnouncement}</p>
 
-  <!-- The server cannot see what stands after #, so the envelope is in the page from the first frame, hidden unless a share waits. It stays the same element until the share is closed. -->
+  <!-- The server cannot see what stands after #, so the card is in the page from the first frame, hidden unless a share waits. It stays the same element until the share is closed. -->
   {#if !ready || face !== 'entry'}
     <div class:sealed-view--arriving={!ready} use:enter>
-      <Letter open={face === 'opened'} ended={face === 'ended' && ending ? ENDED_ICONS[ending] : undefined}>
+      <LinkCard class="panel" open={face === 'opened'} ended={face === 'ended' && ending ? ENDED_ICONS[ending] : undefined}>
         {#if face === 'opened'}
           <OpenedShare
             {dict}
@@ -1467,8 +1467,8 @@
         {:else if face === 'ended' && ending}
           {@const kind = ending}
           <div class="sealed__words">
-            <h1 class="letter__title" tabindex="-1" data-face-focus>{t(dict, `tools.decryptForm.ended.${kind}.title`)}</h1>
-            <p class="letter__text">{t(dict, `tools.decryptForm.ended.${kind}.text`).replace('{time}', expiresAt ? formatMoment(expiresAt, locale, now, 'short') : '')}</p>
+            <h1 class="link-card__title" tabindex="-1" data-face-focus>{t(dict, `tools.decryptForm.ended.${kind}.title`)}</h1>
+            <p class="link-card__text">{t(dict, `tools.decryptForm.ended.${kind}.text`).replace('{time}', expiresAt ? formatMoment(expiresAt, locale, now, 'short') : '')}</p>
           </div>
           {#if kind === 'used'}<p class="status status--warn text-left"><Icon name="triangle-exclamation-point" /><span>{t(dict, 'tools.decryptForm.ended.used.tell')}</span></p>{/if}
           <div class="sealed__next">
@@ -1482,8 +1482,8 @@
           </div>
         {:else if face === 'nokey'}
           <div class="sealed__words">
-            <h1 class="letter__title">{t(dict, 'tools.decryptForm.key.missingTitle')}</h1>
-            <p class="letter__text">{t(dict, 'tools.decryptForm.key.missingText')}</p>
+            <h1 class="link-card__title">{t(dict, 'tools.decryptForm.key.missingTitle')}</h1>
+            <p class="link-card__text">{t(dict, 'tools.decryptForm.key.missingText')}</p>
           </div>
           <div class="sealed__go">
             <FormActions back={sealed.typed ? t(dict, 'common.back') : ''} onback={startOver}>
@@ -1494,13 +1494,13 @@
           {@const title = t(dict, `tools.decryptForm.sealed.${waited && !waiting ? 'now' : sealed.name ? 'file' : 'title'}`)}
           <form class="sealed" novalidate on:submit|preventDefault={handleDecrypt}>
             <div class="sealed__words">
-              {#key title}<h1 class="letter__title" class:swap-in={waited && !waiting}>{title}</h1>{/key}
+              {#key title}<h1 class="link-card__title" class:swap-in={waited && !waiting}>{title}</h1>{/key}
               {#if sealed.name}
-                <p class="letter__text sealed__file">{sealed.name}</p>
+                <p class="link-card__text sealed__file">{sealed.name}</p>
               {:else if waiting && unlockTime !== undefined}
-                <p class="letter__text">{t(dict, 'tools.decryptForm.sealed.notYet').replace('{time}', formatMoment(unlockTime, locale, now, 'short'))}</p>
+                <p class="link-card__text">{t(dict, 'tools.decryptForm.sealed.notYet').replace('{time}', formatMoment(unlockTime, locale, now, 'short'))}</p>
               {:else}
-                <p class="letter__text">{t(dict, 'tools.decryptForm.sealed.text')}</p>
+                <p class="link-card__text">{t(dict, 'tools.decryptForm.sealed.text')}</p>
               {/if}
             </div>
             {#if waiting && unlockTime !== undefined}
@@ -1549,12 +1549,15 @@
           </form>
         {:else}
           <div class="sealed__words">
-            <div class="letter__title" role="heading" aria-level="1">{t(dict, 'tools.decryptForm.sealed.title')}</div>
-            <p class="letter__text">{t(dict, 'tools.decryptForm.sealed.text')}</p>
+            <div class="link-card__title" role="heading" aria-level="1">{t(dict, 'tools.decryptForm.sealed.title')}</div>
+            <p class="link-card__text">{t(dict, 'tools.decryptForm.sealed.text')}</p>
           </div>
-          <div class="sealed__hold"><p class="hint">{t(dict, 'tools.decryptForm.passwordHint')}</p></div>
+          <div class="sealed__hold">
+            <ul class="facts sealed__facts"><li class="sealed__once sealed__hold-once"><Icon name="flame" />{t(dict, 'tools.decryptForm.sealed.once')}</li><li class="sealed__hold-until"><Icon name="clock" />&nbsp;</li></ul>
+            <p class="hint">{t(dict, 'tools.decryptForm.passwordHint')}</p>
+          </div>
         {/if}
-      </Letter>
+      </LinkCard>
     </div>
   {/if}
 

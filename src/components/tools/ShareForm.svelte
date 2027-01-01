@@ -35,7 +35,7 @@
   import { tick } from 'svelte';
   import { takeSharedContent } from '../../lib/shareTarget';
   import Receipt from '../share/Receipt.svelte';
-  import Letter from '../share/Letter.svelte';
+  import LinkCard from '../share/LinkCard.svelte';
   import SecretLine from '../share/SecretLine.svelte';
   import type { LaterPick } from '../share/ShareLater.svelte';
   import ShareSettings from '../share/ShareSettings.svelte';
@@ -1170,10 +1170,10 @@
       {@render sealedPassword()}
       {@render bySelf()}
     {:else}
-      <Letter closing>
+      <LinkCard closing>
         <div>
-          <h2 class="letter__title">{t(dict, 'tools.shareForm.confirm.title')}</h2>
-          <p class="letter__text"><span class="inline-block">{t(dict, 'tools.shareForm.confirm.downloading')}</span> {t(dict, 'tools.shareForm.confirm.subtitle')}</p>
+          <h2 class="link-card__title">{t(dict, 'tools.shareForm.confirm.title')}</h2>
+          <p class="link-card__text"><span class="inline-block">{t(dict, 'tools.shareForm.confirm.downloading')}</span> {t(dict, 'tools.shareForm.confirm.subtitle')}</p>
         </div>
         {#if resultPassword}
           <TwoStepCopy {dict} password={resultPassword} shown doneNote={t(dict, 'tools.shareForm.confirm.both')} first={{ icon: 'download', text: t(dict, 'tools.shareForm.confirm.downloadAgain'), done: true, ticked: false, run: () => downloadEl?.click() }} />
@@ -1181,7 +1181,7 @@
         {:else}
           {@render download('btn btn-block')}
         {/if}
-      </Letter>
+      </LinkCard>
       <Disclosure title={t(dict, 'tools.shareForm.result.moreTitle')} bodyClass="share-result__more">
         {@render sealedReceipt()}
         <p class="hint font-mono">{localFileName}</p>
