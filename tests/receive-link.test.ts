@@ -82,3 +82,43 @@ test('while something is open, nothing else on the page asks for it again', () =
   assert.match(page, /toggleAttribute\('data-share-waiting', face !== 'entry'\)/);
   assert.match(page, /removeAttribute\('data-share-waiting'\)/);
 });
+
+const receivePage = () => readFileSync(new URL('../src/components/tools/DecryptForm.svelte', import.meta.url), 'utf8');
+const locales = ['en', 'cs', 'de', 'es', 'fr', 'sk', 'pl'].map((code) => [code, JSON.parse(readFileSync(new URL(`../src/locales/${code}.json`, import.meta.url), 'utf8')) as Record<string, string>] as const);
+
+test('a stranger reads plain words first, and the proof waits in the disclosure', () => {
+  const page = receivePage();
+  const form = page.slice(page.indexOf('<form class="sealed"'));
+  const [first, proof] = form.split('<Disclosure');
+  assert.doesNotMatch(first, /AES|formatBytes|sealed\.cipher|tools\.decryptForm\.how\./);
+  assert.match(proof, /sealed__cipher[\s\S]*AES-256-GCM/);
+  const technical = /AES|encrypt(?!\.click)|decrypt|cipher|server|šifr|chiffr|cifrad|descifr|verschlüssel|entschlüssel|szyfr/i;
+  for (const [code, dict] of locales) {
+    for (const key of ['title', 'text', 'file', 'now', 'notYet', 'once', 'until', 'overdue']) assert.doesNotMatch(dict[`tools.decryptForm.sealed.${key}`], technical, `${code} sealed.${key}`);
+    for (const key of ['decryptPage.h1', 'decryptPage.subtitle', 'tools.decryptForm.passwordHint', 'tools.decryptForm.empty.fileHint', 'tools.decryptForm.ended.gone.text', 'tools.decryptForm.key.missingText']) assert.doesNotMatch(dict[key], technical, `${code} ${key}`);
+  }
+});
+
+test('a share that opens once says so before the button that opens it', () => {
+  const page = receivePage();
+  const once = page.indexOf("'tools.decryptForm.sealed.once'");
+  assert.ok(once > page.indexOf('<form class="sealed"') && once < page.indexOf("'tools.decryptForm.open'"));
+});
+
+test('an ended letter has neither flap nor lock, and every face has one heading of the page', () => {
+  const letter = readFileSync(new URL('../src/components/share/Letter.svelte', import.meta.url), 'utf8');
+  assert.doesNotMatch(letter.slice(letter.indexOf('{#if ended}'), letter.indexOf('{:else}')), /letter__flap|LockIcon/);
+  const page = receivePage();
+  const markup = page.slice(page.indexOf('<div class="sealed-view"'));
+  const faces = markup.split(/\{:else if face === |\{:else\}\n\s+<div class="sealed__words">|\{#if face === 'entry'\}/);
+  assert.equal(faces.length, 6);
+  assert.deepEqual(faces.map((face) => face.match(/<h1/g)?.length ?? 0), [0, 1, 1, 1, 0, 1]);
+  assert.match(faces[4], /role="heading" aria-level="1"/);
+  assert.doesNotMatch(readFileSync(new URL('../src/pages/u.astro', import.meta.url), 'utf8'), /<h1/);
+});
+
+test('the other half of a double click on Open does not close what has just opened', () => {
+  const opened = readFileSync(new URL('../src/components/share/OpenedShare.svelte', import.meta.url), 'utf8');
+  assert.match(opened, /if \(meant\(\)\) onanother\(\)/);
+  assert.match(opened, /href="\/share" onclick=\{\(e\) => \{ if \(!meant\(\)\) e\.preventDefault\(\); \}\}/);
+});
