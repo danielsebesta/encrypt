@@ -12,9 +12,6 @@
     d.setDate(d.getDate() + 1);
     return d.setHours(8, 0, 0, 0);
   }
-
-  /** Tomorrow morning, the first choice on offer, as the field for a date wants it. */
-  export const firstMoment = () => localInput(morning(Date.now()));
 </script>
 
 <script lang="ts">
@@ -31,7 +28,7 @@
     dict: Record<string, string>;
     /** The section is unfolded. */
     shown: boolean;
-    /** In a row of buttons, without the choice to open it at once. */
+    /** In a row of buttons instead of a list. */
     chips?: boolean;
     upload: boolean;
     unlockAt: string;
@@ -88,7 +85,7 @@
 
 {#if chips}
   <div class="choice-chips" role="radiogroup" aria-label={t(dict, 'tools.shareForm.options.later')} use:roving use:glide>
-    {#each OPTIONS.slice(1) as option (option)}
+    {#each OPTIONS as option (option)}
       <button type="button" class="chip" role="radio" aria-checked={pick === option} onclick={() => choose(option)}>{t(dict, `tools.shareForm.options.later.${option}`)}</button>
     {/each}
   </div>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, type Snippet } from 'svelte';
+  import { onDestroy } from 'svelte';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../../lib/iconManifest';
   import { t } from '../../lib/t';
@@ -14,12 +14,10 @@
     apart?: boolean;
     contacts?: boolean;
     once?: boolean;
-    /** What is true about the share while nothing is being shown. */
-    children: Snippet;
   }
 
   /** The page the recipient will get, in small. It looks as the options make it look, and plays what will happen on it. */
-  let { dict, sample = '', filed = false, later = '', apart = false, contacts = false, once = false, children }: Props = $props();
+  let { dict, sample = '', filed = false, later = '', apart = false, contacts = false, once = false }: Props = $props();
 
   type Look = 'shut' | 'waiting' | 'asking' | 'open' | 'gone';
   const STEP_MS = 1500;
@@ -78,9 +76,6 @@
       {#if later && look !== 'asking'}<span class="demo__go demo__go--waits">{later}</span>{:else}<span class="demo__go">{t(dict, 'tools.shareForm.demo.open')}</span>{/if}
     {/if}
   </div>
-  <div class="demo__words">
-    <div class="demo__says" class:demo__says--away={step}>{@render children()}</div>
-    {#if step}{#key at}<p class="demo__step swap-in" aria-hidden="true">{step.text}</p>{/key}{/if}
-  </div>
+  {#key at}<p class="demo__step" class:swap-in={step} aria-hidden="true">{step?.text ?? steps[0].text}</p>{/key}
   <button type="button" class="btn-link demo__play" onclick={play}><Icon name="play" />{t(dict, 'tools.shareForm.demo.play')}</button>
 </div>

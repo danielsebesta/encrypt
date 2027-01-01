@@ -2124,29 +2124,56 @@ html.dark {
     }
 
     /* What will happen to the share, in the same words and with the same underline as the start of a room. Pressing it changes it. */
-    /* What can be added to a link, in sight from the start: what will happen, the options, and right below what an option needs. */
-    .share-extras {
-        @apply grid gap-4 *:min-w-0;
+    /* What will become of the link, in sentences like the ones a room starts with. Pressing a value opens its answers right below. */
+    .share-says {
+        @apply grid grid-cols-[minmax(0,1fr)] gap-4;
     }
 
-    .share-extras__row {
-        @apply grid grid-cols-2 gap-2;
+    .share-says__text {
+        @apply m-0 text-lg leading-9 font-medium text-muted;
+        letter-spacing: -0.01em;
     }
 
-    @media (min-width: 480px) {
-        .share-extras__row {
-            grid-template-columns: none;
-            grid-auto-columns: minmax(0, 1fr);
-            grid-auto-flow: column;
+    /* A sentence that does not fit beside the one before it starts on a line of its own. */
+    .share-says__one {
+        @apply inline-block;
+    }
+
+    .share-says .sentence__value {
+        @apply -my-0.5 inline-block min-h-0 py-0.5 whitespace-normal;
+    }
+
+    .share-says__open u {
+        @apply text-warn;
+    }
+
+    .share-says__answer {
+        @apply grid grid-cols-[minmax(0,1fr)] gap-4 rounded-lg border border-line bg-field p-4;
+    }
+
+    .share-says__end {
+        @apply flex flex-wrap items-end justify-between gap-3;
+    }
+
+    .share-says__end > .demo {
+        flex: 1 1 16rem;
+    }
+
+    .share-says__end > .btn-secondary {
+        @apply ml-auto shrink-0;
+    }
+
+    /* On a phone the button in sight is worth more than the reading order. */
+    @media (max-width: 639px) {
+        .share-form__says {
+            order: 1;
         }
     }
 
-    .chip.share-extra {
-        @apply h-auto min-h-16 flex-col justify-center gap-1 border-control-line px-2 py-2 text-center whitespace-normal;
-    }
-
-    .chip.share-extra .icon {
-        @apply size-5 text-accent;
+    @media (min-width: 640px) {
+        .share-says__text {
+            @apply text-2xl leading-10;
+        }
     }
 
     .demo {
@@ -2162,7 +2189,7 @@ html.dark {
 
     /* The page of the recipient, as small as it can be and still be read. */
     .demo__page {
-        @apply grid h-24 content-center justify-items-center gap-2 overflow-hidden rounded-md border border-line bg-field px-1 py-2 text-xs text-text;
+        @apply grid h-24 content-center justify-items-center gap-2 overflow-hidden rounded-md border border-line bg-surface px-1 py-2 text-xs text-text;
         grid-row: 1 / span 2;
     }
 
@@ -2211,52 +2238,12 @@ html.dark {
         @apply text-muted;
     }
 
-    .demo__words {
-        @apply grid self-end text-sm;
-    }
-
-    .demo__says,
     .demo__step {
-        grid-area: 1 / 1;
-    }
-
-    .demo__says {
-        @apply flex min-h-10 items-center;
-    }
-
-    .demo__says--away {
-        visibility: hidden;
-    }
-
-    .demo__step {
-        @apply m-0 flex items-center font-medium text-text;
+        @apply m-0 self-end text-sm font-medium text-text;
     }
 
     .demo__play {
         @apply justify-self-start self-start text-sm;
-    }
-
-    .share-promise {
-        @apply min-w-0 text-muted;
-        overflow-wrap: anywhere;
-    }
-
-    .share-promise u {
-        @apply text-text no-underline;
-    }
-
-    .share-promise__open,
-    .share-promise__open u {
-        @apply text-warn;
-    }
-
-    /* A sentence that does not fit beside the one before it starts on a line of its own. */
-    .share-promise__fact {
-        @apply inline-block;
-    }
-
-    .share-promise__word {
-        @apply inline-block;
     }
 
     .share-nothing {
@@ -4818,40 +4805,10 @@ html.dark {
         @apply grid gap-y-8;
     }
 
-    /* On a wide screen the tool is as wide as the page and has two halves: what you send, and what becomes of it. The
-       headline stands over the first and the words beside it over the second, so every edge is used twice. */
+    /* One thing in the middle: the headline, what it means, and the place to do it. */
     @media (min-width: 1024px) {
         .home-hero {
-            --half: 0.54;
-            --gutter: 4rem;
-            padding-top: clamp(1.5rem, (100svh - 41rem) * 0.4, 7rem);
-        }
-
-        .home-hero__copy {
-            @apply items-end;
-            column-gap: var(--gutter);
-            grid-template-columns: calc(1.5rem + 1px + (100% - 3rem - 2px - var(--gutter)) * var(--half)) minmax(0, 1fr);
-        }
-
-        .home-hero__form :is(.share-form__panes:has(.share-extras), .home-start) {
-            @apply grid items-start gap-y-5;
-            column-gap: var(--gutter);
-            grid-template-columns: calc((100% - var(--gutter)) * var(--half)) minmax(0, 1fr);
-        }
-
-        .home-hero__form :is(.share-extras, .home-start__about) {
-            @apply relative;
-        }
-
-        .home-hero__form :is(.share-extras, .home-start__about)::before {
-            content: "";
-            @apply absolute inset-y-0 w-px bg-line;
-            left: calc(var(--gutter) / -2);
-        }
-
-        /* One thing is left to do, so it stands alone in the middle. */
-        .home-hero__form :is(.share-result, .share-form__panes:not(:has(.share-extras))) {
-            @apply mx-auto max-w-xl;
+            padding-top: clamp(1rem, (100svh - 44rem) * 0.4, 6rem);
         }
     }
 
@@ -4914,7 +4871,7 @@ html.dark {
     }
 
     .home-hero__copy {
-        @apply grid gap-y-5;
+        @apply grid gap-5 sm:justify-items-center sm:text-center;
     }
 
     .home-hero .page-title {
@@ -4936,7 +4893,7 @@ html.dark {
     }
 
     .home-hero__points {
-        @apply m-0 grid list-none content-start gap-x-6 gap-y-3 p-0 text-text sm:grid-cols-2 lg:flex lg:justify-between lg:px-6;
+        @apply m-0 grid list-none content-start gap-x-8 gap-y-3 p-0 text-text sm:flex sm:flex-wrap sm:justify-center sm:text-sm sm:text-muted;
     }
 
     .home-hero__points li {
@@ -4944,7 +4901,7 @@ html.dark {
     }
 
     .home-hero__points .icon {
-        @apply mt-0.5 shrink-0 text-accent;
+        @apply mt-0.5 shrink-0 text-accent sm:mt-0;
     }
 
     .home-title {
@@ -4954,7 +4911,11 @@ html.dark {
     }
 
     .home-tools {
-        @apply grid gap-5;
+        @apply grid gap-5 sm:justify-items-center;
+    }
+
+    .home-tools > :last-child {
+        @apply w-full;
     }
 
     .home-tools ul {
@@ -5073,7 +5034,7 @@ html.dark {
     }
 
     .home-hero__form {
-        @apply min-w-0 border-accent-line;
+        @apply mx-auto w-full min-w-0 max-w-[43rem] border-accent-line;
     }
 
     .home-hero__form .tab {
@@ -5090,82 +5051,29 @@ html.dark {
         }
     }
 
-    @media (max-width: 479px) {
-        .home-hero__form .composer__text {
-            @apply min-h-18;
-        }
+    .home-hero__form .composer__text {
+        @apply min-h-18;
     }
 
-    .home-start {
-        @apply grid grid-cols-[minmax(0,1fr)] gap-5;
-    }
-
-    .home-start__about {
-        @apply hidden;
-    }
-
-    /* What stands above the main button is as tall on every tab, so switching never moves the button. */
-    @media (min-width: 1024px) {
+    /* What stands above the main button is as tall on every tab, so switching never moves the button. The other tabs have
+       a line of words first, this one the box and two lines of sentences. */
+    @media (min-width: 640px) {
         .home-hero__form {
-            --above-button: 16rem;
+            --above-button: 16.5rem;
             min-height: 27rem;
-        }
-
-        .home-hero__form .tab {
-            @apply flex-none px-5;
-        }
-
-        .home-hero__form :is(.composer, .sentence) {
-            min-height: var(--above-button);
         }
 
         .home-hero__form .sentence {
             @apply content-start;
+            min-height: var(--above-button);
         }
 
-        .home-hero__form .share-extras__row {
-            @apply grid-flow-row grid-cols-2;
+        .home-hero__form .composer {
+            min-height: 12.5rem;
         }
 
-        .home-hero__form .share-extra {
-            @apply min-h-18;
-        }
-
-        .home-hero__form .demo {
-            grid-template-columns: 11rem minmax(0, 1fr);
-        }
-
-        .home-hero__form .demo__page {
-            @apply h-36 gap-3 p-3 text-sm;
-        }
-
-        .home-hero__form :is(.demo__line, .demo__code) {
-            @apply w-24;
-        }
-
-        .home-hero__form .demo__code {
-            @apply h-5;
-        }
-
-        .home-start__about {
-            @apply grid content-start gap-3;
-            min-height: calc(var(--above-button) + 3.75rem);
-        }
-
-        .home-start__about > p {
-            @apply m-0;
-        }
-
-        .home-start__about ul {
-            @apply m-0 mt-3 grid list-none gap-4 p-0;
-        }
-
-        .home-start__about li {
-            @apply flex items-start gap-3;
-        }
-
-        .home-start__about .icon {
-            @apply mt-0.5 shrink-0 text-accent;
+        .home-hero__form .share-says__text {
+            min-height: 5rem;
         }
     }
 

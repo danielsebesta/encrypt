@@ -18,7 +18,7 @@
     burn?: boolean;
     /** In the app the section has no title of its own above the choices. */
     named?: boolean;
-    onchange?: () => void;
+    onchange?: (on: boolean) => void;
   }
 
   let { dict, part, mode, burnUnavailable = false, forContacts = false, asSwitch = false, retention = $bindable(), burn = $bindable(false), named = false, onchange }: Props = $props();

@@ -10,7 +10,7 @@ const dict = (locale: string) => JSON.parse(read(`locales/${locale}.json`)) as R
 test('every sentence under the button that makes a link is whole and marks the one value that can be changed', () => {
   for (const locale of LOCALES) {
     const says = Object.entries(dict(locale)).filter(([key]) => key.startsWith('tools.shareForm.says.'));
-    assert.equal(says.length, 13, locale);
+    assert.equal(says.length, 14, locale);
     for (const [key, text] of says) {
       assert.match(text, /^[^[\]]*\[[^[\]]+\][^[\]]*\.$/, `${locale} ${key}`);
       assert.match(plainFact(text), /^\p{Lu}.*\.$/u, `${locale} ${key} is a sentence`);
@@ -19,7 +19,7 @@ test('every sentence under the button that makes a link is whole and marks the o
 });
 
 test('the words a sender reads first never speak of ciphers, keys, servers or bytes', () => {
-  const FIRST = /^tools\.shareForm\.(?:says\.|encryptAndShare$|encrypt\.download$|progress(?!Locking)|result\.(?:readyTitle|send|first|anyone|both|names|storageNote)|confirm\.(?:title|downloading|failed|offline)|largeNotice|options\.(?:title|later$|burn$|inlineHint)|dropHere|attach|extra\.|demo\.)|^common\.send\./;
+  const FIRST = /^tools\.shareForm\.(?:says\.|encryptAndShare$|encrypt\.download$|progress(?!Locking)|result\.(?:readyTitle|send|first|anyone|both|names|storageNote)|confirm\.(?:title|downloading|failed|offline)|largeNotice|options\.(?:title|later$|burn$|inlineHint)|dropHere|attach|demo\.)|^common\.send\./;
   const TECH = /encrypt|decrypt|cipher|\bAES\b|\bserver|\bkey\b|šifr|klíč|kľúč|schlüssel|cifra|clave|chiffr|\bclé|szyfr|klucz|\d ?[kM]?B\b/i;
   for (const locale of LOCALES) {
     const found = Object.entries(dict(locale)).filter(([key, text]) => FIRST.test(key) && TECH.test(text.replace(/128 M[Bo]/, ''))).map(([key, text]) => `${locale} ${key}: ${text}`);
@@ -42,11 +42,11 @@ test('a password somebody typed never stays behind unseen and travels in the lin
   assert.match(settings, /\{#if !forContacts && \(separate \|\| mode === 'local' \|\| passwordReason\)\}[^\n]*secretField/, 'the field is there whenever somebody has to know the password');
 });
 
-test('the options of a share stand in the page, and a small copy of the page plays what each of them does', () => {
+test('the options of a share are the words of its sentences, answered in the page, and a small copy of the page plays what an answer does', () => {
   const settings = read('components/share/ShareSettings.svelte');
-  assert.doesNotMatch(settings, /Modal/);
-  assert.match(settings, /class="chip share-extra" aria-pressed=\{extra\.on\}/);
-  assert.match(settings, /if \(on && !prefersReducedMotion\(\)\)[^\n]*play\(\)/, 'under reduced motion it plays only when asked');
+  assert.doesNotMatch(settings, /Modal|popover/);
+  assert.match(settings, /class="btn-link sentence__value"[^\n]*aria-expanded=\{question === fact\.id\}/);
+  assert.match(settings, /if \(!prefersReducedMotion\(\)\)[^\n]*play\(\)/, 'under reduced motion it plays only when asked');
 });
 
 test('a message that opens once is never offered as something that can just be closed', () => {

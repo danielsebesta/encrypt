@@ -1,25 +1,25 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
-  import Icon from '../Icon.svelte';
   import PassphraseField from '../PassphraseField.svelte';
   import PasswordChecklist from '../PasswordChecklist.svelte';
   import Check from '../ui/Check.svelte';
   import Disclosure from '../ui/Disclosure.svelte';
   import Tabs from '../ui/Tabs.svelte';
+  import { glide } from '../ui/glide';
+  import { roving } from '../ui/roving';
   import ShareDemo from './ShareDemo.svelte';
   import RecipientPicker from './RecipientPicker.svelte';
-  import ShareLater, { firstMoment, type LaterPick } from './ShareLater.svelte';
+  import ShareLater, { type LaterPick } from './ShareLater.svelte';
   import ShareOptions from './ShareOptions.svelte';
-  import SharePromise, { type PromiseFact } from './SharePromise.svelte';
+  import type { PromiseFact } from '../../lib/shareSentence';
   import { prefersReducedMotion } from '../../lib/appPrefs';
   import { madePassword } from '../../lib/madePassword';
   import { pageLocale, plural } from '../../lib/plural';
-  import { plainFact } from '../../lib/shareSentence';
+  import { plainFact, tiedFact } from '../../lib/shareSentence';
   import { t } from '../../lib/t';
   import { formatMoment } from '../../lib/when';
   import { generatePassphrase } from '../../lib/passphrase';
   import type { Contact } from '../../lib/contacts';
-  import type { IconName } from '../../lib/iconManifest';
   import type { Card } from '../../lib/identity';
   import type { IdentityKind } from '../../lib/identityVault';
   import type { Retention } from '../../lib/retention';
@@ -137,10 +137,11 @@
     else if (mode === 'local') list.push({ id: 'who', text: say('file') });
     else if (burn) list.push({ id: 'who', text: say(separate ? 'firstApart' : 'first') });
     else list.push({ id: 'who', text: say(separate ? 'apart' : 'anyone') });
-    if (unlockProblem) list.push({ id: 'when', text: say('noDate'), open: true });
-    else if (unlockAt && !forContacts) list.push({ id: 'when', text: say('from').replace('{date}', moment) });
     if (mode === 'link') list.push({ id: 'howLong', text: say('inline') });
     else if (mode === 'upload') list.push({ id: 'howLong', text: say(burn ? 'burned' : 'deleted').replace('{time}', t(dict, `tools.shareForm.options.retention${effectiveRetention ?? retention}`)) });
+    if (unlockProblem) list.push({ id: 'when', text: say('noDate'), open: true });
+    else if (unlockAt && !forContacts) list.push({ id: 'when', text: say('from').replace('{date}', moment) });
+    else if (!appMode && !forContacts && mode !== 'local') list.push({ id: 'when', text: say('now') });
     return list;
   });
 
@@ -175,7 +176,8 @@
     untrack(() => {
       const next = forContacts ? 'who' : unlockError && !passwordError ? 'later' : 'password';
       const field = { who: names.length ? '#rp-key-password' : '.rp-list :is(input, a)', password: '#share-pass', later: '#share-unlock' }[next];
-      show(next);
+      if (appMode) show(next);
+      else ask(next === 'later' ? 'when' : 'who');
       void land(field);
       moreOpen = false;
     });
@@ -191,33 +193,49 @@
     });
   });
 
-  /** An option that was just turned on is shown at once; one that was taken off has nothing to show. */
-  function turn(change: () => void, on: boolean) {
-    open = true;
-    change();
-    demo?.stop();
-    if (on && !prefersReducedMotion()) void tick().then(() => demo?.play());
+  type Question = 'who' | 'howLong' | 'when';
+  type Who = 'anyone' | 'apart' | 'contacts';
+
+  const uid = $props.id();
+  let question = $state<Question | ''>('');
+  const laterOn = $derived(!forContacts && pick !== 'now');
+  const apartOn = $derived(!forContacts && (separate || mode === 'local'));
+  const opener = $derived<Who>(forContacts ? 'contacts' : apartOn ? 'apart' : 'anyone');
+  const WHO = $derived<{ id: Who; text: string }[]>([
+    ...(mode === 'local' ? [] : [{ id: 'anyone' as const, text: 'tools.shareForm.protection.password' }]),
+    { id: 'apart', text: mode === 'local' ? 'tools.shareForm.protection.withPassword' : 'tools.shareForm.protection.apart' },
+    { id: 'contacts', text: 'tools.shareForm.protection.contacts' },
+  ]);
+  /** With nothing special asked for there is nothing to show. */
+  const special = $derived(forContacts || apartOn || burn || laterOn);
+
+  function ask(next: Question | '') {
+    question = next;
+    if (next) open = true;
   }
 
-  // A file that has just been added is shown the way it will arrive.
-  let wasFiled = untrack(() => filed);
-  $effect(() => {
-    const came = filed && !wasFiled;
-    wasFiled = filed;
-    if (came && !prefersReducedMotion()) untrack(() => demo?.play());
-  });
+  function close() {
+    const from = question;
+    question = '';
+    void tick().then(() => root?.querySelector<HTMLElement>(`#${uid}-${from}`)?.focus({ preventScroll: true }));
+  }
 
-  const toLink = () => { protection = 'password'; };
-  const laterOn = $derived(!forContacts && pick !== 'now');
-  const extras = $derived(([
-    { id: 'password', icon: 'key', text: 'tools.shareForm.extra.password', on: !forContacts && separate, shown: mode !== 'local', turn: (on) => { toLink(); separate = on; } },
-    { id: 'once', icon: 'flame', text: 'tools.shareForm.extra.once', on: burn, off: burnUnavailable, shown: mode !== 'local', turn: (on) => { toLink(); burn = on; } },
-    { id: 'later', icon: 'clock', text: 'tools.shareForm.extra.later', on: laterOn, shown: mode !== 'local' || laterOn, turn: (on) => { toLink(); unlockAt = on ? firstMoment() : ''; pick = on ? 'tomorrow' : NOW; } },
-    { id: 'contacts', icon: 'users', text: 'tools.shareForm.protection.contacts', on: forContacts, shown: true, turn: (on) => {
-      protection = on ? 'contacts' : 'password';
-      if (on) { separate = burn = false; unlockAt = ''; pick = NOW; }
-    } },
-  ] as { id: string; icon: IconName; text: string; on: boolean; off?: boolean; shown: boolean; turn: (on: boolean) => void }[]).filter((extra) => extra.shown));
+  /** What an answer does is played right below it. */
+  function replay() {
+    demo?.stop();
+    if (!prefersReducedMotion()) void tick().then(() => demo?.play());
+  }
+
+  function choose(next: Who) {
+    protection = next === 'contacts' ? 'contacts' : 'password';
+    if (mode !== 'local') separate = next === 'apart';
+    if (next === 'contacts') {
+      burn = false;
+      unlockAt = '';
+      pick = NOW;
+    }
+    replay();
+  }
 
   onDestroy(() => clearTimeout(unfolding));
 </script>
@@ -227,7 +245,7 @@
 {/snippet}
 
 {#snippet once()}
-  {#if mode !== 'local'}<ShareOptions {dict} part="once" {mode} {burnUnavailable} {forContacts} asSwitch bind:burn onchange={() => { open = true; }} />{/if}
+  {#if mode !== 'local'}<ShareOptions {dict} part="once" {mode} {burnUnavailable} {forContacts} asSwitch={appMode} bind:burn onchange={(on) => { open = true; if (on) replay(); else demo?.stop(); }} />{/if}
 {/snippet}
 
 {#snippet who()}
@@ -304,28 +322,44 @@
     {@render later()}
   </div>
 {:else}
-  <div class="share-extras" role="group" aria-label={t(dict, 'tools.shareForm.options.title')} bind:this={root}>
+  <div class="share-says" role="group" aria-label={t(dict, 'tools.shareForm.options.title')} bind:this={root}>
     <p class="sr-only" role="status">{facts.map((fact) => plainFact(fact.text)).join(' ')}</p>
-    <ShareDemo {dict} {sample} {filed} later={laterOn && !unlockProblem ? moment : ''} apart={!forContacts && (separate || mode === 'local')} contacts={forContacts} once={burn} bind:this={demo}>
-      <SharePromise {facts} />
-    </ShareDemo>
-    <div class="share-extras__row">
-      {#each extras as extra (extra.id)}
-        <button type="button" class="chip share-extra" aria-pressed={extra.on} disabled={extra.off} onclick={() => turn(() => extra.turn(!extra.on), !extra.on)}><Icon name={extra.icon} size={20} />{t(dict, extra.text)}</button>
+    <p class="share-says__text">
+      {#each facts as fact (fact.id)}
+        {@const [before, value, after] = tiedFact(fact.text).split(/[[\]]/)}
+        <span class="share-says__one">{before}{#if fact.id === 'own'}<span class="text-text">{value}</span>{:else}<button type="button" id="{uid}-{fact.id}" class="btn-link sentence__value" class:share-says__open={fact.open} aria-expanded={question === fact.id} aria-controls={question === fact.id ? `${uid}-answer` : undefined} onclick={() => ask(question === fact.id ? '' : fact.id as Question)}><u>{#key value}<span class="swap-in">{value}</span>{/key}</u></button>{/if}{after}</span>{' '}
       {/each}
-    </div>
-    {#if burnUnavailable}<p class="hint">{t(dict, 'tools.shareForm.options.burnUnavailable')}</p>{/if}
-    {#if !forContacts && (separate || mode === 'local' || passwordReason)}<div class="swap-in">{@render secretField()}</div>{/if}
-    {#if laterOn}
-      <div class="grid gap-3 swap-in">
-        <ShareLater {dict} chips shown upload={mode === 'upload'} bind:unlockAt bind:pick raisedTo={mode === 'upload' && effectiveRetention !== retention ? effectiveRetention : null} error={unlockReason} onpick={() => { open = true; }} />
-      </div>
+    </p>
+    {#if question}
+      {#key question}
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div id="{uid}-answer" class="share-says__answer swap-in" role="group" aria-labelledby="{uid}-{question}" onkeydown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}>
+          {#if question === 'who'}
+            <div class="choice-chips" role="radiogroup" aria-label={t(dict, 'tools.shareForm.protection.label')} use:roving use:glide>
+              {#each WHO as option (option.id)}
+                <button type="button" class="chip" role="radio" aria-checked={opener === option.id} onclick={() => choose(option.id)}>{t(dict, option.text)}</button>
+              {/each}
+            </div>
+            {#if !forContacts && (separate || mode === 'local' || passwordReason)}{@render secretField()}{/if}
+            {#if forContacts}
+              <div class="rp-list">
+                <RecipientPicker {dict} bind:selected={recipientIds} bind:includeSelf bind:sign bind:keyPassword bind:contacts bind:own error={recipientError} {onkeys} {keysOpen} />
+              </div>
+            {/if}
+          {:else if question === 'howLong'}
+            {@render storage()}
+            {@render once()}
+          {:else}
+            <ShareLater {dict} chips shown upload={mode === 'upload'} bind:unlockAt bind:pick raisedTo={mode === 'upload' && effectiveRetention !== retention ? effectiveRetention : null} error={unlockReason} onpick={replay} />
+          {/if}
+          <div class="share-says__end">
+            {#if special}
+              <ShareDemo {dict} {sample} {filed} later={laterOn && !unlockProblem ? moment : ''} apart={apartOn} contacts={forContacts} once={burn} bind:this={demo} />
+            {/if}
+            <button type="button" class="btn-secondary btn-sm" onclick={close}>{t(dict, 'common.done')}</button>
+          </div>
+        </div>
+      {/key}
     {/if}
-    {#if forContacts}
-      <div class="rp-list swap-in">
-        <RecipientPicker {dict} bind:selected={recipientIds} bind:includeSelf bind:sign bind:keyPassword bind:contacts bind:own error={recipientError} {onkeys} {keysOpen} />
-      </div>
-    {/if}
-    {#if mode === 'upload'}{@render storage()}{/if}
   </div>
 {/if}
