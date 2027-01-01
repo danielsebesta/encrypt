@@ -2847,6 +2847,11 @@ html.dark {
         @apply relative grid overflow-clip rounded-lg border border-accent-line bg-field text-center;
     }
 
+    /* The envelope is the frame. A panel around it would be a box in a box. */
+    .panel:has(.letter) {
+        @apply border-0 bg-transparent p-0;
+    }
+
     .letter__flap {
         @apply relative block bg-accent-line;
         height: var(--flap);
