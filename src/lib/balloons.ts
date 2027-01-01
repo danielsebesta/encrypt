@@ -1,5 +1,5 @@
 /**
- * The headline of the home page as balloons: every letter is blown up from its own outline and covered in holographic foil.
+ * The headline of the home page as balloons: every letter is blown up from its own outline, in the green of the site.
  * Nothing is read back from a canvas, because browsers that guard against fingerprinting return noise there. The letters are
  * drawn once into an atlas, and the graphics card works out how high each of them swells.
  * The real headline stays in the page for everybody who cannot or does not want to see this.
@@ -12,14 +12,14 @@ const CELL_HEIGHT = 1.6;
 const CELL_PAD = 0.16;
 const TRACKING = 0.06;
 const SPACE = 0.3;
-const MAX_FONT = 96;
+const MAX_FONT = 80;
 const HEADROOM = 130;
 const HOLD_MS = 3400;
 const STIFF = 150;
 const DAMP = 13;
 const REACH = 150;
-const RIBBONS = 4;
-const SEGMENTS = 140;
+/** How far apart the lines of the background are sampled. */
+const LINE_STEP = 9;
 
 const QUAD_VS = `#version 300 es
 in vec2 p; out vec2 uv; void main(){ uv = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }`;
@@ -49,10 +49,8 @@ void main(){
 const LETTER_FS = `#version 300 es
 precision highp float; in vec2 uv, at; out vec4 o;
 uniform sampler2D ink, swell; uniform vec2 texel; uniform mat3 turn;
-uniform float air, time, heat; uniform vec2 lamp;
-uniform vec3 deep, base, rim, flat_;
-// Pearly rather than loud: mint, sky, lilac, pink and a little gold.
-vec3 foil(float t){ return vec3(.76, .8, .8) + vec3(.26, .2, .22) * cos(6.2832 * (t * vec3(1., 1., 1.) + vec3(.02, .36, .64))); }
+uniform float air, heat, look; uniform vec2 lamp;
+uniform vec3 deep, base, glow, edge_, flat_;
 void main(){
   vec2 m = texture(ink, uv).rg;
   float fill = smoothstep(.5 - fwidth(m.r), .5 + fwidth(m.r), m.r);
@@ -61,27 +59,17 @@ void main(){
   float hx = texture(swell, uv + vec2(texel.x, 0.)).r - texture(swell, uv - vec2(texel.x, 0.)).r;
   float hy = texture(swell, uv + vec2(0., texel.y)).r - texture(swell, uv - vec2(0., texel.y)).r;
   float z = sqrt(2. * max(h, 0.));
-  float k = clamp(air, 0., 1.4);
-  vec3 n = turn * normalize(vec3(-hx * .5 * k, -hy * .5 * k, z + .6));
+  vec3 n = turn * normalize(vec3(-hx * .5 * clamp(air, 0., 1.4), -hy * .5 * clamp(air, 0., 1.4), z + .9));
   n.y = -n.y;
-  vec3 r = 2. * n.z * n - vec3(0., 0., 1.);
-  float edge = 1. - clamp(n.z, 0., 1.);
-  float hue = r.x * .34 - r.y * .46 + at.x * .0019 + time * .07 + dot(lamp, vec2(.22, .12));
-  float light = n.y * .8 - n.x * .25 + n.z * .35;
-  vec3 c = mix(deep, base, smoothstep(-.75, .5, light));
-  c = mix(c, foil(hue) * mix(.66, 1.14, smoothstep(-.7, .75, light)), clamp(.52 + .42 * smoothstep(.02, .5, edge) + heat * .2, 0., .95));
-  // The sky in the upper half, and the light that comes back from below.
-  c = mix(c, vec3(1.), smoothstep(.45, .95, r.y) * .5 * (1. - smoothstep(.75, 1., edge)));
-  c += vec3(.55, .8, .75) * smoothstep(-.4, -.95, n.y) * .34;
-  vec2 q = r.xy - vec2(-.34, .5) - lamp * .3;
-  float window_ = smoothstep(0., .04, .3 - abs(q.x + q.y * .18)) * smoothstep(0., .04, .15 - abs(q.y));
-  window_ *= 1. - smoothstep(.018, .0, abs(q.x + .02)) * .75;
-  c = mix(c, vec3(1.), window_ * .94);
-  float spark = smoothstep(.1, .05, length(r.xy - vec2(.5, -.42) - lamp * .2));
-  c = mix(c, vec3(1.), spark * .7);
-  c = mix(rim, c, fill);
+  vec3 sun = normalize(vec3(-.45 + lamp.x * .5, .75 + lamp.y * .3, .75));
+  float lit = dot(n, sun) * .5 + .5;
+  vec3 c = mix(deep, base, smoothstep(.2, .85, lit));
+  float shine = pow(max(0., dot(n, normalize(sun + vec3(0., 0., 1.)))), 26.);
+  c = mix(c, glow, shine * .55 + heat * .12);
+  c = mix(c, glow, smoothstep(.45, 1., 1. - n.z) * smoothstep(.1, -.7, n.y) * .3);
+  if (look > .5 && look < 1.5) c = mix(edge_, c, fill);
   float puff = smoothstep(0., .55, air);
-  float a = mix(fill, line, puff);
+  float a = mix(fill, look > .5 && look < 1.5 ? line : fill, puff);
   o = vec4(mix(flat_, c, puff) * a, a);
 }`;
 
@@ -89,12 +77,13 @@ const SHADOW_FS = `#version 300 es
 precision highp float; in vec2 uv, at; out vec4 o; uniform sampler2D ink; uniform float air; uniform vec4 shade;
 void main(){ float a = textureLod(ink, uv, 4.2).g * shade.a * clamp(air, 0., 1.); o = vec4(shade.rgb * a, a); }`;
 
-const RIBBON_VS = `#version 300 es
-in vec4 v; out vec2 w; uniform vec2 stage;
-void main(){ w = v.zw; gl_Position = vec4(v.xy / stage * vec2(2., -2.) + vec2(-1., 1.), 0., 1.); }`;
-const RIBBON_FS = `#version 300 es
-precision highp float; in vec2 w; out vec4 o; uniform vec3 tint; uniform float ink_;
-void main(){ float a = (1. - smoothstep(.62, 1., abs(w.x))) * w.y * ink_; o = vec4(mix(tint, vec3(1.), .25 * (1. - abs(w.x))) * a, a); }`;
+// The lines of the background where they run over a letter.
+const LINE_VS = `#version 300 es
+in vec4 v; out vec2 w; uniform vec2 stage, off;
+void main(){ w = v.zw; gl_Position = vec4((v.xy + off) / stage * vec2(2., -2.) + vec2(-1., 1.), 0., 1.); }`;
+const LINE_FS = `#version 300 es
+precision highp float; in vec2 w; out vec4 o; uniform vec3 tint; uniform float strong;
+void main(){ float a = (1. - smoothstep(.6, 1., abs(w.x))) * min(w.y * strong, .85); o = vec4(tint * a, a); }`;
 
 const BIT_VS = `#version 300 es
 in vec4 v; in vec3 c; out vec3 k; out float a; uniform vec2 stage; uniform float scale;
@@ -159,20 +148,19 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
     return { program, at: (name: string) => { if (!found.has(name)) found.set(name, gl.getUniformLocation(program, name)); return found.get(name)!; } };
   };
 
-  let solve: ReturnType<typeof compile>, body: typeof solve, shadow: typeof solve, ribbon: typeof solve, bit: typeof solve;
+  let solve: ReturnType<typeof compile>, body: typeof solve, shadow: typeof solve, strand: typeof solve, bit: typeof solve;
   try {
     solve = compile(QUAD_VS, SOLVE_FS);
     body = compile(LETTER_VS, LETTER_FS);
     shadow = compile(LETTER_VS, SHADOW_FS);
-    ribbon = compile(RIBBON_VS, RIBBON_FS);
+    strand = compile(LINE_VS, LINE_FS);
     bit = compile(BIT_VS, BIT_FS);
   } catch {
     return null;
   }
 
   const quad = gl.createBuffer();
-  const ribbonData = new Float32Array((SEGMENTS + 1) * 2 * 4);
-  const ribbonBuffer = gl.createBuffer();
+  const strands = [0, 1].map(() => ({ buffer: gl.createBuffer(), count: 0 }));
   const bitBuffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, quad);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -214,7 +202,7 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
   pen.fillRect(0, 0, sheet.width, sheet.height);
   for (const { char, x, y, width, advance } of spots) {
     // Red is the balloon, a little fatter than the letter. Green is the outline drawn around it.
-    for (const [color, fat] of [['#f00', 0.06], ['#0f0', 0.115]] as const) {
+    for (const [color, fat] of [['#f00', 0.035], ['#0f0', 0.075]] as const) {
       pen.fillStyle = pen.strokeStyle = color;
       pen.lineWidth = ATLAS_FONT * fat;
       // Fill and stroke would add up where they meet, so both are painted over each other at full strength: lighter stops at one.
@@ -293,18 +281,20 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
   let current = 0;
   let letters: Letter[] = [];
   let bits: Bit[] = [];
-  let paint = { deep: rgb('--accent'), base: rgb('--accent'), rim: rgb('--text'), flat: rgb('--text'), line: rgb('--accent'), shade: [0, 0, 0, 0.3] as [number, number, number, number] };
+  const look = Number(new URLSearchParams(location.search).get('look') ?? 0);
+  type Tint = [number, number, number];
+  const blend = (a: Tint, b: Tint, t: number) => a.map((v, i) => v + (b[i]! - v) * t) as Tint;
+  let paint: Record<'deep' | 'base' | 'glow' | 'edge' | 'flat' | 'line', Tint> & { shade: [number, number, number, number]; over: number };
 
   function colors() {
     const dark = document.documentElement.classList.contains('dark');
-    paint = {
-      deep: dark ? [0.2, 0.47, 0.25] : [0.25, 0.52, 0.22],
-      base: dark ? [0.72, 0.95, 0.55] : [0.66, 0.92, 0.46],
-      rim: dark ? [0.02, 0.05, 0.02] : [0.07, 0.15, 0.05],
-      flat: rgb('--text'),
-      line: rgb('--accent'),
-      shade: dark ? [0, 0, 0, 0.6] : [0.12, 0.22, 0.08, 0.34],
-    };
+    const [accent, strong, text, ground, weak] = ['--accent', '--accent-strong', '--text', '--bg', '--accent-weak'].map(rgb) as [Tint, Tint, Tint, Tint, Tint];
+    const white: Tint = [1, 1, 1];
+    const black: Tint = [0, 0, 0];
+    const shade: [number, number, number, number] = dark ? [0, 0, 0, 0.45] : [0.12, 0.2, 0.06, 0.2];
+    if (look === 1) paint = { deep: dark ? blend(weak, black, 0.35) : blend(weak, accent, 0.3), base: dark ? blend(weak, accent, 0.12) : blend(ground, white, 0.4), glow: dark ? blend(accent, white, 0.3) : white, edge: accent, flat: text, line: accent, shade, over: 1 };
+    else if (look === 2) paint = { deep: dark ? blend(text, accent, 0.55) : black, base: dark ? text : blend(text, accent, 0.25), glow: dark ? white : blend(accent, ground, 0.45), edge: text, flat: text, line: dark ? blend(accent, black, 0.45) : blend(accent, ground, 0.35), shade, over: 2.2 };
+    else paint = { deep: dark ? blend(accent, black, 0.5) : blend(strong, black, 0.25), base: dark ? blend(accent, white, 0.1) : blend(accent, ground, 0.1), glow: dark ? white : blend(accent, ground, 0.75), edge: text, flat: text, line: dark ? blend(accent, black, 0.6) : blend(accent, ground, 0.78), shade, over: dark ? 2.6 : 2.2 };
   }
 
   const widthOf = (text: string) => [...text].reduce((sum, char) => sum + (char === ' ' ? SPACE : cells.get(char)!.advance + TRACKING), -TRACKING);
@@ -445,7 +435,7 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
     onMove(event);
     const l = letters[hand.over];
     if (!l || l.air.at < 0.6) return;
-    const tints: [number, number, number][] = [paint.base, [1, 0.62, 0.86], [0.55, 0.82, 1], [1, 0.9, 0.5], [0.72, 0.62, 1]];
+    const tints = [paint.base, paint.glow, paint.edge, rgb('--accent'), rgb('--accent-line')];
     for (let i = 0; i < 26; i++) {
       const angle = Math.random() * 6.28;
       const speed = 120 + Math.random() * 360;
@@ -482,11 +472,12 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
     else {
       gl!.uniform1i(pass.at('swell'), 1);
       gl!.uniform2f(pass.at('texel'), 1 / swell.width, 1 / swell.height);
-      gl!.uniform1f(pass.at('time'), time);
+      gl!.uniform1f(pass.at('look'), look);
       gl!.uniform2f(pass.at('lamp'), lamp.x.at, lamp.y.at);
       gl!.uniform3f(pass.at('deep'), ...paint.deep);
       gl!.uniform3f(pass.at('base'), ...paint.base);
-      gl!.uniform3f(pass.at('rim'), ...paint.rim);
+      gl!.uniform3f(pass.at('glow'), ...paint.glow);
+      gl!.uniform3f(pass.at('edge_'), ...paint.edge);
       gl!.uniform3f(pass.at('flat_'), ...paint.flat);
     }
     for (const { l, i } of list) {
@@ -506,40 +497,67 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
     }
   }
 
-  function drawRibbons(time: number, grown: number) {
-    gl!.useProgram(ribbon.program);
-    gl!.uniform2f(ribbon.at('stage'), stageWidth, stageHeight);
-    gl!.uniform3f(ribbon.at('tint'), ...paint.line);
-    for (let r = 0; r < RIBBONS; r++) {
-      const high = size * (0.3 + 0.16 * r);
-      const wave = (x: number) => {
-        const u = x / Math.max(stageWidth, 900);
-        return middle + Math.sin(u * (9 + r * 2.3) + r * 1.9 + time * (0.32 + r * 0.05)) * high + Math.sin(u * 4.1 - time * 0.21 + r) * size * 0.28 + (r - 1.5) * size * 0.16;
-      };
-      for (let s = 0; s <= SEGMENTS; s++) {
-        const x = (s / SEGMENTS) * stageWidth;
-        const y = wave(x);
-        const slope = (wave(x + 2) - y) / 2;
-        const length = Math.hypot(1, slope);
-        const half = (1.1 + (r % 2) * 0.7) * 1.5;
-        // It comes out of the lines at the sides and has gone back into them before the edge.
-        const u = x / stageWidth;
-        const fade = Math.min(1, u / 0.16, (1 - u) / 0.16) * grown;
-        for (const side of [0, 1]) {
-          const o = (s * 2 + side) * 4;
-          const sign = side ? 1 : -1;
-          ribbonData[o] = x - (slope / length) * half * sign;
-          ribbonData[o + 1] = y + (1 / length) * half * sign;
-          ribbonData[o + 2] = sign;
-          ribbonData[o + 3] = fade;
-        }
-      }
-      gl!.bindBuffer(gl!.ARRAY_BUFFER, ribbonBuffer);
-      gl!.bufferData(gl!.ARRAY_BUFFER, ribbonData, gl!.DYNAMIC_DRAW);
-      attribute(ribbon.program, 'v', ribbonBuffer, 4);
-      gl!.uniform1f(ribbon.at('ink_'), 0.45 + 0.13 * (r % 3));
-      gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, (SEGMENTS + 1) * 2);
+  /** The very lines of the background, taken from the drawing behind the page, so that a line goes on over a letter where it left off beside it. */
+  function takeLines() {
+    const art = document.querySelector<SVGSVGElement>('.flow-bg__art');
+    const sheetOf = [[], []] as number[][];
+    if (art && getComputedStyle(art.parentElement!).display !== 'none') {
+      const from = art.getBoundingClientRect();
+      const box = canvas.getBoundingClientRect();
+      const dx = from.left - box.left;
+      const dy = from.top - box.top;
+      const dim = parseFloat(getComputedStyle(art.parentElement!).opacity);
+      [...art.querySelectorAll('path')].forEach((path, index) => {
+        const reach = path.getBBox();
+        if (reach.y + dy > stageHeight || reach.y + reach.height + dy < 0) return;
+        const half = parseFloat(path.getAttribute('stroke-width')!) / 2 + 0.75;
+        const alpha = parseFloat(path.getAttribute('stroke-opacity')!) * dim;
+        const length = path.getTotalLength();
+        const points: DOMPoint[] = [];
+        for (let at = 0; at <= length; at += LINE_STEP) points.push(path.getPointAtLength(at));
+        const list = sheetOf[index % 2]!;
+        points.forEach((point, i) => {
+          const a = points[Math.max(0, i - 1)]!;
+          const b = points[Math.min(points.length - 1, i + 1)]!;
+          const long = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+          const nx = (-(b.y - a.y) / long) * half;
+          const ny = ((b.x - a.x) / long) * half;
+          const left = [point.x + dx - nx, point.y + dy - ny, -1, alpha];
+          const right = [point.x + dx + nx, point.y + dy + ny, 1, alpha];
+          // Repeated corners hide the jump from one line to the next.
+          if (i === 0 && list.length) list.push(...list.slice(-4), ...left);
+          list.push(...left, ...right);
+        });
+      });
     }
+    sheetOf.forEach((list, i) => {
+      gl!.bindBuffer(gl!.ARRAY_BUFFER, strands[i]!.buffer);
+      gl!.bufferData(gl!.ARRAY_BUFFER, new Float32Array(list), gl!.STATIC_DRAW);
+      strands[i]!.count = list.length / 4;
+    });
+  }
+
+  /** Every other line passes in front of this letter, the rest behind it. It leaves paint only where the letter is. */
+  function drawLines(l: Letter, i: number) {
+    const set = strands[i % 2]!;
+    if (!set.count || l.size.at < 0.05) return;
+    const reach = size * l.size.at;
+    gl!.enable(gl!.SCISSOR_TEST);
+    gl!.scissor(Math.round((l.x.at - reach * 0.6) * ratio), Math.round((stageHeight - l.y.at - reach * 0.85) * ratio), Math.round(reach * 1.2 * ratio), Math.round(reach * 1.7 * ratio));
+    gl!.blendFunc(gl!.DST_ALPHA, gl!.ONE_MINUS_SRC_ALPHA);
+    gl!.useProgram(strand.program);
+    attribute(strand.program, 'v', set.buffer, 4);
+    gl!.uniform2f(strand.at('stage'), stageWidth, stageHeight);
+    gl!.uniform2f(strand.at('off'), 1, 2.5);
+    gl!.uniform3f(strand.at('tint'), ...blend(paint.deep, [0, 0, 0], 0.4));
+    gl!.uniform1f(strand.at('strong'), 0.5);
+    gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, set.count);
+    gl!.uniform2f(strand.at('off'), 0, 0);
+    gl!.uniform3f(strand.at('tint'), ...paint.line);
+    gl!.uniform1f(strand.at('strong'), paint.over);
+    gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, set.count);
+    gl!.blendFunc(gl!.ONE, gl!.ONE_MINUS_SRC_ALPHA);
+    gl!.disable(gl!.SCISSOR_TEST);
   }
 
   function drawBits() {
@@ -555,7 +573,7 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
     gl!.drawArrays(gl!.POINTS, 0, bits.length);
   }
 
-  function draw(time: number, grown: number) {
+  function draw(time: number) {
     gl!.viewport(0, 0, canvas.width, canvas.height);
     gl!.clearColor(0, 0, 0, 0);
     gl!.clear(gl!.COLOR_BUFFER_BIT);
@@ -566,13 +584,11 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
     gl!.activeTexture(gl!.TEXTURE0);
     gl!.bindTexture(gl!.TEXTURE_2D, ink);
     const all = letters.map((l, i) => ({ l, i }));
-    // Every other letter hangs behind the ribbons and the rest in front of them, so the lines run in and out of the word.
-    const behind = all.filter(({ i }) => i % 2);
-    const front = all.filter(({ i }) => i % 2 === 0);
     drawLetters(all, time, shadow, true);
-    drawLetters(behind, time, body, false);
-    drawRibbons(time, grown);
-    drawLetters(front, time, body, false);
+    for (const one of all) {
+      drawLetters([one], time, body, false);
+      drawLines(one.l, one.i);
+    }
     drawBits();
   }
 
@@ -626,6 +642,7 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
   measure();
   open();
   title.dataset.balloons = 'on';
+  takeLines();
 
   let frame = 0;
   let last = 0;
@@ -658,26 +675,30 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
     }
     move(dt / 2);
     move(dt / 2);
-    draw((now - began) / 1000, Math.min(1, (now - began) / 900));
+    draw((now - began) / 1000);
   }
 
   const run = () => {
     cancelAnimationFrame(frame);
     last = 0;
-    if (still) draw(2, 1);
+    if (still) draw(2);
     else if (seen && !document.hidden) frame = requestAnimationFrame(tick);
   };
 
   const sight = new IntersectionObserver(([entry]) => { seen = entry!.isIntersecting; run(); });
   sight.observe(title);
-  const theme = new MutationObserver(() => { colors(); if (still) run(); });
+  const theme = new MutationObserver(() => { colors(); takeLines(); if (still) run(); });
   theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  const art = document.querySelector('.flow-bg__art');
+  const lines = new MutationObserver(() => { takeLines(); if (still) run(); });
+  if (art) lines.observe(art, { childList: true });
   let wide = stageWidth;
   const resize = new ResizeObserver(() => {
     if (document.documentElement.clientWidth === wide && canvas.style.height === `${Math.ceil(title.getBoundingClientRect().height) + HEADROOM * 2}px`) return;
     wide = document.documentElement.clientWidth;
     measure();
     settle();
+    takeLines();
     if (still) for (const l of letters) { l.x.at = l.x.to; l.y.at = l.y.to; }
     run();
   });
@@ -694,6 +715,7 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
     cancelAnimationFrame(frame);
     sight.disconnect();
     theme.disconnect();
+    lines.disconnect();
     resize.disconnect();
     document.removeEventListener('visibilitychange', run);
     window.removeEventListener('pointermove', onMove);

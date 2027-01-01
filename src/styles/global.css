@@ -4814,7 +4814,7 @@ html.dark {
     /* On the home page the lines run right through the middle, behind the headline, and calm down where the reading begins. */
     body:has(.home) .flow-bg {
         --across: linear-gradient(#000, #000);
-        --down: linear-gradient(to bottom, #000 0, #000 15rem, rgb(0 0 0 / 0.3) 24rem, rgb(0 0 0 / 0.22) calc(100% - 28rem), transparent calc(100% - 9rem));
+        --down: linear-gradient(to bottom, #000 0, #000 17rem, rgb(0 0 0 / 0.3) 25rem, rgb(0 0 0 / 0.22) calc(100% - 28rem), transparent calc(100% - 9rem));
     }
 
     .flow-bg__art {

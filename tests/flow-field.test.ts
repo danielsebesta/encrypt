@@ -44,3 +44,10 @@ test('the classic shape keeps the original current, the seeded one reshapes it',
   const density = ['a', 'b', 'c', 'd', 'e', 'f'].map((s) => flowLines(hashSeed(s), 1280, 2000).length);
   assert.ok(new Set(density).size > 1, `density ${density}`);
 });
+
+test('on the home page the lines run through the middle as well, each on its own', () => {
+  const seed = hashSeed('abc123|/');
+  const middle = (across: boolean) => flowLines(seed, 1280, 900, { shape: 'classic', across }).filter((l) => Math.abs(Number(l.d.match(/^M(-?\d+)/)![1]) - 640) < 260).length;
+  assert.ok(middle(true) > middle(false), `${middle(true)} and ${middle(false)}`);
+  for (const line of flowLines(seed, 1280, 900, { shape: 'classic', across: true })) assert.ok(line.opacity >= 0.2 && line.opacity <= 1);
+});
