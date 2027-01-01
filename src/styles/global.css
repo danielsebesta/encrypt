@@ -2841,6 +2841,84 @@ html.dark {
         }
     }
 
+    /* The envelope a share travels in. The flap is the one drawn thing on the page, and it says a state: closed or open. */
+    .letter {
+        --flap: 4.5rem;
+        @apply relative grid overflow-clip rounded-lg border border-accent-line bg-field text-center;
+    }
+
+    .letter__flap {
+        @apply relative block bg-accent-line;
+        height: var(--flap);
+        clip-path: polygon(0 0, 100% 0, 50% 100%);
+        transform-origin: top;
+        transition: transform var(--duration-slow) var(--ease-move);
+    }
+
+    .letter__flap::before {
+        content: "";
+        @apply absolute inset-x-0 bottom-0.5 bg-accent-weak;
+        top: -2px;
+        clip-path: inherit;
+    }
+
+    .letter__seal {
+        @apply absolute left-1/2 grid size-12 place-items-center rounded-lg bg-accent text-on-accent;
+        top: calc(var(--flap) - 1.75rem);
+        transform: translateX(-50%);
+        transition: transform var(--duration-slow) var(--ease-move);
+    }
+
+    .letter__body {
+        @apply grid gap-4 px-4 pt-9 pb-4 *:min-w-0 sm:px-6 sm:pb-6;
+    }
+
+    .letter__title {
+        @apply m-0 text-xl font-semibold text-text outline-none;
+        overflow-wrap: anywhere;
+        text-wrap: balance;
+    }
+
+    .letter__text {
+        @apply m-0 text-base text-muted;
+        text-wrap: balance;
+    }
+
+    .letter--open .letter__flap {
+        transform: scaleY(0);
+    }
+
+    .letter--open .letter__seal {
+        transform: translateX(-50%) translateY(calc(-1 * var(--flap) + 2.5rem));
+    }
+
+    .letter--closing .letter__flap {
+        animation: letter-flap var(--duration-slow) var(--ease-move) backwards;
+    }
+
+    .letter--closing .letter__seal {
+        animation: letter-seal var(--duration-spring) var(--ease-spring) var(--duration-base) backwards;
+    }
+
+    @keyframes letter-flap {
+        from {
+            transform: scaleY(0);
+        }
+    }
+
+    @keyframes letter-seal {
+        from {
+            opacity: 0;
+            transform: translateX(-50%) scale(0.6);
+        }
+    }
+
+    @media (forced-colors: active) {
+        .letter__seal {
+            border: 1px solid;
+        }
+    }
+
     /* The first line of both ends of a link: what it is, when it happened, how large it is. */
     .share-receipt {
         @apply grid items-center gap-x-3 gap-y-4 text-left;
