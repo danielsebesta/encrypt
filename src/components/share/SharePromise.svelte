@@ -20,7 +20,7 @@
   onMount(() => { live = true; });
 </script>
 
-{#snippet words(part: string)}{#each part.split(' ') as word, i (i)}{#if i}{' '}{/if}{#if /^[.,]$/.test(word)}{word}{:else if word}<span class="share-promise__word"><Reel text={word} onmount={live} /></span>{/if}{/each}{/snippet}
+{#snippet words(part: string)}{#each part.split(' ') as word, i (i)}{#if i}{' '}{/if}{#if /^[.,]$/.test(word)}{'\u2060'}{word}{:else if word}<span class="share-promise__word"><Reel text={word} onmount={live} /></span>{/if}{/each}{/snippet}
 
 <span class="share-promise">
   {#each facts as fact (fact.id)}

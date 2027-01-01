@@ -1,14 +1,14 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
   import Icon from '../Icon.svelte';
-  import Modal from '../Modal.svelte';
   import PassphraseField from '../PassphraseField.svelte';
   import PasswordChecklist from '../PasswordChecklist.svelte';
   import Check from '../ui/Check.svelte';
   import Disclosure from '../ui/Disclosure.svelte';
   import Tabs from '../ui/Tabs.svelte';
+  import LetterDemo from './LetterDemo.svelte';
   import RecipientPicker from './RecipientPicker.svelte';
-  import ShareLater, { type LaterPick } from './ShareLater.svelte';
+  import ShareLater, { firstMoment, type LaterPick } from './ShareLater.svelte';
   import ShareOptions from './ShareOptions.svelte';
   import SharePromise, { type PromiseFact } from './SharePromise.svelte';
   import { prefersReducedMotion } from '../../lib/appPrefs';
@@ -19,6 +19,7 @@
   import { formatMoment } from '../../lib/when';
   import { generatePassphrase } from '../../lib/passphrase';
   import type { Contact } from '../../lib/contacts';
+  import type { IconName } from '../../lib/iconManifest';
   import type { Card } from '../../lib/identity';
   import type { IdentityKind } from '../../lib/identityVault';
   import type { Retention } from '../../lib/retention';
@@ -26,8 +27,7 @@
   interface Props {
     dict: Record<string, string>;
     appMode?: boolean;
-    /** `row` is the sentence under the button that makes the link, `dialog` what it opens. In the app the settings stand in the page, one row each, and there is no dialog. */
-    part: 'row' | 'dialog';
+    /** Somebody has touched the settings, so the form asks whether there is room to store anything. */
     open?: boolean;
     /** The form asks for the section with the wrong field. */
     moreOpen?: boolean;
@@ -52,6 +52,9 @@
     keyPassword: string;
     contacts: Contact[];
     own: { kind: IdentityKind; card: Card } | null;
+    /** What is being sent, for the paper of the demonstration. */
+    sample?: string;
+    filed?: boolean;
     recipientError: string;
     /** The app has a sheet for keys and contacts; the site opens the page. */
     onkeys?: () => void;
@@ -61,7 +64,6 @@
   let {
     dict,
     appMode = false,
-    part,
     open = $bindable(false),
     moreOpen = $bindable(false),
     mode,
@@ -84,6 +86,8 @@
     keyPassword = $bindable(),
     contacts = $bindable(),
     own = $bindable(),
+    sample = '',
+    filed = false,
     recipientError,
     onkeys,
     keysOpen = false,
@@ -92,17 +96,18 @@
   type Section = '' | 'storage' | 'who' | 'password' | 'later';
 
   const NAMES_SHOWN = 2;
+  /** Only the button that says so takes the date back. */
+  const NOW: LaterPick = 'now';
   const UNFOLD_MS = 200;
   let section = $state<Section>('');
-  let checked = $state(false);
   let root = $state<HTMLElement>();
+  let demo = $state<LetterDemo>();
   let unfolding: ReturnType<typeof setTimeout> | undefined;
 
   const forContacts = $derived(protection === 'contacts');
   const names = $derived([...contacts.filter((contact) => recipientIds.includes(contact.id)).map((contact) => contact.name), ...(own && includeSelf ? [t(dict, 'tools.shareForm.recipients.you')] : [])]);
   const unlockMs = $derived(unlockAt ? new Date(unlockAt).getTime() : NaN);
 
-  const passwordProblem = $derived(forContacts ? '' : !password ? t(dict, 'tools.shareForm.errorPasswordRequired') : !weakOk && passwordRules.some((rule) => !rule.ok) ? t(dict, 'common.passwordWeak') : '');
   const unlockProblem = $derived.by(() => {
     if (forContacts) return '';
     if (!unlockAt && pick !== 'own') return '';
@@ -111,9 +116,9 @@
     if (!(unlockMs > Date.now() + 5000)) return t(dict, 'tools.shareForm.options.unlockPast');
     return mode === 'upload' && !effectiveRetention ? t(dict, 'tools.shareForm.options.unlockTooFar') : '';
   });
-  const passwordReason = $derived(passwordError || (checked ? passwordProblem : ''));
+  const passwordReason = $derived(passwordError);
   const tooFar = $derived(mode === 'upload' && !!unlockAt && !effectiveRetention);
-  const unlockReason = $derived(unlockError || (checked || tooFar ? unlockProblem : ''));
+  const unlockReason = $derived(unlockError || (tooFar ? unlockProblem : ''));
 
   const moment = $derived(Number.isFinite(unlockMs) ? formatMoment(unlockMs, pageLocale(), undefined, 'short') : '');
   const nameList = $derived(new Intl.ListFormat(pageLocale(), { type: 'conjunction' }).format(
@@ -154,7 +159,7 @@
       const target = root?.querySelector<HTMLElement>(field);
       target?.focus();
       if (target && document.activeElement === target) {
-        // With the reason under the field, which the bar with Done would cover on a phone.
+        // With the reason under the field.
         clearTimeout(unfolding);
         unfolding = setTimeout(() => (target.closest('.field') ?? target).scrollIntoView({ block: 'nearest' }), UNFOLD_MS);
         return;
@@ -166,7 +171,7 @@
   const fold = (id: Section, unfolded: boolean) => { if (unfolded) show(id); else if (section === id) show(''); };
 
   $effect.pre(() => {
-    if (!moreOpen || (part !== 'dialog' && !appMode)) return;
+    if (!moreOpen) return;
     untrack(() => {
       const next = forContacts ? 'who' : unlockError && !passwordError ? 'later' : 'password';
       const field = { who: names.length ? '#rp-key-password' : '.rp-list :is(input, a)', password: '#share-pass', later: '#share-unlock' }[next];
@@ -176,23 +181,43 @@
     });
   });
 
-  $effect(() => {
-    if (open || appMode) return;
+  // On the site a password shows only when it is sent on its own. One that somebody typed never stays behind unseen and
+  // travels in the link.
+  $effect.pre(() => {
+    if (appMode || forContacts || separate || mode === 'local' || !password || madePassword(password)) return;
     untrack(() => {
-      checked = false;
-      show('');
+      password = generatePassphrase();
+      weakOk = false;
     });
   });
 
-  async function finish() {
-    checked = true;
-    if (!passwordProblem && !unlockProblem) {
-      open = false;
-      return;
-    }
-    show(passwordProblem ? 'password' : 'later');
-    await land('[aria-invalid="true"]');
+  /** An option that was just turned on is shown at once; one that was taken off has nothing to show. */
+  function turn(change: () => void, on: boolean) {
+    open = true;
+    change();
+    demo?.stop();
+    if (on && !prefersReducedMotion()) void tick().then(() => demo?.play());
   }
+
+  // A file that has just been added is put on the paper.
+  let wasFiled = untrack(() => filed);
+  $effect(() => {
+    const came = filed && !wasFiled;
+    wasFiled = filed;
+    if (came && !prefersReducedMotion()) untrack(() => demo?.play());
+  });
+
+  const toLink = () => { protection = 'password'; };
+  const laterOn = $derived(!forContacts && pick !== 'now');
+  const extras = $derived(([
+    { id: 'password', icon: 'key', text: 'tools.shareForm.extra.password', on: !forContacts && separate, shown: mode !== 'local', turn: (on) => { toLink(); separate = on; } },
+    { id: 'once', icon: 'flame', text: 'tools.shareForm.extra.once', on: burn, off: burnUnavailable, shown: mode !== 'local', turn: (on) => { toLink(); burn = on; } },
+    { id: 'later', icon: 'clock', text: 'tools.shareForm.extra.later', on: laterOn, shown: mode !== 'local' || laterOn, turn: (on) => { toLink(); unlockAt = on ? firstMoment() : ''; pick = on ? 'tomorrow' : NOW; } },
+    { id: 'contacts', icon: 'users', text: 'tools.shareForm.protection.contacts', on: forContacts, shown: true, turn: (on) => {
+      protection = on ? 'contacts' : 'password';
+      if (on) { separate = burn = false; unlockAt = ''; pick = NOW; }
+    } },
+  ] as { id: string; icon: IconName; text: string; on: boolean; off?: boolean; shown: boolean; turn: (on: boolean) => void }[]).filter((extra) => extra.shown));
 
   onDestroy(() => clearTimeout(unfolding));
 </script>
@@ -201,13 +226,13 @@
   {#if mode !== 'local'}<ShareOptions {dict} part="storage" {mode} {burn} named={appMode} bind:retention />{/if}
 {/snippet}
 
-{#snippet once(asSwitch: boolean)}
-  {#if mode !== 'local'}<ShareOptions {dict} part="once" {mode} {burnUnavailable} {forContacts} {asSwitch} bind:burn onchange={() => { if (appMode) open = true; }} />{/if}
+{#snippet once()}
+  {#if mode !== 'local'}<ShareOptions {dict} part="once" {mode} {burnUnavailable} {forContacts} asSwitch bind:burn onchange={() => { open = true; }} />{/if}
 {/snippet}
 
 {#snippet who()}
   <Tabs
-    items={[{ id: 'password', label: t(dict, separate && !appMode && mode !== 'local' ? 'tools.shareForm.protection.linkAndPassword' : 'tools.shareForm.protection.password') }, { id: 'contacts', label: t(dict, 'tools.shareForm.protection.contacts') }]}
+    items={[{ id: 'password', label: t(dict, 'tools.shareForm.protection.password') }, { id: 'contacts', label: t(dict, 'tools.shareForm.protection.contacts') }]}
     bind:value={protection}
     label={t(dict, 'tools.shareForm.protection.label')}
     idBase="share-protection"
@@ -218,10 +243,8 @@
       <div class="rp-list">
         <RecipientPicker {dict} bind:selected={recipientIds} bind:includeSelf bind:sign bind:keyPassword bind:contacts bind:own error={recipientError} {onkeys} {keysOpen} />
       </div>
-    {:else if appMode || mode === 'local'}
-      <p class="hint">{t(dict, mode === 'local' ? 'tools.shareForm.protection.fileHint' : separate ? 'common.send.separateNote' : 'tools.shareForm.protection.linkHint')}</p>
     {:else}
-      {@render apart()}
+      <p class="hint">{t(dict, mode === 'local' ? 'tools.shareForm.protection.fileHint' : separate ? 'common.send.separateNote' : 'tools.shareForm.protection.linkHint')}</p>
     {/if}
   </Tabs>
 {/snippet}
@@ -230,24 +253,28 @@
   {#if mode !== 'local'}<Check label={t(dict, 'common.send.preferSeparate')} hint={t(dict, 'common.send.separateHint')} bind:checked={separate} />{/if}
 {/snippet}
 
+{#snippet secretField()}
+  <div class="field">
+    <label class={appMode ? 'sr-only' : 'label'} for="share-pass">{t(dict, 'tools.shareForm.passwordLabel')}</label>
+    <PassphraseField
+      {dict}
+      id="share-pass"
+      bind:value={password}
+      describedby="share-pass-rules"
+      invalid={!!passwordReason}
+      required
+      generate={generatePassphrase}
+    />
+    <PasswordChecklist id="share-pass-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordReason} reason={passwordReason} filled={!!password} {password} bind:weakOk />
+    {#if !appMode}<p class="hint">{t(dict, mode === 'local' ? 'tools.shareForm.protection.fileHint' : 'common.send.separateHint')}</p>{/if}
+  </div>
+{/snippet}
+
 {#snippet secret()}
   {#if !forContacts}
     <Disclosure class="share-row" title={t(dict, 'tools.shareForm.passwordLabel')} value={t(dict, `tools.shareForm.options.${!password ? 'passwordNone' : madePassword(password) ? 'passwordMade' : 'passwordOwn'}`)} bind:open={() => section === 'password', (on) => fold('password', on)}>
-      <div class="field">
-        <label class="sr-only" for="share-pass">{t(dict, 'tools.shareForm.passwordLabel')}</label>
-        <PassphraseField
-          {dict}
-          id="share-pass"
-          bind:value={password}
-          describedby="share-pass-rules"
-          invalid={!!passwordReason}
-          required
-          generate={generatePassphrase}
-        />
-        <PasswordChecklist id="share-pass-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordReason} reason={passwordReason} filled={!!password} {password} bind:weakOk />
-        {#if !appMode && mode !== 'local' && !separate}<p class="hint">{t(dict, 'tools.shareForm.protection.ownHint').replace('{option}', t(dict, 'common.send.preferSeparate'))}</p>{/if}
-      </div>
-      {#if appMode}{@render apart()}{/if}
+      {@render secretField()}
+      {@render apart()}
     </Disclosure>
   {/if}
 {/snippet}
@@ -262,31 +289,9 @@
   {/if}
 {/snippet}
 
-{#if part === 'dialog'}
-  <Modal bind:open {dict} title={t(dict, 'tools.shareForm.options.title')} class="share-dialog" initialFocus="[data-share-done]" onsubmit={() => void finish()}>
-    <div class="share-settings" bind:this={root}>
-      <p class="share-settings__promise"><SharePromise {facts} /></p>
-      <section class="share-settings__part" aria-labelledby="share-who-title">
-        <h3 class="label" id="share-who-title">{t(dict, 'tools.shareForm.protection.label')}</h3>
-        {@render who()}
-        {@render secret()}
-      </section>
-      {#if mode !== 'local'}
-        <section class="share-settings__part" aria-labelledby="share-long-title">
-          <h3 class="label" id="share-long-title">{t(dict, 'tools.shareForm.options.howLong')}</h3>
-          {@render storage()}
-          {@render once(false)}
-        </section>
-      {/if}
-      {@render later()}
-    </div>
-    {#snippet actions()}
-      <button type="submit" class="btn" data-share-done>{t(dict, 'common.done')}</button>
-    {/snippet}
-  </Modal>
-{:else if appMode}
+{#if appMode}
   <div class="share-card" role="group" aria-label={t(dict, 'tools.shareForm.options.title')} bind:this={root}>
-    {@render once(true)}
+    {@render once()}
     {#if mode !== 'local'}
       <Disclosure class="share-row" title={t(dict, 'tools.shareForm.options.stored')} value={t(dict, mode === 'link' ? 'tools.shareForm.options.storedNowhere' : `tools.shareForm.options.retention${effectiveRetention ?? retention}`)} bind:open={() => section === 'storage', (on) => fold('storage', on)}>
         {@render storage()}
@@ -299,7 +304,28 @@
     {@render later()}
   </div>
 {:else}
-  <button type="button" class="btn-link sentence__value share-says" aria-haspopup="dialog" aria-label="{facts.map((fact) => plainFact(fact.text)).join(' ')} {t(dict, 'tools.shareForm.chip.change')}" onclick={() => (open = true)}>
-    <SharePromise {facts} /><Icon name="chevron-down" class="sentence__chevron" />
-  </button>
+  <div class="share-extras" role="group" aria-label={t(dict, 'tools.shareForm.options.title')} bind:this={root}>
+    <p class="sr-only" role="status">{facts.map((fact) => plainFact(fact.text)).join(' ')}</p>
+    <LetterDemo {dict} {sample} {filed} later={laterOn && !unlockProblem ? moment : ''} apart={!forContacts && (separate || mode === 'local')} contacts={forContacts} once={burn} bind:this={demo}>
+      <SharePromise {facts} />
+    </LetterDemo>
+    <div class="share-extras__row">
+      {#each extras as extra (extra.id)}
+        <button type="button" class="chip share-extra" aria-pressed={extra.on} disabled={extra.off} onclick={() => turn(() => extra.turn(!extra.on), !extra.on)}><Icon name={extra.icon} size={20} />{t(dict, extra.text)}</button>
+      {/each}
+    </div>
+    {#if burnUnavailable}<p class="hint">{t(dict, 'tools.shareForm.options.burnUnavailable')}</p>{/if}
+    {#if !forContacts && (separate || mode === 'local' || passwordReason)}<div class="swap-in">{@render secretField()}</div>{/if}
+    {#if laterOn}
+      <div class="grid gap-3 swap-in">
+        <ShareLater {dict} chips shown upload={mode === 'upload'} bind:unlockAt bind:pick raisedTo={mode === 'upload' && effectiveRetention !== retention ? effectiveRetention : null} error={unlockReason} onpick={() => { open = true; }} />
+      </div>
+    {/if}
+    {#if forContacts}
+      <div class="rp-list swap-in">
+        <RecipientPicker {dict} bind:selected={recipientIds} bind:includeSelf bind:sign bind:keyPassword bind:contacts bind:own error={recipientError} {onkeys} {keysOpen} />
+      </div>
+    {/if}
+    {#if mode === 'upload'}{@render storage()}{/if}
+  </div>
 {/if}

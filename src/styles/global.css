@@ -1961,24 +1961,61 @@ html.dark {
 
     .composer__add {
         @apply -ml-3 flex min-h-12 min-w-0 shrink-0 cursor-pointer items-center gap-2 self-stretch px-3 font-medium text-text;
-        transition: background-color var(--tint-out) var(--ease-out);
+        transition: background-color var(--tint-out) var(--ease-out), border-color var(--tint-out) var(--ease-out);
     }
 
-    .composer__add--whole {
-        @apply -mr-3 flex-1 shrink;
+    .composer__add-tile {
+        @apply grid shrink-0 place-items-center text-accent;
     }
 
-    .composer__add .icon {
-        @apply shrink-0 text-accent;
+    .composer__add-words {
+        @apply grid min-w-0;
+    }
+
+    .composer__add-hint {
+        @apply font-normal text-muted;
+    }
+
+    .composer__add-hint--mouse {
+        display: none;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .composer__add-hint--mouse {
+            display: block;
+        }
+
+        .composer__add-hint--touch {
+            display: none;
+        }
+    }
+
+    /* Before anything is written, a file is as welcome as words: a place of its own to drop it on or to press. */
+    .composer__foot--row.composer__foot--zone {
+        @apply border-t-0 p-3;
+    }
+
+    .composer__add--zone {
+        @apply ml-0 min-h-18 flex-1 gap-3 rounded-md border border-dashed border-control-line bg-surface px-3 py-2.5;
+    }
+
+    .composer__add--zone .composer__add-tile {
+        @apply size-11 rounded-md bg-accent text-on-accent;
+    }
+
+    .composer__add--zone .composer__add-words > :first-child {
+        @apply text-base;
+    }
+
+    @media (min-width: 640px) {
+        .composer__add--zone {
+            @apply min-h-24 px-4;
+        }
     }
 
     .composer__add:active {
         @apply bg-press;
         transition-duration: var(--tint-in);
-    }
-
-    .composer__add-hint {
-        @apply truncate font-normal text-muted;
     }
 
     @media (hover: hover) and (pointer: fine) {
@@ -2087,8 +2124,176 @@ html.dark {
     }
 
     /* What will happen to the share, in the same words and with the same underline as the start of a room. Pressing it changes it. */
-    .share-says {
-        @apply -mt-2 min-h-11 w-full items-center gap-1 whitespace-normal text-sm font-normal;
+    /* What can be added to a link, in sight from the start: what will happen, the options, and right below what an option needs. */
+    .share-extras {
+        @apply grid gap-4 *:min-w-0;
+    }
+
+    .share-extras__row {
+        @apply grid grid-cols-2 gap-2;
+    }
+
+    @media (min-width: 480px) {
+        .share-extras__row {
+            grid-template-columns: none;
+            grid-auto-columns: minmax(0, 1fr);
+            grid-auto-flow: column;
+        }
+    }
+
+    .chip.share-extra {
+        @apply h-auto min-h-16 flex-col justify-center gap-1 border-control-line px-2 py-2 text-center whitespace-normal;
+    }
+
+    .chip.share-extra .icon {
+        @apply size-5 text-accent;
+    }
+
+    .demo {
+        @apply grid items-center gap-x-4 gap-y-0;
+        grid-template-columns: 5.5rem minmax(0, 1fr);
+    }
+
+    @media (min-width: 480px) {
+        .demo {
+            grid-template-columns: 6.5rem minmax(0, 1fr);
+        }
+    }
+
+    .demo__art {
+        @apply relative h-18;
+        grid-row: 1 / span 2;
+    }
+
+    .demo__back,
+    .demo__front {
+        @apply absolute inset-x-0 bottom-0 h-13 rounded-md border border-accent-line bg-field;
+        transition: border-color var(--duration-base) var(--ease-out);
+    }
+
+    .demo__front {
+        z-index: 3;
+        border-top: 0;
+        clip-path: polygon(0 0, 50% 55%, 100% 0, 100% 100%, 0 100%);
+    }
+
+    .demo__flap {
+        @apply absolute inset-x-0 top-5 h-7 bg-accent-line;
+        z-index: 4;
+        clip-path: polygon(0 0, 100% 0, 50% 100%);
+        transform-origin: top;
+        transition: transform var(--duration-slow) var(--ease-move);
+    }
+
+    .demo__flap::before {
+        content: "";
+        @apply absolute inset-x-0 bottom-0.5 bg-accent-weak;
+        top: -2px;
+        clip-path: inherit;
+    }
+
+    .demo__paper {
+        @apply absolute inset-x-2 top-6 flex h-10 items-start gap-1 overflow-hidden rounded-xs border border-line bg-surface px-1.5 pt-0.5 text-xs text-text;
+        z-index: 2;
+        transition: transform var(--duration-slow) var(--ease-spring), opacity var(--duration-slow) var(--ease-out);
+    }
+
+    .demo__ink {
+        @apply truncate;
+    }
+
+    .demo__lines {
+        @apply mt-1.5 h-1.5 w-full border-y border-control-line;
+    }
+
+    .demo__seal {
+        @apply absolute left-1/2 top-9 grid size-6 place-items-center rounded-xs bg-accent text-on-accent;
+        z-index: 5;
+        translate: -50% 0;
+        transition: opacity var(--duration-base) var(--ease-out), scale var(--duration-base) var(--ease-out);
+    }
+
+    .demo__foot {
+        @apply absolute right-1.5 bottom-1 flex h-4 items-center gap-0.5 text-muted;
+        z-index: 6;
+    }
+
+    /* The password is typed on the envelope, where the lock was. */
+    .demo__code {
+        @apply absolute bottom-1.5 left-1/2 flex h-5 items-center gap-1 rounded-xs border border-control-line bg-surface px-2;
+        z-index: 6;
+        translate: -50% 0;
+    }
+
+    .demo__art:has(.demo__code) .demo__seal {
+        opacity: 0;
+    }
+
+    .demo__dot {
+        @apply size-1.5 rounded-full bg-accent;
+        animation: demo-dot var(--duration-fast) var(--ease-out) backwards;
+        animation-delay: calc(var(--duration-spring) * (var(--n) + 1));
+    }
+
+    @keyframes demo-dot {
+        from {
+            opacity: 0;
+        }
+    }
+
+    /* The flap stands up behind the paper, and the paper looks out. */
+    :is(.demo--open, .demo--gone) .demo__flap {
+        z-index: 1;
+        transform: scaleY(-0.7);
+    }
+
+    :is(.demo--open, .demo--gone) .demo__seal {
+        opacity: 0;
+        scale: 0.6;
+    }
+
+    .demo--open .demo__paper {
+        transform: translateY(-1.125rem);
+    }
+
+    .demo--gone .demo__paper {
+        opacity: 0;
+        transform: translateY(-1.5rem);
+    }
+
+    .demo__words {
+        @apply grid self-end text-sm;
+    }
+
+    .demo__says,
+    .demo__step {
+        grid-area: 1 / 1;
+    }
+
+    .demo__says {
+        @apply flex min-h-10 items-center;
+    }
+
+    .demo__says--away {
+        visibility: hidden;
+    }
+
+    .demo__step {
+        @apply m-0 flex items-center font-medium text-text;
+    }
+
+    .demo__play {
+        @apply justify-self-start self-start text-sm;
+    }
+
+    @media (forced-colors: active) {
+        .demo__art {
+            display: none;
+        }
+
+        .demo {
+            grid-template-columns: minmax(0, 1fr);
+        }
     }
 
     .share-promise {
@@ -2114,24 +2319,6 @@ html.dark {
         @apply inline-block;
     }
 
-    .share-settings {
-        @apply grid gap-4;
-    }
-
-    /* The dialog grows downwards only, so what was pressed stays under the pointer. */
-    @media (min-width: 640px) {
-        .modal.share-dialog {
-            --share-top: max(1rem, 50dvh - 24rem);
-            margin-block: var(--share-top) auto;
-            max-height: calc(100dvh - var(--share-top) - 1rem);
-        }
-    }
-
-    /* Room for two lines from the start, for the same reason. */
-    .share-settings__promise {
-        @apply m-0 min-h-12 text-base;
-    }
-
     .share-nothing {
         @apply flex min-h-10 items-center rounded-md border border-line bg-surface-2 px-3 text-sm text-muted;
     }
@@ -2142,20 +2329,8 @@ html.dark {
         }
     }
 
-    .share-settings__part {
-        @apply grid gap-2 border-t border-line-soft pt-4;
-    }
-
-    .share-settings > .share-row {
-        @apply border-t;
-    }
-
     .share-row {
         @apply border-b border-line-soft;
-    }
-
-    .share-settings .share-row {
-        @apply border-b-0;
     }
 
     .more.share-row > summary {
@@ -5075,6 +5250,10 @@ html.dark {
 
         .home-hero__form .composer {
             @apply min-h-36;
+        }
+
+        .home-hero__form .composer__text {
+            @apply min-h-18;
         }
     }
 

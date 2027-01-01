@@ -1232,15 +1232,21 @@
             ></textarea>
           {/if}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="composer__foot" class:composer__foot--row={!appMode} on:pointerdown={handleFootPress}>
+          <div class="composer__foot" class:composer__foot--row={!appMode} class:composer__foot--zone={!appMode && !hasContent && step === 'input'} on:pointerdown={handleFootPress}>
             {#if busy}
               {#if transferLine}<span class="composer__foot-transfer swap-in"><span class="composer__drop">{progressDetail}</span><span class="font-mono tabular-nums">{transferLine}</span></span>
               {:else}{#key progressDetail}<span class="composer__foot-line swap-in">{progressDetail}</span>{/key}{/if}
             {:else}
               {#if step === 'input' && !appMode}
-                <label class="composer__add" class:composer__add--whole={!hasContent && !asked} for="share-file">
-                  <Icon name={files.length ? 'plus' : 'file'} size={20} /><span>{t(dict, files.length ? 'tools.shareForm.attachMore' : 'tools.shareForm.attach')}</span>
-                  {#if !hasContent && !asked}<span class="composer__drop composer__add-hint">{t(dict, 'tools.shareForm.dropHint').replace('{key}', modKey === '⌘' ? '⌘V' : `${modKey}+V`)}</span>{/if}
+                <label class="composer__add" class:composer__add--zone={!hasContent} for="share-file">
+                  <span class="composer__add-tile"><Icon name={files.length ? 'plus' : 'upload'} size={20} /></span>
+                  <span class="composer__add-words">
+                    <span>{t(dict, files.length ? 'tools.shareForm.attachMore' : 'tools.shareForm.attach')}</span>
+                    {#if !hasContent}
+                      <span class="composer__add-hint composer__add-hint--mouse">{t(dict, 'tools.shareForm.dropHint').replace('{key}', modKey === '⌘' ? '⌘V' : `${modKey}+V`)}</span>
+                      <span class="composer__add-hint composer__add-hint--touch">{t(dict, 'tools.shareForm.attachWhat')}</span>
+                    {/if}
+                  </span>
                 </label>
               {:else if step === 'input'}
                 <label class="btn-secondary btn-sm composer__attach" for="share-file"><Icon name={files.length ? 'plus' : 'upload'} />{#key files.length > 0}<span class:swap-in={files.length > 0}>{t(dict, files.length ? 'tools.shareForm.attachMore' : 'app.files.choose')}</span>{/key}</label>
@@ -1333,17 +1339,18 @@
           </Button>
         </FormActions>
         <span class="sr-only" role="status">{busy ? progressTitle + spokenPercent : ''}</span>
-        <div class="grid grid-cols-1" inert={busy}>{@render settings('row')}</div>
+        <div class="grid grid-cols-1" inert={busy}>{@render settings()}</div>
       {/if}
     </form>
   {/if}
 </div>
 
-{#snippet settings(part: 'row' | 'dialog')}
+{#snippet settings()}
   <ShareSettings
     {dict}
     {appMode}
-    {part}
+    sample={files[0]?.name ?? textInput}
+    filed={files.length > 0}
     bind:open={optionsOpen}
     bind:moreOpen={moreOptionsOpen}
     mode={deliveryMode}
@@ -1391,7 +1398,3 @@
     onreset={reset}
   />
 {/snippet}
-
-{#if !appMode}
-  {@render settings('dialog')}
-{/if}

@@ -19,7 +19,7 @@ test('every sentence under the button that makes a link is whole and marks the o
 });
 
 test('the words a sender reads first never speak of ciphers, keys, servers or bytes', () => {
-  const FIRST = /^tools\.shareForm\.(?:says\.|encryptAndShare$|encrypt\.download$|progress(?!Locking)|result\.(?:readyTitle|send|first|anyone|both|names|storageNote)|confirm\.(?:title|downloading|failed|offline)|largeNotice|options\.(?:title|howLong|later$|burn$|inlineHint)|dropHere)|^common\.send\./;
+  const FIRST = /^tools\.shareForm\.(?:says\.|encryptAndShare$|encrypt\.download$|progress(?!Locking)|result\.(?:readyTitle|send|first|anyone|both|names|storageNote)|confirm\.(?:title|downloading|failed|offline)|largeNotice|options\.(?:title|later$|burn$|inlineHint)|dropHere|attach|extra\.|demo\.)|^common\.send\./;
   const TECH = /encrypt|decrypt|cipher|\bAES\b|\bserver|\bkey\b|šifr|klíč|kľúč|schlüssel|cifra|clave|chiffr|\bclé|szyfr|klucz|\d ?[kM]?B\b/i;
   for (const locale of LOCALES) {
     const found = Object.entries(dict(locale)).filter(([key, text]) => FIRST.test(key) && TECH.test(text.replace(/128 M[Bo]/, ''))).map(([key, text]) => `${locale} ${key}: ${text}`);
@@ -36,10 +36,17 @@ test('the sentence tells apart a link that is enough, one that opens once and on
   assert.match(result, /recipients\.length \? say\('names'\)[^\n]* : say\(facts\.burn \? 'first' : 'anyone'\)/, 'the finished link says who can open it');
 });
 
-test('whoever types a password of their own is told that it travels in the link', () => {
-  const settings = readFileSync(new URL('../src/components/share/ShareSettings.svelte', import.meta.url), 'utf8');
-  const secret = settings.slice(settings.indexOf('{#snippet secret()}'), settings.indexOf('{#snippet later()}'));
-  assert.match(secret, /\{#if !appMode && mode !== 'local' && !separate\}<p class="hint">\{t\(dict, 'tools\.shareForm\.protection\.ownHint'\)\.replace\('\{option\}'/);
+test('a password somebody typed never stays behind unseen and travels in the link', () => {
+  const settings = read('components/share/ShareSettings.svelte');
+  assert.match(settings, /if \(appMode \|\| forContacts \|\| separate \|\| mode === 'local' \|\| !password \|\| madePassword\(password\)\) return;\s*untrack\(\(\) => \{\s*password = generatePassphrase\(\);/);
+  assert.match(settings, /\{#if !forContacts && \(separate \|\| mode === 'local' \|\| passwordReason\)\}[^\n]*secretField/, 'the field is there whenever somebody has to know the password');
+});
+
+test('the options of a share stand in the page, and the envelope plays what each of them does', () => {
+  const settings = read('components/share/ShareSettings.svelte');
+  assert.doesNotMatch(settings, /Modal/);
+  assert.match(settings, /class="chip share-extra" aria-pressed=\{extra\.on\}/);
+  assert.match(settings, /if \(on && !prefersReducedMotion\(\)\)[^\n]*play\(\)/, 'under reduced motion it plays only when asked');
 });
 
 test('a message that opens once is never offered as something that can just be closed', () => {

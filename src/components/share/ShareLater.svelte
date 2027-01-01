@@ -1,33 +1,5 @@
 <script lang="ts" module>
   export type LaterPick = 'now' | 'tomorrow' | 'days' | 'own';
-</script>
-
-<script lang="ts">
-  import { onMount, untrack } from 'svelte';
-  import Field from '../ui/Field.svelte';
-  import { pageLocale } from '../../lib/plural';
-  import { latestUploadUnlock, type Retention } from '../../lib/retention';
-  import { t } from '../../lib/t';
-  import { formatMoment } from '../../lib/when';
-
-  interface Props {
-    dict: Record<string, string>;
-    /** The section is unfolded. */
-    shown: boolean;
-    upload: boolean;
-    unlockAt: string;
-    pick: LaterPick;
-    /** The file stays longer than was asked, so that it is still there when the lock opens. */
-    raisedTo: Retention | null;
-    error: string;
-    onpick?: () => void;
-  }
-
-  let { dict, shown, upload, unlockAt = $bindable(), pick = $bindable(), raisedTo, error, onpick }: Props = $props();
-
-  const uid = $props.id();
-  const OPTIONS: LaterPick[] = ['now', 'tomorrow', 'days', 'own'];
-  let now = $state(0);
 
   const localInput = (ms: number) => {
     const d = new Date(ms);
@@ -40,6 +12,42 @@
     d.setDate(d.getDate() + 1);
     return d.setHours(8, 0, 0, 0);
   }
+
+  /** Tomorrow morning, the first choice on offer, as the field for a date wants it. */
+  export const firstMoment = () => localInput(morning(Date.now()));
+</script>
+
+<script lang="ts">
+  import { onMount, untrack } from 'svelte';
+  import Field from '../ui/Field.svelte';
+  import { glide } from '../ui/glide';
+  import { roving } from '../ui/roving';
+  import { pageLocale } from '../../lib/plural';
+  import { latestUploadUnlock, type Retention } from '../../lib/retention';
+  import { t } from '../../lib/t';
+  import { formatMoment } from '../../lib/when';
+
+  interface Props {
+    dict: Record<string, string>;
+    /** The section is unfolded. */
+    shown: boolean;
+    /** In a row of buttons, without the choice to open it at once. */
+    chips?: boolean;
+    upload: boolean;
+    unlockAt: string;
+    pick: LaterPick;
+    /** The file stays longer than was asked, so that it is still there when the lock opens. */
+    raisedTo: Retention | null;
+    error: string;
+    onpick?: () => void;
+  }
+
+  let { dict, shown, chips = false, upload, unlockAt = $bindable(), pick = $bindable(), raisedTo, error, onpick }: Props = $props();
+
+  const uid = $props.id();
+  const OPTIONS: LaterPick[] = ['now', 'tomorrow', 'days', 'own'];
+  // Shown from the start, the row has to know the moments before it can say which of them is chosen.
+  let now = $state(untrack(() => (chips ? Date.now() : 0)));
 
   function threeDays(from: number): number {
     const d = new Date(from);
@@ -78,15 +86,23 @@
   });
 </script>
 
-<div class="choice-list" role="radiogroup" aria-label={t(dict, 'tools.shareForm.options.later')}>
-  {#each OPTIONS as option (option)}
-    <label class="choice share-when" class:choice--active={pick === option}>
-      <input type="radio" name="{uid}-when" value={option} checked={pick === option} onchange={() => choose(option)} />
-      <span class="choice__title">{t(dict, `tools.shareForm.options.later.${option}`)}</span>
-      <span class="share-when__at">{momentOf(option)}</span>
-    </label>
-  {/each}
-</div>
+{#if chips}
+  <div class="choice-chips" role="radiogroup" aria-label={t(dict, 'tools.shareForm.options.later')} use:roving use:glide>
+    {#each OPTIONS.slice(1) as option (option)}
+      <button type="button" class="chip" role="radio" aria-checked={pick === option} onclick={() => choose(option)}>{t(dict, `tools.shareForm.options.later.${option}`)}</button>
+    {/each}
+  </div>
+{:else}
+  <div class="choice-list" role="radiogroup" aria-label={t(dict, 'tools.shareForm.options.later')}>
+    {#each OPTIONS as option (option)}
+      <label class="choice share-when" class:choice--active={pick === option}>
+        <input type="radio" name="{uid}-when" value={option} checked={pick === option} onchange={() => choose(option)} />
+        <span class="choice__title">{t(dict, `tools.shareForm.options.later.${option}`)}</span>
+        <span class="share-when__at">{momentOf(option)}</span>
+      </label>
+    {/each}
+  </div>
+{/if}
 {#if pick === 'own'}
   <Field id="share-unlock" label={t(dict, 'tools.shareForm.options.unlockAfter')} {error} required>
     {#snippet children(control)}
