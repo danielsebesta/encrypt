@@ -3006,10 +3006,6 @@ html.dark {
         @apply mx-1.5;
     }
 
-    .share-receipt__action {
-        @apply col-span-full grid;
-    }
-
     .share-result,
     .opened {
         @apply grid scroll-mt-4 gap-4 text-left *:min-w-0;
@@ -3032,19 +3028,6 @@ html.dark {
     }
 
     @media (width >= 40rem) {
-        .share-receipt--action {
-            grid-template-columns: auto minmax(0, 1fr) auto;
-        }
-
-        .share-receipt__action {
-            @apply col-auto min-w-36;
-        }
-
-        /* Wide enough for both words of Copy, so the shorter one can stand in the middle. */
-        .share-receipt__action .swap__hold {
-            display: none;
-        }
-
         .share-result__next {
             @apply flex;
         }

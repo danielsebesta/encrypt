@@ -1154,7 +1154,7 @@
 {/snippet}
 
 {#snippet sealedReceipt()}
-  <Receipt {dict} {locale} name={shareName} size={payloadSize} at={localAt} state="sealed" lead={sealedLead} />
+  <Receipt {dict} {locale} name={shareName} size={payloadSize} at={localAt} lead={sealedLead} />
 {/snippet}
 
 {#snippet sealedFile()}
@@ -1176,7 +1176,7 @@
           <p class="letter__text"><span class="inline-block">{t(dict, 'tools.shareForm.confirm.downloading')}</span> {t(dict, 'tools.shareForm.confirm.subtitle')}</p>
         </div>
         {#if resultPassword}
-          <TwoStepCopy {dict} password={resultPassword} shown first={{ icon: 'download', text: t(dict, 'tools.shareForm.confirm.downloadAgain'), done: true, ticked: false, run: () => downloadEl?.click() }} />
+          <TwoStepCopy {dict} password={resultPassword} shown doneNote={t(dict, 'tools.shareForm.confirm.both')} first={{ icon: 'download', text: t(dict, 'tools.shareForm.confirm.downloadAgain'), done: true, ticked: false, run: () => downloadEl?.click() }} />
           <a href={localFileUrl} download={localFileName} class="hidden" aria-hidden="true" tabindex="-1" bind:this={downloadEl}>{localFileName}</a>
         {:else}
           {@render download('btn btn-block')}
@@ -1249,7 +1249,7 @@
               {/if}
               {#if hasContent && (appMode || files.length) && (sizeNote || files.length !== 1)}
                 <span class="composer__foot-size" class:composer__foot-size--one={files.length === 1}><Odometer text={sizeShown} />{#if sizeNote}<span class="composer__drop">{sizeNote}</span>{/if}</span>
-              {:else if hasContent && step === 'input'}
+              {:else if !appMode && hasContent && step === 'input'}
                 <kbd class="composer__drop composer__foot-key" aria-hidden="true">{modKey}{modKey === '⌘' ? '' : ' '}Enter</kbd>
               {:else if !hasContent}
                 <span id="share-empty-hint" class={asked ? 'composer__foot-answer swap-in' : 'sr-only'}>{t(dict, 'tools.shareForm.errorEnterMessageOrFile')}</span>

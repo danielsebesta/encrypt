@@ -311,7 +311,7 @@
 
     {#if sender === null}<p class="facts"><span class="facts__item--warn"><Icon name="user-x" />{t(dict, 'tools.decryptForm.key.unsigned')}</span></p>{/if}
     <div class="opened__next">
-      <button type="button" class="btn-secondary" onclick={() => { if (meant()) onanother(); }}><Icon name="x" />{t(dict, file ? 'tools.decryptForm.closeFile' : 'tools.decryptForm.closeMessage')}</button>
+      <button type="button" class="btn-secondary" onclick={() => { if (meant()) onanother(); }}><Icon name="x" />{t(dict, notice ? 'tools.decryptForm.closeForGood' : file ? 'tools.decryptForm.closeFile' : 'tools.decryptForm.closeMessage')}</button>
       <a class="btn-ghost" href="/share" onclick={(e) => { if (!meant()) e.preventDefault(); }}><Icon name="corner-down-left" />{t(dict, 'tools.decryptForm.reply')}</a>
     </div>
     <Disclosure title={t(dict, 'tools.decryptForm.details')}>

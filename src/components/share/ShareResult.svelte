@@ -77,7 +77,7 @@
 {/snippet}
 
 {#snippet receipt()}
-  <Receipt {dict} {locale} {name} {size} {at} state="sealed" {lead} />
+  <Receipt {dict} {locale} {name} {size} {at} {lead} />
 {/snippet}
 
 {#snippet hand()}

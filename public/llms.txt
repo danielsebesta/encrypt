@@ -22,8 +22,8 @@ Contact: hello@encrypt.click for general questions. Security reports: security@e
 ## Product
 
 - [Home](https://encrypt.click/): Share form and product overview
-- [Share](https://encrypt.click/share): Encrypt and share text or files
-- [Receive / decrypt](https://encrypt.click/u): Open a shared payload
+- [Send](https://encrypt.click/share): Encrypt text or files and get a link
+- [Open](https://encrypt.click/u): Open what somebody sent you
 - [Encrypted chat](https://encrypt.click/chat): Ephemeral end-to-end chat rooms
 - [Whiteboard](https://encrypt.click/whiteboard): Collaborative encrypted whiteboard
 - [App (PWA)](https://encrypt.click/app): Native-feel companion shell for rooms and sharing

@@ -35,3 +35,14 @@ test('the sentence tells apart a link that is enough, one that opens once and on
   assert.match(result, /if \(separate && password\) return \[say\('sendApart'\), say\('both'\)\];/);
   assert.match(result, /recipients\.length \? say\('names'\)[^\n]* : say\(facts\.burn \? 'first' : 'anyone'\)/, 'the finished link says who can open it');
 });
+
+test('whoever types a password of their own is told that it travels in the link', () => {
+  const settings = readFileSync(new URL('../src/components/share/ShareSettings.svelte', import.meta.url), 'utf8');
+  const secret = settings.slice(settings.indexOf('{#snippet secret()}'), settings.indexOf('{#snippet later()}'));
+  assert.match(secret, /\{#if !appMode && mode !== 'local' && !separate\}<p class="hint">\{t\(dict, 'tools\.shareForm\.protection\.linkHint'\)\}/);
+});
+
+test('a message that opens once is never offered as something that can just be closed', () => {
+  const opened = readFileSync(new URL('../src/components/share/OpenedShare.svelte', import.meta.url), 'utf8');
+  assert.match(opened, /notice \? 'tools\.decryptForm\.closeForGood'/);
+});

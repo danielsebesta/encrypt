@@ -121,7 +121,8 @@
   const moment = $derived(Number.isFinite(unlockMs) ? formatMoment(unlockMs, pageLocale(), undefined, 'short') : '');
   const nameList = $derived(new Intl.ListFormat(pageLocale(), { type: 'conjunction' }).format(
     names.length > NAMES_SHOWN + 1 ? [...names.slice(0, NAMES_SHOWN), plural(dict, pageLocale(), 'tools.shareForm.chip.others', names.length - NAMES_SHOWN)] : names,
-  ));
+  // Square brackets mark the words of a sentence that can be changed.
+  ).replaceAll('[', '(').replaceAll(']', ')'));
   const whoValue = $derived.by(() => {
     if (forContacts) return (nameList && nameList[0].toLocaleUpperCase(pageLocale()) + nameList.slice(1)) || t(dict, 'tools.shareForm.protection.nobody');
     return t(dict, mode === 'local' || separate ? 'tools.shareForm.protection.withPassword' : 'tools.shareForm.protection.anyone');
@@ -247,6 +248,7 @@
           generate={generatePassphrase}
         />
         <PasswordChecklist id="share-pass-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordReason} reason={passwordReason} filled={!!password} {password} bind:weakOk />
+        {#if !appMode && mode !== 'local' && !separate}<p class="hint">{t(dict, 'tools.shareForm.protection.linkHint')}</p>{/if}
       </div>
       {#if appMode}{@render apart()}{/if}
     </Disclosure>
