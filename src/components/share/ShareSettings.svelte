@@ -8,7 +8,6 @@
   import Picks from '../ui/Picks.svelte';
   import SentenceMenu from '../ui/SentenceMenu.svelte';
   import Tabs from '../ui/Tabs.svelte';
-  import ShareDemo from './ShareDemo.svelte';
   import RecipientPicker from './RecipientPicker.svelte';
   import ShareLater, { type LaterPick } from './ShareLater.svelte';
   import ShareOptions from './ShareOptions.svelte';
@@ -53,9 +52,6 @@
     keyPassword: string;
     contacts: Contact[];
     own: { kind: IdentityKind; card: Card } | null;
-    /** What is being sent, for the demonstration. */
-    sample?: string;
-    filed?: boolean;
     recipientError: string;
     /** The app has a sheet for keys and contacts; the site opens the page. */
     onkeys?: () => void;
@@ -87,8 +83,6 @@
     keyPassword = $bindable(),
     contacts = $bindable(),
     own = $bindable(),
-    sample = '',
-    filed = false,
     recipientError,
     onkeys,
     keysOpen = false,
@@ -102,7 +96,6 @@
   const UNFOLD_MS = 200;
   let section = $state<Section>('');
   let root = $state<HTMLElement>();
-  let demo = $state<ShareDemo>();
   let unfolding: ReturnType<typeof setTimeout> | undefined;
 
   const forContacts = $derived(protection === 'contacts');
@@ -208,7 +201,7 @@
     { id: 'contacts', text: 'tools.shareForm.protection.contacts' },
   ]);
   /** The answer asks for something more. Any other one is done with the press. */
-  const special = $derived(question === 'who' ? forContacts || apartOn : question === 'howLong' ? burn : pick === 'own');
+  const special = $derived(question === 'who' ? forContacts || apartOn : question === 'when' && pick === 'own');
   /** The words in the brackets of a sentence, as the row of a menu. */
   const row = (key: string, time = '') => {
     const value = (t(dict, `tools.shareForm.says.${key}`).match(/\[(.+)\]/)?.[1] ?? '').replace('{time}', time);
@@ -223,14 +216,7 @@
   }
 
   function picked() {
-    replay();
     void tick().then(() => { if (!special) menu?.picked(); });
-  }
-
-  /** What an answer does is played right below it. */
-  function replay() {
-    demo?.stop();
-    if (!prefersReducedMotion()) void tick().then(() => demo?.play());
   }
 
   function choose(next: Who) {
@@ -355,7 +341,7 @@
               <Picks label={t(dict, 'tools.shareForm.options.retention')} options={RETENTIONS.map((id) => ({ id, text: row('deleted', t(dict, `tools.shareForm.options.retention${id}`)) }))} value={retention} onpick={(id) => { retention = id; picked(); }} />
               <div class="menu__sep"></div>
               <label class="pick">
-                <input type="checkbox" class="sr-only" disabled={burnUnavailable || forContacts} bind:checked={burn} onchange={() => { if (burn) replay(); }} />
+                <input type="checkbox" class="sr-only" disabled={burnUnavailable || forContacts} bind:checked={burn} onchange={picked} />
                 <Icon name="check" class="pick__mark" />
                 <span>{t(dict, 'tools.shareForm.options.burn')}</span>
               </label>
@@ -366,10 +352,6 @@
             {/if}
           {:else}
             <ShareLater {dict} picks shown upload={mode === 'upload'} bind:unlockAt bind:pick raisedTo={mode === 'upload' && effectiveRetention !== retention ? effectiveRetention : null} error={unlockReason} onpick={picked} />
-          {/if}
-          {#if special && question !== 'when'}
-            <div class="menu__sep"></div>
-            <ShareDemo {dict} {sample} {filed} later={laterOn && !unlockProblem ? moment : ''} apart={apartOn} contacts={forContacts} once={burn} bind:this={demo} />
           {/if}
         </SentenceMenu>
       {/key}

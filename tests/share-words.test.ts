@@ -19,7 +19,7 @@ test('every sentence under the button that makes a link is whole and marks the o
 });
 
 test('the words a sender reads first never speak of ciphers, keys, servers or bytes', () => {
-  const FIRST = /^tools\.shareForm\.(?:says\.|encryptAndShare$|encrypt\.download$|progress(?!Locking)|result\.(?:readyTitle|send|first|anyone|both|names|storageNote)|confirm\.(?:title|downloading|failed|offline)|largeNotice|options\.(?:title|later$|burn$|inlineHint)|dropHere|attach|demo\.)|^common\.send\./;
+  const FIRST = /^tools\.shareForm\.(?:says\.|encryptAndShare$|encrypt\.download$|progress(?!Locking)|result\.(?:readyTitle|send|first|anyone|both|names|storageNote)|confirm\.(?:title|downloading|failed|offline)|largeNotice|options\.(?:title|later$|burn$|inlineHint)|dropHere|attach)|^common\.send\./;
   const TECH = /encrypt|decrypt|cipher|\bAES\b|\bserver|\bkey\b|šifr|klíč|kľúč|schlüssel|cifra|clave|chiffr|\bclé|szyfr|klucz|\d ?[kM]?B\b/i;
   for (const locale of LOCALES) {
     const found = Object.entries(dict(locale)).filter(([key, text]) => FIRST.test(key) && TECH.test(text.replace(/128 M[Bo]/, ''))).map(([key, text]) => `${locale} ${key}: ${text}`);
@@ -42,12 +42,11 @@ test('a password somebody typed never stays behind unseen and travels in the lin
   assert.match(settings, /\{#if !forContacts && \(separate \|\| mode === 'local' \|\| passwordReason\)\}[^\n]*secretField/, 'the field is there whenever somebody has to know the password');
 });
 
-test('the options of a share are the words of its sentences, answered in a menu under the word, and a small copy of the page plays what an answer does', () => {
+test('the options of a share are the words of its sentences, answered in a menu under the word', () => {
   const settings = read('components/share/ShareSettings.svelte');
   assert.match(settings, /<SentenceMenu /);
   assert.match(settings, /if \(!special\) menu\?\.picked\(\);/, 'a plain answer is done with the press, the arrows only look around');
   assert.match(settings, /class="btn-link sentence__value"[^\n]*aria-expanded=\{question === fact\.id\}/);
-  assert.match(settings, /if \(!prefersReducedMotion\(\)\)[^\n]*play\(\)/, 'under reduced motion it plays only when asked');
 });
 
 test('a message that opens once is never offered as something that can just be closed', () => {

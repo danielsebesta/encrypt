@@ -1350,8 +1350,6 @@
   <ShareSettings
     {dict}
     {appMode}
-    sample={files[0]?.name ?? textInput}
-    filed={files.length > 0}
     bind:open={optionsOpen}
     bind:moreOpen={moreOptionsOpen}
     mode={deliveryMode}
