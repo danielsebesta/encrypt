@@ -3101,13 +3101,14 @@ html.dark {
         }
     }
 
+    /* What is open is marked by a short rounded line under the middle of the word, a little off the edge. The same in the menu. */
     .tabs {
-        @apply relative flex gap-1 border-b border-line;
+        @apply relative flex gap-1;
     }
 
     .tab {
-        @apply relative -mb-px flex min-h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-t-md border-b-2 border-transparent px-3 text-center text-sm font-medium leading-5 text-muted;
-        transition: background-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out), border-color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
+        @apply relative flex min-h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-md px-3 text-center text-sm font-medium leading-5 text-muted;
+        transition: background-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
     @media (pointer: coarse) {
@@ -3124,20 +3125,29 @@ html.dark {
 
     @media (hover: hover) and (pointer: fine) {
         .tab:not([aria-selected="true"]):hover {
-            @apply border-control-line text-text;
-        }
-
-        .tabs--slide .tab:not([aria-selected="true"]):hover {
-            @apply bg-hover;
+            @apply bg-hover text-text;
         }
     }
 
-    .tabs--slide .tab:not([aria-selected="true"]):active {
+    .tab:not([aria-selected="true"]):active {
         @apply bg-press text-text;
     }
 
     .tab[aria-selected="true"] {
-        @apply border-accent text-text;
+        @apply text-text;
+    }
+
+    .tab[aria-selected="true"] .icon {
+        @apply text-accent;
+    }
+
+    .tabs:not(.tabs--slide, .tabs--glide) .tab[aria-selected="true"]::after,
+    .tabs:not(.tabs--slide) > .tabs__thumb::after {
+        content: "";
+        @apply absolute bottom-0 left-1/2 rounded-xs bg-accent;
+        width: min(50%, 4rem);
+        height: 3px;
+        translate: -50% 0;
     }
 
     .tabs--slide {
@@ -3146,7 +3156,7 @@ html.dark {
     }
 
     .tabs--slide .tab {
-        @apply mb-0 flex-auto rounded-md border-b-0;
+        @apply flex-auto;
     }
 
     .tabs--slide .tab[aria-selected="true"] {
@@ -3165,21 +3175,17 @@ html.dark {
 
     @media (forced-colors: active) {
         .tab[aria-selected="true"] {
-            border-bottom-color: Highlight;
-        }
-
-        .tabs--slide .tab[aria-selected="true"] {
             outline: 2px solid Highlight;
             outline-offset: -2px;
         }
     }
 
     .tabs--glide .tab[aria-selected="true"] {
-        @apply border-transparent bg-transparent;
+        @apply bg-transparent;
     }
 
     .tabs__thumb {
-        @apply pointer-events-none absolute top-0 left-0 border-b-2 border-accent opacity-0;
+        @apply pointer-events-none absolute top-0 left-0 opacity-0;
         width: var(--tabs-w, 0);
         height: var(--tabs-h, 0);
         transform: translate(var(--tabs-x, 0), var(--tabs-y, 0));
@@ -4192,9 +4198,9 @@ html.dark {
 
     .nav__link:is([aria-current], [data-current])::after {
         content: "";
-        @apply absolute bg-accent;
-        inset: 0.5rem auto 0.5rem 0;
-        width: 2px;
+        @apply absolute rounded-xs bg-accent;
+        inset: 30% auto 30% 0.25rem;
+        width: 3px;
     }
 
     @media (hover: hover) and (pointer: fine) {
@@ -4459,11 +4465,11 @@ html.dark {
             display: inline-flex;
         }
 
-        /* On the bottom edge of the bar, over its border. */
         .nav__link:is([aria-current], [data-current])::after {
-            inset: auto 0.75rem -0.5rem;
-            width: auto;
-            height: 2px;
+            inset: auto auto 0 50%;
+            width: 50%;
+            height: 3px;
+            translate: -50% 0;
         }
 
         .nav .menu {
@@ -4492,12 +4498,6 @@ html.dark {
     @media (min-width: 1200px) {
         .nav__links .menu {
             width: 22rem;
-        }
-    }
-
-    @media (min-width: 1024px) and (pointer: coarse) {
-        .nav__link:is([aria-current], [data-current])::after {
-            bottom: -0.375rem;
         }
     }
 
@@ -5073,7 +5073,7 @@ html.dark {
     /* Three things to do do not fit side by side on a phone, so each has its picture on top. */
     @media (max-width: 639px) {
         .home-hero__form .tab {
-            @apply min-h-16 flex-1 flex-col justify-start gap-1 px-1 pt-1.5 pb-2 text-xs text-balance;
+            @apply min-h-13 flex-1 flex-col justify-start gap-1 px-1 pt-1.5 pb-2 text-xs leading-4 text-balance;
         }
     }
 
