@@ -2124,9 +2124,9 @@ html.dark {
     }
 
     /* What will happen to the share, in the same words and with the same underline as the start of a room. Pressing it changes it. */
-    /* What will become of the link, in sentences like the ones a room starts with. Pressing a value opens its answers right below. */
+    /* What will become of the link, in sentences like the ones a room starts with. Pressing a value opens a menu under it. */
     .share-says {
-        @apply grid grid-cols-[minmax(0,1fr)] gap-4;
+        @apply relative grid grid-cols-[minmax(0,1fr)] gap-4;
     }
 
     .share-says__text {
@@ -2147,8 +2147,37 @@ html.dark {
         @apply text-warn;
     }
 
-    .share-says__answer {
-        @apply grid grid-cols-[minmax(0,1fr)] gap-4 rounded-lg border border-line bg-field p-4;
+    .share-says__menu {
+        @apply absolute grid grid-cols-[minmax(0,1fr)] gap-3 p-1.5 text-base outline-none;
+        z-index: var(--z-menu);
+        width: min(18rem, 100%);
+    }
+
+    .share-says__menu--wide {
+        width: min(26rem, 100%);
+    }
+
+    /* A list to pick from, not a stack of cards: a row lights up only under the pointer and when it is the answer. */
+    .share-says__menu > .choice-list {
+        @apply gap-0.5;
+    }
+
+    .share-says__menu > .choice-list > .choice {
+        @apply border-transparent bg-transparent px-2.5;
+    }
+
+    .share-says__menu > .choice-list > .choice--active {
+        @apply bg-accent-weak;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .share-says__menu > .choice-list > .choice:not(.choice--active):hover {
+            @apply border-transparent bg-hover;
+        }
+    }
+
+    .share-says__menu > :not(.choice-list) {
+        @apply mx-2.5 first:mt-2.5 last:mb-2.5;
     }
 
     .share-says__end {

@@ -42,9 +42,10 @@ test('a password somebody typed never stays behind unseen and travels in the lin
   assert.match(settings, /\{#if !forContacts && \(separate \|\| mode === 'local' \|\| passwordReason\)\}[^\n]*secretField/, 'the field is there whenever somebody has to know the password');
 });
 
-test('the options of a share are the words of its sentences, answered in the page, and a small copy of the page plays what an answer does', () => {
+test('the options of a share are the words of its sentences, answered in a menu under the word, and a small copy of the page plays what an answer does', () => {
   const settings = read('components/share/ShareSettings.svelte');
-  assert.doesNotMatch(settings, /Modal|popover/);
+  assert.match(settings, /class="popover share-says__menu"/);
+  assert.match(settings, /if \(byPointer && !special\) close\(\);/, 'a plain answer is done with the press, the arrows only look around');
   assert.match(settings, /class="btn-link sentence__value"[^\n]*aria-expanded=\{question === fact\.id\}/);
   assert.match(settings, /if \(!prefersReducedMotion\(\)\)[^\n]*play\(\)/, 'under reduced motion it plays only when asked');
 });

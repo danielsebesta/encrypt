@@ -5,8 +5,6 @@
   import Check from '../ui/Check.svelte';
   import Disclosure from '../ui/Disclosure.svelte';
   import Tabs from '../ui/Tabs.svelte';
-  import { glide } from '../ui/glide';
-  import { roving } from '../ui/roving';
   import ShareDemo from './ShareDemo.svelte';
   import RecipientPicker from './RecipientPicker.svelte';
   import ShareLater, { type LaterPick } from './ShareLater.svelte';
@@ -206,18 +204,61 @@
     { id: 'apart', text: mode === 'local' ? 'tools.shareForm.protection.withPassword' : 'tools.shareForm.protection.apart' },
     { id: 'contacts', text: 'tools.shareForm.protection.contacts' },
   ]);
-  /** With nothing special asked for there is nothing to show. */
-  const special = $derived(forContacts || apartOn || burn || laterOn);
+  /** The answer asks for something more or has something to show. A plain one is done with the press. */
+  const special = $derived(question === 'who' ? forContacts || apartOn : question === 'howLong' ? burn : laterOn);
+
+  let menu = $state<HTMLElement>();
+  let place = $state({ left: 0, top: 0 });
+  let byPointer = false;
+  const trigger = () => (question ? root?.querySelector<HTMLElement>(`#${uid}-${question}`) : null);
 
   function ask(next: Question | '') {
     question = next;
     if (next) open = true;
   }
 
-  function close() {
-    const from = question;
+  function close(returnFocus = true) {
+    const from = trigger();
     question = '';
-    void tick().then(() => root?.querySelector<HTMLElement>(`#${uid}-${from}`)?.focus({ preventScroll: true }));
+    if (returnFocus) from?.focus({ preventScroll: true });
+  }
+
+  /** Under the word that was pressed, moved aside where it would stick out. */
+  function settle() {
+    const from = trigger();
+    if (!from || !menu || !root) return;
+    const box = root.getBoundingClientRect();
+    const word = from.getBoundingClientRect();
+    place = { left: Math.max(0, Math.min(word.left - box.left, box.width - menu.offsetWidth)), top: word.bottom - box.top + 6 };
+  }
+
+  $effect(() => {
+    if (!question || !menu || !root) return;
+    settle();
+    const watch = new ResizeObserver(settle);
+    watch.observe(root);
+    watch.observe(menu);
+    untrack(() => {
+      if (!byPointer) (menu?.querySelector<HTMLElement>('input:checked, [aria-checked="true"]') ?? menu)?.focus({ preventScroll: true });
+      menu?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    });
+    return () => watch.disconnect();
+  });
+
+  function onOutside(event: PointerEvent) {
+    byPointer = true;
+    if (question && event.target instanceof Node && !menu?.contains(event.target) && !trigger()?.contains(event.target)) close(false);
+  }
+
+  function onLeave(event: FocusEvent) {
+    const next = event.relatedTarget;
+    if (next instanceof Node && !menu?.contains(next) && !trigger()?.contains(next)) close(false);
+  }
+
+  /** With the arrows one only looks around, so the menu closes by itself only under a finger or a mouse. */
+  function picked() {
+    replay();
+    void tick().then(() => { if (byPointer && !special) close(); });
   }
 
   /** What an answer does is played right below it. */
@@ -234,11 +275,13 @@
       unlockAt = '';
       pick = NOW;
     }
-    replay();
+    picked();
   }
 
   onDestroy(() => clearTimeout(unfolding));
 </script>
+
+<svelte:document onpointerdowncapture={onOutside} onkeydowncapture={() => { byPointer = false; }} onkeydown={(event) => { if (question && event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); close(); } }} />
 
 {#snippet storage()}
   {#if mode !== 'local'}<ShareOptions {dict} part="storage" {mode} {burn} named={appMode} bind:retention />{/if}
@@ -327,17 +370,20 @@
     <p class="share-says__text">
       {#each facts as fact (fact.id)}
         {@const [before, value, after] = tiedFact(fact.text).split(/[[\]]/)}
-        <span class="share-says__one">{before}{#if fact.id === 'own'}<span class="text-text">{value}</span>{:else}<button type="button" id="{uid}-{fact.id}" class="btn-link sentence__value" class:share-says__open={fact.open} aria-expanded={question === fact.id} aria-controls={question === fact.id ? `${uid}-answer` : undefined} onclick={() => ask(question === fact.id ? '' : fact.id as Question)}><u>{#key value}<span class="swap-in">{value}</span>{/key}</u></button>{/if}{after}</span>{' '}
+        <span class="share-says__one">{before}{#if fact.id === 'own'}<span class="text-text">{value}</span>{:else}<button type="button" id="{uid}-{fact.id}" class="btn-link sentence__value" class:share-says__open={fact.open} aria-haspopup="dialog" aria-expanded={question === fact.id} aria-controls={question === fact.id ? `${uid}-answer` : undefined} onclick={() => ask(question === fact.id ? '' : fact.id as Question)}><u>{#key value}<span class="swap-in">{value}</span>{/key}</u></button>{/if}{after}</span>{' '}
       {/each}
     </p>
     {#if question}
       {#key question}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <div id="{uid}-answer" class="share-says__answer swap-in" role="group" aria-labelledby="{uid}-{question}" onkeydown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}>
+        <div id="{uid}-answer" class="popover share-says__menu" class:share-says__menu--wide={question === 'howLong' || special} role="dialog" tabindex="-1" aria-labelledby="{uid}-{question}" style="left: {place.left}px; top: {place.top}px" bind:this={menu} onfocusout={onLeave}>
           {#if question === 'who'}
-            <div class="choice-chips" role="radiogroup" aria-label={t(dict, 'tools.shareForm.protection.label')} use:roving use:glide>
+            <div class="choice-list" role="radiogroup" aria-label={t(dict, 'tools.shareForm.protection.label')}>
               {#each WHO as option (option.id)}
-                <button type="button" class="chip" role="radio" aria-checked={opener === option.id} onclick={() => choose(option.id)}>{t(dict, option.text)}</button>
+                <label class="choice share-when" class:choice--active={opener === option.id}>
+                  <input type="radio" name="{uid}-who" value={option.id} checked={opener === option.id} onchange={() => choose(option.id)} />
+                  <span class="choice__title">{t(dict, option.text)}</span>
+                </label>
               {/each}
             </div>
             {#if !forContacts && (separate || mode === 'local' || passwordReason)}{@render secretField()}{/if}
@@ -350,14 +396,14 @@
             {@render storage()}
             {@render once()}
           {:else}
-            <ShareLater {dict} chips shown upload={mode === 'upload'} bind:unlockAt bind:pick raisedTo={mode === 'upload' && effectiveRetention !== retention ? effectiveRetention : null} error={unlockReason} onpick={replay} />
+            <ShareLater {dict} shown upload={mode === 'upload'} bind:unlockAt bind:pick raisedTo={mode === 'upload' && effectiveRetention !== retention ? effectiveRetention : null} error={unlockReason} onpick={picked} />
           {/if}
-          <div class="share-says__end">
-            {#if special}
+          {#if special}
+            <div class="share-says__end">
               <ShareDemo {dict} {sample} {filed} later={laterOn && !unlockProblem ? moment : ''} apart={apartOn} contacts={forContacts} once={burn} bind:this={demo} />
-            {/if}
-            <button type="button" class="btn-secondary btn-sm" onclick={close}>{t(dict, 'common.done')}</button>
-          </div>
+              <button type="button" class="btn-secondary btn-sm" onclick={() => close()}>{t(dict, 'common.done')}</button>
+            </div>
+          {/if}
         </div>
       {/key}
     {/if}
