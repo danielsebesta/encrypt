@@ -84,7 +84,7 @@ const jsonLdExtra = [
     <section class="home-hero" aria-labelledby="home-hero-title">
       <div class="home-hero__columns">
         <div class="home-hero__copy">
-          <h1 id="home-hero-title" class="page-title home-hero__title">{headline.map((line) => <span class="block">{line}</span>)}</h1>
+          <h1 id="home-hero-title" class="page-title home-hero__title" data-ways={t(dict, 'home.hero.ways')}>{headline.map((line) => <span class="block">{line}</span>)}</h1>
           <p class="page-lead"><span class="sm:inline-block">{what}</span> <span class="sm:inline-block">{who.join(' ')}</span></p>
         </div>
         <div class="home-hero__form panel" id="try">
@@ -118,3 +118,13 @@ const jsonLdExtra = [
     </section>
   </div>
 </Layout>
+
+<script>
+  const title = document.getElementById('home-hero-title');
+  const form = document.getElementById('try');
+  if (title) {
+    // Somebody who writes or picks has other things to look at, so the balloons hang still until they are done.
+    const calm = () => !!form?.contains(document.activeElement);
+    void document.fonts.load('700 40px Allo', 'Aě').catch(() => []).then(() => import('../lib/balloons')).then(({ balloons }) => balloons(title, title.dataset.ways!.split('|'), calm)).catch(() => {});
+  }
+</script>

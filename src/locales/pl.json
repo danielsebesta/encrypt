@@ -1279,6 +1279,7 @@
   "home.hero.point.2": "Czat, rozmowy wideo i wspólna tablica",
   "home.hero.point.3": "Za darmo, bez konta, open source",
   "home.hero.title": "Wyślij to prywatnie.",
+  "home.hero.ways": "Wyślij to prywatnie.|Wyślij to bezpiecznie.|Wyślij to bez podglądaczy.|Wyślij to w sekrecie.",
   "nav.tool.chatCipher": "Szyfr czatu",
   "tools.chatCipher.meta.title": "Zamień tajną wiadomość w zwykły czat | Encrypt.click",
   "tools.chatCipher.meta.description": "Zaszyfruj wiadomość i otrzymaj tekst, który wygląda jak codzienny czat, w siedmiu językach. Odwróci to tylko ktoś z hasłem. Za darmo w przeglądarce.",

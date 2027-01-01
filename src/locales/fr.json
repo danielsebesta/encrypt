@@ -1279,6 +1279,7 @@
   "home.hero.point.2": "Chat, appels vidéo et tableau blanc partagé",
   "home.hero.point.3": "Gratuit, sans compte, open source",
   "home.hero.title": "Envoyez en privé.",
+  "home.hero.ways": "Envoyez en privé.|Envoyez en sécurité.|Envoyez sans curieux.|Envoyez en secret.",
   "nav.tool.chatCipher": "Chiffre chat",
   "tools.chatCipher.meta.title": "Transformer un message secret en chat ordinaire | Encrypt.click",
   "tools.chatCipher.meta.description": "Chiffrez un message et obtenez un texte qui ressemble à un chat de tous les jours, en sept langues. Seule une personne ayant le mot de passe peut le retrouver. Gratuit, dans votre navigateur.",

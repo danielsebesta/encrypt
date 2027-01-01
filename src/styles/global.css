@@ -4811,8 +4811,10 @@ html.dark {
         --page: 37rem;
     }
 
+    /* On the home page the lines run right through the middle, behind the headline, and calm down where the reading begins. */
     body:has(.home) .flow-bg {
-        --page: 72rem;
+        --across: linear-gradient(#000, #000);
+        --down: linear-gradient(to bottom, #000 0, #000 15rem, rgb(0 0 0 / 0.3) 24rem, rgb(0 0 0 / 0.22) calc(100% - 28rem), transparent calc(100% - 9rem));
     }
 
     .flow-bg__art {
@@ -4846,7 +4848,7 @@ html.dark {
     }
 
     .home-hero__copy {
-        @apply grid gap-5 sm:justify-items-center sm:text-center;
+        @apply grid justify-items-center gap-5 text-center;
     }
 
     .home-hero .page-title {
@@ -4864,7 +4866,24 @@ html.dark {
     }
 
     .home-hero .page-lead {
-        @apply mt-0 text-lg;
+        @apply relative z-2 mt-0 text-lg;
+    }
+
+    /* Room for the balloons from the start. They are drawn by lib/balloons.ts over the real words, which stay for everybody else. */
+    .home-hero__title {
+        @apply relative z-1 grid w-full content-center;
+        min-height: 7rem;
+        touch-action: manipulation;
+    }
+
+    @media (min-width: 640px) {
+        .home-hero__title {
+            min-height: 7.5rem;
+        }
+    }
+
+    .home-hero__title[data-balloons] > span {
+        opacity: 0;
     }
 
     .home-hero__points {
