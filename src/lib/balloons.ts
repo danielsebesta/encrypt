@@ -85,12 +85,19 @@ const LINE_FS = `#version 300 es
 precision highp float; in vec2 w; out vec4 o; uniform vec3 tint; uniform float strong;
 void main(){ float a = (1. - smoothstep(.6, 1., abs(w.x))) * min(w.y * strong, .85); o = vec4(tint * a, a); }`;
 
+// A letter that pops falls apart into characters.
 const BIT_VS = `#version 300 es
-in vec4 v; in vec3 c; out vec3 k; out float a; uniform vec2 stage; uniform float scale;
-void main(){ k = c; a = v.w; gl_PointSize = v.z * scale; gl_Position = vec4(v.xy / stage * vec2(2., -2.) + vec2(-1., 1.), 0., 1.); }`;
+in vec4 v; in vec3 c; in vec2 g; out vec3 k; out float a; flat out vec3 t; uniform vec2 stage; uniform float scale;
+void main(){ k = c; a = v.w; t = vec3(g.x, cos(g.y), sin(g.y)); gl_PointSize = v.z * scale; gl_Position = vec4(v.xy / stage * vec2(2., -2.) + vec2(-1., 1.), 0., 1.); }`;
 const BIT_FS = `#version 300 es
-precision highp float; in vec3 k; in float a; out vec4 o;
-void main(){ vec2 q = abs(gl_PointCoord - .5); float s = (1. - smoothstep(.3, .5, q.x + q.y * .55)) * a; o = vec4(k * s, s); }`;
+precision highp float; in vec3 k; in float a; flat in vec3 t; out vec4 o; uniform sampler2D glyphs; uniform float many;
+void main(){
+  vec2 q = mat2(t.y, -t.z, t.z, t.y) * (gl_PointCoord - .5) * 1.3 + .5;
+  if (any(lessThan(q, vec2(0.))) || any(greaterThan(q, vec2(1.)))) discard;
+  float s = texture(glyphs, vec2((t.x + q.x) / many, q.y)).r * a;
+  o = vec4(k * s, s);
+}`;
+const GLYPHS = '#$%&@*+=?!/<>{}[]01xX~^;:';
 
 interface Cell { uv: [number, number, number, number]; width: number; advance: number }
 interface Spring { at: number; to: number; v: number }
@@ -101,7 +108,7 @@ interface Letter {
   wait: number;
   leaving: number;
 }
-interface Bit { x: number; y: number; vx: number; vy: number; size: number; life: number; color: [number, number, number] }
+interface Bit { x: number; y: number; vx: number; vy: number; size: number; life: number; glyph: number; angle: number; spin: number; color: [number, number, number] }
 
 const spring = (at: number, to = at): Spring => ({ at, to, v: 0 });
 function pull(s: Spring, dt: number, stiff = STIFF, damp = DAMP) {
@@ -219,6 +226,24 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  const shards = document.createElement('canvas');
+  const CELL = 48;
+  shards.width = CELL * GLYPHS.length;
+  shards.height = CELL;
+  const nib = shards.getContext('2d')!;
+  nib.fillStyle = '#000';
+  nib.fillRect(0, 0, shards.width, CELL);
+  nib.fillStyle = '#fff';
+  nib.font = `500 ${CELL * 0.74}px "Commit Mono", monospace`;
+  nib.textAlign = 'center';
+  nib.textBaseline = 'middle';
+  [...GLYPHS].forEach((glyph, i) => nib.fillText(glyph, (i + 0.5) * CELL, CELL * 0.53));
+  const glyphs = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, glyphs);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, shards);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
 
   // ---- how high it swells, from a coarse grid to a fine one
   const surface = (width: number, height: number) => {
@@ -435,11 +460,11 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
     onMove(event);
     const l = letters[hand.over];
     if (!l || l.air.at < 0.6) return;
-    const tints = [paint.base, paint.glow, paint.edge, rgb('--accent'), rgb('--accent-line')];
-    for (let i = 0; i < 26; i++) {
+    const tints = [rgb('--accent'), rgb('--accent-strong'), paint.edge, rgb('--control-line')];
+    for (let i = 0; i < 30; i++) {
       const angle = Math.random() * 6.28;
       const speed = 120 + Math.random() * 360;
-      bits.push({ x: l.x.at, y: l.y.at, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 120, size: 5 + Math.random() * 8, life: 1, color: tints[i % tints.length]! });
+      bits.push({ x: l.x.at, y: l.y.at, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 120, size: 15 + Math.random() * 11, life: 1, glyph: Math.floor(Math.random() * GLYPHS.length), angle: (Math.random() - 0.5) * 1.2, spin: (Math.random() - 0.5) * 9, color: tints[i % tints.length]! });
     }
     for (const other of letters) {
       if (other === l || other.leaving) continue;
@@ -563,11 +588,16 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
   function drawBits() {
     if (!bits.length) return;
     gl!.useProgram(bit.program);
-    const data = new Float32Array(bits.flatMap((b) => [b.x, b.y, b.size, Math.min(1, b.life * 2), ...b.color]));
+    const data = new Float32Array(bits.flatMap((b) => [b.x, b.y, b.size, Math.min(1, b.life * 2), ...b.color, b.glyph, b.angle]));
     gl!.bindBuffer(gl!.ARRAY_BUFFER, bitBuffer);
     gl!.bufferData(gl!.ARRAY_BUFFER, data, gl!.DYNAMIC_DRAW);
-    attribute(bit.program, 'v', bitBuffer, 4, 28, 0);
-    attribute(bit.program, 'c', bitBuffer, 3, 28, 16);
+    attribute(bit.program, 'v', bitBuffer, 4, 36, 0);
+    attribute(bit.program, 'c', bitBuffer, 3, 36, 16);
+    attribute(bit.program, 'g', bitBuffer, 2, 36, 28);
+    gl!.activeTexture(gl!.TEXTURE2);
+    gl!.bindTexture(gl!.TEXTURE_2D, glyphs);
+    gl!.uniform1i(bit.at('glyphs'), 2);
+    gl!.uniform1f(bit.at('many'), GLYPHS.length);
     gl!.uniform2f(bit.at('stage'), stageWidth, stageHeight);
     gl!.uniform1f(bit.at('scale'), ratio);
     gl!.drawArrays(gl!.POINTS, 0, bits.length);
@@ -627,7 +657,8 @@ export function balloons(title: HTMLElement, phrases: string[], calm: () => bool
     }
     letters = letters.filter((l) => l.leaving < 0.55);
     for (const b of bits) {
-      b.life -= dt * 1.25;
+      b.life -= dt * 1.05;
+      b.angle += b.spin * dt;
       b.vy += 620 * dt;
       b.vx *= 1 - 1.6 * dt;
       b.x += b.vx * dt;

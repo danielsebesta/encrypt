@@ -4529,17 +4529,18 @@ html.dark {
         }
     }
 
+    /* The page ends the way it begins: a bar like the menu on top, as wide and as round. */
     .site-footer {
-        @apply mt-auto border-t border-line;
+        @apply mx-auto mt-auto mb-3 overflow-clip rounded-lg border border-line bg-surface;
+        width: min(100% - 2rem, 72rem);
     }
 
     .pwa-promo {
-        @apply border-b border-line bg-surface;
+        @apply border-b border-line;
     }
 
     .pwa-promo__inner {
-        @apply relative mx-auto flex items-center gap-3 py-3;
-        width: min(100% - 2rem, 72rem);
+        @apply relative flex items-center gap-3 px-4 py-3 md:px-6;
     }
 
     .pwa-promo__copy {
@@ -4698,12 +4699,15 @@ html.dark {
     }
 
     .site-footer__inner {
-        @apply mx-auto grid gap-2 py-6;
-        width: min(100% - 2rem, 72rem);
+        @apply grid gap-x-10 gap-y-5 p-4 md:p-6;
+    }
+
+    .site-footer__about > p {
+        @apply m-0 text-sm text-muted;
     }
 
     .site-footer__nav {
-        @apply grid grid-cols-2 gap-x-6 text-sm font-medium text-text;
+        @apply grid grid-cols-2 gap-x-4 border-y border-line-soft py-2 text-sm font-medium text-text;
     }
 
     .site-footer__group {
@@ -4711,16 +4715,24 @@ html.dark {
     }
 
     .site-footer__nav a {
-        @apply inline-flex min-h-11 items-center gap-1.5 hover:underline;
+        @apply inline-flex min-h-9 items-center hover:underline;
     }
 
-    @media (hover: hover) and (pointer: fine) {
-        .site-footer__nav a:has(.site-footer__label):hover {
-            @apply no-underline;
+    .site-footer__source {
+        @apply grid grid-cols-2 gap-2;
+    }
+
+    .site-footer__source > a {
+        @apply min-w-0 px-2 whitespace-nowrap no-underline;
+    }
+
+    @media (max-width: 359px) {
+        .site-footer__source {
+            grid-template-columns: 1fr auto;
         }
 
-        .site-footer__nav a:hover .site-footer__label {
-            @apply underline;
+        .site-footer__source > a > .icon {
+            display: none;
         }
     }
 
@@ -4751,18 +4763,34 @@ html.dark {
         visibility: visible;
     }
 
+    /* Side by side: who it is with the source under it, and the links in two columns at the end. */
     @media (min-width: 768px) {
-        .site-footer__nav {
-            @apply flex flex-wrap justify-between gap-x-8;
+        .site-footer__inner {
+            grid-template: "about nav" auto "source nav" 1fr "legal legal" auto / minmax(0, 1fr) auto;
         }
 
-        .site-footer__group {
-            @apply flex flex-wrap gap-x-6;
+        .site-footer__nav {
+            grid-area: nav;
+            @apply gap-x-10 border-0 py-0 lg:gap-x-16;
+        }
+
+        .site-footer__source {
+            grid-area: source;
+            @apply flex flex-wrap content-start;
+        }
+
+        .site-footer__source > a {
+            @apply px-4;
+        }
+
+        .site-footer__legal {
+            grid-area: legal;
+            @apply border-t border-line-soft pt-4;
         }
     }
 
     @media (pointer: coarse) {
-        .site-footer__legal a {
+        :is(.site-footer__nav, .site-footer__legal) a {
             @apply min-h-11;
         }
     }

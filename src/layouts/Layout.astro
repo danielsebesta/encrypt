@@ -361,28 +361,33 @@ const currentIn = (href: string) => (cleanPath === href || cleanPath === `${href
 				</div>
 			</div>}
 			<div class="site-footer__inner">
+				<div class="site-footer__about">
+					<a href={homeHref} class="nav__brand">
+						<span class="nav__mark" aria-hidden="true"><span class="nav__shackle"></span><span class="nav__body"></span></span>
+						<span>{PRODUCT_NAME}</span>
+					</a>
+					<p>{t(dict, 'home.hero.point.3')}</p>
+				</div>
 				<nav class="site-footer__nav" aria-label={t(dict, 'nav.footer')}>
 					<div class="site-footer__group">
-						<a href="/u">{t(dict, 'home.footer.decrypt')}</a>
+						{primaryLinks.map((link) => <a href={link.href}>{link.label}</a>)}
 						<a href="/keys">{t(dict, 'home.footer.keys')}</a>
-						<a href="/install">{t(dict, 'home.footer.install')}</a>
-						<a href="/security">{t(dict, 'home.footer.security')}</a>
 					</div>
 					<div class="site-footer__group">
+						<a href="/install">{t(dict, 'home.footer.install')}</a>
+						<a href="/security">{t(dict, 'home.footer.security')}</a>
 						<a href="/about">{t(dict, 'home.footer.about')}</a>
 						<a href="/changelog">{t(dict, 'home.footer.changelog')}</a>
 						<a href="mailto:hello@encrypt.click">{t(dict, 'home.footer.contact')}</a>
-						<a href={repoUrl} target="_blank" rel="noopener noreferrer">
-							<span class="site-footer__label">GitHub</span>
-							{githubStars !== null && <span class="site-footer__stars"><Icon name="star" />{githubStars.toLocaleString('en')}</span>}
-							<Icon name="arrow-up-right" />
-						</a>
-						<a href={DEPLOY_URL} target="_blank" rel="noopener noreferrer">
-							<span class="site-footer__label">{t(dict, 'home.footer.selfHost')}</span>
-							<Icon name="arrow-up-right" />
-						</a>
 					</div>
 				</nav>
+				<div class="site-footer__source">
+					<a class="btn-secondary" href={repoUrl} target="_blank" rel="noopener noreferrer">
+						<Icon name="github" />GitHub
+						{githubStars !== null && <span class="site-footer__stars"><Icon name="star" />{githubStars.toLocaleString('en')}</span>}
+					</a>
+					<a class="btn-secondary" href={DEPLOY_URL} target="_blank" rel="noopener noreferrer"><Icon name="copy" />{t(dict, 'home.footer.selfHost')}</a>
+				</div>
 				<div class="site-footer__legal">
 					<p>{t(dict, 'home.footer.builtBy')} <a href="https://sebesta.dev" target="_blank" rel="noopener noreferrer">Daniel Šebesta</a></p>
 					{commit && <a class="site-footer__build" href={`${repoUrl}/commit/${commit}`} target="_blank" rel="noopener noreferrer" title={t(dict, 'home.footer.build')}>

@@ -125,6 +125,6 @@ const jsonLdExtra = [
   if (title) {
     // Somebody who writes or picks has other things to look at, so the balloons hang still until they are done.
     const calm = () => !!form?.contains(document.activeElement);
-    void document.fonts.load('700 40px Allo', 'Aě').catch(() => []).then(() => import('../lib/balloons')).then(({ balloons }) => balloons(title, title.dataset.ways!.split('|'), calm)).catch(() => {});
+    void Promise.all([document.fonts.load('700 40px Allo', 'Aě'), document.fonts.load('500 35px "Commit Mono"')]).catch(() => null).then(() => import('../lib/balloons')).then(({ balloons }) => balloons(title, title.dataset.ways!.split('|'), calm)).catch(() => {});
   }
 </script>
