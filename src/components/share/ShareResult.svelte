@@ -42,6 +42,8 @@
   const at = Date.now();
   let now = $state(at);
   let shut = $state(false);
+  /** The link with the password in it has left the page. Nothing chosen later can take it back. */
+  let handed = $state(false);
   let root = $state<HTMLElement>();
 
   const ends = $derived(facts.expires === undefined ? 0 : facts.expires * 1000);
@@ -50,7 +52,7 @@
   /** What to do with the link, then who can open it. */
   const says = $derived.by(() => {
     const say = (key: string) => t(dict, `tools.shareForm.result.${key}`);
-    if (separate && password) return [say('sendApart'), say('both')];
+    if (separate && password) return [say('sendApart'), say(handed ? 'earlier' : 'both')];
     return [
       facts.unlock ? say('sendNow').replace('{time}', formatMoment(facts.unlock, locale, at, 'short')) : say(facts.burn ? 'sendOnce' : 'send'),
       recipients.length ? say('names').replace('{names}', people) : say(facts.burn ? 'first' : 'anyone'),
@@ -93,6 +95,7 @@
     copyLabel={t(dict, 'tools.shareForm.result.copyLink')}
     note={appMode && recipients.length ? onlyNames : ''}
     onsealed={() => { shut = true; }}
+    onhanded={() => { handed = true; }}
   />
 {/snippet}
 
@@ -105,6 +108,7 @@
     <Letter closing>
       <div>
         <h2 class="letter__title">{t(dict, 'tools.shareForm.result.readyTitle')}</h2>
+        {#if name}<p class="letter__text sealed__file">{name}</p>{/if}
         <p class="letter__text">{#each says as sentence, i (i)}{#if i}{' '}{/if}<span class="inline-block">{sentence}</span>{/each}</p>
       </div>
       {@render hand()}

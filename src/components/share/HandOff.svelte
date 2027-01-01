@@ -30,11 +30,13 @@
     onsealed?: () => void;
     /** The link is on the clipboard, with the password in it or without. */
     oncopied?: () => void;
+    /** The link that opens without asking was copied, shared or shown as a code. */
+    onhanded?: () => void;
     appMode?: boolean;
     startQr?: boolean;
   }
 
-  let { dict, id, one, plain, password = '', separate = $bindable(false), copyLabel, note = '', intro, sealFrom = '', onsealed, oncopied, appMode = false, startQr = false }: Props = $props();
+  let { dict, id, one, plain, password = '', separate = $bindable(false), copyLabel, note = '', intro, sealFrom = '', onsealed, oncopied, onhanded, appMode = false, startQr = false }: Props = $props();
 
   // Bytes a code holds with 57 modules at level M, and with 113 at level L. Anything finer is hard to read from a screen.
   const QR_EASY = 213;
@@ -80,6 +82,7 @@
   $effect(() => {
     const text = url;
     if (!qrShown) return;
+    if (!separate) onhanded?.();
     qrSvg = '';
     void loadQr().then(async ({ default: QRCode }) => {
       const svg = await QRCode.toString(text, { type: 'svg', errorCorrectionLevel: text.length <= QR_EASY ? 'M' : 'L', margin: 1, width: 320, color: QR_COLORS });
@@ -94,18 +97,21 @@
     clearTimeout(copyTimer);
     copied = true;
     copyTimer = setTimeout(() => { copied = false; }, 1500);
+    if (!separate) onhanded?.();
     oncopied?.();
   }
 
   async function share() {
     try {
+      const whole = !separate;
       await navigator.share(words ? { url, text: words } : { url });
+      if (whole) onhanded?.();
     } catch {}
   }
 </script>
 
 {#snippet field()}
-  <input {id} class="input input--mono" type="text" readonly value={url} aria-label={t(dict, 'common.send.link')} onfocus={(e) => e.currentTarget.select()} />
+  <input {id} class="input input--mono" type="text" readonly value={url} aria-label={t(dict, 'common.send.link')} onfocus={(e) => e.currentTarget.select()} oncopy={() => { if (!separate) onhanded?.(); }} />
 {/snippet}
 
 {#snippet qrButton()}

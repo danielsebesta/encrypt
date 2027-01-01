@@ -1347,7 +1347,6 @@
     bind:open={optionsOpen}
     bind:moreOpen={moreOptionsOpen}
     mode={deliveryMode}
-    files={files.length > 0}
     {burnUnavailable}
     bind:retention
     {effectiveRetention}

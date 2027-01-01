@@ -5807,6 +5807,12 @@ html.dark {
         @apply justify-center text-left;
     }
 
+    @media (max-width: 24rem) {
+        .sealed__facts {
+            @apply grid;
+        }
+    }
+
     .sealed__once {
         @apply font-medium text-text;
     }

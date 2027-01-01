@@ -10,7 +10,7 @@ const dict = (locale: string) => JSON.parse(read(`locales/${locale}.json`)) as R
 test('every sentence under the button that makes a link is whole and marks the one value that can be changed', () => {
   for (const locale of LOCALES) {
     const says = Object.entries(dict(locale)).filter(([key]) => key.startsWith('tools.shareForm.says.'));
-    assert.equal(says.length, 14, locale);
+    assert.equal(says.length, 13, locale);
     for (const [key, text] of says) {
       assert.match(text, /^[^[\]]*\[[^[\]]+\][^[\]]*\.$/, `${locale} ${key}`);
       assert.match(plainFact(text), /^\p{Lu}.*\.$/u, `${locale} ${key} is a sentence`);
@@ -32,17 +32,23 @@ test('the sentence tells apart a link that is enough, one that opens once and on
   assert.match(settings, /else if \(burn\) list\.push\(\{ id: 'who', text: say\(separate \? 'firstApart' : 'first'\) \}\);\s*else list\.push\(\{ id: 'who', text: say\(separate \? 'apart' : 'anyone'\) \}\);/);
   assert.match(settings, /say\(burn \? 'burned' : 'deleted'\)/);
   const result = read('components/share/ShareResult.svelte');
-  assert.match(result, /if \(separate && password\) return \[say\('sendApart'\), say\('both'\)\];/);
+  assert.match(result, /if \(separate && password\) return \[say\('sendApart'\), say\(handed \? 'earlier' : 'both'\)\];/);
   assert.match(result, /recipients\.length \? say\('names'\)[^\n]* : say\(facts\.burn \? 'first' : 'anyone'\)/, 'the finished link says who can open it');
 });
 
 test('whoever types a password of their own is told that it travels in the link', () => {
   const settings = readFileSync(new URL('../src/components/share/ShareSettings.svelte', import.meta.url), 'utf8');
   const secret = settings.slice(settings.indexOf('{#snippet secret()}'), settings.indexOf('{#snippet later()}'));
-  assert.match(secret, /\{#if !appMode && mode !== 'local' && !separate\}<p class="hint">\{t\(dict, 'tools\.shareForm\.protection\.linkHint'\)\}/);
+  assert.match(secret, /\{#if !appMode && mode !== 'local' && !separate\}<p class="hint">\{t\(dict, 'tools\.shareForm\.protection\.ownHint'\)\.replace\('\{option\}'/);
 });
 
 test('a message that opens once is never offered as something that can just be closed', () => {
   const opened = readFileSync(new URL('../src/components/share/OpenedShare.svelte', import.meta.url), 'utf8');
   assert.match(opened, /notice \? 'tools\.decryptForm\.closeForGood'/);
+});
+
+test('once the link that opens by itself is out, the page no longer says that it needs the password', () => {
+  const handOff = read('components/share/HandOff.svelte');
+  assert.equal(handOff.match(/onhanded\?\.\(\)/g)?.length, 4, 'the button, the share sheet, the QR code and a copy by hand');
+  assert.match(read('components/share/ShareResult.svelte'), /onhanded=\{\(\) => \{ handed = true; \}\}/);
 });

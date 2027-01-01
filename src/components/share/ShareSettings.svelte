@@ -32,8 +32,6 @@
     /** The form asks for the section with the wrong field. */
     moreOpen?: boolean;
     mode: 'link' | 'upload' | 'local';
-    /** What is being sent is a file, not the message. */
-    files: boolean;
     burnUnavailable: boolean;
     retention: Retention;
     effectiveRetention: Retention | null;
@@ -67,7 +65,6 @@
     open = $bindable(false),
     moreOpen = $bindable(false),
     mode,
-    files,
     burnUnavailable,
     retention = $bindable(),
     effectiveRetention,
@@ -137,7 +134,7 @@
     else list.push({ id: 'who', text: say(separate ? 'apart' : 'anyone') });
     if (unlockProblem) list.push({ id: 'when', text: say('noDate'), open: true });
     else if (unlockAt && !forContacts) list.push({ id: 'when', text: say('from').replace('{date}', moment) });
-    if (mode === 'link') list.push({ id: 'howLong', text: say(files ? 'inlineFile' : 'inline') });
+    if (mode === 'link') list.push({ id: 'howLong', text: say('inline') });
     else if (mode === 'upload') list.push({ id: 'howLong', text: say(burn ? 'burned' : 'deleted').replace('{time}', t(dict, `tools.shareForm.options.retention${effectiveRetention ?? retention}`)) });
     return list;
   });
@@ -210,7 +207,7 @@
 
 {#snippet who()}
   <Tabs
-    items={[{ id: 'password', label: t(dict, 'tools.shareForm.protection.password') }, { id: 'contacts', label: t(dict, 'tools.shareForm.protection.contacts') }]}
+    items={[{ id: 'password', label: t(dict, separate && !appMode && mode !== 'local' ? 'tools.shareForm.protection.linkAndPassword' : 'tools.shareForm.protection.password') }, { id: 'contacts', label: t(dict, 'tools.shareForm.protection.contacts') }]}
     bind:value={protection}
     label={t(dict, 'tools.shareForm.protection.label')}
     idBase="share-protection"
@@ -248,7 +245,7 @@
           generate={generatePassphrase}
         />
         <PasswordChecklist id="share-pass-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordReason} reason={passwordReason} filled={!!password} {password} bind:weakOk />
-        {#if !appMode && mode !== 'local' && !separate}<p class="hint">{t(dict, 'tools.shareForm.protection.linkHint')}</p>{/if}
+        {#if !appMode && mode !== 'local' && !separate}<p class="hint">{t(dict, 'tools.shareForm.protection.ownHint').replace('{option}', t(dict, 'common.send.preferSeparate'))}</p>{/if}
       </div>
       {#if appMode}{@render apart()}{/if}
     </Disclosure>
