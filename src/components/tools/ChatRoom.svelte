@@ -695,6 +695,7 @@
   }
   let fileInputEl: HTMLInputElement | undefined;
   let sharePassword = '';
+  let separateInvite = false;
   let shareCopiedLink = false;
   /** The invite has left this room at least once, here or on the way in. */
   let inviteSent = false;
@@ -2939,6 +2940,7 @@
           pendingRoomConfig = normalizeRoomConfig(stored);
           if (pendingRoomConfig) roomConfig = pendingRoomConfig;
           if (stored.created === true && kept) sharePassword = kept;
+          separateInvite = stored.separate === true;
           inviteSent = stored.inviteCopied === true;
         }
       } catch {}
@@ -2959,7 +2961,8 @@
     : `${location.origin}${location.pathname}`;
 
   $: inviteKind = callActive || activeCallNotice ? ('call' as const) : ('chat' as const);
-  $: inviteMessage = shareUrl ? inviteText(dict, inviteKind, invitePassword ? withRoomKey(shareUrl, invitePassword) : shareUrl, !invitePassword) : '';
+  $: inviteKey = separateInvite ? '' : invitePassword;
+  $: inviteMessage = shareUrl ? inviteText(dict, inviteKind, inviteKey ? withRoomKey(shareUrl, inviteKey) : shareUrl, !inviteKey) : '';
 
   async function copyShareLink() {
     if (roomLocked) { openInvite(); return; }
@@ -6986,7 +6989,7 @@
       step={pendingSecret || cryptoKey ? 'knock' : passwordInput ? 'key' : ''}
       {connected}
       people={serverPresence > 1}
-      link={invitePassword && shareUrl ? withRoomKey(shareUrl, invitePassword) : shareUrl}
+      link={!separateInvite && invitePassword && shareUrl ? withRoomKey(shareUrl, invitePassword) : shareUrl}
       onsubmit={submitAtDoor}
       onpasskey={appMode && onSavedPassword && savedPasswordReady ? async () => { await usePasskeyPassword(true); } : undefined}
       onretry={gate === 'missing' ? retryPasswordEntry : () => { askingAgain = everVerified; retryRoom(); }}
@@ -7224,6 +7227,7 @@
             title={t(dict, 'chat.invite')}
             url={shareUrl}
             password={invitePassword}
+            bind:separate={separateInvite}
             onUnlock={roomLocked ? toggleRoomLock : null}
             onDismiss={() => { inviteOpen = false; }}
             oncopied={() => { inviteSent = true; }}
@@ -7240,7 +7244,7 @@
         initialFocus="[data-handoff-copy]"
         onclose={() => { inviteOpen = false; }}
       >
-        <RoomInviteCard {dict} kind={inviteKind} url={shareUrl} password={invitePassword} onUnlock={roomLocked ? toggleRoomLock : null} oncopied={() => { inviteSent = true; }} />
+        <RoomInviteCard {dict} kind={inviteKind} url={shareUrl} password={invitePassword} bind:separate={separateInvite} onUnlock={roomLocked ? toggleRoomLock : null} oncopied={() => { inviteSent = true; }} />
       </Modal>
     {/if}
 

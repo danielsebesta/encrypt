@@ -28,6 +28,7 @@
   let customRoomId = '';
   let password = '';
   let suggested = '';
+  let separate = false;
   let copyInvite = false;
   let attempted = false;
   let weakOk = false;
@@ -98,7 +99,7 @@
     ? t(dict, !password.trim() ? 'common.error.newPassword' : checks.length ? 'common.passwordWeak' : 'common.passwordTooShort')
     : '';
   $: accepted = roomPasswordOk(password, roomName) || !!(weakOk && password.trim());
-  $: passwordNote = t(dict, password === suggested ? 'common.setup.password.made' : password.trim() ? 'common.setup.password.own' : 'common.error.newPassword');
+  $: passwordNote = t(dict, separate ? 'common.send.separateNote' : password === suggested ? 'common.setup.password.made' : password.trim() ? 'common.setup.password.own' : 'common.error.newPassword');
 
   function accessOk(): boolean {
     attempted = true;
@@ -112,7 +113,8 @@
       return;
     }
     leaving = true;
-    const copied = copyInvite && await copyText(inviteText(dict, 'board', withRoomKey(`${location.origin}/whiteboard/${roomName}`, password.trim())));
+    const url = `${location.origin}/whiteboard/${roomName}`;
+    const copied = copyInvite && await copyText(inviteText(dict, 'board', separate ? url : withRoomKey(url, password.trim()), separate));
     openBoard(copied);
   }
 
@@ -126,6 +128,8 @@
     sessionStorage.setItem('whiteboard-share', roomId);
     if (inviteCopied) sessionStorage.setItem('whiteboard-invite-copied', roomId);
     else sessionStorage.removeItem('whiteboard-invite-copied');
+    if (separate) sessionStorage.setItem('whiteboard-separate', roomId);
+    else sessionStorage.removeItem('whiteboard-separate');
     if (!strong) acceptWeakBoard(sessionStorage, roomId);
     window.location.href = `${window.location.origin}/whiteboard/${roomId}`;
   }
@@ -151,6 +155,7 @@
     cursor
     passwordOk={accepted}
     {passwordNote}
+    bind:separate
     bind:copyInvite
     bind:open
     icon="presentation"

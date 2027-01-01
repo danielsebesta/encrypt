@@ -22,7 +22,7 @@
   import type { Contact } from '../../lib/contacts';
   import type { Card } from '../../lib/identity';
   import type { IdentityKind } from '../../lib/identityVault';
-  import { RETENTIONS, type Retention } from '../../lib/retention';
+  import { RETENTIONS, RETENTION_MS, type Retention } from '../../lib/retention';
 
   interface Props {
     dict: Record<string, string>;
@@ -97,6 +97,19 @@
   let section = $state<Section>('');
   let root = $state<HTMLElement>();
   let unfolding: ReturnType<typeof setTimeout> | undefined;
+  // Updated on the browser clock once mounted, so SSR never flashes UTC.
+  let now = $state(0);
+
+  $effect(() => {
+    if (appMode || mode !== 'upload') return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tickClock = () => {
+      now = Date.now();
+      timer = setTimeout(tickClock, 60_000 - (now % 60_000) + 250);
+    };
+    tickClock();
+    return () => clearTimeout(timer);
+  });
 
   const forContacts = $derived(protection === 'contacts');
   const names = $derived([...contacts.filter((contact) => recipientIds.includes(contact.id)).map((contact) => contact.name), ...(own && includeSelf ? [t(dict, 'tools.shareForm.recipients.you')] : [])]);
@@ -114,7 +127,7 @@
   const tooFar = $derived(mode === 'upload' && !!unlockAt && !effectiveRetention);
   const unlockReason = $derived(unlockError || (tooFar ? unlockProblem : ''));
 
-  const moment = $derived(Number.isFinite(unlockMs) ? formatMoment(unlockMs, pageLocale(), undefined, 'short') : '');
+  const moment = $derived(Number.isFinite(unlockMs) ? formatMoment(unlockMs, pageLocale(), now || undefined, 'short') : '');
   const nameList = $derived(new Intl.ListFormat(pageLocale(), { type: 'conjunction' }).format(
     names.length > NAMES_SHOWN + 1 ? [...names.slice(0, NAMES_SHOWN), plural(dict, pageLocale(), 'tools.shareForm.chip.others', names.length - NAMES_SHOWN)] : names,
   // Square brackets mark the words of a sentence that can be changed.
@@ -132,7 +145,14 @@
     else if (burn) list.push({ id: 'who', text: say(separate ? 'firstApart' : 'first') });
     else list.push({ id: 'who', text: say(separate ? 'apart' : 'anyone') });
     if (mode === 'link') list.push({ id: 'howLong', text: say('inline') });
-    else if (mode === 'upload') list.push({ id: 'howLong', text: say(burn ? 'burned' : 'deleted').replace('{time}', t(dict, `tools.shareForm.options.retention${effectiveRetention ?? retention}`)) });
+    else if (mode === 'upload') {
+      const shown = effectiveRetention ?? retention;
+      list.push({
+        id: 'howLong',
+        text: say(burn ? 'burned' : 'deleted').replace('{time}', t(dict, `tools.shareForm.options.retention${shown}`)),
+        note: now ? formatMoment(now + RETENTION_MS[shown], pageLocale(), now, 'short') : undefined,
+      });
+    }
     if (unlockProblem) list.push({ id: 'when', text: say('noDate'), open: true });
     else if (unlockAt && !forContacts) list.push({ id: 'when', text: say('from').replace('{date}', moment) });
     else if (!appMode && !forContacts && mode !== 'local') list.push({ id: 'when', text: say('now') });
@@ -322,7 +342,9 @@
         {@const [before, value, after = ''] = tiedFact(fact.text).split(/[[\]]/)}
         {@const stop = /^[.,]/.exec(after)?.[0] ?? ''}
         {@const rest = after.slice(stop.length)}
-        <span class="share-says__one">{before}{#if fact.id === 'own'}<span class="text-text">{value}</span>{stop}{:else}<button type="button" id="{uid}-{fact.id}" class="btn-link sentence__value" class:share-says__open={fact.open} aria-haspopup="dialog" aria-expanded={question === fact.id} aria-controls={question === fact.id ? `${uid}-answer` : undefined} onclick={() => ask(question === fact.id ? '' : fact.id as Question)}><u>{#key value}<span class="swap-in">{value}</span>{/key}</u>{#if stop}<span class="text-muted">{stop}</span>{/if}</button>{/if}{rest}</span>{' '}
+        {@const tail = fact.note && !stop && rest.endsWith('.') ? '.' : ''}
+        {@const body = tail ? rest.slice(0, -1) : rest}
+        <span class="share-says__one">{before}{#if fact.id === 'own'}<span class="text-text">{value}</span>{stop}{:else}<button type="button" id="{uid}-{fact.id}" class="btn-link sentence__value" class:share-says__open={fact.open} aria-haspopup="dialog" aria-expanded={question === fact.id} aria-controls={question === fact.id ? `${uid}-answer` : undefined} onclick={() => ask(question === fact.id ? '' : fact.id as Question)}><u>{#key value}<span class="swap-in">{value}</span>{/key}</u>{#if stop && !fact.note}<span class="text-muted">{stop}</span>{/if}</button>{/if}{body}{#if fact.note}{' '}<span class="text-muted tabular-nums whitespace-nowrap">({fact.note}){stop || tail}</span>{/if}</span>{' '}
       {/each}
     </p>
     {#if question}

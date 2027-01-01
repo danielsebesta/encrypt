@@ -323,21 +323,41 @@
   .chat-file-body--sending .chat-preview-img,
   .chat-file-body--failed .chat-preview-img { opacity: 0.6; }
   .chat-pic__bar {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: 0.5rem;
+    column-gap: 0.25rem;
     min-width: 0;
     padding: 0.25rem 0.25rem 0;
   }
-  .chat-pic__bar .chat-file__name { font-size: 0.75rem; line-height: 1rem; flex: 0 1 auto; }
-  .chat-pic__bar .chat-file__facts { flex: 1 0 auto; }
+  .chat-pic__bar .chat-file__name {
+    grid-column: 1;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    overflow: hidden;
+  }
+  .chat-pic__bar .chat-file__facts {
+    grid-column: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .chat-pic__bar .chat-file__size {
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    line-height: 1rem;
+    white-space: normal;
+  }
+  .chat-pic__bar > .btn-icon {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
   .chat-pic .chat-file__line { inset: auto 0 1.25rem; background: color-mix(in srgb, currentColor 35%, transparent); }
   @media (hover: hover) and (pointer: fine) {
     .chat-file-body--sent:not(.chat-file-body--app) .chat-pic__bar {
       position: absolute;
       inset: auto 0 0;
-      min-height: 2rem;
-      padding: 0 0 0 0.75rem;
+      min-height: 2.5rem;
+      padding: 0.375rem 0.125rem 0.375rem 0.625rem;
       background: var(--surface);
       color: var(--text);
       opacity: 0;

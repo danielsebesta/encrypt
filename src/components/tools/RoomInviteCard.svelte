@@ -9,6 +9,7 @@
   export let title = '';
   export let url = '';
   export let password = '';
+  export let separate = false;
   export let onDismiss: (() => void) | null = null;
   export let appMode = false;
   export let startQr = false;
@@ -40,6 +41,7 @@
       {dict}
       {appMode}
       {password}
+      bind:separate
       id="invite-link"
       one={url && password ? withRoomKey(url, password) : url}
       plain={url}

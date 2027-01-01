@@ -32,6 +32,7 @@
   let customRoomId = '';
   let password = '';
   let generated = '';
+  let separate = false;
   let copyInvite = false;
   let retentionIndex = RETENTION_CHOICES.indexOf(3600);
   let passwordAttempted = false;
@@ -98,7 +99,7 @@
     ? t(dict, !password.trim() ? 'common.error.newPassword' : checks.length ? 'common.passwordWeak' : 'common.passwordTooShort')
     : '';
   $: accepted = roomPasswordOk(password, roomId) || !!(weakOk && password.trim());
-  $: passwordNote = t(dict, password === generated ? 'common.setup.password.made' : password.trim() ? 'common.setup.password.own' : 'common.error.newPassword');
+  $: passwordNote = t(dict, separate ? 'common.send.separateNote' : password === generated ? 'common.setup.password.made' : password.trim() ? 'common.setup.password.own' : 'common.error.newPassword');
   $: retentionSeconds = RETENTION_CHOICES[retentionIndex];
   /** Nothing is 0 seconds: they stay. */
   const keeps = [0, ...RETENTION_CHOICES].map((seconds) => {
@@ -118,7 +119,8 @@
       return;
     }
     leaving = true;
-    startChat(copyInvite && await copyText(inviteText(dict, 'chat', withRoomKey(`${location.origin}/chat/${roomId}`, password.trim()))));
+    const url = `${location.origin}/chat/${roomId}`;
+    startChat(copyInvite && await copyText(inviteText(dict, 'chat', separate ? url : withRoomKey(url, password.trim()), separate)));
   }
 
   function startChat(inviteCopied: boolean) {
@@ -129,7 +131,7 @@
     saveAlias(roomId, alias);
     saveNickname(roomId, nick || null);
     handOffPassword('chat', roomId, typedPassword);
-    sessionStorage.setItem('chat-room-config', JSON.stringify({ room: roomId, created: true, mode, authMode: 'password', createdAt: Date.now(), v: 3, weakOk: !strong, inviteCopied: inviteCopied || undefined }));
+    sessionStorage.setItem('chat-room-config', JSON.stringify({ room: roomId, created: true, mode, authMode: 'password', createdAt: Date.now(), v: 3, weakOk: !strong, separate: separate || undefined, inviteCopied: inviteCopied || undefined }));
     window.location.href = `${window.location.origin}/chat/${roomId}`;
   }
 </script>
@@ -153,6 +155,7 @@
     keep={t(dict, keep === 'ttl' ? `chat.start.gone.${retentionSeconds}` : 'chat.start.stay')}
     passwordOk={accepted}
     {passwordNote}
+    bind:separate
     bind:copyInvite
     bind:open
     icon="message-circle"
