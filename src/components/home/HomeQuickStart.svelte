@@ -10,8 +10,8 @@
 
   type Tab = 'send' | 'chat' | 'whiteboard';
 
-  const tabs: { id: Tab; label: string; text: string; icon: IconName; href?: string }[] = [
-    { id: 'send', label: 'landing.try.tab.send', text: 'landing.try.send', icon: sendIcon },
+  const tabs: { id: Tab; label: string; text?: string; icon: IconName; href?: string }[] = [
+    { id: 'send', label: 'landing.try.tab.send', icon: sendIcon },
     { id: 'chat', label: 'landing.try.tab.chat', text: 'landing.paths.chat.text', icon: chatIcon, href: '/chat' },
     { id: 'whiteboard', label: 'landing.try.tab.whiteboard', text: 'landing.paths.whiteboard.text', icon: whiteboardIcon, href: '/whiteboard' },
   ];
@@ -30,11 +30,10 @@
     bind:value={active}
     label={t(dict, 'landing.try.label')}
     idBase="home"
-    variant="segmented"
   >
     {#snippet panel(id)}
       {@const tab = tabs.find((x) => x.id === id)!}
-      <p class="hint max-sm:min-h-10">{t(dict, tab.text)}</p>
+      {#if tab.text}<p class="hint max-sm:min-h-10">{t(dict, tab.text)}</p>{/if}
       {#if id === 'send'}
         <ShareForm {locale} {dict} />
       {:else}

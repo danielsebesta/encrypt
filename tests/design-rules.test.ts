@@ -114,7 +114,7 @@ const px = (value: string) => {
 
 const TYPE_SCALE = [12, 14, 16, 18, 20, 24];
 /** Sizes outside the scale that mean it: the fluid page title and hero, and a message that is only emoji. */
-const OWN_SIZE: Record<string, RegExp> = { 'src/styles/global.css': /^(?:clamp\((?:1\.75|2\.125)rem, .*, 2\.75rem\)|2\.5rem|1em|0|calc\(var\(--cell\) \* 0\.75\))$/ };
+const OWN_SIZE: Record<string, RegExp> = { 'src/styles/global.css': /^(?:clamp\(1\.75rem, .*, 2\.75rem\)|clamp\((?:2\.25rem, .*, 4rem|3rem, .*, 4\.5rem)\)|2\.5rem|1em|0|calc\(var\(--cell\) \* 0\.75\))$/ };
 
 test('text has the sizes of the type scale', () => {
   assertNone(scan(/(?<![\w-])font-size:\s*([^;}"\n]+)|\btext-\[(-?[\d.]+(?:px|rem|em))\]|(?<![\w-])text-([3-9]xl)(?![\w-])|\btext-\[length:([^\]]+)\]|(?<![\w-])style:font-size=["'{]*([^"'}]+)/g, (m, path) => {

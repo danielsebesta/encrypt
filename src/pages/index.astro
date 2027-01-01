@@ -20,7 +20,6 @@ const tryDict = pickDict(
     'landing.try.tab.send',
     'landing.try.tab.chat',
     'landing.try.tab.whiteboard',
-    'landing.try.send',
     'landing.paths.chat.text',
     'landing.paths.whiteboard.text',
     'chat.modeTtlTitle',
@@ -41,6 +40,8 @@ const tryDict = pickDict(
 
 const sentences = (key: string) => t(dict, key).split(/(?<=[.!?])\s+/).map((line) => (line.split(/\s+/).length > 3 ? line.replace(/\s+(\S+)$/, '\u00a0$1') : line));
 const headline = sentences('home.hero.title');
+// What you do stands on one line, who can open it on the other.
+const [what, ...who] = t(dict, 'landing.hero.subtitle').split(/(?<=[.!?])\s+/);
 const features = [
   { id: 'share', href: '/share' },
   { id: 'chat', href: '/chat' },
@@ -55,7 +56,7 @@ const toolLinks = tools.map((tool) => ({
   text: t(dict, `home.tools.tasks.${tool.slug}`),
   trick: dict[`home.tools.trick.${tool.slug}`],
 }));
-const heroPoints = [[1, 'file'], [2, 'video'], [3, 'flame'], [4, 'presentation'], [5, 'circle-check-big']] as const;
+const heroPoints = [[1, 'file'], [2, 'video'], [3, 'circle-check-big']] as const;
 const jsonLdExtra = [
   {
     '@type': 'ItemList',
@@ -86,7 +87,7 @@ const jsonLdExtra = [
       <div class="home-hero__columns">
         <div class="home-hero__copy">
           <h1 id="home-hero-title" class="page-title home-hero__title">{headline.map((line) => <span class="block">{line}</span>)}</h1>
-          <p class="page-lead">{t(dict, 'landing.hero.subtitle')}</p>
+          <p class="page-lead"><span class="sm:inline-block">{what}</span> <span class="sm:inline-block">{who.join(' ')}</span></p>
         </div>
         <div class="home-hero__form panel" id="try">
           <HomeQuickStart client:load locale={locale} dict={tryDict} />

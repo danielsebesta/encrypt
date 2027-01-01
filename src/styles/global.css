@@ -4110,6 +4110,13 @@ html.dark {
         @apply shrink-0;
     }
 
+    /* Five words in a row need no pictures. In the menu of a phone they help the thumb. */
+    @media (min-width: 1024px) {
+        .nav__links .nav__link > .nav__icon {
+            display: none;
+        }
+    }
+
     .nav__chevron {
         @apply text-muted;
         transition: transform var(--duration-fast) var(--ease-out);
@@ -4814,16 +4821,17 @@ html.dark {
     }
 
     .home-hero .page-title {
-        @apply leading-[1.1];
-        font-size: clamp(1.75rem, 1.1rem + 3vw, 2.75rem);
-        letter-spacing: -0.02em;
+        @apply leading-none;
+        font-size: clamp(2.25rem, 1rem + 6.2vw, 4rem);
+        letter-spacing: -0.03em;
+        text-wrap: balance;
     }
 
     /* The capitals, not the line box, meet the top border of the card. */
     @media (min-width: 1024px) {
         .home-hero .page-title {
             margin-top: -0.12em;
-            font-size: clamp(2.125rem, 0.4rem + 2.6vw, 2.75rem);
+            font-size: clamp(3rem, 5.2vw, 4.5rem);
         }
     }
 
@@ -4987,8 +4995,13 @@ html.dark {
         }
     }
 
-    .home-hero__form :is(.composer, .sentence) {
+    .home-hero__form .sentence {
         min-height: var(--above-button);
+    }
+
+    /* The other tabs have a line of words above, this one has more paper. */
+    .home-hero__form .composer {
+        min-height: calc(var(--above-button) + 3.25rem);
     }
 
     /* On a phone the button in sight is worth more than a button that never moves. */
