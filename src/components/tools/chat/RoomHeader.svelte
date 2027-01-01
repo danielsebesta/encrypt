@@ -237,7 +237,7 @@
     --avatar-size: 1.5rem;
     outline: 2px solid var(--surface);
   }
-  .room-head__face + .room-head__face { margin-inline-start: -0.5rem; }
+  .room-head__face + .room-head__face { margin-inline-start: -0.375rem; }
   .room-head__people[aria-expanded="true"] .room-head__face { outline-color: var(--hover); }
   @media (hover: hover) and (pointer: fine) {
     .room-head__people:hover .room-head__face { outline-color: var(--hover); }

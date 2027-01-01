@@ -3,6 +3,7 @@
   import Settle from '../ui/Settle.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
   import Icon from '../Icon.svelte';
+  import Check from '../ui/Check.svelte';
   import TwoStepCopy from './TwoStepCopy.svelte';
   import { prefersReducedMotion } from '../../lib/appPrefs';
   import { copyText } from '../../lib/clipboard';
@@ -19,6 +20,7 @@
     password?: string;
     separate?: boolean;
     copyLabel: string;
+    /** Who can open it. Without it the place around the link has said so already. */
     note?: string;
     /** Words that go above the link when it is copied or shared. With them, the raw link stays out of sight. */
     intro?: (passwordFollows: boolean) => string;
@@ -28,11 +30,13 @@
     onsealed?: () => void;
     /** The link is on the clipboard, with the password in it or without. */
     oncopied?: () => void;
+    /** The link that opens without asking was copied, shared or shown as a code. */
+    onhanded?: () => void;
     appMode?: boolean;
     startQr?: boolean;
   }
 
-  let { dict, id, one, plain, password = '', separate = $bindable(false), copyLabel, note = '', intro, sealFrom = '', onsealed, oncopied, appMode = false, startQr = false }: Props = $props();
+  let { dict, id, one, plain, password = '', separate = $bindable(false), copyLabel, note = '', intro, sealFrom = '', onsealed, oncopied, onhanded, appMode = false, startQr = false }: Props = $props();
 
   // Bytes a code holds with 57 modules at level M, and with 113 at level L. Anything finer is hard to read from a screen.
   const QR_EASY = 213;
@@ -52,6 +56,8 @@
   const words = $derived(intro?.(separate && !!password) ?? '');
   const withWords = $derived(words && url ? `${words}\n\n${url}` : url);
   const compact = $derived(!!intro);
+  // A row of an invitation has no room for a switch, and the sheets of the app have their own.
+  const roomy = $derived(!compact && !appMode);
   const qrFits = $derived(url.length <= QR_MOST);
   const twoSteps = $derived(separate && !!password);
   const qrShown = $derived(qrOpen && qrFits && !!url && !(compact && twoSteps));
@@ -76,6 +82,7 @@
   $effect(() => {
     const text = url;
     if (!qrShown) return;
+    if (!separate) onhanded?.();
     qrSvg = '';
     void loadQr().then(async ({ default: QRCode }) => {
       const svg = await QRCode.toString(text, { type: 'svg', errorCorrectionLevel: text.length <= QR_EASY ? 'M' : 'L', margin: 1, width: 320, color: QR_COLORS });
@@ -90,24 +97,27 @@
     clearTimeout(copyTimer);
     copied = true;
     copyTimer = setTimeout(() => { copied = false; }, 1500);
+    if (!separate) onhanded?.();
     oncopied?.();
   }
 
   async function share() {
     try {
+      const whole = !separate;
       await navigator.share(words ? { url, text: words } : { url });
+      if (whole) onhanded?.();
     } catch {}
   }
 </script>
 
 {#snippet field()}
-  <input {id} class="input input--mono" type="text" readonly value={url} aria-label={t(dict, 'common.send.link')} onfocus={(e) => e.currentTarget.select()} />
+  <input {id} class="input input--mono" type="text" readonly value={url} aria-label={t(dict, 'common.send.link')} onfocus={(e) => e.currentTarget.select()} oncopy={() => { if (!separate) onhanded?.(); }} />
 {/snippet}
 
 {#snippet qrButton()}
   <button
     type="button"
-    class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : compact ? 'btn-secondary btn-icon' : 'btn-secondary'}
+    class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : compact ? 'btn-secondary btn-icon' : 'btn-ghost'}
     disabled={!url || !qrFits}
     aria-pressed={qrShown}
     aria-controls={qrShown ? `${id}-qr` : undefined}
@@ -130,7 +140,7 @@
   {/if}
 
   {#if twoSteps}
-    <TwoStepCopy {dict} {appMode} link={withWords} {password} startNote={t(dict, 'common.send.separateNote')} {oncopied} />
+    <TwoStepCopy {dict} {appMode} link={withWords} {password} startNote={roomy ? '' : t(dict, 'common.send.separateNote')} {oncopied} />
   {:else}
     <div class:handoff__main={compact}>
       <button type="button" class={appMode ? 'app-sheet-btn w-full' : 'btn btn-block'} data-handoff-copy disabled={!url} onclick={copy}>
@@ -147,9 +157,9 @@
   <span class="sr-only" role="status">{copied ? t(dict, 'common.copied') : ''}</span>
 
   {#if !compact}
-    <div class="handoff__row">
+    <div class="handoff__row" class:handoff__row--quiet={roomy}>
       {#if canShare}
-        <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-secondary'} disabled={!url} onclick={share}><Icon name="share-2" />{t(dict, 'common.send.share')}</button>
+        <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal' : 'btn-ghost'} disabled={!url} onclick={share}><Icon name="share-2" />{t(dict, 'common.send.share')}</button>
       {/if}
       {@render qrButton()}
     </div>
@@ -163,7 +173,12 @@
     </figure>
   {/if}
 
-  {#if password}
+  {#if password && roomy}
+    <div class="handoff__apart">
+      {#if note && !separate}<p class="hint">{note}</p>{/if}
+      <Check role="switch" label={t(dict, 'common.send.preferSeparate')} hint={t(dict, 'common.send.separateHint')} bind:checked={separate} />
+    </div>
+  {:else if password}
     <p class="hint handoff__note">
       {#if !separate}<span>{note || t(dict, 'common.send.oneNote')}</span>{/if}
       <button type="button" class="btn-link" onclick={() => { separate = !separate; }}>{t(dict, separate ? 'common.send.backToOne' : 'common.send.preferSeparate')}</button>

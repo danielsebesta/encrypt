@@ -18,7 +18,7 @@ import { bindLabel, labelSettled, noteLabel } from '../src/lib/chatIdentity';
 import { ReactionBook, validMessageRef } from '../src/lib/chatReactions';
 import { Absences, MEMBER_LEAVE_GRACE_MS, PRESENCE_ROUND_MS, RETURN_WORD_MS, announcedGone, isDuplicateMemberNotice, memberEventId, shouldSuppressJoin, stillAnnounced } from '../src/lib/chatMemberEvents';
 import { dropLockPass, readLockPass, saveLockPass } from '../src/lib/roomLock';
-import { takeBoardPassword, takeInviteCopied } from '../src/lib/whiteboardSync';
+import { takeBoardPassword, takeInviteCopied, takeBoardSeparate } from '../src/lib/whiteboardSync';
 import { BoardTrust } from '../src/lib/whiteboardProtocol';
 import { ForwardSecrecySession, validEphemeralKey } from '../src/lib/chatRatchet';
 import { validKemKey } from '../src/lib/hybridKem';
@@ -2556,7 +2556,7 @@ test('settings left by a room that never opened reach no other room', async () =
     const noted: string[] = [];
     const scope: any = {
       window: {}, appShotsEnabled: () => false, sessionStorage: storage, roomId, takeRoomKeyFromHash: () => link, isAppLocked: () => false, appMode, savedPasswordReady: false,
-      checkingRoom: false, needsPassword: false, passwordInput: '', sharePassword: '', weakOk: false, inviteSent: false, pendingRoomConfig: null, roomConfig: { mode: 'live' }, normalizeChatMode,
+      checkingRoom: false, needsPassword: false, passwordInput: '', sharePassword: '', separateInvite: false, weakOk: false, inviteSent: false, pendingRoomConfig: null, roomConfig: { mode: 'live' }, normalizeChatMode,
       notePasswordFromLink: async (...args: string[]) => { noted.push(args.join(' ')); }, enterWithPassword: async (password: string) => { entered.push(password); },
     };
     await load(['initChat', 'normalizeRoomConfig'], scope).initChat();
@@ -2726,7 +2726,7 @@ test('a room asks for the password when it was forgotten while its tab was away'
     const entered: string[] = [];
     const scope: any = {
       window: {}, appShotsEnabled: () => false, sessionStorage: session, roomId: 'r', takeRoomKeyFromHash: () => linked, isAppLocked: () => false, appMode: true, savedPasswordReady: false, checkingRoom: false, needsPassword: false,
-      passwordInput: '', enterWithPassword: async (password: string) => { entered.push(password); }, entryRun: 0, takeBoardPassword, takeInviteCopied, initialPassword: 'kept', sharePassword: '', readyOpen: false, readyCopied: false, destroyed: false, notePasswordFromLink: async () => {},
+      passwordInput: '', enterWithPassword: async (password: string) => { entered.push(password); }, entryRun: 0, takeBoardPassword, takeInviteCopied, takeBoardSeparate, separateInvite: false, initialPassword: 'kept', sharePassword: '', readyOpen: false, readyCopied: false, destroyed: false, notePasswordFromLink: async () => {},
       dropForgottenPassword: async (kind: string) => { session.removeItem(`${kind === 'chat' ? 'chat-pw' : 'wb-pw'}:r`); return 'kept'; },
     };
     await load(['initChat'], scope).initChat();

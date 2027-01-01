@@ -8,6 +8,8 @@ export interface FlowOptions {
   perTile?: number;
   gap?: number;
   shape?: 'classic' | 'seeded';
+  /** From both sides all the way to the middle, where the lines are fainter but never gone. */
+  across?: boolean;
 }
 
 const TILE = 900;
@@ -61,11 +63,11 @@ export function flowLines(seed: number, width: number, height: number, options: 
       return Math.PI / 2 + tilt + a1 * Math.sin((u * 0.84 + v * 0.55) * f1 + p1) + a2 * Math.sin((v - u * 0.3) * f2 + p2);
     };
   }
-  const perTile = options.perTile ?? Math.round(span(24, 32));
+  const perTile = options.perTile ?? Math.round(span(24, 32) * (options.across ? 2.6 : 1));
   const gap = options.gap ?? span(15, 19);
   const weight = span(1.7, 2.1);
 
-  const band = classic ? Math.min(width * 0.28, 560) : Math.min(width * span(0.28, 0.36), span(560, 700));
+  const band = options.across ? width / 2 : classic ? Math.min(width * 0.28, 560) : Math.min(width * span(0.28, 0.36), span(560, 700));
   const cell = gap;
   const cols = Math.ceil(width / cell) + 2;
   const rows = Math.ceil(height / cell) + 2;
@@ -92,6 +94,8 @@ export function flowLines(seed: number, width: number, height: number, options: 
       if (start < 0 || [0, -1, 1, -cols, cols].some((o) => owner[start + o] >= 0)) continue;
 
       const halves: [number, number][][] = [];
+      const trail: number[] = [];
+      let shared = 0;
       for (const dir of [1, -1]) {
         const pts: [number, number][] = [];
         let x = x0;
@@ -104,16 +108,23 @@ export function flowLines(seed: number, width: number, height: number, options: 
           if (x < -40 || x > width + 40 || y < -40 || y > height + 40) break;
           const c = cellOf(x, y);
           if (c >= 0 && owner[c] === -1) mine.push(c);
+          else if (c >= 0 && owner[c] !== id) shared++;
           pts.push([x, y]);
         }
         for (const c of mine) owner[c] = id;
+        trail.push(...mine);
         halves.push(pts);
+      }
+      // Through the middle every line keeps to itself; the bundles belong to the sides.
+      if (options.across && shared > (halves[0].length + halves[1].length) * 0.25) {
+        for (const c of trail) owner[c] = -1;
+        continue;
       }
       const pts = [...halves[1].reverse(), [x0, y0] as [number, number], ...halves[0]];
       if (pts.length < 40) continue;
 
       const edge = Math.min(x0, width - x0);
-      const fade = Math.max(0, Math.min(1, 1.15 - edge / band));
+      const fade = options.across ? 1 - 0.4 * (edge / band) : Math.max(0, Math.min(1, 1.15 - edge / band));
       if (fade < 0.1) continue;
       out.push({ d: spline(pts), opacity: +(fade * (0.35 + shade * 0.65)).toFixed(2), width: +(weight + thick * 1.5).toFixed(1) });
     }

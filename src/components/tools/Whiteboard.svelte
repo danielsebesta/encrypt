@@ -32,7 +32,7 @@
   import { acceptWeakBoard, checkRoomPassword, parseBurnSuffix, roomPasswordOk, weakBoardAccepted } from '../../lib/chatRoomSettings';
   import {
     DOC_PART_BYTES, splitDocUpdate, DocPartAssembler, encodeBoardBackup, parseBoardBackup, BOARD_BACKUP_MAX_BYTES, BOARD_DOC_MAX_BYTES, BOARD_JOIN_MAX_BYTES,
-    admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, boardImportBytes, mergeBoardImport, takeBoardPassword, takeInviteCopied, BoardSyncQueue, BoardSnapshot, BoardDocLimit,
+    admittedShape, admittedAsset, guardBoardDoc, admitBoardChat, readBoardImport, boardImportBytes, mergeBoardImport, takeBoardPassword, takeInviteCopied, takeBoardSeparate, BoardSyncQueue, BoardSnapshot, BoardDocLimit,
     BoardRefetch, BoardOffer, liveBoard,
   } from '../../lib/whiteboardSync';
   import { encodeEncryptedBoardBackup, decodeEncryptedBoardBackup, isSealedBoardBackup } from '../../lib/whiteboardBackupCrypto';
@@ -290,6 +290,7 @@
   let myConnId = '';
 
   let sharePassword = '';
+  let separateInvite = false;
   let readyOpen = false;
   let readyCopied = false;
   let readyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -487,6 +488,7 @@
     });
     sharePassword = share;
     readyOpen = !!share;
+    separateInvite = takeBoardSeparate(sessionStorage, roomId);
     readyCopied = takeInviteCopied(sessionStorage, roomId) && readyOpen;
     if (password) {
       if (password === linked) void notePasswordFromLink('whiteboard', roomId, linked);
@@ -1150,7 +1152,8 @@
   requestInvite = () => openInvite();
 
   async function copyInvite() {
-    if (!(await copyText(inviteText(dict, 'board', withRoomKey(roomLink(), sharePassword))))) {
+    const link = separateInvite ? roomLink() : withRoomKey(roomLink(), sharePassword);
+    if (!(await copyText(inviteText(dict, 'board', link, separateInvite)))) {
       openInvite();
       return;
     }
@@ -2629,12 +2632,12 @@
   <Sheet opened={inviteOpen} inert={!inviteOpen} onBackdropClick={() => { inviteOpen = false; }} class="app-sheet pb-safe" role="dialog" aria-modal="true" aria-label={t(dict, 'whiteboard.inviteTitle')}>
     <div class="app-sheet__handle"></div>
     <div class="app-invite-sheet">
-      <RoomInviteCard {dict} {appMode} kind="board" title={t(dict, 'whiteboard.inviteTitle')} url={roomLink()} password={invitePassword} onUnlock={roomLocked ? toggleLock : null} onDismiss={() => { inviteOpen = false; }} />
+      <RoomInviteCard {dict} {appMode} kind="board" title={t(dict, 'whiteboard.inviteTitle')} url={roomLink()} password={invitePassword} bind:separate={separateInvite} onUnlock={roomLocked ? toggleLock : null} onDismiss={() => { inviteOpen = false; }} />
     </div>
   </Sheet>
 {:else if inviteOpen}
   <Modal open {dict} class="invite-modal" title={t(dict, 'whiteboard.inviteTitle')} badge={roomId} initialFocus="[data-handoff-copy]" onclose={() => { inviteOpen = false; }}>
-    <RoomInviteCard {dict} kind="board" url={roomLink()} password={invitePassword} startQr={inviteQr} onUnlock={roomLocked ? toggleLock : null} />
+    <RoomInviteCard {dict} kind="board" url={roomLink()} password={invitePassword} bind:separate={separateInvite} startQr={inviteQr} onUnlock={roomLocked ? toggleLock : null} />
   </Modal>
 {/if}
 

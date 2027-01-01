@@ -35,8 +35,6 @@ const ALLOW_SAME_AS_EN = new Set([
   'common.transfer.indeterminate',
   'common.transfer.offline',
   'integrity.repoLabel',
-  'landing.try.tab.chat',
-  'landing.try.tab.whiteboard',
   'nav.chat',
   'nav.menu',
   'nav.whiteboard',

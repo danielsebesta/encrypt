@@ -613,6 +613,13 @@ export function takeInviteCopied(storage: Pick<Storage, 'getItem' | 'removeItem'
   return copied;
 }
 
+/** Whether the creator asked to send the invite link and password separately. Read once on entry. */
+export function takeBoardSeparate(storage: Pick<Storage, 'getItem' | 'removeItem'>, room: string): boolean {
+  const separate = storage.getItem('whiteboard-separate') === room;
+  storage.removeItem('whiteboard-separate');
+  return separate;
+}
+
 /**
  * What the others have shown of their boards since this member entered with one of its own. Each speaks only for itself, and no more
  * are heard than answer a join.

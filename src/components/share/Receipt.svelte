@@ -9,17 +9,14 @@
     /** The name of the file, or how many of them. Empty for a message. */
     name?: string;
     size: number;
-    state: 'sealed' | 'opened';
-    /** When it happened, in milliseconds. */
+    /** When it was sealed, in milliseconds. */
     at: number;
     locale?: string;
     /** The picture at the start of the row. */
     lead: Snippet;
-    /** The one action of the row. */
-    action?: Snippet;
   }
 
-  let { dict, name = '', size, state: stage, at, locale = pageLocale(), lead, action }: Props = $props();
+  let { dict, name = '', size, at, locale = pageLocale(), lead }: Props = $props();
 
   const TAIL = 10;
   // The end of a long name holds the extension, so the middle gives way.
@@ -30,10 +27,10 @@
     return letters[at] === ' ' ? at + 1 : at;
   });
   const time = $derived(new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(at));
-  const facts = $derived([t(dict, `common.receipt.${stage}`).replace('{time}', time), formatBytes(size, locale), 'AES-256-GCM']);
+  const facts = $derived([t(dict, 'common.receipt.sealed').replace('{time}', time), formatBytes(size, locale), 'AES-256-GCM']);
 </script>
 
-<div class="share-receipt" class:share-receipt--action={!!action}>
+<div class="share-receipt">
   {@render lead()}
   <div class="share-receipt__text">
     <h2 class="share-receipt__name" title={name || undefined}>
@@ -45,5 +42,4 @@
     </h2>
     <p class="share-receipt__line">{#each facts as fact (fact)}<span>{fact}</span>{/each}</p>
   </div>
-  {#if action}<div class="share-receipt__action">{@render action()}</div>{/if}
 </div>

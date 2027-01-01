@@ -25,7 +25,7 @@ const { classic = false } = Astro.props as { classic?: boolean };
       svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
       svg.setAttribute('width', String(width));
       svg.setAttribute('height', String(height));
-      svg.replaceChildren(...flowLines(seed, width, height, { shape: box.dataset.shape === 'classic' ? 'classic' : 'seeded' }).map(({ d, opacity, width: stroke }) => {
+      svg.replaceChildren(...flowLines(seed, width, height, { shape: box.dataset.shape === 'classic' ? 'classic' : 'seeded', across: page === '/' || /^\/[a-z]{2}$/.test(page) }).map(({ d, opacity, width: stroke }) => {
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
         path.setAttribute('d', d);
         path.setAttribute('stroke-opacity', String(opacity));

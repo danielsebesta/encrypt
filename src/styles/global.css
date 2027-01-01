@@ -301,6 +301,7 @@ html.dark {
     @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after {
             animation-duration: 0.01ms !important;
+            animation-delay: 0ms !important;
             animation-iteration-count: 1 !important;
             transition-duration: 0.01ms !important;
             scroll-behavior: auto !important;
@@ -1660,25 +1661,57 @@ html.dark {
     }
 
     .sentence {
-        @apply grid text-xl font-medium text-muted;
+        @apply relative grid content-start gap-4 text-lg leading-8 font-medium text-muted;
         letter-spacing: -0.01em;
     }
 
-    .sentence__line {
-        @apply relative flex min-h-10 items-center gap-2;
+    .setup-head {
+        @apply flex items-center gap-3.5 border-b border-line-soft pb-4;
+        --avatar-size: 3.5rem;
     }
 
-    .sentence__line--name {
-        --avatar-size: 3.5rem;
-        @apply min-h-14;
+    .setup-head__avatar {
+        @apply relative inline-flex shrink-0;
+    }
+
+    .setup-head__rows {
+        @apply grid min-w-0 flex-1 items-center gap-x-2.5 gap-y-1.5;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+    }
+
+    .setup-head__row {
+        display: contents;
+    }
+
+    .setup-head__label {
+        @apply shrink-0 text-xs font-medium text-muted whitespace-nowrap;
+        letter-spacing: normal;
+    }
+
+    .setup-head__row--name > .sentence__value {
+        @apply text-xl font-semibold text-text;
+    }
+
+    .setup-head__row .sentence__value {
+        @apply min-w-0 justify-self-start leading-snug;
+        overflow-wrap: anywhere;
+        outline-offset: 4px;
+    }
+
+    .setup-head__row .sentence__value u {
+        @apply inline-block;
+    }
+
+    .sentence__text {
+        @apply m-0;
+    }
+
+    .sentence__line {
+        @apply inline;
     }
 
     .sentence__lead {
-        @apply shrink-0 text-muted;
-    }
-
-    .sentence__mark {
-        @apply relative inline-flex shrink-0 items-center;
+        @apply text-muted;
     }
 
     .sentence__cursor {
@@ -1693,18 +1726,19 @@ html.dark {
     }
 
     .sentence__lock {
-        @apply text-accent;
+        @apply inline-block align-middle text-accent;
+        margin-top: -0.15em;
     }
 
     .sentence__value {
-        @apply min-h-10 justify-start py-0 text-left;
+        @apply inline min-h-0 justify-start p-0 text-left;
         font: inherit;
         letter-spacing: inherit;
     }
 
     .sentence__words,
     .sentence__fact {
-        @apply min-w-0 text-muted;
+        @apply text-muted;
     }
 
     .sentence__words {
@@ -1718,17 +1752,17 @@ html.dark {
     .sentence__value u {
         @apply text-text no-underline;
         padding-bottom: 1px;
-        border-bottom: 2px dotted var(--control-line);
+        border-bottom: 1.5px dotted var(--control-line);
         transition: border-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out);
     }
 
     .sentence__value:is(:focus-visible, [aria-expanded="true"]) u {
-        border-bottom: 2px solid var(--accent);
+        border-bottom: 1.5px solid var(--accent);
     }
 
     .sentence__value:active u {
         color: var(--accent-strong);
-        border-bottom: 2px solid var(--accent-strong);
+        border-bottom: 1.5px solid var(--accent-strong);
     }
 
     /* The die names what it is about to change. */
@@ -1738,33 +1772,20 @@ html.dark {
         }
 
         .sentence__value:hover u {
-            border-bottom: 2px solid var(--accent);
+            border-bottom: 1.5px solid var(--accent);
         }
 
-        .sentence__line:has(.sentence__die:hover) .sentence__value u {
+        .setup-head__row:has(.sentence__die:hover) .sentence__value u {
             border-bottom-color: var(--accent);
-        }
-
-        .sentence__value:hover .sentence__chevron {
-            @apply text-accent;
         }
     }
 
     .sentence__mono {
-        @apply font-mono text-lg;
-    }
-
-    .sentence__chevron {
-        @apply inline-block align-middle text-muted;
-        transition: color var(--tint-out) var(--ease-out), rotate var(--duration-spring) var(--ease-spring);
-    }
-
-    .sentence__value[aria-expanded="true"] .sentence__chevron {
-        rotate: 180deg;
+        @apply font-mono text-sm font-normal text-muted;
     }
 
     .sentence__die {
-        @apply ml-auto shrink-0;
+        @apply ml-auto shrink-0 text-muted;
     }
 
     .sentence__die > span {
@@ -1774,11 +1795,11 @@ html.dark {
     }
 
     .sentence__blank {
-        @apply h-6 w-40 rounded-md bg-surface-2;
+        @apply inline-block h-5 w-32 rounded-md bg-surface-2 align-middle;
     }
 
     .sentence__note {
-        @apply mt-2 text-sm font-normal;
+        @apply -mt-2 text-sm font-normal;
         letter-spacing: normal;
     }
 
@@ -1786,120 +1807,49 @@ html.dark {
         @apply grid justify-items-start gap-2;
     }
 
-    /* The link is as tall as a button, its text is not: the card ends as far from the words as it begins. */
-    .sentence__start > .btn-link {
-        @apply -mb-2.5;
-    }
-
-    .sentence__panel {
-        @apply absolute inset-x-0 top-full mt-1 p-4 text-base font-normal text-text outline-none;
-        letter-spacing: normal;
-        z-index: var(--z-menu);
-    }
-
-    .sentence__line--name > .sentence__panel {
-        @apply mt-2;
-    }
-
-    .sentence__done {
-        @apply justify-self-end;
-    }
-
-    .sentence__own {
-        @apply flex items-center gap-3;
-    }
-
-    .sentence__dial {
-        @apply flex items-center gap-4;
-    }
-
-    .sentence__track {
-        @apply relative min-w-0 flex-1;
-    }
-
-    /* Under the stops of the thumb, which travels from half its width to half its width. */
-    .sentence__ticks {
-        @apply pointer-events-none absolute inset-x-2 bottom-2 flex justify-between;
-    }
-
-    .sentence__ticks > span {
-        @apply -mx-px size-0.5 rounded-full bg-control-line;
-    }
-
-    .sentence__time {
-        @apply shrink-0 text-right font-mono text-xl text-text;
-        min-width: 5.5rem;
-    }
-
     @container (min-width: 31rem) {
         .sentence {
+            @apply text-xl leading-9;
+        }
+
+        .setup-head__row--name > .sentence__value {
             @apply text-2xl;
         }
 
-        .sentence__line {
-            @apply min-h-11;
-        }
-
-        .sentence__line--name {
-            @apply min-h-14;
-        }
-
         .sentence__mono {
-            @apply text-xl;
+            @apply text-sm;
         }
     }
 
-    /* No room for words and value side by side in every language, so each line is the words, the value under them, and a column of marks at the end. */
     @container (max-width: 26rem) {
-        .sentence {
-            @apply gap-3 text-lg;
+        .setup-head {
+            @apply gap-3 pb-3.5;
+            --avatar-size: 2.75rem;
         }
 
-        .sentence__line,
-        .sentence__line--name {
-            @apply grid min-h-[3.125rem] items-center gap-x-1 gap-y-0;
-            --avatar-size: 2.25rem;
-            grid-template-columns: minmax(0, 1fr) auto 2.75rem;
+        .setup-head__rows {
+            @apply gap-x-2 gap-y-2;
+            grid-template-columns: minmax(0, 1fr) auto;
         }
 
-        .sentence__line > * {
+        .setup-head__row {
+            @apply grid min-w-0 items-center gap-x-2;
+            grid-column: 1 / -1;
+            grid-template-columns: minmax(0, 1fr) auto;
+        }
+
+        .setup-head__label {
             grid-column: 1;
         }
 
-        .sentence__line:not(:has(> :is(.sentence__mark, .sentence__die))) > * {
-            grid-column: 1 / -1;
+        .setup-head__row .sentence__value,
+        .setup-head__row .sentence__blank {
+            grid-column: 1;
         }
 
-        .sentence__lead {
-            @apply text-sm font-normal;
-        }
-
-        .sentence__value {
-            @apply -my-2 min-h-0 justify-self-start py-2;
-        }
-
-        .sentence__mono {
-            @apply text-base;
-        }
-
-        .sentence__line > .sentence__mark {
+        .setup-head__row .sentence__die {
             grid-column: 2;
             grid-row: 1 / span 2;
-        }
-
-        .sentence__line > .sentence__mark:has(.sentence__lock) {
-            grid-column: 3;
-            justify-self: end;
-        }
-
-        .sentence__line > .sentence__die {
-            grid-column: 3;
-            grid-row: 1 / span 2;
-            justify-self: end;
-        }
-
-        .sentence__note {
-            @apply mt-0;
         }
 
         .sentence__start {
@@ -1949,6 +1899,85 @@ html.dark {
         @apply border-t border-line-soft py-2;
     }
 
+    /* On the site the file has a line of its own under the text, as wide as the box, so adding one is as plain as writing. */
+    .composer__foot.composer__foot--row {
+        @apply border-t border-line-soft py-0;
+    }
+
+    .composer--still .composer__foot.composer__foot--row {
+        @apply py-2;
+    }
+
+    .composer__add {
+        @apply -ml-3 flex min-h-12 min-w-0 shrink-0 cursor-pointer items-center gap-2 self-stretch px-3 font-medium text-text;
+        transition: background-color var(--tint-out) var(--ease-out), border-color var(--tint-out) var(--ease-out);
+    }
+
+    .composer__add-tile {
+        @apply grid shrink-0 place-items-center text-accent;
+    }
+
+    .composer__add-words {
+        @apply grid min-w-0;
+    }
+
+    .composer__add-hint {
+        @apply font-normal text-muted;
+    }
+
+    .composer__add-hint--mouse {
+        display: none;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .composer__add-hint--mouse {
+            display: block;
+        }
+
+        .composer__add-hint--touch {
+            display: none;
+        }
+    }
+
+    /* Before anything is written, a file is as welcome as words: a place of its own to drop it on or to press. */
+    .composer__foot--row.composer__foot--zone {
+        @apply border-t-0 p-3;
+    }
+
+    .composer__add--zone {
+        @apply ml-0 min-h-18 flex-1 gap-3 rounded-md border border-dashed border-control-line bg-surface px-3 py-2.5;
+    }
+
+    .composer__add--zone .composer__add-tile {
+        @apply size-11 rounded-md bg-accent text-on-accent;
+    }
+
+    .composer__add--zone .composer__add-words > :first-child {
+        @apply text-base;
+    }
+
+    @media (min-width: 640px) {
+        .composer__add--zone {
+            @apply min-h-24 px-4;
+        }
+    }
+
+    .composer__add:active {
+        @apply bg-press;
+        transition-duration: var(--tint-in);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .composer__add:not(:active):hover {
+            @apply bg-hover;
+        }
+    }
+
+    .composer:has(#share-file:focus-visible) .composer__add {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+    }
+
     .composer__attach {
         @apply shrink-0;
     }
@@ -1984,7 +2013,7 @@ html.dark {
     }
 
     .composer__foot-key {
-        @apply shrink-0 rounded-xs border border-line px-1.5 font-mono text-xs;
+        @apply ml-auto shrink-0 rounded-xs border border-line px-1.5 font-mono text-xs;
     }
 
     /* On a narrow box the answer stands on the free line above the button, so nothing has to move for it. */
@@ -2043,82 +2072,147 @@ html.dark {
         @apply border-t border-line-soft px-3 py-1;
     }
 
-    /* What will happen to the share, and the way to change it. As wide as the button above it, on as many lines as it needs. */
-    .chip.share-settings-row {
-        @apply h-auto min-h-11 w-full justify-start gap-3 px-3 py-2.5 text-left font-normal text-text;
+    /* What will happen to the share, in the same words and with the same underline as the start of a room. Pressing it changes it. */
+    /* What will become of the link, in sentences like the ones a room starts with. Pressing a value opens a menu under it. */
+    .share-says {
+        @apply relative grid grid-cols-[minmax(0,1fr)] gap-4;
     }
 
-    .share-settings-row > .icon {
-        @apply shrink-0 text-muted;
-        transition: rotate var(--duration-spring) var(--ease-spring);
+    .share-says__text {
+        @apply m-0 text-lg leading-8 font-medium text-muted;
+        letter-spacing: -0.01em;
     }
 
-    .share-settings-row__change {
-        @apply shrink-0 font-medium text-accent-strong;
+    /* One flowing paragraph without hard breaks between sentences. */
+    .share-says__one {
+        @apply inline;
     }
 
-    @media (hover: hover) and (pointer: fine) {
-        .share-settings-row:hover > .icon {
-            rotate: 60deg;
-        }
-
-        .share-settings-row:hover > .share-settings-row__change {
-            @apply underline underline-offset-4;
-        }
+    .share-says .sentence__value {
+        @apply inline min-h-0 p-0 whitespace-normal;
     }
 
-    .share-promise {
-        @apply min-w-0 flex-1;
-        overflow-wrap: anywhere;
-    }
-
-    .share-promise__fact:not(:last-child)::after {
-        content: " ·";
-        @apply text-muted;
-    }
-
-    /* On a phone each part of the promise is a line of its own. */
-    @media (max-width: 479px) {
-        .share-settings-row .share-promise__fact {
-            @apply block;
-        }
-
-        .share-settings-row .share-promise__fact::after {
-            content: none;
-        }
-    }
-
-    @media (max-width: 359px) {
-        .share-settings-row > .icon {
-            @apply hidden;
-        }
-    }
-
-    .share-promise__fact--open {
+    .share-says__open u {
         @apply text-warn;
     }
 
-    .share-promise__word {
-        @apply inline-block;
+    /* The menu of a word in a sentence. A step above the card it opens over, with a tip that points at the word. */
+    .sentence-menu {
+        @apply absolute grid grid-cols-[minmax(0,1fr)] gap-1 p-1.5 text-sm font-normal text-text outline-none;
+        z-index: var(--z-menu);
+        width: max-content;
+        min-width: 11rem;
+        max-width: 100%;
+        letter-spacing: normal;
     }
 
-    .share-settings {
-        @apply grid gap-4;
+    .popover.sentence-menu {
+        background: var(--field);
     }
 
-    /* The dialog grows downwards only, so what was pressed stays under the pointer. */
-    @media (min-width: 640px) {
-        .modal.share-dialog {
-            --share-top: max(1rem, 50dvh - 24rem);
-            margin-block: var(--share-top) auto;
-            max-height: calc(100dvh - var(--share-top) - 1rem);
+    html.dark .popover.sentence-menu {
+        background: var(--surface-2);
+    }
+
+    .sentence-menu::before {
+        content: "";
+        @apply absolute size-2.5 rotate-45 border-t border-l border-line;
+        top: -0.375rem;
+        left: calc(var(--tip) - 0.3125rem);
+        background: inherit;
+        border-top-left-radius: var(--radius-xs);
+    }
+
+    .sentence-menu--field {
+        width: min(17rem, 100%);
+    }
+
+    .sentence-menu--form {
+        width: min(23rem, 100%);
+    }
+
+    .sentence-menu__form {
+        display: contents;
+    }
+
+    .sentence-menu__typed {
+        @apply relative;
+    }
+
+    .sentence-menu__typed > .input {
+        @apply pr-11;
+    }
+
+    .sentence-menu__typed > .btn-icon {
+        @apply absolute inset-y-0 right-1 my-auto text-accent;
+    }
+
+    :is(.sentence-menu, .sentence-menu__form) > :not(.picks, .pick, .menu__sep, form) {
+        @apply m-1.5;
+    }
+
+    .sentence-menu .hint {
+        @apply max-w-72 text-xs;
+    }
+
+    .picks {
+        @apply grid;
+    }
+
+    .pick {
+        @apply relative flex min-h-9 cursor-pointer items-center gap-2 rounded-md py-1 pr-3 pl-1.5 font-medium text-text;
+        transition: background-color var(--tint-out) var(--ease-out);
+    }
+
+    .pick:active {
+        @apply bg-press;
+        transition-duration: var(--tint-in);
+    }
+
+    .pick:has(:focus-visible) {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+    }
+
+    .pick:has(:disabled) {
+        @apply cursor-not-allowed text-muted;
+    }
+
+    .pick__mark.icon {
+        @apply shrink-0 text-accent opacity-0;
+    }
+
+    .pick:has(:checked) .pick__mark.icon {
+        @apply opacity-100;
+    }
+
+    .pick__note {
+        @apply ml-auto pl-6 font-mono text-xs font-normal tabular-nums text-muted;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .pick:not(:active, :has(:disabled)):hover {
+            @apply bg-hover;
         }
     }
 
-    /* Room for two lines from the start, for the same reason. */
-    .share-settings__promise {
-        @apply flex items-center rounded-md border border-line bg-field px-3 py-2 text-base font-medium text-text;
-        min-height: 4.125rem;
+    @media (pointer: coarse) {
+        .pick {
+            @apply min-h-11;
+        }
+    }
+
+    /* On a phone the button in sight is worth more than the reading order. */
+    @media (max-width: 639px) {
+        .share-form__says {
+            order: 1;
+        }
+    }
+
+    @media (min-width: 640px) {
+        .share-says__text {
+            @apply text-xl leading-9;
+        }
     }
 
     .share-nothing {
@@ -2131,16 +2225,8 @@ html.dark {
         }
     }
 
-    .share-settings__rows {
-        @apply border-t border-line-soft;
-    }
-
     .share-row {
         @apply border-b border-line-soft;
-    }
-
-    .share-settings__rows > .share-row:last-child {
-        @apply border-b-0;
     }
 
     .more.share-row > summary {
@@ -2797,6 +2883,15 @@ html.dark {
         @apply grid auto-cols-fr grid-flow-col gap-2;
     }
 
+    .handoff__row--quiet {
+        @apply flex flex-wrap justify-center;
+    }
+
+    /* A choice as plain as the button above it: one link, or the password on its own way. */
+    .handoff__apart {
+        @apply -mb-2.5 grid gap-1 border-t border-line-soft pt-1 text-left;
+    }
+
     /* The button is taller than its line of text; the row keeps the height of the text. */
     .handoff__note {
         @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-1;
@@ -2815,7 +2910,7 @@ html.dark {
     }
 
     .two-step__secret {
-        @apply flex min-h-10 items-start gap-1 rounded-md border border-line bg-surface-2 py-0.75 pr-1 pl-3;
+        @apply flex min-h-10 items-start gap-1 rounded-md border border-line bg-surface-2 py-0.75 pr-1 pl-3 text-left;
     }
 
     .two-step__secret code {
@@ -2838,6 +2933,52 @@ html.dark {
     @media (hover: hover) and (pointer: fine) {
         .two-step .btn-secondary.two-step__done:hover {
             @apply border-accent bg-accent-weak;
+        }
+    }
+
+    /* What both ends of a link see: a lock, one title, one sentence, one button. */
+    .link-card {
+        @apply grid gap-4 text-center *:min-w-0;
+    }
+
+    .link-card__mark {
+        @apply mx-auto grid size-12 place-items-center rounded-lg bg-accent text-on-accent;
+    }
+
+    .link-card__title {
+        @apply m-0 text-xl font-semibold text-text outline-none;
+        letter-spacing: -0.02em;
+        overflow-wrap: anywhere;
+        text-wrap: balance;
+    }
+
+    .link-card__text {
+        @apply m-0 text-base text-muted;
+        text-wrap: balance;
+    }
+
+    .link-card--open {
+        @apply text-left;
+    }
+
+    .link-card--ended .link-card__mark {
+        @apply border border-line bg-surface-2 text-muted;
+    }
+
+    .link-card--closing .link-card__mark {
+        animation: link-card-mark var(--duration-spring) var(--ease-spring) backwards;
+    }
+
+    @keyframes link-card-mark {
+        from {
+            opacity: 0;
+            transform: scale(0.6);
+        }
+    }
+
+    @media (forced-colors: active) {
+        .link-card__mark {
+            border: 1px solid;
         }
     }
 
@@ -2873,10 +3014,6 @@ html.dark {
         @apply mx-1.5;
     }
 
-    .share-receipt__action {
-        @apply col-span-full grid;
-    }
-
     .share-result,
     .opened {
         @apply grid scroll-mt-4 gap-4 text-left *:min-w-0;
@@ -2899,31 +3036,19 @@ html.dark {
     }
 
     @media (width >= 40rem) {
-        .share-receipt--action {
-            grid-template-columns: auto minmax(0, 1fr) auto;
-        }
-
-        .share-receipt__action {
-            @apply col-auto min-w-36;
-        }
-
-        /* Wide enough for both words of Copy, so the shorter one can stand in the middle. */
-        .share-receipt__action .swap__hold {
-            display: none;
-        }
-
         .share-result__next {
             @apply flex;
         }
     }
 
+    /* What is open is marked by a short rounded line under the middle of the word, a little off the edge. The same in the menu. */
     .tabs {
-        @apply relative flex gap-1 border-b border-line;
+        @apply relative flex gap-1;
     }
 
     .tab {
-        @apply relative -mb-px flex min-h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-t-md border-b-2 border-transparent px-3 text-center text-sm font-medium leading-5 text-muted;
-        transition: background-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out), border-color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
+        @apply relative flex min-h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-md px-3 text-center text-sm font-medium leading-5 text-muted;
+        transition: background-color var(--tint-out) var(--ease-out), color var(--tint-out) var(--ease-out), transform var(--duration-spring) var(--ease-spring);
     }
 
     @media (pointer: coarse) {
@@ -2940,20 +3065,29 @@ html.dark {
 
     @media (hover: hover) and (pointer: fine) {
         .tab:not([aria-selected="true"]):hover {
-            @apply border-control-line text-text;
-        }
-
-        .tabs--slide .tab:not([aria-selected="true"]):hover {
-            @apply bg-hover;
+            @apply bg-hover text-text;
         }
     }
 
-    .tabs--slide .tab:not([aria-selected="true"]):active {
+    .tab:not([aria-selected="true"]):active {
         @apply bg-press text-text;
     }
 
     .tab[aria-selected="true"] {
-        @apply border-accent text-text;
+        @apply text-text;
+    }
+
+    .tab[aria-selected="true"] .icon {
+        @apply text-accent;
+    }
+
+    .tabs:not(.tabs--slide, .tabs--glide) .tab[aria-selected="true"]::after,
+    .tabs:not(.tabs--slide) > .tabs__thumb::after {
+        content: "";
+        @apply absolute bottom-0 left-1/2 rounded-xs bg-accent;
+        width: min(50%, 4rem);
+        height: 3px;
+        translate: -50% 0;
     }
 
     .tabs--slide {
@@ -2962,7 +3096,7 @@ html.dark {
     }
 
     .tabs--slide .tab {
-        @apply mb-0 flex-auto rounded-md border-b-0;
+        @apply flex-auto;
     }
 
     .tabs--slide .tab[aria-selected="true"] {
@@ -2981,21 +3115,17 @@ html.dark {
 
     @media (forced-colors: active) {
         .tab[aria-selected="true"] {
-            border-bottom-color: Highlight;
-        }
-
-        .tabs--slide .tab[aria-selected="true"] {
             outline: 2px solid Highlight;
             outline-offset: -2px;
         }
     }
 
     .tabs--glide .tab[aria-selected="true"] {
-        @apply border-transparent bg-transparent;
+        @apply bg-transparent;
     }
 
     .tabs__thumb {
-        @apply pointer-events-none absolute top-0 left-0 border-b-2 border-accent opacity-0;
+        @apply pointer-events-none absolute top-0 left-0 opacity-0;
         width: var(--tabs-w, 0);
         height: var(--tabs-h, 0);
         transform: translate(var(--tabs-x, 0), var(--tabs-y, 0));
@@ -4008,9 +4138,9 @@ html.dark {
 
     .nav__link:is([aria-current], [data-current])::after {
         content: "";
-        @apply absolute bg-accent;
-        inset: 0.5rem auto 0.5rem 0;
-        width: 2px;
+        @apply absolute rounded-xs bg-accent;
+        inset: 30% auto 30% 0.25rem;
+        width: 3px;
     }
 
     @media (hover: hover) and (pointer: fine) {
@@ -4268,11 +4398,11 @@ html.dark {
             display: inline-flex;
         }
 
-        /* On the bottom edge of the bar, over its border. */
         .nav__link:is([aria-current], [data-current])::after {
-            inset: auto 0.75rem -0.5rem;
-            width: auto;
-            height: 2px;
+            inset: auto auto 0 50%;
+            width: 50%;
+            height: 3px;
+            translate: -50% 0;
         }
 
         .nav .menu {
@@ -4301,12 +4431,6 @@ html.dark {
     @media (min-width: 1200px) {
         .nav__links .menu {
             width: 22rem;
-        }
-    }
-
-    @media (min-width: 1024px) and (pointer: coarse) {
-        .nav__link:is([aria-current], [data-current])::after {
-            bottom: -0.375rem;
         }
     }
 
@@ -4392,17 +4516,18 @@ html.dark {
         }
     }
 
+    /* The page ends the way it begins: a bar like the menu on top, as wide and as round. */
     .site-footer {
-        @apply mt-auto border-t border-line;
+        @apply mx-auto mt-auto mb-3 overflow-clip rounded-lg border border-line bg-surface;
+        width: min(100% - 2rem, 72rem);
     }
 
     .pwa-promo {
-        @apply border-b border-line bg-surface;
+        @apply border-b border-line;
     }
 
     .pwa-promo__inner {
-        @apply relative mx-auto flex items-center gap-3 py-3;
-        width: min(100% - 2rem, 72rem);
+        @apply relative flex items-center gap-3 px-4 py-3 md:px-6;
     }
 
     .pwa-promo__copy {
@@ -4561,12 +4686,15 @@ html.dark {
     }
 
     .site-footer__inner {
-        @apply mx-auto grid gap-2 py-6;
-        width: min(100% - 2rem, 72rem);
+        @apply grid gap-x-10 gap-y-5 p-4 md:p-6;
+    }
+
+    .site-footer__about > p {
+        @apply m-0 text-sm text-muted;
     }
 
     .site-footer__nav {
-        @apply grid grid-cols-2 gap-x-6 text-sm font-medium text-text;
+        @apply grid grid-cols-2 gap-x-4 border-y border-line-soft py-2 text-sm font-medium text-text;
     }
 
     .site-footer__group {
@@ -4574,16 +4702,24 @@ html.dark {
     }
 
     .site-footer__nav a {
-        @apply inline-flex min-h-11 items-center gap-1.5 hover:underline;
+        @apply inline-flex min-h-9 items-center hover:underline;
     }
 
-    @media (hover: hover) and (pointer: fine) {
-        .site-footer__nav a:has(.site-footer__label):hover {
-            @apply no-underline;
+    .site-footer__source {
+        @apply grid grid-cols-2 gap-2;
+    }
+
+    .site-footer__source > a {
+        @apply min-w-0 px-2 whitespace-nowrap no-underline;
+    }
+
+    @media (max-width: 359px) {
+        .site-footer__source {
+            grid-template-columns: 1fr auto;
         }
 
-        .site-footer__nav a:hover .site-footer__label {
-            @apply underline;
+        .site-footer__source > a > .icon {
+            display: none;
         }
     }
 
@@ -4614,18 +4750,34 @@ html.dark {
         visibility: visible;
     }
 
+    /* Side by side: who it is with the source under it, and the links in two columns at the end. */
     @media (min-width: 768px) {
-        .site-footer__nav {
-            @apply flex flex-wrap justify-between gap-x-8;
+        .site-footer__inner {
+            grid-template: "about nav" auto "source nav" 1fr "legal legal" auto / minmax(0, 1fr) auto;
         }
 
-        .site-footer__group {
-            @apply flex flex-wrap gap-x-6;
+        .site-footer__nav {
+            grid-area: nav;
+            @apply gap-x-10 border-0 py-0 lg:gap-x-16;
+        }
+
+        .site-footer__source {
+            grid-area: source;
+            @apply flex flex-wrap content-start;
+        }
+
+        .site-footer__source > a {
+            @apply px-4;
+        }
+
+        .site-footer__legal {
+            grid-area: legal;
+            @apply border-t border-line-soft pt-4;
         }
     }
 
     @media (pointer: coarse) {
-        .site-footer__legal a {
+        :is(.site-footer__nav, .site-footer__legal) a {
             @apply min-h-11;
         }
     }
@@ -4635,36 +4787,18 @@ html.dark {
     }
 
     .home {
-        @apply grid grid-cols-[minmax(0,1fr)] gap-16 md:gap-24;
+        @apply grid grid-cols-[minmax(0,1fr)] gap-16 md:gap-20;
         max-width: 74rem;
     }
 
     .home-hero__columns {
-        @apply grid gap-x-10 gap-y-8;
+        @apply grid gap-y-8;
     }
 
-    /* The first screen belongs to the tool: what follows starts below the fold.
-       Both columns hang from one line, so a card that grows does not move the text beside it. */
+    /* One thing in the middle: the headline, what it means, and the place to do it. */
     @media (min-width: 1024px) {
         .home-hero {
-            min-height: min(100svh - 13rem, 60rem);
-            padding-top: clamp(1rem, (100svh - 39rem) * 0.46, 12rem);
-        }
-
-        .home-hero__columns {
-            grid-template: "copy form" auto "points form" 1fr / minmax(0, 1fr) minmax(0, 1fr);
-        }
-
-        .home-hero__copy {
-            grid-area: copy;
-        }
-
-        .home-hero__form {
-            grid-area: form;
-        }
-
-        .home-hero__points {
-            grid-area: points;
+            padding-top: clamp(1rem, (100svh - 44rem) * 0.4, 6rem);
         }
     }
 
@@ -4692,8 +4826,10 @@ html.dark {
         --page: 37rem;
     }
 
+    /* On the home page the lines run right through the middle, behind the headline, and calm down where the reading begins. */
     body:has(.home) .flow-bg {
-        --page: 72rem;
+        --across: linear-gradient(#000, #000);
+        --down: linear-gradient(to bottom, #000 0, #000 17rem, rgb(0 0 0 / 0.3) 25rem, rgb(0 0 0 / 0.22) calc(100% - 28rem), transparent calc(100% - 9rem));
     }
 
     .flow-bg__art {
@@ -4727,29 +4863,42 @@ html.dark {
     }
 
     .home-hero__copy {
-        @apply grid content-start gap-5;
+        @apply grid justify-items-center gap-5 text-center;
     }
 
     .home-hero .page-title {
-        @apply leading-[1.1];
-        font-size: clamp(1.75rem, 1.1rem + 3vw, 2.75rem);
-        letter-spacing: -0.02em;
-    }
-
-    /* The capitals, not the line box, meet the top border of the card. */
-    @media (min-width: 1024px) {
-        .home-hero .page-title {
-            margin-top: -0.12em;
-            font-size: clamp(2.125rem, 0.4rem + 2.6vw, 2.75rem);
-        }
+        font-size: clamp(2.5rem, 1.5rem + 5vw, 5rem);
+        line-height: 1.02;
+        letter-spacing: -0.04em;
     }
 
     .home-hero .page-lead {
         @apply mt-0 text-lg;
     }
 
+    /* lib/headline.ts draws over the real words and lets pieces fall in front of everything below. */
+    .home-hero__title {
+        @apply relative z-3 w-full whitespace-nowrap;
+        touch-action: manipulation;
+    }
+
+    .home-hero__title[data-live] {
+        @apply select-none;
+    }
+
+    .home-hero__title[data-live] > span {
+        opacity: 0;
+    }
+
+    /* What stays and what is exchanged, one above the other on a phone. */
+    @media (max-width: 639px) {
+        .home-hero__title > span {
+            display: block;
+        }
+    }
+
     .home-hero__points {
-        @apply m-0 grid list-none content-start gap-x-6 gap-y-3 p-0 text-text sm:grid-cols-2 lg:grid-cols-1 lg:gap-y-6 lg:border-t lg:border-line lg:pt-6;
+        @apply m-0 grid list-none content-start gap-x-8 gap-y-3 p-0 text-text sm:flex sm:flex-wrap sm:justify-center sm:text-sm sm:text-muted;
     }
 
     .home-hero__points li {
@@ -4757,7 +4906,7 @@ html.dark {
     }
 
     .home-hero__points .icon {
-        @apply mt-0.5 shrink-0 text-accent;
+        @apply mt-0.5 shrink-0 text-accent sm:mt-0;
     }
 
     .home-title {
@@ -4767,7 +4916,11 @@ html.dark {
     }
 
     .home-tools {
-        @apply grid gap-5;
+        @apply grid gap-5 sm:justify-items-center;
+    }
+
+    .home-tools > :last-child {
+        @apply w-full;
     }
 
     .home-tools ul {
@@ -4885,42 +5038,45 @@ html.dark {
         image-rendering: pixelated;
     }
 
-    /* What stands above the main button is as tall on every tab, so switching never moves the button. */
     .home-hero__form {
-        --above-button: 12.75rem;
-        @apply min-w-0 border-accent-line;
-        min-height: 29.75rem;
+        @apply mx-auto w-full min-w-0 max-w-[43rem] border-accent-line;
     }
 
-    @media (max-width: 479px) {
-        .home-hero__form {
-            --above-button: 18rem;
+    .home-hero__form .tab {
+        @apply flex-auto;
+    }
+
+    /* Three things to do do not fit side by side on a phone, so each has its picture on top. */
+    @media (max-width: 639px) {
+        .home-hero__form .tab {
+            @apply min-h-13 flex-1 flex-col justify-start gap-1 px-1 pt-1.5 pb-2 text-xs leading-4 text-balance;
         }
     }
 
-    @media (max-width: 359px) {
+    .home-hero__form .composer__text {
+        @apply min-h-18;
+    }
+
+    /* What stands above the main button is as tall on every tab, so switching never moves the button. The other tabs have
+       a line of words first, this one the box and two lines of sentences. */
+    @media (min-width: 640px) {
         .home-hero__form {
-            --above-button: 19.75rem;
+            --above-button: 17.375rem;
+            min-height: 27rem;
         }
-    }
 
-    .home-hero__form :is(.composer, .sentence) {
-        min-height: var(--above-button);
-    }
-
-    /* On a phone the button in sight is worth more than a button that never moves. */
-    @media (max-width: 479px) {
-        .home-hero__form {
-            min-height: 0;
+        .home-hero__form .sentence {
+            @apply content-start;
+            min-height: var(--above-button);
         }
 
         .home-hero__form .composer {
-            @apply min-h-36;
+            min-height: 12.5rem;
         }
-    }
 
-    .home-hero__form .sentence {
-        @apply content-start;
+        .home-hero__form .share-says__text {
+            min-height: 4.5rem;
+        }
     }
 
     .home-quickstart-pending {
@@ -4930,7 +5086,7 @@ html.dark {
 
     .home-quickstart-pending__lines {
         @apply grid content-start gap-4;
-        min-height: var(--above-button);
+        min-height: var(--above-button, 12.75rem);
     }
 
     .home-quickstart-pending__line {
@@ -4950,7 +5106,24 @@ html.dark {
     }
 
     .home-app {
-        @apply grid items-center gap-8 border-t border-line-soft pt-10 md:grid-cols-2 md:gap-10 md:pt-14;
+        @apply grid items-center gap-8 overflow-clip md:grid-cols-2 md:gap-10;
+    }
+
+    /* The phones stand behind the lower edge, so the picture is no taller than the words need. */
+    @media (min-width: 768px) {
+        .home-app {
+            @apply py-0;
+            height: clamp(20rem, 30vw, 24rem);
+            grid-template-rows: minmax(0, 1fr);
+        }
+
+        .home-app > .home-app__showcase {
+            @apply mt-8 self-start;
+        }
+
+        .home-app .app-showcase__phone--front {
+            outline-color: var(--surface);
+        }
     }
 
     .home-app__copy {
@@ -5559,8 +5732,10 @@ html.dark {
         @apply block;
     }
 
+    /* Cut off where the field cuts its own text, so the last frame is the field. */
     .share-seal .settle__veil {
-        @apply inset-y-0 flex items-center px-3;
+        @apply inset-y-0 flex items-center overflow-hidden;
+        inset-inline: calc(0.75rem + 1px);
     }
 
     .share-seal .settle__text--veiled .input {
@@ -5576,52 +5751,72 @@ html.dark {
         @apply border-accent;
     }
 
-    /* What waits at /u: a sealed share, a lock that is still running, a link that has ended. The head has the size and the
-       place of the receipt of the opened share, so opening changes the card and never moves it. */
+    /* What waits at /u: a sealed share, a lock that is still running, a link that has ended. The card itself is .link-card. */
     .sealed-view {
-        @apply scroll-mt-4;
+        @apply scroll-mt-10;
+    }
+
+    .sealed-view--arriving,
+    html[data-share-waiting] .decrypt-entry {
+        display: none;
+    }
+
+    html[data-share-waiting] .sealed-view--arriving {
+        display: block;
+    }
+
+    /* As tall as the button, the field and the lines that come once the page is ready. */
+    .sealed__hold {
+        --row: 2.5rem;
+        @apply invisible text-left;
+        padding-top: calc(3rem + var(--row));
+    }
+
+    .sealed__hold > .hint {
+        display: none;
+    }
+
+    html[data-share-waiting~="password"] .sealed__hold > .hint {
+        @apply block;
+        margin-top: calc(1rem + 1.25rem + 0.375rem + var(--row) + 0.375rem);
+    }
+
+    /* The same warning, unseen: it wraps where the real one will, in every language. */
+    .sealed__hold > .facts,
+    .sealed__hold > .facts > li {
+        display: none;
+    }
+
+    html:is([data-share-waiting~="until"], [data-share-waiting~="once"]) .sealed__hold > .facts {
+        @apply grid pt-4;
+    }
+
+    html[data-share-waiting~="once"] .sealed__hold > .facts > .sealed__hold-once,
+    html[data-share-waiting~="until"] .sealed__hold > .facts > .sealed__hold-until {
+        display: inline-flex;
+    }
+
+    @media (pointer: coarse) {
+        .sealed__hold {
+            --row: 2.75rem;
+        }
     }
 
     .sealed {
         @apply grid gap-4 *:min-w-0;
     }
 
-    .sealed--arriving,
-    html[data-share-waiting] .decrypt-entry {
-        display: none;
+    .sealed .field {
+        @apply text-left;
     }
 
-    html[data-share-waiting] .sealed--arriving {
-        @apply grid content-start;
-        min-height: 13rem;
+    .sealed__words {
+        @apply grid gap-1;
     }
 
-    .sealed__head {
-        @apply grid items-center gap-x-3;
-        grid-template-columns: auto minmax(0, 1fr);
-    }
-
-    .sealed__head--ended {
-        @apply items-start;
-    }
-
-    .sealed__text {
-        @apply grid min-w-0 gap-0.5;
-    }
-
-    .sealed__title {
-        @apply m-0 text-lg font-semibold text-text outline-none;
+    .sealed__file {
+        @apply font-medium text-text;
         overflow-wrap: anywhere;
-        text-wrap: balance;
-    }
-
-    .sealed__head--ended .sealed__title {
-        @apply flex min-h-10 items-center;
-    }
-
-    .sealed__sub {
-        @apply m-0 text-base text-muted;
-        text-wrap: pretty;
     }
 
     .sealed__line,
@@ -5629,7 +5824,42 @@ html.dark {
         @apply my-0 font-mono text-xs text-muted tabular-nums;
     }
 
-    /* Two whole lines of the seal itself, where the words will stand. */
+    /* One under the other at every width, so the card knows its height before the facts are in. */
+    .sealed__facts {
+        @apply grid justify-center text-left;
+    }
+
+    .sealed__once {
+        @apply font-medium text-text;
+    }
+
+    .sealed__go {
+        @apply grid gap-2;
+    }
+
+    /* The one thing to do here, for a thumb and for eyes without glasses. */
+    .sealed__go .btn {
+        @apply min-h-12 text-base;
+    }
+
+    .sealed__proof > summary {
+        @apply mx-auto;
+    }
+
+    /* The row has its own height for a finger, so it needs no gap around it. */
+    :is(.sealed, .opened) > .more {
+        @apply -my-2;
+    }
+
+    .sealed__how {
+        @apply gap-3 text-left text-sm text-muted;
+    }
+
+    .sealed__how > p {
+        margin-block: 0;
+    }
+
+    /* Two whole lines of the seal itself. */
     .sealed__cipher {
         @apply rounded-lg border border-line-soft bg-surface-2 px-4 py-3 font-mono text-sm leading-6 text-muted select-none;
         transition: color var(--tint-out) var(--ease-out), border-color var(--tint-out) var(--ease-out);
@@ -5646,37 +5876,17 @@ html.dark {
         }
     }
 
-    .sealed__facts {
-        @apply grid gap-1;
-    }
-
-    .sealed__facts:not(:has(*)) {
-        display: none;
-    }
-
-    .sealed__once {
-        @apply text-text;
-    }
-
-    .sealed__go {
-        @apply grid gap-2;
-    }
-
     .sealed__next {
-        @apply grid gap-2 border-t border-line-soft pt-4;
-    }
-
-    .sealed__burned {
-        @apply mb-4;
+        @apply grid gap-2;
     }
 
     @media (width >= 40rem) {
         .sealed__next {
-            @apply flex items-center;
+            @apply grid-flow-col auto-cols-fr;
         }
     }
 
-    .decrypt-entry {
+    .decrypt-entry__ways {
         @apply grid gap-5 *:min-w-0;
     }
 
@@ -5834,7 +6044,41 @@ html.dark {
     }
 
     .opened__head {
-        outline: none;
+        @apply flex items-start gap-3 outline-none;
+    }
+
+    .opened__head > .icon-tile {
+        @apply mt-1;
+    }
+
+    .opened__title {
+        @apply m-0 text-sm font-medium text-muted;
+    }
+
+    .opened__what {
+        @apply grid min-w-0;
+    }
+
+    .opened__name {
+        @apply m-0 text-lg font-semibold text-text;
+        overflow-wrap: anywhere;
+    }
+
+    .opened__size {
+        @apply m-0 text-sm text-muted tabular-nums;
+    }
+
+    .opened__next {
+        @apply grid gap-2 border-t border-line-soft pt-4 sm:flex;
+    }
+
+    /* The words lie on the card itself, without a box of their own. */
+    .opened__message {
+        @apply border-0 bg-transparent p-0;
+    }
+
+    .opened__message--short {
+        @apply text-xl;
     }
 
     .opened__sender {

@@ -10,17 +10,18 @@
     /** Whether it opens once, or how long it is stored. */
     part: 'once' | 'storage';
     mode: 'link' | 'upload';
-    short: boolean;
     burnUnavailable?: boolean;
     /** Opening once needs a password, and there is none. */
     forContacts?: boolean;
     asSwitch?: boolean;
     retention?: Retention;
     burn?: boolean;
-    onchange?: () => void;
+    /** In the app the section has no title of its own above the choices. */
+    named?: boolean;
+    onchange?: (on: boolean) => void;
   }
 
-  let { dict, part, mode, short, burnUnavailable = false, forContacts = false, asSwitch = false, retention = $bindable(), burn = $bindable(false), onchange }: Props = $props();
+  let { dict, part, mode, burnUnavailable = false, forContacts = false, asSwitch = false, retention = $bindable(), burn = $bindable(false), named = false, onchange }: Props = $props();
 </script>
 
 {#if part === 'once'}
@@ -34,7 +35,7 @@
   />
 {:else}
   <div class="grid gap-1.5">
-    <span class="label" id="share-retention-label">{t(dict, mode === 'upload' && short && burn ? 'tools.shareForm.options.burnStoredHint' : 'tools.shareForm.options.retention')}</span>
+    <span class={named ? 'label' : mode === 'upload' ? 'hint' : 'sr-only'} id="share-retention-label">{t(dict, mode === 'upload' && burn ? 'tools.shareForm.options.burnStoredHint' : 'tools.shareForm.options.retention')}</span>
     {#if mode === 'upload'}
       <div class="choice-chips" role="radiogroup" aria-labelledby="share-retention-label" use:roving use:glide>
         {#each RETENTIONS as option (option)}
@@ -42,7 +43,7 @@
         {/each}
       </div>
     {:else}
-      <p class="share-nothing">{t(dict, 'tools.shareForm.options.inlineHint')}</p>
+      <p class={named ? 'share-nothing' : 'hint'}>{t(dict, 'tools.shareForm.options.inlineHint')}</p>
     {/if}
   </div>
 {/if}

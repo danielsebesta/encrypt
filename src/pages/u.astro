@@ -16,15 +16,16 @@ export const prerender = true;
   invite="share"
 >
   <script is:inline>
-    if (location.hash.length > 1 || new URLSearchParams(location.search).has('p')) document.documentElement.setAttribute('data-share-waiting', '');
+    {
+      const link = location.hash + location.search;
+      const has = (name) => new RegExp(`(?:[#&]|%26)${name}(?:=|%3D)`, 'i').test(link);
+      // The card is as tall from the first frame as it will be once its button works.
+      if (location.hash.length > 1 || new URLSearchParams(location.search).has('p')) {
+        document.documentElement.setAttribute('data-share-waiting', [!has('k') && !has('m') && 'password', has('x') && 'until', has('b') && 'once'].filter(Boolean).join(' '));
+      }
+    }
   </script>
   <div class="page page--form">
-    <header class="page-head">
-      <h1 class="page-title">{t(dict, 'decryptPage.h1')}</h1>
-      <p class="page-lead">{t(dict, 'decryptPage.subtitle')}</p>
-    </header>
-    <div class="panel">
-      <DecryptForm client:load locale={locale} dict={clientDict} />
-    </div>
+    <DecryptForm client:load locale={locale} dict={clientDict} />
   </div>
 </Layout>

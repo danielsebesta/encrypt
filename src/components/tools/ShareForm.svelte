@@ -35,9 +35,11 @@
   import { tick } from 'svelte';
   import { takeSharedContent } from '../../lib/shareTarget';
   import Receipt from '../share/Receipt.svelte';
+  import LinkCard from '../share/LinkCard.svelte';
   import SecretLine from '../share/SecretLine.svelte';
   import type { LaterPick } from '../share/ShareLater.svelte';
   import ShareSettings from '../share/ShareSettings.svelte';
+  import TwoStepCopy from '../share/TwoStepCopy.svelte';
   import ShareResult from '../share/ShareResult.svelte';
   import { DEFAULT_RETENTION, retentionForUnlock, type Retention } from '../../lib/retention';
   import { formatShareFragment, withShareKey } from '../../lib/shareLink';
@@ -457,13 +459,7 @@
 
   $: actionLabel = failure
     ? t(dict, 'tools.shareForm.confirm.retryUploadBtn')
-    : !hasContent
-      ? t(dict, 'tools.shareForm.encryptAndShare')
-      : deliveryMode === 'local' && !appMode
-        ? t(dict, 'tools.shareForm.encrypt.download')
-        : files.length
-          ? plural(dict, locale, 'tools.shareForm.encrypt.files', files.length)
-          : t(dict, 'tools.shareForm.encrypt.message');
+    : t(dict, hasContent && deliveryMode === 'local' ? 'tools.shareForm.encrypt.download' : 'tools.shareForm.encryptAndShare');
 
   let optionsOpen = false;
   let moreOptionsOpen = false;
@@ -651,7 +647,10 @@
     }
   }
 
+  let offline = false;
+
   async function goToConfirm() {
+    offline = navigator.onLine === false;
     const from = rootEl?.offsetHeight;
     step = 'confirm';
     await focusAction();
@@ -1128,15 +1127,19 @@
   </li>
 {/snippet}
 
+{#snippet byHand()}
+  <p class="hint">{t(dict, 'tools.shareForm.confirm.manualUploadHint')}</p>
+  <p class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+    <a href="https://github.com/timvisee/send-instances/blob/master/README.md#instances" target="_blank" rel="noopener noreferrer" class="link">{t(dict, 'tools.shareForm.confirm.sendInstances')}</a>
+    <a href="https://swisstransfer.com" target="_blank" rel="noopener noreferrer" class="link">{t(dict, 'tools.shareForm.confirm.swissTransfer')}</a>
+    <a href="/u" class="link">{t(dict, 'tools.shareForm.confirm.decryptPath')}</a>
+  </p>
+{/snippet}
+
 {#snippet bySelf()}
   {#if localFileUrl}
     <Disclosure title={t(dict, 'tools.shareForm.confirm.howTitle')} bodyClass="grid gap-3">
-      <p class="hint">{t(dict, 'tools.shareForm.confirm.manualUploadHint')}</p>
-      <p class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-        <a href="https://github.com/timvisee/send-instances/blob/master/README.md#instances" target="_blank" rel="noopener noreferrer" class="link">{t(dict, 'tools.shareForm.confirm.sendInstances')}</a>
-        <a href="https://swisstransfer.com" target="_blank" rel="noopener noreferrer" class="link">{t(dict, 'tools.shareForm.confirm.swissTransfer')}</a>
-        <a href="/u" class="link">{t(dict, 'tools.shareForm.confirm.decryptPath')}</a>
-      </p>
+      {@render byHand()}
       {#if deliveryMode !== 'local'}{@render sealedPassword()}{/if}
     </Disclosure>
   {/if}
@@ -1150,17 +1153,41 @@
   <span class="icon-tile icon-tile--accent"><LockIcon locked={localShut} size={20} /></span>
 {/snippet}
 
+{#snippet sealedReceipt()}
+  <Receipt {dict} {locale} name={shareName} size={payloadSize} at={localAt} lead={sealedLead} />
+{/snippet}
+
 {#snippet sealedFile()}
   <div class="share-result">
     <p class="sr-only" role="status">{t(dict, 'tools.shareForm.confirm.title')}</p>
-    <Receipt {dict} {locale} name={shareName} size={payloadSize} at={localAt} state="sealed" lead={sealedLead} />
-    <div class="grid gap-2">
-      {@render download('btn btn-block')}
-      <p class="hint font-mono">{localFileName}</p>
-    </div>
-    <p class="hint">{t(dict, 'tools.shareForm.confirm.subtitle')}</p>
-    {@render sealedPassword()}
-    {@render bySelf()}
+    {#if appMode}
+      {@render sealedReceipt()}
+      <div class="grid gap-2">
+        {@render download('btn btn-block')}
+        <p class="hint font-mono">{localFileName}</p>
+      </div>
+      <p class="hint">{t(dict, 'tools.shareForm.confirm.subtitle')}</p>
+      {@render sealedPassword()}
+      {@render bySelf()}
+    {:else}
+      <LinkCard closing>
+        <div>
+          <h2 class="link-card__title">{t(dict, 'tools.shareForm.confirm.title')}</h2>
+          <p class="link-card__text"><span class="inline-block">{t(dict, 'tools.shareForm.confirm.downloading')}</span> {t(dict, 'tools.shareForm.confirm.subtitle')}</p>
+        </div>
+        {#if resultPassword}
+          <TwoStepCopy {dict} password={resultPassword} shown doneNote={t(dict, 'tools.shareForm.confirm.both')} first={{ icon: 'download', text: t(dict, 'tools.shareForm.confirm.downloadAgain'), done: true, ticked: false, run: () => downloadEl?.click() }} />
+          <a href={localFileUrl} download={localFileName} class="hidden" aria-hidden="true" tabindex="-1" bind:this={downloadEl}>{localFileName}</a>
+        {:else}
+          {@render download('btn btn-block')}
+        {/if}
+      </LinkCard>
+      <Disclosure title={t(dict, 'tools.shareForm.result.moreTitle')} bodyClass="share-result__more">
+        {@render sealedReceipt()}
+        <p class="hint font-mono">{localFileName}</p>
+        {@render byHand()}
+      </Disclosure>
+    {/if}
     <div class="share-result__next">
       <button type="button" class={appMode ? 'app-sheet-btn app-sheet-btn--tonal w-full' : 'btn-secondary'} on:click={reset}><Icon name="plus" />{t(dict, 'tools.shareForm.encryptAnother')}</button>
       <button type="button" class="btn-ghost" on:click={edit}><Icon name="pencil" />{t(dict, 'tools.shareForm.edit')}</button>
@@ -1205,21 +1232,32 @@
             ></textarea>
           {/if}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="composer__foot" on:pointerdown={handleFootPress}>
+          <div class="composer__foot" class:composer__foot--row={!appMode} class:composer__foot--zone={!appMode && !hasContent && step === 'input'} on:pointerdown={handleFootPress}>
             {#if busy}
               {#if transferLine}<span class="composer__foot-transfer swap-in"><span class="composer__drop">{progressDetail}</span><span class="font-mono tabular-nums">{transferLine}</span></span>
               {:else}{#key progressDetail}<span class="composer__foot-line swap-in">{progressDetail}</span>{/key}{/if}
             {:else}
-              {#if step === 'input'}
-                <label class="btn-secondary btn-sm composer__attach" for="share-file"><Icon name={files.length ? 'plus' : 'upload'} />{#key files.length > 0}<span class:swap-in={files.length > 0}>{t(dict, files.length ? 'tools.shareForm.attachMore' : appMode ? 'app.files.choose' : 'tools.shareForm.attach')}</span>{/key}</label>
+              {#if step === 'input' && !appMode}
+                <label class="composer__add" class:composer__add--zone={!hasContent} for="share-file">
+                  <span class="composer__add-tile"><Icon name={files.length ? 'plus' : 'upload'} size={20} /></span>
+                  <span class="composer__add-words">
+                    <span>{t(dict, files.length ? 'tools.shareForm.attachMore' : 'tools.shareForm.attach')}</span>
+                    {#if !hasContent}
+                      <span class="composer__add-hint composer__add-hint--mouse">{t(dict, 'tools.shareForm.dropHint').replace('{key}', modKey === '⌘' ? '⌘V' : `${modKey}+V`)}</span>
+                      <span class="composer__add-hint composer__add-hint--touch">{t(dict, 'tools.shareForm.attachWhat')}</span>
+                    {/if}
+                  </span>
+                </label>
+              {:else if step === 'input'}
+                <label class="btn-secondary btn-sm composer__attach" for="share-file"><Icon name={files.length ? 'plus' : 'upload'} />{#key files.length > 0}<span class:swap-in={files.length > 0}>{t(dict, files.length ? 'tools.shareForm.attachMore' : 'app.files.choose')}</span>{/key}</label>
               {:else}
                 <button type="button" class="btn-secondary btn-sm shrink-0" on:click={edit}><Icon name="pencil" />{t(dict, 'tools.shareForm.edit')}</button>
               {/if}
-              {#if hasContent && (sizeNote || files.length !== 1)}
+              {#if hasContent && (appMode || files.length) && (sizeNote || files.length !== 1)}
                 <span class="composer__foot-size" class:composer__foot-size--one={files.length === 1}><Odometer text={sizeShown} />{#if sizeNote}<span class="composer__drop">{sizeNote}</span>{/if}</span>
-                {#if step === 'input' && !appMode && !files.length}<kbd class="composer__drop composer__foot-key" aria-hidden="true">{modKey}{modKey === '⌘' ? '' : ' '}Enter</kbd>{/if}
+              {:else if !appMode && hasContent && step === 'input'}
+                <kbd class="composer__drop composer__foot-key" aria-hidden="true">{modKey}{modKey === '⌘' ? '' : ' '}Enter</kbd>
               {:else if !hasContent}
-                {#if !asked && !appMode}<span class="composer__drop">{t(dict, 'tools.shareForm.dropHint').replace('{key}', modKey === '⌘' ? '⌘V' : `${modKey}+V`)}</span>{/if}
                 <span id="share-empty-hint" class={asked ? 'composer__foot-answer swap-in' : 'sr-only'}>{t(dict, 'tools.shareForm.errorEnterMessageOrFile')}</span>
               {/if}
             {/if}
@@ -1237,7 +1275,7 @@
       {#if step === 'confirm'}
         <div class="status status--error" role="alert">
           <div>
-            <p class="status__title">{t(dict, 'tools.shareForm.confirm.failedTitle')}</p>
+            <p class="status__title">{t(dict, offline ? 'tools.shareForm.confirm.offlineTitle' : 'tools.shareForm.confirm.failedTitle')}</p>
             <p>{t(dict, localFileUrl ? 'tools.shareForm.confirm.failedText' : 'tools.shareForm.confirm.failedTextLocked')}</p>
           </div>
         </div>
@@ -1280,6 +1318,7 @@
           <p class="status status--error" role="alert">{error}</p>
         {/if}
 
+        {#if !appMode}<div class="share-form__says" inert={busy}>{@render settings()}</div>{/if}
         <FormActions>
           {#if failure === 'lock'}
             <button type="button" class="btn-secondary" on:click={sendWithoutLock}>{t(dict, 'tools.shareForm.encrypt.withoutLock')}</button>
@@ -1301,21 +1340,19 @@
           </Button>
         </FormActions>
         <span class="sr-only" role="status">{busy ? progressTitle + spokenPercent : ''}</span>
-        <div class="grid grid-cols-1" inert={busy}>{@render settings('row')}</div>
+        {#if appMode}<div class="grid grid-cols-1" inert={busy}>{@render settings()}</div>{/if}
       {/if}
     </form>
   {/if}
 </div>
 
-{#snippet settings(part: 'row' | 'dialog')}
+{#snippet settings()}
   <ShareSettings
     {dict}
     {appMode}
-    {part}
     bind:open={optionsOpen}
     bind:moreOpen={moreOptionsOpen}
     mode={deliveryMode}
-    short={!isLarge}
     {burnUnavailable}
     bind:retention
     {effectiveRetention}
@@ -1360,7 +1397,3 @@
     onreset={reset}
   />
 {/snippet}
-
-{#if !appMode}
-  {@render settings('dialog')}
-{/if}

@@ -22,13 +22,13 @@
   import Icon from '../Icon.svelte';
   import PassphraseField from '../PassphraseField.svelte';
   import QrScanner from '../QrScanner.svelte';
-  import ShareLinkFacts from '../share/ShareLinkFacts.svelte';
+  import LinkCard from '../share/LinkCard.svelte';
   import OpenedShare from '../share/OpenedShare.svelte';
   import Button from '../ui/Button.svelte';
+  import Disclosure from '../ui/Disclosure.svelte';
   import Field from '../ui/Field.svelte';
   import FileField from '../ui/FileField.svelte';
   import FormActions from '../ui/FormActions.svelte';
-  import LockIcon from '../ui/LockIcon.svelte';
   import CapsuleClock from './CapsuleClock.svelte';
   import { cipherSample, linkFault, looksSealed, openingFault, payloadBytes, readPastedLink, type EndedKind } from './receiveLink';
   import { isCapsuleFragment, parseShareFragment, receiveFragment, splitShareKey, viewOnceMarker, type ShareLink } from '../../lib/shareLink';
@@ -574,6 +574,7 @@
   let savedPassword = false;
   let rootEl: HTMLElement;
   let cipherEl: HTMLElement | undefined;
+  let proofOpen = false;
   let ready = false;
   let host = '';
   let canPaste = false;
@@ -954,7 +955,7 @@
   async function settle() {
     await tick();
     if (face === 'entry') return;
-    pulse(rootEl.closest('.panel'));
+    pulse(rootEl.querySelector('.link-card'));
     haptic('light');
     if (!(await focusPassword())) rootEl.querySelector<HTMLElement>('[data-face-focus]')?.focus({ preventScroll: true });
   }
@@ -1105,7 +1106,7 @@
   }
 
   async function burnLink() {
-    if (cipherEl) {
+    if (cipherEl && proofOpen) {
       trimToSight(cipherEl);
       await burnAway(cipherEl);
     }
@@ -1423,16 +1424,6 @@
   <button type="button" class="btn-ghost btn-sm flush-start justify-self-start" on:click={() => { entryMode = 'pick'; void backToPick(); }}><Icon name="chevron-left" />{t(dict, 'common.back')}</button>
 {/snippet}
 
-{#snippet lockHead(shut: boolean, title: string)}
-  <div class="sealed__head">
-    <span class="icon-tile icon-tile--accent"><LockIcon locked={shut} size={20} /></span>
-    <div class="sealed__text">
-      {#key title}<h2 class="sealed__title" class:swap-in={waited && !waiting}>{title}</h2>{/key}
-      <p class="sealed__line">{#if sealed?.size}<span>{formatBytes(sealed.size, locale)}</span>{/if}<span>AES-256-GCM</span></p>
-    </div>
-  </div>
-{/snippet}
-
 {#snippet passwordField(id: string, label: string, hint: string)}
   <Field {id} {label} {hint} error={id === 'decrypt-pass' ? passwordError : keyPasswordError} required>
     {#snippet children(control)}
@@ -1445,156 +1436,188 @@
   </Field>
 {/snippet}
 
-<div class="sealed-view text-left" bind:this={rootEl}>
+<div class="sealed-view" bind:this={rootEl}>
   <p class="sr-only" role="status">{resultAnnouncement}</p>
 
-  {#if !ready}
-    <!-- The server cannot see what stands after #, so the head of a waiting share is there from the first frame and hidden from everybody else. -->
-    <div class="sealed sealed--arriving">{@render lockHead(true, t(dict, 'tools.decryptForm.sealed.title'))}</div>
-  {/if}
-
-  {#if face === 'opened'}
-    {#if burnedNotice}
-      <p class="status status--warn sealed__burned"><Icon name="flame" /><span>{burnedNotice}</span></p>
-    {/if}
-  {:else if face === 'ended' && ending}
-    {@const kind = ending}
-    <div class="sealed" use:enter>
-      <div class="sealed__head sealed__head--ended">
-        <span class="icon-tile"><Icon name={ENDED_ICONS[kind]} size={20} /></span>
-        <div class="sealed__text">
-          <h2 class="sealed__title" tabindex="-1" data-face-focus>{t(dict, `tools.decryptForm.ended.${kind}.title`)}</h2>
-          <p class="sealed__sub">{t(dict, `tools.decryptForm.ended.${kind}.text`).replace('{time}', expiresAt ? formatMoment(expiresAt, locale, now, 'short') : '')}</p>
-        </div>
-      </div>
-      <div class="sealed__next">
-        {#if kind === 'newer'}
-          <button type="button" class="btn-secondary" on:click={() => window.location.reload()}><Icon name="refresh-cw" />{t(dict, 'tools.decryptForm.ended.reload')}</button>
-        {:else}
-          <button type="button" class="btn-secondary" on:click={startOver}><Icon name={kind === 'damaged' ? 'clipboard' : 'lock'} />{t(dict, kind === 'damaged' ? 'tools.decryptForm.ended.pasteAgain' : 'tools.decryptForm.ended.another')}</button>
-          <CopyButton size="md" text={t(dict, 'tools.decryptForm.ended.note')} label={t(dict, 'tools.decryptForm.ended.ask')} copiedLabel={t(dict, 'tools.decryptForm.ended.asked')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
-        {/if}
-      </div>
-    </div>
-  {:else if face === 'nokey'}
-    <div class="sealed" use:enter>
-      <div class="sealed__head sealed__head--ended">
-        <span class="icon-tile"><Icon name="key" size={20} /></span>
-        <div class="sealed__text">
-          <h2 class="sealed__title">{t(dict, 'tools.decryptForm.key.missingTitle')}</h2>
-          <p class="sealed__sub">{t(dict, 'tools.decryptForm.key.missingText')}</p>
-        </div>
-      </div>
-      <FormActions back={sealed.typed ? t(dict, 'common.back') : ''} onback={startOver}>
-        <a class="btn" href="/keys" data-face-focus><Icon name="rotate-ccw-key" />{t(dict, 'tools.decryptForm.key.restore')}</a>
-      </FormActions>
-    </div>
-  {:else if face === 'sealed'}
-    <form class="sealed" novalidate on:submit|preventDefault={handleDecrypt}>
-      {@render lockHead(!waited || waiting, sealed.name || t(dict, waiting ? 'tools.decryptForm.sealed.waiting' : waited ? 'tools.decryptForm.sealed.now' : 'tools.decryptForm.sealed.title'))}
-      {#if waiting && unlockTime !== undefined}
-        <CapsuleClock seconds={Math.max(0, Math.ceil((unlockTime - now) / 1000))} {dict} {locale} />
-      {:else if sealed.cipher}
-        <div class="sealed__cipher" aria-hidden="true" bind:this={cipherEl}><p>{sealed.cipher}</p></div>
-      {/if}
-      <div class="sealed__facts">
-        {#if overdue}<p class="facts"><span class="facts__item--warn"><Icon name="clock" />{t(dict, 'tools.decryptForm.sealed.overdue').replace('{time}', formatMoment(expiresAt, locale, now, 'short'))}</span></p>{/if}
-        <ShareLinkFacts {dict} {locale} expires={overdue ? undefined : sealed.expires} unlock={waiting ? sealed.unlock : undefined} />
-        {#if sealed.keyed && !sealed.byKey}<p class="facts"><span><Icon name="key" />{t(dict, 'tools.decryptForm.sealed.keyed')}</span></p>{/if}
-        {#if sealed.burn}<p class="facts"><span class="facts__item--warn sealed__once"><Icon name="flame" />{t(dict, 'tools.decryptForm.sealed.once')}</span></p>{/if}
-      </div>
-      {#if !waiting}
-        {#if sealed.byKey}
-          {#if keyReady?.kind === 'password'}{@render passwordField('decrypt-key-pass', t(dict, 'keys.me.passwordLabel'), t(dict, 'tools.decryptForm.key.passwordHint'))}{/if}
-        {:else if !sealed.keyed}
-          {@render passwordField('decrypt-pass', t(dict, 'tools.decryptForm.passwordLabel'), t(dict, 'tools.decryptForm.passwordHint'))}
-        {/if}
-        {#if error && !errorField}<p class="status status--error" role="alert">{error}</p>{/if}
-        <div class="sealed__go">
-          <FormActions back={sealed.typed ? t(dict, 'common.back') : ''} disabled={loading} onback={startOver}>
-            <Button type="submit" busy={loading || (sealed.byKey && !keyReady)} progress={transferBar ?? undefined} data-face-focus>
-              {#if transferBar === null}<Icon name="lock-keyhole-open" />{t(dict, error && !errorField ? 'tools.decryptForm.retry' : 'tools.decryptForm.open')}{:else}{t(dict, 'tools.decryptForm.downloading').replace('{percent}', percent.format(transferBar))}{/if}
-            </Button>
-          </FormActions>
-          {#if transferBar !== null}<p class="sealed__transfer">{transferLine}</p>{/if}
-          {#if savedPassword && !sealed.keyed}
-            <button type="button" class="btn-ghost" aria-busy={passkeyLoading} disabled={loading} on:click={useSavedPassword}><Icon name="fingerprint-pattern" />{t(dict, 'tools.decryptForm.passkeyUnlock')}</button>
-          {/if}
-        </div>
-      {:else if sealed.typed}
-        <FormActions back={t(dict, 'common.back')} onback={startOver}>{#snippet children()}{/snippet}</FormActions>
-      {/if}
-    </form>
-  {:else if entryMode === 'scan'}
-    <div class="grid gap-3 *:min-w-0" use:enter>
-      {@render back()}
-      <QrScanner {dict} onfound={takeScanned} onclose={backToPick} />
-    </div>
-  {:else}
-    <div class="decrypt-entry" use:enter>
-      <h2 class="section-title" tabindex="-1" data-face-focus>{t(dict, 'tools.decryptForm.empty.title')}</h2>
-      <form class="decrypt-entry__link" novalidate on:submit|preventDefault={applyLinkDraft}>
-        <Field id="decrypt-link" label={t(dict, 'tools.decryptForm.empty.linkLabel')} error={linkError} required>
-          {#snippet children(control)}
-            <input
-              {...control}
-              class="input input--mono"
-              type="text"
-              inputmode="url"
-              enterkeyhint="go"
-              bind:value={linkDraft}
-              placeholder={host ? `${host}/u#…` : ''}
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              on:input={() => { linkError = elsewhere = ''; }}
-            />
-          {/snippet}
-        </Field>
-        {#if canPaste && !linkDraft.trim()}
-          <button type="button" class="btn" on:click={pasteLink}><Icon name="clipboard" />{t(dict, 'tools.decryptForm.empty.paste')}</button>
-        {:else}
-          <button type="submit" class="btn">{t(dict, 'tools.decryptForm.empty.linkApply')}<Icon name="arrow-right" /></button>
-        {/if}
-      </form>
-      {#if elsewhere}
-        <div class="status status--warn" role="alert">
-          <div class="min-w-0">
-            <p class="text-pretty">{t(dict, 'tools.decryptForm.scan.otherLink')}</p>
-            <a href={elsewhere} rel="noopener noreferrer" class="link break-all font-medium text-current">{elsewhere}</a>
+  <!-- The server cannot see what stands after #, so the card is in the page from the first frame, hidden unless a share waits. It stays the same element until the share is closed. -->
+  {#if !ready || face !== 'entry'}
+    <div class:sealed-view--arriving={!ready} use:enter>
+      <LinkCard class="panel" open={face === 'opened'} ended={face === 'ended' && ending ? ENDED_ICONS[ending] : undefined}>
+        {#if face === 'opened'}
+          <OpenedShare
+            {dict}
+            sender={senderChecked ? openedSender : undefined}
+            sealed={openedSeal}
+            notice={burnedNotice}
+            text={openedText}
+            file={openedFileName ? { name: openedFileName, url: openedFileUrl, size: openedFileSize } : null}
+            facts={shareLink ? { expires: overdue ? undefined : shareLink.expires, burn: !!shareLink.burn, unlock: unlockTime } : null}
+            preview={{
+              type: previewType,
+              truncated: previewTruncated,
+              code: { html: openedCodeHtml, language: openedCodeLanguage },
+              rows: openedCsvRows,
+              raw: openedCsvText,
+              zip: { files: openedZipEntries.filter((e) => !e.isDir).length, tree: zipTree },
+            }}
+            bind:env={openedEnvEntries}
+            ondownload={downloadFile}
+            onanother={startOver}
+          />
+        {:else if face === 'ended' && ending}
+          {@const kind = ending}
+          <div class="sealed__words">
+            <h1 class="link-card__title" tabindex="-1" data-face-focus>{t(dict, `tools.decryptForm.ended.${kind}.title`)}</h1>
+            <p class="link-card__text">{t(dict, `tools.decryptForm.ended.${kind}.text`).replace('{time}', expiresAt ? formatMoment(expiresAt, locale, now, 'short') : '')}</p>
           </div>
-        </div>
-      {/if}
-      <div class="decrypt-entry__more">
-        <FileField {dict} id="decrypt-file" label={t(dict, 'tools.decryptForm.empty.fileTitle')} hint={t(dict, 'tools.decryptForm.empty.fileHint')} accept="" page file={refusedFile ?? chosenFile} error={fileError} onchange={(files) => { if (files.length) void takeFile(files[0]); else resetReceiveState(); }} />
-        <div class="field">
-          <span class="label" id="decrypt-scan-label">{t(dict, 'tools.decryptForm.empty.scanTitle')}</span>
-          <button type="button" class="btn-secondary decrypt-entry__scan" aria-describedby="decrypt-scan-hint" on:click={openScanner}><Icon name="scan" />{t(dict, 'tools.decryptForm.scan.open')}</button>
-          <p class="hint" id="decrypt-scan-hint">{t(dict, 'tools.decryptForm.empty.scanHint')}</p>
-        </div>
-      </div>
+          {#if kind === 'used'}<p class="status status--warn text-left"><Icon name="triangle-exclamation-point" /><span>{t(dict, 'tools.decryptForm.ended.used.tell')}</span></p>{/if}
+          <div class="sealed__next">
+            {#if kind === 'newer'}
+              <button type="button" class="btn" on:click={() => window.location.reload()}><Icon name="refresh-cw" />{t(dict, 'tools.decryptForm.ended.reload')}</button>
+            {:else}
+              {#if kind === 'damaged'}<button type="button" class="btn" on:click={startOver}><Icon name="clipboard" />{t(dict, 'tools.decryptForm.ended.pasteAgain')}</button>{/if}
+              <CopyButton variant={kind === 'damaged' ? 'secondary' : 'primary'} text={t(dict, 'tools.decryptForm.ended.note')} label={t(dict, 'tools.decryptForm.ended.ask')} copiedLabel={t(dict, 'tools.decryptForm.ended.asked')} errorLabel={t(dict, 'common.uploadChallenge.retry')} />
+              {#if kind !== 'damaged'}<button type="button" class="btn-secondary" on:click={startOver}>{t(dict, 'tools.decryptForm.ended.another')}</button>{/if}
+            {/if}
+          </div>
+        {:else if face === 'nokey'}
+          <div class="sealed__words">
+            <h1 class="link-card__title">{t(dict, 'tools.decryptForm.key.missingTitle')}</h1>
+            <p class="link-card__text">{t(dict, 'tools.decryptForm.key.missingText')}</p>
+          </div>
+          <div class="sealed__go">
+            <FormActions back={sealed.typed ? t(dict, 'common.back') : ''} onback={startOver}>
+              <a class="btn" href="/keys" data-face-focus>{t(dict, 'tools.decryptForm.key.restore')}</a>
+            </FormActions>
+          </div>
+        {:else if face === 'sealed'}
+          {@const title = t(dict, `tools.decryptForm.sealed.${waited && !waiting ? 'now' : sealed.name ? 'file' : 'title'}`)}
+          <form class="sealed" novalidate on:submit|preventDefault={handleDecrypt}>
+            <div class="sealed__words">
+              {#key title}<h1 class="link-card__title" class:swap-in={waited && !waiting}>{title}</h1>{/key}
+              {#if sealed.name}
+                <p class="link-card__text sealed__file">{sealed.name}</p>
+              {:else if waiting && unlockTime !== undefined}
+                <p class="link-card__text">{t(dict, 'tools.decryptForm.sealed.notYet').replace('{time}', formatMoment(unlockTime, locale, now, 'short'))}</p>
+              {:else}
+                <p class="link-card__text">{t(dict, 'tools.decryptForm.sealed.text')}</p>
+              {/if}
+            </div>
+            {#if waiting && unlockTime !== undefined}
+              <CapsuleClock seconds={Math.max(0, Math.ceil((unlockTime - now) / 1000))} {dict} {locale} />
+            {/if}
+            {#if overdue || sealed.expires || sealed.burn}
+              <ul class="facts sealed__facts">
+                {#if sealed.burn}<li class="facts__item--warn sealed__once"><Icon name="flame" />{t(dict, 'tools.decryptForm.sealed.once')}</li>{/if}
+                {#if overdue}
+                  <li class="facts__item--warn"><Icon name="clock" />{t(dict, 'tools.decryptForm.sealed.overdue').replace('{time}', formatMoment(expiresAt, locale, now, 'short'))}</li>
+                {:else if sealed.expires}
+                  <li><Icon name="clock" />{t(dict, 'tools.decryptForm.sealed.until').replace('{time}', formatMoment(sealed.expires * 1000, locale, now, 'short'))}</li>
+                {/if}
+              </ul>
+            {/if}
+            {#if !waiting}
+              {#if sealed.byKey}
+                {#if keyReady?.kind === 'password'}{@render passwordField('decrypt-key-pass', t(dict, 'keys.me.passwordLabel'), t(dict, 'tools.decryptForm.key.passwordHint'))}{/if}
+              {:else if !sealed.keyed}
+                {@render passwordField('decrypt-pass', t(dict, 'tools.decryptForm.passwordLabel'), t(dict, 'tools.decryptForm.passwordHint'))}
+              {/if}
+              {#if error && !errorField}<p class="status status--error text-left" role="alert">{error}</p>{/if}
+              <div class="sealed__go">
+                <FormActions back={sealed.typed ? t(dict, 'common.back') : ''} disabled={loading} onback={startOver}>
+                  <Button type="submit" busy={loading || (sealed.byKey && !keyReady)} progress={transferBar ?? undefined} data-face-focus>
+                    {#if transferBar === null}{t(dict, error && !errorField ? 'tools.decryptForm.retry' : 'tools.decryptForm.open')}{:else}{t(dict, 'tools.decryptForm.downloading').replace('{percent}', percent.format(transferBar))}{/if}
+                  </Button>
+                </FormActions>
+                {#if transferBar !== null}<p class="sealed__transfer">{transferLine}</p>{/if}
+                {#if savedPassword && !sealed.keyed}
+                  <button type="button" class="btn-ghost" aria-busy={passkeyLoading} disabled={loading} on:click={useSavedPassword}><Icon name="fingerprint-pattern" />{t(dict, 'tools.decryptForm.passkeyUnlock')}</button>
+                {/if}
+              </div>
+            {:else if sealed.typed}
+              <FormActions back={t(dict, 'common.back')} onback={startOver}>{#snippet children()}{/snippet}</FormActions>
+            {/if}
+            <Disclosure title={t(dict, 'tools.decryptForm.how.title')} class="sealed__proof" bodyClass="sealed__how" bind:open={proofOpen}>
+              <p>{t(dict, 'tools.decryptForm.how.sealed')}</p>
+              <p>{t(dict, `tools.decryptForm.how.${sealed.byKey ? 'yourKey' : !sealed.keyed ? 'password' : sealed.name ? 'keyInFile' : 'keyInLink'}`)}</p>
+              {#if sealed.cipher}
+                <p>{t(dict, 'tools.decryptForm.how.looks')}</p>
+                <div class="sealed__cipher" aria-hidden="true" bind:this={cipherEl}><p>{sealed.cipher}</p></div>
+              {/if}
+              <p class="sealed__line">{#if sealed.size}<span>{formatBytes(sealed.size, locale)}</span>{/if}<span>AES-256-GCM</span></p>
+            </Disclosure>
+          </form>
+        {:else}
+          <div class="sealed__words">
+            <div class="link-card__title" role="heading" aria-level="1">{t(dict, 'tools.decryptForm.sealed.title')}</div>
+            <p class="link-card__text">{t(dict, 'tools.decryptForm.sealed.text')}</p>
+          </div>
+          <div class="sealed__hold">
+            <ul class="facts sealed__facts"><li class="sealed__once sealed__hold-once"><Icon name="flame" />{t(dict, 'tools.decryptForm.sealed.once')}</li><li class="sealed__hold-until"><Icon name="clock" />&nbsp;</li></ul>
+            <p class="hint">{t(dict, 'tools.decryptForm.passwordHint')}</p>
+          </div>
+        {/if}
+      </LinkCard>
     </div>
   {/if}
 
-  {#if !burning}
-    <OpenedShare
-      {dict}
-      sender={senderChecked ? openedSender : undefined}
-      sealed={openedSeal}
-      text={openedText}
-      file={openedFileName ? { name: openedFileName, url: openedFileUrl, size: openedFileSize } : null}
-      facts={shareLink ? { expires: overdue ? undefined : shareLink.expires, burn: !!shareLink.burn, unlock: unlockTime } : null}
-      preview={{
-        type: previewType,
-        truncated: previewTruncated,
-        code: { html: openedCodeHtml, language: openedCodeLanguage },
-        rows: openedCsvRows,
-        raw: openedCsvText,
-        zip: { files: openedZipEntries.filter((e) => !e.isDir).length, tree: zipTree },
-      }}
-      bind:env={openedEnvEntries}
-      ondownload={downloadFile}
-      onanother={startOver}
-    />
+  {#if face === 'entry'}
+    <div class="decrypt-entry" use:enter>
+      <header class="page-head">
+        <h1 class="page-title outline-none" tabindex="-1" data-face-focus>{t(dict, 'decryptPage.h1')}</h1>
+        <p class="page-lead">{t(dict, 'decryptPage.subtitle')}</p>
+      </header>
+      <div class="panel">
+        {#if entryMode === 'scan'}
+          <div class="grid gap-3 *:min-w-0" use:enter>
+            {@render back()}
+            <QrScanner {dict} onfound={takeScanned} onclose={backToPick} />
+          </div>
+        {:else}
+          <div class="decrypt-entry__ways">
+            <form class="decrypt-entry__link" novalidate on:submit|preventDefault={applyLinkDraft}>
+              <Field id="decrypt-link" label={t(dict, 'tools.decryptForm.empty.linkLabel')} error={linkError} required>
+                {#snippet children(control)}
+                  <input
+                    {...control}
+                    class="input input--mono"
+                    type="text"
+                    inputmode="url"
+                    enterkeyhint="go"
+                    bind:value={linkDraft}
+                    placeholder={host ? `${host}/u#…` : ''}
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    on:input={() => { linkError = elsewhere = ''; }}
+                  />
+                {/snippet}
+              </Field>
+              {#if canPaste && !linkDraft.trim()}
+                <button type="button" class="btn" on:click={pasteLink}><Icon name="clipboard" />{t(dict, 'tools.decryptForm.empty.paste')}</button>
+              {:else}
+                <button type="submit" class="btn">{t(dict, 'tools.decryptForm.empty.linkApply')}<Icon name="arrow-right" /></button>
+              {/if}
+            </form>
+            {#if elsewhere}
+              <div class="status status--warn" role="alert">
+                <div class="min-w-0">
+                  <p class="text-pretty">{t(dict, 'tools.decryptForm.scan.otherLink')}</p>
+                  <a href={elsewhere} rel="noopener noreferrer" class="link break-all font-medium text-current">{elsewhere}</a>
+                </div>
+              </div>
+            {/if}
+            <div class="decrypt-entry__more">
+              <FileField {dict} id="decrypt-file" label={t(dict, 'tools.decryptForm.empty.fileTitle')} hint={t(dict, 'tools.decryptForm.empty.fileHint')} accept="" page file={refusedFile ?? chosenFile} error={fileError} onchange={(files) => { if (files.length) void takeFile(files[0]); else resetReceiveState(); }} />
+              <div class="field">
+                <span class="label" id="decrypt-scan-label">{t(dict, 'tools.decryptForm.empty.scanTitle')}</span>
+                <button type="button" class="btn-secondary decrypt-entry__scan" aria-describedby="decrypt-scan-hint" on:click={openScanner}><Icon name="scan" />{t(dict, 'tools.decryptForm.scan.open')}</button>
+                <p class="hint" id="decrypt-scan-hint">{t(dict, 'tools.decryptForm.empty.scanHint')}</p>
+              </div>
+            </div>
+          </div>
+        {/if}
+      </div>
+    </div>
   {/if}
 </div>

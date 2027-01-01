@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { roomPasswordOk } from '../src/lib/chatRoomSettings';
 import { inviteText } from '../src/lib/inviteText';
 import { takeRoomKeyFromHash, withRoomKey } from '../src/lib/roomLinkKey';
-import { takeBoardPassword, takeInviteCopied } from '../src/lib/whiteboardSync';
+import { takeBoardPassword, takeInviteCopied, takeBoardSeparate } from '../src/lib/whiteboardSync';
 
 const STRONG = 'Kx7!vQ2#mP9$wL4&tR8z';
 
@@ -135,7 +135,7 @@ test('a password in the link wins over one handed to a board that never opened, 
   const entered: string[] = [];
   await withAddress(withRoomKey('https://x.test/whiteboard/team', 'from link'), async (address) => {
     const scope = {
-      window: {}, roomId: 'team', initialPassword: '', appMode: false, isAppLocked: () => false, takeRoomKeyFromHash, takeBoardPassword, takeInviteCopied,
+      window: {}, roomId: 'team', initialPassword: '', appMode: false, isAppLocked: () => false, takeRoomKeyFromHash, takeBoardPassword, takeInviteCopied, takeBoardSeparate, separateInvite: false,
       sessionStorage: { getItem: (key: string) => stored.get(key) ?? null, removeItem: (key: string) => { stored.delete(key); } },
       sharePassword: '', readyOpen: false, readyCopied: false, passwordInput: '', needsPassword: false, enterWithPassword: async (password: string) => { entered.push(password); },
       notePasswordFromLink: async () => {}, entryRun: 0, destroyed: false,
