@@ -6,6 +6,7 @@
   import LockIcon from '../ui/LockIcon.svelte';
   import Odometer from '../ui/Odometer.svelte';
   import HandOff from './HandOff.svelte';
+  import Letter from './Letter.svelte';
   import Receipt from './Receipt.svelte';
   import ShareLinkFacts from './ShareLinkFacts.svelte';
   import { t } from '../../lib/t';
@@ -45,12 +46,22 @@
 
   const ends = $derived(facts.expires === undefined ? 0 : facts.expires * 1000);
   const people = $derived(new Intl.ListFormat(locale, { type: 'conjunction' }).format(recipients));
+  const onlyNames = $derived(t(dict, 'tools.shareForm.result.onlyNames').replace('{names}', people));
+  /** What to do with the link, then who can open it. */
+  const says = $derived.by(() => {
+    const say = (key: string) => t(dict, `tools.shareForm.result.${key}`);
+    if (separate && password) return [say('sendApart'), say('both')];
+    return [
+      facts.unlock ? say('sendNow').replace('{time}', formatMoment(facts.unlock, locale, at, 'short')) : say(facts.burn ? 'sendOnce' : 'send'),
+      recipients.length ? say('names').replace('{names}', people) : say(facts.burn ? 'first' : 'anyone'),
+    ];
+  });
   const shortHint = $derived(t(dict, facts.unlock ? 'tools.shareForm.shortenLockedHint' : 'tools.shareForm.shortenStoresHint'));
   // Only a share that opens again, and that this browser can open, is worth a look.
   const canTry = $derived(!appMode && !facts.burn && !facts.unlock && !recipients.length && !!urls.full);
 
   onMount(() => {
-    // The Encrypt button is gone, and the focus went with it.
+    // The button that made the link is gone, and the focus went with it.
     if (document.activeElement === document.body) root?.querySelector<HTMLElement>('[data-handoff-copy]')?.focus({ preventScroll: true });
   });
 
@@ -62,12 +73,14 @@
 </script>
 
 {#snippet lead()}
-  <span class="icon-tile icon-tile--accent"><LockIcon locked={shut} size={20} /></span>
+  <span class="icon-tile icon-tile--accent"><LockIcon locked={appMode ? shut : true} size={20} /></span>
 {/snippet}
 
-<div class="share-result" bind:this={root}>
-  <p class="sr-only" role="status">{t(dict, 'tools.shareForm.result.readyTitle')}</p>
+{#snippet receipt()}
   <Receipt {dict} {locale} {name} {size} {at} state="sealed" {lead} />
+{/snippet}
+
+{#snippet hand()}
   <HandOff
     {dict}
     {appMode}
@@ -78,9 +91,25 @@
     password={recipients.length ? '' : password}
     bind:separate
     copyLabel={t(dict, 'tools.shareForm.result.copyLink')}
-    note={recipients.length ? t(dict, 'tools.shareForm.result.onlyNames').replace('{names}', people) : ''}
+    note={appMode && recipients.length ? onlyNames : ''}
     onsealed={() => { shut = true; }}
   />
+{/snippet}
+
+<div class="share-result" bind:this={root}>
+  <p class="sr-only" role="status">{t(dict, 'tools.shareForm.result.readyTitle')}</p>
+  {#if appMode}
+    {@render receipt()}
+    {@render hand()}
+  {:else}
+    <Letter closing>
+      <div>
+        <h2 class="letter__title">{t(dict, 'tools.shareForm.result.readyTitle')}</h2>
+        <p class="letter__text">{#each says as sentence, i (i)}{#if i}{' '}{/if}<span class="inline-block">{sentence}</span>{/each}</p>
+      </div>
+      {@render hand()}
+    </Letter>
+  {/if}
   <div class="share-result__facts">
     {#if urls.short && !facts.stored}
       <p class="hint">{shortHint}</p>
@@ -97,6 +126,10 @@
     {/if}
   </div>
   <Disclosure title={t(dict, 'tools.shareForm.result.moreTitle')} bodyClass="share-result__more">
+    {#if !appMode}
+      {@render receipt()}
+      {#if recipients.length}<p class="hint">{onlyNames}</p>{/if}
+    {/if}
     {#if urls.short}
       <div class="field">
         <div class="output-head">

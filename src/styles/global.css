@@ -1949,6 +1949,48 @@ html.dark {
         @apply border-t border-line-soft py-2;
     }
 
+    /* On the site the file has a line of its own under the text, as wide as the paper, so adding one is as plain as writing. */
+    .composer__foot.composer__foot--row {
+        @apply border-t border-line-soft py-0;
+    }
+
+    .composer--still .composer__foot.composer__foot--row {
+        @apply py-2;
+    }
+
+    .composer__add {
+        @apply -ml-3 flex min-h-12 min-w-0 shrink-0 cursor-pointer items-center gap-2 self-stretch px-3 font-medium text-text;
+        transition: background-color var(--tint-out) var(--ease-out);
+    }
+
+    .composer__add--whole {
+        @apply -mr-3 flex-1 shrink;
+    }
+
+    .composer__add .icon {
+        @apply shrink-0 text-accent;
+    }
+
+    .composer__add:active {
+        @apply bg-press;
+        transition-duration: var(--tint-in);
+    }
+
+    .composer__add-hint {
+        @apply truncate font-normal text-muted;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .composer__add:not(:active):hover {
+            @apply bg-hover;
+        }
+    }
+
+    .composer:has(#share-file:focus-visible) .composer__add {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+    }
+
     .composer__attach {
         @apply shrink-0;
     }
@@ -1984,7 +2026,7 @@ html.dark {
     }
 
     .composer__foot-key {
-        @apply shrink-0 rounded-xs border border-line px-1.5 font-mono text-xs;
+        @apply ml-auto shrink-0 rounded-xs border border-line px-1.5 font-mono text-xs;
     }
 
     /* On a narrow box the answer stands on the free line above the button, so nothing has to move for it. */
@@ -2043,59 +2085,28 @@ html.dark {
         @apply border-t border-line-soft px-3 py-1;
     }
 
-    /* What will happen to the share, and the way to change it. As wide as the button above it, on as many lines as it needs. */
-    .chip.share-settings-row {
-        @apply h-auto min-h-11 w-full justify-start gap-3 px-3 py-2.5 text-left font-normal text-text;
-    }
-
-    .share-settings-row > .icon {
-        @apply shrink-0 text-muted;
-        transition: rotate var(--duration-spring) var(--ease-spring);
-    }
-
-    .share-settings-row__change {
-        @apply shrink-0 font-medium text-accent-strong;
-    }
-
-    @media (hover: hover) and (pointer: fine) {
-        .share-settings-row:hover > .icon {
-            rotate: 60deg;
-        }
-
-        .share-settings-row:hover > .share-settings-row__change {
-            @apply underline underline-offset-4;
-        }
+    /* What will happen to the share, in the same words and with the same underline as the start of a room. Pressing it changes it. */
+    .share-says {
+        @apply min-h-11 w-full items-end gap-1 whitespace-normal text-sm font-normal;
     }
 
     .share-promise {
-        @apply min-w-0 flex-1;
+        @apply min-w-0 text-muted;
         overflow-wrap: anywhere;
     }
 
-    .share-promise__fact:not(:last-child)::after {
-        content: " ·";
-        @apply text-muted;
+    .share-promise u {
+        @apply text-text no-underline;
     }
 
-    /* On a phone each part of the promise is a line of its own. */
-    @media (max-width: 479px) {
-        .share-settings-row .share-promise__fact {
-            @apply block;
-        }
-
-        .share-settings-row .share-promise__fact::after {
-            content: none;
-        }
-    }
-
-    @media (max-width: 359px) {
-        .share-settings-row > .icon {
-            @apply hidden;
-        }
-    }
-
-    .share-promise__fact--open {
+    .share-promise__open,
+    .share-promise__open u {
         @apply text-warn;
+    }
+
+    /* A sentence that does not fit beside the one before it starts on a line of its own. */
+    .share-promise__fact {
+        @apply inline-block;
     }
 
     .share-promise__word {
@@ -2117,8 +2128,7 @@ html.dark {
 
     /* Room for two lines from the start, for the same reason. */
     .share-settings__promise {
-        @apply flex items-center rounded-md border border-line bg-field px-3 py-2 text-base font-medium text-text;
-        min-height: 4.125rem;
+        @apply m-0 min-h-12 text-base;
     }
 
     .share-nothing {
@@ -2131,15 +2141,19 @@ html.dark {
         }
     }
 
-    .share-settings__rows {
-        @apply border-t border-line-soft;
+    .share-settings__part {
+        @apply grid gap-2 border-t border-line-soft pt-4;
+    }
+
+    .share-settings > .share-row {
+        @apply border-t;
     }
 
     .share-row {
         @apply border-b border-line-soft;
     }
 
-    .share-settings__rows > .share-row:last-child {
+    .share-settings .share-row {
         @apply border-b-0;
     }
 
@@ -2797,6 +2811,15 @@ html.dark {
         @apply grid auto-cols-fr grid-flow-col gap-2;
     }
 
+    .handoff__row--quiet {
+        @apply flex flex-wrap justify-center;
+    }
+
+    /* A choice as plain as the button above it: one link, or the password on its own way. */
+    .handoff__apart {
+        @apply -mb-2.5 grid gap-1 border-t border-line-soft pt-1 text-left;
+    }
+
     /* The button is taller than its line of text; the row keeps the height of the text. */
     .handoff__note {
         @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-1;
@@ -2815,7 +2838,7 @@ html.dark {
     }
 
     .two-step__secret {
-        @apply flex min-h-10 items-start gap-1 rounded-md border border-line bg-surface-2 py-0.75 pr-1 pl-3;
+        @apply flex min-h-10 items-start gap-1 rounded-md border border-line bg-surface-2 py-0.75 pr-1 pl-3 text-left;
     }
 
     .two-step__secret code {
@@ -5655,8 +5678,10 @@ html.dark {
         @apply block;
     }
 
+    /* Cut off where the field cuts its own text, so the last frame is the field. */
     .share-seal .settle__veil {
-        @apply inset-y-0 flex items-center px-3;
+        @apply inset-y-0 flex items-center overflow-hidden;
+        inset-inline: calc(0.75rem + 1px);
     }
 
     .share-seal .settle__text--veiled .input {

@@ -14,6 +14,7 @@
   import { prefersReducedMotion } from '../../lib/appPrefs';
   import { madePassword } from '../../lib/madePassword';
   import { pageLocale, plural } from '../../lib/plural';
+  import { plainFact } from '../../lib/shareSentence';
   import { t } from '../../lib/t';
   import { formatMoment } from '../../lib/when';
   import { generatePassphrase } from '../../lib/passphrase';
@@ -25,13 +26,14 @@
   interface Props {
     dict: Record<string, string>;
     appMode?: boolean;
-    /** `row` is the line under the Encrypt button, `dialog` what it opens. In the app the settings stand in the page, one row each, and there is no dialog. */
+    /** `row` is the sentence under the button that makes the link, `dialog` what it opens. In the app the settings stand in the page, one row each, and there is no dialog. */
     part: 'row' | 'dialog';
     open?: boolean;
     /** The form asks for the section with the wrong field. */
     moreOpen?: boolean;
     mode: 'link' | 'upload' | 'local';
-    short: boolean;
+    /** What is being sent is a file, not the message. */
+    files: boolean;
     burnUnavailable: boolean;
     retention: Retention;
     effectiveRetention: Retention | null;
@@ -65,7 +67,7 @@
     open = $bindable(false),
     moreOpen = $bindable(false),
     mode,
-    short,
+    files,
     burnUnavailable,
     retention = $bindable(),
     effectiveRetention,
@@ -120,24 +122,22 @@
   const nameList = $derived(new Intl.ListFormat(pageLocale(), { type: 'conjunction' }).format(
     names.length > NAMES_SHOWN + 1 ? [...names.slice(0, NAMES_SHOWN), plural(dict, pageLocale(), 'tools.shareForm.chip.others', names.length - NAMES_SHOWN)] : names,
   ));
-  const who = $derived.by(() => {
+  const whoValue = $derived.by(() => {
     if (forContacts) return (nameList && nameList[0].toLocaleUpperCase(pageLocale()) + nameList.slice(1)) || t(dict, 'tools.shareForm.protection.nobody');
     return t(dict, mode === 'local' || separate ? 'tools.shareForm.protection.withPassword' : 'tools.shareForm.protection.anyone');
   });
   const facts = $derived.by(() => {
+    const say = (key: string) => t(dict, `tools.shareForm.says.${key}`);
     const list: PromiseFact[] = [];
-    if (unlockProblem) list.push({ id: 'later', text: t(dict, 'tools.shareForm.chip.noDate'), open: true });
-    else if (unlockAt) list.push({ id: 'later', text: t(dict, 'tools.shareForm.chip.locked').replace('{date}', moment) });
-    if (mode === 'local') {
-      for (const [i, text] of t(dict, 'tools.shareForm.chip.local').split(' · ').entries()) list.push({ id: `local${i}`, text });
-    } else {
-      list.push({ id: 'storage', text: mode === 'link' ? t(dict, 'tools.shareForm.chip.inline') : t(dict, 'tools.shareForm.chip.deleted').replace('{time}', t(dict, `tools.shareForm.options.retention${effectiveRetention ?? retention}`)) });
-    }
-    if (forContacts) list.push({ id: 'opens', text: names.length ? t(dict, 'tools.shareForm.chip.only').replace('{names}', nameList) : t(dict, 'tools.shareForm.chip.nobody'), open: !names.length });
-    else if (mode !== 'local') {
-      list.push({ id: 'opens', text: t(dict, burn ? 'tools.shareForm.chip.burn' : 'tools.shareForm.chip.noBurn') });
-      if (separate) list.push({ id: 'separate', text: t(dict, 'tools.shareForm.chip.separate') });
-    }
+    if (mode === 'local') list.push({ id: 'own', text: say('own') });
+    if (forContacts) list.push(names.length ? { id: 'who', text: say('names').replace('{names}', nameList) } : { id: 'who', text: say('nobody'), open: true });
+    else if (mode === 'local') list.push({ id: 'who', text: say('file') });
+    else if (burn) list.push({ id: 'who', text: say(separate ? 'firstApart' : 'first') });
+    else list.push({ id: 'who', text: say(separate ? 'apart' : 'anyone') });
+    if (unlockProblem) list.push({ id: 'when', text: say('noDate'), open: true });
+    else if (unlockAt && !forContacts) list.push({ id: 'when', text: say('from').replace('{date}', moment) });
+    if (mode === 'link') list.push({ id: 'howLong', text: say(files ? 'inlineFile' : 'inline') });
+    else if (mode === 'upload') list.push({ id: 'howLong', text: say(burn ? 'burned' : 'deleted').replace('{time}', t(dict, `tools.shareForm.options.retention${effectiveRetention ?? retention}`)) });
     return list;
   });
 
@@ -200,32 +200,39 @@
 </script>
 
 {#snippet storage()}
-  {#if mode !== 'local'}<ShareOptions {dict} part="storage" {mode} {short} {burn} bind:retention />{/if}
+  {#if mode !== 'local'}<ShareOptions {dict} part="storage" {mode} {burn} named={appMode} bind:retention />{/if}
 {/snippet}
 
 {#snippet once(asSwitch: boolean)}
-  {#if mode !== 'local'}<ShareOptions {dict} part="once" {mode} {short} {burnUnavailable} {forContacts} {asSwitch} bind:burn onchange={() => { if (appMode) open = true; }} />{/if}
+  {#if mode !== 'local'}<ShareOptions {dict} part="once" {mode} {burnUnavailable} {forContacts} {asSwitch} bind:burn onchange={() => { if (appMode) open = true; }} />{/if}
 {/snippet}
 
-{#snippet rows()}
-  <Disclosure class="share-row" title={t(dict, 'tools.shareForm.protection.label')} value={who} bind:open={() => section === 'who', (on) => fold('who', on)}>
-    <Tabs
-      items={[{ id: 'password', label: t(dict, 'tools.shareForm.protection.password') }, { id: 'contacts', label: t(dict, 'tools.shareForm.protection.contacts') }]}
-      bind:value={protection}
-      label={t(dict, 'tools.shareForm.protection.label')}
-      idBase="share-protection"
-      variant="segmented"
-      panelClass="grid gap-4"
-    >
-      {#if forContacts}
-        <div class="rp-list">
-          <RecipientPicker {dict} bind:selected={recipientIds} bind:includeSelf bind:sign bind:keyPassword bind:contacts bind:own error={recipientError} {onkeys} {keysOpen} />
-        </div>
-      {:else}
-        <p class="hint">{t(dict, mode === 'local' ? 'tools.shareForm.protection.fileHint' : separate ? 'common.send.separateNote' : 'tools.shareForm.protection.linkHint')}</p>
-      {/if}
-    </Tabs>
-  </Disclosure>
+{#snippet who()}
+  <Tabs
+    items={[{ id: 'password', label: t(dict, 'tools.shareForm.protection.password') }, { id: 'contacts', label: t(dict, 'tools.shareForm.protection.contacts') }]}
+    bind:value={protection}
+    label={t(dict, 'tools.shareForm.protection.label')}
+    idBase="share-protection"
+    variant="segmented"
+    panelClass="grid gap-4"
+  >
+    {#if forContacts}
+      <div class="rp-list">
+        <RecipientPicker {dict} bind:selected={recipientIds} bind:includeSelf bind:sign bind:keyPassword bind:contacts bind:own error={recipientError} {onkeys} {keysOpen} />
+      </div>
+    {:else if appMode || mode === 'local'}
+      <p class="hint">{t(dict, mode === 'local' ? 'tools.shareForm.protection.fileHint' : separate ? 'common.send.separateNote' : 'tools.shareForm.protection.linkHint')}</p>
+    {:else}
+      {@render apart()}
+    {/if}
+  </Tabs>
+{/snippet}
+
+{#snippet apart()}
+  {#if mode !== 'local'}<Check label={t(dict, 'common.send.preferSeparate')} hint={t(dict, 'common.send.separateHint')} bind:checked={separate} />{/if}
+{/snippet}
+
+{#snippet secret()}
   {#if !forContacts}
     <Disclosure class="share-row" title={t(dict, 'tools.shareForm.passwordLabel')} value={t(dict, `tools.shareForm.options.${!password ? 'passwordNone' : madePassword(password) ? 'passwordMade' : 'passwordOwn'}`)} bind:open={() => section === 'password', (on) => fold('password', on)}>
       <div class="field">
@@ -241,8 +248,13 @@
         />
         <PasswordChecklist id="share-pass-rules" label={t(dict, 'common.passwordRules')} rules={passwordRules} {dict} invalid={!!passwordReason} reason={passwordReason} filled={!!password} {password} bind:weakOk />
       </div>
-      {#if mode !== 'local'}<Check label={t(dict, 'common.send.preferSeparate')} hint={t(dict, 'tools.shareForm.options.separateHint')} bind:checked={separate} />{/if}
+      {#if appMode}{@render apart()}{/if}
     </Disclosure>
+  {/if}
+{/snippet}
+
+{#snippet later()}
+  {#if !forContacts}
     {#if mode !== 'local' || pick !== 'now'}
       <Disclosure class="share-row" title={t(dict, 'tools.shareForm.options.later')} value={unlockProblem ? t(dict, 'tools.shareForm.chip.noDate') : moment || t(dict, 'tools.shareForm.options.later.now')} bind:open={() => section === 'later', (on) => fold('later', on)}>
         <ShareLater {dict} shown={section === 'later'} upload={mode === 'upload'} bind:unlockAt bind:pick raisedTo={mode === 'upload' && effectiveRetention !== retention ? effectiveRetention : null} error={unlockReason} onpick={() => show('later')} />
@@ -255,9 +267,19 @@
   <Modal bind:open {dict} title={t(dict, 'tools.shareForm.options.title')} class="share-dialog" initialFocus="[data-share-done]" onsubmit={() => void finish()}>
     <div class="share-settings" bind:this={root}>
       <p class="share-settings__promise"><SharePromise {facts} /></p>
-      {@render once(false)}
-      {@render storage()}
-      <div class="share-settings__rows">{@render rows()}</div>
+      <section class="share-settings__part" aria-labelledby="share-who-title">
+        <h3 class="label" id="share-who-title">{t(dict, 'tools.shareForm.protection.label')}</h3>
+        {@render who()}
+        {@render secret()}
+      </section>
+      {#if mode !== 'local'}
+        <section class="share-settings__part" aria-labelledby="share-long-title">
+          <h3 class="label" id="share-long-title">{t(dict, 'tools.shareForm.options.howLong')}</h3>
+          {@render storage()}
+          {@render once(false)}
+        </section>
+      {/if}
+      {@render later()}
     </div>
     {#snippet actions()}
       <button type="submit" class="btn" data-share-done>{t(dict, 'common.done')}</button>
@@ -271,10 +293,14 @@
         {@render storage()}
       </Disclosure>
     {/if}
-    {@render rows()}
+    <Disclosure class="share-row" title={t(dict, 'tools.shareForm.protection.label')} value={whoValue} bind:open={() => section === 'who', (on) => fold('who', on)}>
+      {@render who()}
+    </Disclosure>
+    {@render secret()}
+    {@render later()}
   </div>
 {:else}
-  <button type="button" class="chip share-settings-row" aria-haspopup="dialog" aria-label="{t(dict, 'tools.shareForm.options.title')}: {facts.map((fact) => fact.text).join(', ')}" onclick={() => (open = true)}>
-    <Icon name="settings" /><SharePromise {facts} /><span class="share-settings-row__change">{t(dict, 'tools.shareForm.chip.change')}</span>
+  <button type="button" class="btn-link sentence__value share-says" aria-haspopup="dialog" aria-label="{facts.map((fact) => plainFact(fact.text)).join(' ')} {t(dict, 'tools.shareForm.chip.change')}" onclick={() => (open = true)}>
+    <SharePromise {facts} /><Icon name="chevron-down" class="sentence__chevron" />
   </button>
 {/if}
