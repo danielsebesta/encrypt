@@ -2151,12 +2151,18 @@ html.dark {
 
     .demo {
         @apply grid items-center gap-x-4 gap-y-0;
-        grid-template-columns: 7.5rem minmax(0, 1fr);
+        grid-template-columns: 6.5rem minmax(0, 1fr);
+    }
+
+    @media (min-width: 480px) {
+        .demo {
+            grid-template-columns: 7.5rem minmax(0, 1fr);
+        }
     }
 
     /* The page of the recipient, as small as it can be and still be read. */
     .demo__page {
-        @apply grid h-24 content-center justify-items-center gap-2 overflow-hidden rounded-md border border-line bg-field p-2 text-xs text-text;
+        @apply grid h-24 content-center justify-items-center gap-2 overflow-hidden rounded-md border border-line bg-field px-1 py-2 text-xs text-text;
         grid-row: 1 / span 2;
     }
 
@@ -2193,7 +2199,7 @@ html.dark {
     }
 
     .demo__inside {
-        @apply w-full self-start text-left;
+        @apply w-full self-start px-1 text-left;
         overflow-wrap: anywhere;
         display: -webkit-box;
         -webkit-box-orient: vertical;
@@ -4804,36 +4810,48 @@ html.dark {
     }
 
     .home {
-        @apply grid grid-cols-[minmax(0,1fr)] gap-16 md:gap-24;
+        @apply grid grid-cols-[minmax(0,1fr)] gap-16 md:gap-20;
         max-width: 74rem;
     }
 
     .home-hero__columns {
-        @apply grid gap-x-10 gap-y-8;
+        @apply grid gap-y-8;
     }
 
-    /* The first screen belongs to the tool: what follows starts below the fold.
-       Both columns hang from one line, so a card that grows does not move the text beside it. */
+    /* On a wide screen the tool is as wide as the page and has two halves: what you send, and what becomes of it. The
+       headline stands over the first and the words beside it over the second, so every edge is used twice. */
     @media (min-width: 1024px) {
         .home-hero {
-            min-height: min(100svh - 13rem, 60rem);
-            padding-top: clamp(1rem, (100svh - 39rem) * 0.46, 12rem);
-        }
-
-        .home-hero__columns {
-            grid-template: "copy form" auto "points form" 1fr / minmax(0, 1fr) minmax(0, 1fr);
+            --half: 0.54;
+            --gutter: 4rem;
+            padding-top: clamp(1.5rem, (100svh - 41rem) * 0.4, 7rem);
         }
 
         .home-hero__copy {
-            grid-area: copy;
+            @apply items-end;
+            column-gap: var(--gutter);
+            grid-template-columns: calc(1.5rem + 1px + (100% - 3rem - 2px - var(--gutter)) * var(--half)) minmax(0, 1fr);
         }
 
-        .home-hero__form {
-            grid-area: form;
+        .home-hero__form :is(.share-form__panes:has(.share-extras), .home-start) {
+            @apply grid items-start gap-y-5;
+            column-gap: var(--gutter);
+            grid-template-columns: calc((100% - var(--gutter)) * var(--half)) minmax(0, 1fr);
         }
 
-        .home-hero__points {
-            grid-area: points;
+        .home-hero__form :is(.share-extras, .home-start__about) {
+            @apply relative;
+        }
+
+        .home-hero__form :is(.share-extras, .home-start__about)::before {
+            content: "";
+            @apply absolute inset-y-0 w-px bg-line;
+            left: calc(var(--gutter) / -2);
+        }
+
+        /* One thing is left to do, so it stands alone in the middle. */
+        .home-hero__form :is(.share-result, .share-form__panes:not(:has(.share-extras))) {
+            @apply mx-auto max-w-xl;
         }
     }
 
@@ -4896,7 +4914,7 @@ html.dark {
     }
 
     .home-hero__copy {
-        @apply grid content-start gap-5;
+        @apply grid gap-y-5;
     }
 
     .home-hero .page-title {
@@ -4909,8 +4927,7 @@ html.dark {
     /* The capitals, not the line box, meet the top border of the card. */
     @media (min-width: 1024px) {
         .home-hero .page-title {
-            margin-top: -0.12em;
-            font-size: clamp(3rem, 5.2vw, 4.5rem);
+            font-size: clamp(3rem, 5.2vw, 4.125rem);
         }
     }
 
@@ -4919,7 +4936,7 @@ html.dark {
     }
 
     .home-hero__points {
-        @apply m-0 grid list-none content-start gap-x-6 gap-y-3 p-0 text-text sm:grid-cols-2 lg:grid-cols-1 lg:gap-y-6 lg:border-t lg:border-line lg:pt-6;
+        @apply m-0 grid list-none content-start gap-x-6 gap-y-3 p-0 text-text sm:grid-cols-2 lg:flex lg:justify-between lg:px-6;
     }
 
     .home-hero__points li {
@@ -5055,27 +5072,8 @@ html.dark {
         image-rendering: pixelated;
     }
 
-    /* What stands above the main button is as tall on every tab, so switching never moves the button. */
     .home-hero__form {
-        --above-button: 12.75rem;
         @apply min-w-0 border-accent-line;
-        min-height: 29.75rem;
-    }
-
-    @media (max-width: 479px) {
-        .home-hero__form {
-            --above-button: 18rem;
-        }
-    }
-
-    @media (max-width: 359px) {
-        .home-hero__form {
-            --above-button: 19.75rem;
-        }
-    }
-
-    .home-hero__form .sentence {
-        min-height: var(--above-button);
     }
 
     .home-hero__form .tab {
@@ -5092,28 +5090,83 @@ html.dark {
         }
     }
 
-    /* The other tabs have a line of words above, this one has more room to write. */
-    .home-hero__form .composer {
-        min-height: calc(var(--above-button) + 3.25rem);
-    }
-
-    /* On a phone the button in sight is worth more than a button that never moves. */
     @media (max-width: 479px) {
-        .home-hero__form {
-            min-height: 0;
-        }
-
-        .home-hero__form .composer {
-            @apply min-h-36;
-        }
-
         .home-hero__form .composer__text {
             @apply min-h-18;
         }
     }
 
-    .home-hero__form .sentence {
-        @apply content-start;
+    .home-start {
+        @apply grid grid-cols-[minmax(0,1fr)] gap-5;
+    }
+
+    .home-start__about {
+        @apply hidden;
+    }
+
+    /* What stands above the main button is as tall on every tab, so switching never moves the button. */
+    @media (min-width: 1024px) {
+        .home-hero__form {
+            --above-button: 16rem;
+            min-height: 27rem;
+        }
+
+        .home-hero__form .tab {
+            @apply flex-none px-5;
+        }
+
+        .home-hero__form :is(.composer, .sentence) {
+            min-height: var(--above-button);
+        }
+
+        .home-hero__form .sentence {
+            @apply content-start;
+        }
+
+        .home-hero__form .share-extras__row {
+            @apply grid-flow-row grid-cols-2;
+        }
+
+        .home-hero__form .share-extra {
+            @apply min-h-18;
+        }
+
+        .home-hero__form .demo {
+            grid-template-columns: 11rem minmax(0, 1fr);
+        }
+
+        .home-hero__form .demo__page {
+            @apply h-36 gap-3 p-3 text-sm;
+        }
+
+        .home-hero__form :is(.demo__line, .demo__code) {
+            @apply w-24;
+        }
+
+        .home-hero__form .demo__code {
+            @apply h-5;
+        }
+
+        .home-start__about {
+            @apply grid content-start gap-3;
+            min-height: calc(var(--above-button) + 3.75rem);
+        }
+
+        .home-start__about > p {
+            @apply m-0;
+        }
+
+        .home-start__about ul {
+            @apply m-0 mt-3 grid list-none gap-4 p-0;
+        }
+
+        .home-start__about li {
+            @apply flex items-start gap-3;
+        }
+
+        .home-start__about .icon {
+            @apply mt-0.5 shrink-0 text-accent;
+        }
     }
 
     .home-quickstart-pending {
@@ -5123,7 +5176,7 @@ html.dark {
 
     .home-quickstart-pending__lines {
         @apply grid content-start gap-4;
-        min-height: var(--above-button);
+        min-height: var(--above-button, 12.75rem);
     }
 
     .home-quickstart-pending__line {
@@ -5143,7 +5196,24 @@ html.dark {
     }
 
     .home-app {
-        @apply grid items-center gap-8 border-t border-line-soft pt-10 md:grid-cols-2 md:gap-10 md:pt-14;
+        @apply grid items-center gap-8 overflow-clip md:grid-cols-2 md:gap-10;
+    }
+
+    /* The phones stand behind the lower edge, so the picture is no taller than the words need. */
+    @media (min-width: 768px) {
+        .home-app {
+            @apply py-0;
+            height: clamp(20rem, 30vw, 24rem);
+            grid-template-rows: minmax(0, 1fr);
+        }
+
+        .home-app > .home-app__showcase {
+            @apply mt-8 self-start;
+        }
+
+        .home-app .app-showcase__phone--front {
+            outline-color: var(--surface);
+        }
     }
 
     .home-app__copy {

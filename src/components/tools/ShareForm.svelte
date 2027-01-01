@@ -1206,139 +1206,143 @@
     {@render sealedFile()}
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <form class="stack" bind:this={formEl} method="dialog" novalidate on:submit|preventDefault={handleEncrypt} on:paste={handlePaste} on:keydown={handleKeydown}>
-      <div class="grid gap-2">
-        <div class="composer" class:composer--still={step !== 'input'} bind:this={boxEl} use:dropFiles={{ page: true, onkind: (kind) => { dragging = kind !== null; } }}>
-          {#if files.length > 0}
-            <ul class="composer__files" bind:this={listEl}>
-              {#each shownFiles as f, i (f)}{@render fileRow(f, i)}{/each}
-              {#if hiddenFiles}
-                <li class="composer__file-more"><button type="button" class="btn-ghost btn-sm flush-start" on:click={showAllFiles}>{plural(dict, locale, 'tools.shareForm.files.more', hiddenFiles)}</button></li>
-              {/if}
-            </ul>
-          {:else}
-            <label class="sr-only" for="share-text">{t(dict, 'tools.shareForm.messageLabel')}</label>
-            <textarea
-              id="share-text"
-              class="composer__text"
-              bind:this={textEl}
-              bind:value={textInput}
-              readonly={step !== 'input'}
-              placeholder={t(dict, 'tools.shareForm.composerPlaceholder')}
-              aria-describedby={asked ? 'share-empty-hint' : undefined}
-              spellcheck="false"
-              autocomplete="off"
-              autocapitalize="off"
-            ></textarea>
-          {/if}
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="composer__foot" class:composer__foot--row={!appMode} class:composer__foot--zone={!appMode && !hasContent && step === 'input'} on:pointerdown={handleFootPress}>
-            {#if busy}
-              {#if transferLine}<span class="composer__foot-transfer swap-in"><span class="composer__drop">{progressDetail}</span><span class="font-mono tabular-nums">{transferLine}</span></span>
-              {:else}{#key progressDetail}<span class="composer__foot-line swap-in">{progressDetail}</span>{/key}{/if}
+    <form class="stack share-form__panes" bind:this={formEl} method="dialog" novalidate on:submit|preventDefault={handleEncrypt} on:paste={handlePaste} on:keydown={handleKeydown}>
+      <div class={appMode ? 'contents' : 'stack share-form__send'}>
+        <div class="grid gap-2">
+          <div class="composer" class:composer--still={step !== 'input'} bind:this={boxEl} use:dropFiles={{ page: true, onkind: (kind) => { dragging = kind !== null; } }}>
+            {#if files.length > 0}
+              <ul class="composer__files" bind:this={listEl}>
+                {#each shownFiles as f, i (f)}{@render fileRow(f, i)}{/each}
+                {#if hiddenFiles}
+                  <li class="composer__file-more"><button type="button" class="btn-ghost btn-sm flush-start" on:click={showAllFiles}>{plural(dict, locale, 'tools.shareForm.files.more', hiddenFiles)}</button></li>
+                {/if}
+              </ul>
             {:else}
-              {#if step === 'input' && !appMode}
-                <label class="composer__add" class:composer__add--zone={!hasContent} for="share-file">
-                  <span class="composer__add-tile"><Icon name={files.length ? 'plus' : 'upload'} size={20} /></span>
-                  <span class="composer__add-words">
-                    <span>{t(dict, files.length ? 'tools.shareForm.attachMore' : 'tools.shareForm.attach')}</span>
-                    {#if !hasContent}
-                      <span class="composer__add-hint composer__add-hint--mouse">{t(dict, 'tools.shareForm.dropHint').replace('{key}', modKey === '⌘' ? '⌘V' : `${modKey}+V`)}</span>
-                      <span class="composer__add-hint composer__add-hint--touch">{t(dict, 'tools.shareForm.attachWhat')}</span>
-                    {/if}
-                  </span>
-                </label>
-              {:else if step === 'input'}
-                <label class="btn-secondary btn-sm composer__attach" for="share-file"><Icon name={files.length ? 'plus' : 'upload'} />{#key files.length > 0}<span class:swap-in={files.length > 0}>{t(dict, files.length ? 'tools.shareForm.attachMore' : 'app.files.choose')}</span>{/key}</label>
+              <label class="sr-only" for="share-text">{t(dict, 'tools.shareForm.messageLabel')}</label>
+              <textarea
+                id="share-text"
+                class="composer__text"
+                bind:this={textEl}
+                bind:value={textInput}
+                readonly={step !== 'input'}
+                placeholder={t(dict, 'tools.shareForm.composerPlaceholder')}
+                aria-describedby={asked ? 'share-empty-hint' : undefined}
+                spellcheck="false"
+                autocomplete="off"
+                autocapitalize="off"
+              ></textarea>
+            {/if}
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div class="composer__foot" class:composer__foot--row={!appMode} class:composer__foot--zone={!appMode && !hasContent && step === 'input'} on:pointerdown={handleFootPress}>
+              {#if busy}
+                {#if transferLine}<span class="composer__foot-transfer swap-in"><span class="composer__drop">{progressDetail}</span><span class="font-mono tabular-nums">{transferLine}</span></span>
+                {:else}{#key progressDetail}<span class="composer__foot-line swap-in">{progressDetail}</span>{/key}{/if}
               {:else}
-                <button type="button" class="btn-secondary btn-sm shrink-0" on:click={edit}><Icon name="pencil" />{t(dict, 'tools.shareForm.edit')}</button>
+                {#if step === 'input' && !appMode}
+                  <label class="composer__add" class:composer__add--zone={!hasContent} for="share-file">
+                    <span class="composer__add-tile"><Icon name={files.length ? 'plus' : 'upload'} size={20} /></span>
+                    <span class="composer__add-words">
+                      <span>{t(dict, files.length ? 'tools.shareForm.attachMore' : 'tools.shareForm.attach')}</span>
+                      {#if !hasContent}
+                        <span class="composer__add-hint composer__add-hint--mouse">{t(dict, 'tools.shareForm.dropHint').replace('{key}', modKey === '⌘' ? '⌘V' : `${modKey}+V`)}</span>
+                        <span class="composer__add-hint composer__add-hint--touch">{t(dict, 'tools.shareForm.attachWhat')}</span>
+                      {/if}
+                    </span>
+                  </label>
+                {:else if step === 'input'}
+                  <label class="btn-secondary btn-sm composer__attach" for="share-file"><Icon name={files.length ? 'plus' : 'upload'} />{#key files.length > 0}<span class:swap-in={files.length > 0}>{t(dict, files.length ? 'tools.shareForm.attachMore' : 'app.files.choose')}</span>{/key}</label>
+                {:else}
+                  <button type="button" class="btn-secondary btn-sm shrink-0" on:click={edit}><Icon name="pencil" />{t(dict, 'tools.shareForm.edit')}</button>
+                {/if}
+                {#if hasContent && (appMode || files.length) && (sizeNote || files.length !== 1)}
+                  <span class="composer__foot-size" class:composer__foot-size--one={files.length === 1}><Odometer text={sizeShown} />{#if sizeNote}<span class="composer__drop">{sizeNote}</span>{/if}</span>
+                {:else if !appMode && hasContent && step === 'input'}
+                  <kbd class="composer__drop composer__foot-key" aria-hidden="true">{modKey}{modKey === '⌘' ? '' : ' '}Enter</kbd>
+                {:else if !hasContent}
+                  <span id="share-empty-hint" class={asked ? 'composer__foot-answer swap-in' : 'sr-only'}>{t(dict, 'tools.shareForm.errorEnterMessageOrFile')}</span>
+                {/if}
               {/if}
-              {#if hasContent && (appMode || files.length) && (sizeNote || files.length !== 1)}
-                <span class="composer__foot-size" class:composer__foot-size--one={files.length === 1}><Odometer text={sizeShown} />{#if sizeNote}<span class="composer__drop">{sizeNote}</span>{/if}</span>
-              {:else if !appMode && hasContent && step === 'input'}
-                <kbd class="composer__drop composer__foot-key" aria-hidden="true">{modKey}{modKey === '⌘' ? '' : ' '}Enter</kbd>
-              {:else if !hasContent}
-                <span id="share-empty-hint" class={asked ? 'composer__foot-answer swap-in' : 'sr-only'}>{t(dict, 'tools.shareForm.errorEnterMessageOrFile')}</span>
-              {/if}
+            </div>
+            <input id="share-file" type="file" multiple class="sr-only" disabled={step !== 'input'} aria-label={t(dict, files.length ? 'tools.shareForm.attachMore' : 'tools.shareForm.attach')} on:change={handleFileChange} />
+            {#if dragging && step === 'input'}
+              <div class="composer__drop-here"><Icon name="file" size={20} />{t(dict, 'tools.shareForm.dropHere')}</div>
             {/if}
           </div>
-          <input id="share-file" type="file" multiple class="sr-only" disabled={step !== 'input'} aria-label={t(dict, files.length ? 'tools.shareForm.attachMore' : 'tools.shareForm.attach')} on:change={handleFileChange} />
-          {#if dragging && step === 'input'}
-            <div class="composer__drop-here"><Icon name="file" size={20} />{t(dict, 'tools.shareForm.dropHere')}</div>
+          {#if files.length && step === 'input' && (needsZip || textInput.trim())}
+            <p class="hint text-pretty">{[needsZip && t(dict, 'tools.shareForm.files.zip'), textInput.trim() && t(dict, needsZip ? 'tools.shareForm.files.textKeptMany' : 'tools.shareForm.files.textKept')].filter(Boolean).join(' ')}</p>
           {/if}
         </div>
-        {#if files.length && step === 'input' && (needsZip || textInput.trim())}
-          <p class="hint text-pretty">{[needsZip && t(dict, 'tools.shareForm.files.zip'), textInput.trim() && t(dict, needsZip ? 'tools.shareForm.files.textKeptMany' : 'tools.shareForm.files.textKept')].filter(Boolean).join(' ')}</p>
-        {/if}
-      </div>
 
-      {#if step === 'confirm'}
-        <div class="status status--error" role="alert">
-          <div>
-            <p class="status__title">{t(dict, offline ? 'tools.shareForm.confirm.offlineTitle' : 'tools.shareForm.confirm.failedTitle')}</p>
-            <p>{t(dict, localFileUrl ? 'tools.shareForm.confirm.failedText' : 'tools.shareForm.confirm.failedTextLocked')}</p>
-          </div>
-        </div>
-        <div class="grid gap-2">
-          <FormActions>
-            {#if localFileUrl}{@render download('btn-secondary')}{/if}
-            {#if pendingHosts.length > 0}<button class="btn" type="button" on:click={confirmUpload}>{t(dict, 'tools.shareForm.confirm.retryUploadBtn')}</button>{/if}
-          </FormActions>
-          {#if localFileUrl}<p class="hint font-mono">{localFileName}</p>{/if}
-        </div>
-        {@render bySelf()}
-
-      {:else if step === 'fallback'}
-        <div class="status status--warn" role="alert">
-          <div>
-            <p class="status__title">{error || t(dict, 'tools.shareForm.fallback.title')}</p>
-            <p>{fallbackBody[0]}{#if sendInstance}<a href="https://{sendInstance.host}" target="_blank" rel="noopener noreferrer" class="link text-current">{sendInstance.host}</a>{#if sendInstance.country}{' '}({countryName(sendInstance.country)}){/if}{/if}{fallbackBody[1] ?? ''}</p>
-          </div>
-        </div>
-        <div class="grid gap-2">
-          <FormActions>
-            {#if localFileUrl}{@render download('btn-secondary')}{/if}
-            <button class="btn" type="button" on:click={uploadToSend}>{t(dict, 'tools.shareForm.fallback.uploadBtn')}</button>
-          </FormActions>
-          <p class="hint">{t(dict, 'tools.shareForm.fallback.availability')}</p>
-        </div>
-        {@render bySelf()}
-
-      {:else}
-        {#if hasContent && isHuge}
-          <div class="status">
+        {#if step === 'confirm'}
+          <div class="status status--error" role="alert">
             <div>
-              <p class="status__title">{t(dict, 'tools.shareForm.largeNotice.title')}</p>
-              <p>{t(dict, 'tools.shareForm.largeNotice.desc')}</p>
+              <p class="status__title">{t(dict, offline ? 'tools.shareForm.confirm.offlineTitle' : 'tools.shareForm.confirm.failedTitle')}</p>
+              <p>{t(dict, localFileUrl ? 'tools.shareForm.confirm.failedText' : 'tools.shareForm.confirm.failedTextLocked')}</p>
             </div>
           </div>
-        {/if}
+          <div class="grid gap-2">
+            <FormActions>
+              {#if localFileUrl}{@render download('btn-secondary')}{/if}
+              {#if pendingHosts.length > 0}<button class="btn" type="button" on:click={confirmUpload}>{t(dict, 'tools.shareForm.confirm.retryUploadBtn')}</button>{/if}
+            </FormActions>
+            {#if localFileUrl}<p class="hint font-mono">{localFileName}</p>{/if}
+          </div>
+          {@render bySelf()}
 
-        {#if error}
-          <p class="status status--error" role="alert">{error}</p>
-        {/if}
+        {:else if step === 'fallback'}
+          <div class="status status--warn" role="alert">
+            <div>
+              <p class="status__title">{error || t(dict, 'tools.shareForm.fallback.title')}</p>
+              <p>{fallbackBody[0]}{#if sendInstance}<a href="https://{sendInstance.host}" target="_blank" rel="noopener noreferrer" class="link text-current">{sendInstance.host}</a>{#if sendInstance.country}{' '}({countryName(sendInstance.country)}){/if}{/if}{fallbackBody[1] ?? ''}</p>
+            </div>
+          </div>
+          <div class="grid gap-2">
+            <FormActions>
+              {#if localFileUrl}{@render download('btn-secondary')}{/if}
+              <button class="btn" type="button" on:click={uploadToSend}>{t(dict, 'tools.shareForm.fallback.uploadBtn')}</button>
+            </FormActions>
+            <p class="hint">{t(dict, 'tools.shareForm.fallback.availability')}</p>
+          </div>
+          {@render bySelf()}
 
-        <FormActions>
-          {#if failure === 'lock'}
-            <button type="button" class="btn-secondary" on:click={sendWithoutLock}>{t(dict, 'tools.shareForm.encrypt.withoutLock')}</button>
+        {:else}
+          {#if hasContent && isHuge}
+            <div class="status">
+              <div>
+                <p class="status__title">{t(dict, 'tools.shareForm.largeNotice.title')}</p>
+                <p>{t(dict, 'tools.shareForm.largeNotice.desc')}</p>
+              </div>
+            </div>
           {/if}
-          <Button
-            type="submit"
-            {busy}
-            progress={busy && telling ? transferBar ?? 0 : undefined}
-            disabled={appMode && !hasContent}
-            data-waiting={!hasContent || undefined}
-            aria-describedby={hasContent ? undefined : 'share-empty-hint'}
-            aria-keyshortcuts="Control+Enter Meta+Enter"
-          >
-            {#if busy && telling}
-              {#if transferBar === null}<span class="spinner" aria-hidden="true"></span>{/if}<span>{progressTitle}{percent && ` ${percent}`}</span>
-            {:else}
-              <span>{#each actionLabel.split(' ') as word, i (i)}{#if i}{' '}{/if}{#key word}<span class="inline-block" in:rise|global>{word}</span>{/key}{/each}</span>
+
+          {#if error}
+            <p class="status status--error" role="alert">{error}</p>
+          {/if}
+
+          <FormActions>
+            {#if failure === 'lock'}
+              <button type="button" class="btn-secondary" on:click={sendWithoutLock}>{t(dict, 'tools.shareForm.encrypt.withoutLock')}</button>
             {/if}
-          </Button>
-        </FormActions>
-        <span class="sr-only" role="status">{busy ? progressTitle + spokenPercent : ''}</span>
+            <Button
+              type="submit"
+              {busy}
+              progress={busy && telling ? transferBar ?? 0 : undefined}
+              disabled={appMode && !hasContent}
+              data-waiting={!hasContent || undefined}
+              aria-describedby={hasContent ? undefined : 'share-empty-hint'}
+              aria-keyshortcuts="Control+Enter Meta+Enter"
+            >
+              {#if busy && telling}
+                {#if transferBar === null}<span class="spinner" aria-hidden="true"></span>{/if}<span>{progressTitle}{percent && ` ${percent}`}</span>
+              {:else}
+                <span>{#each actionLabel.split(' ') as word, i (i)}{#if i}{' '}{/if}{#key word}<span class="inline-block" in:rise|global>{word}</span>{/key}{/each}</span>
+              {/if}
+            </Button>
+          </FormActions>
+          <span class="sr-only" role="status">{busy ? progressTitle + spokenPercent : ''}</span>
+        {/if}
+      </div>
+      {#if step !== 'confirm' && step !== 'fallback'}
         <div class="grid grid-cols-1" inert={busy}>{@render settings()}</div>
       {/if}
     </form>

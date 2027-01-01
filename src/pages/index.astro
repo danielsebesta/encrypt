@@ -13,7 +13,7 @@ const dict = getTranslations(locale);
 const origin = siteOrigin().replace(/\/$/, '');
 const tryDict = pickDict(
   dict,
-  ['tools.shareForm', 'shareLink', 'common', 'rooms', 'chat.alias', 'chat.start', 'whiteboard.start', 'keys.error', 'keys.contact', 'keys.fingerprint'],
+  ['tools.shareForm', 'shareLink', 'common', 'rooms', 'chat.alias', 'chat.start', 'whiteboard.start', 'home.features.chat', 'home.features.board', 'keys.error', 'keys.contact', 'keys.fingerprint'],
   [
     'keys.me.passwordLabel',
     'landing.try.label',
@@ -103,7 +103,7 @@ const jsonLdExtra = [
       <ToolTiles client:visible tools={toolLinks} locale={locale} />
     </section>
 
-    <section class="home-app" aria-labelledby="home-app-title">
+    <section class="home-app panel" aria-labelledby="home-app-title">
       <div class="home-app__copy">
         <h2 id="home-app-title" class="home-title">{t(dict, 'pwa.promo.title')}</h2>
         <p class="home-app__lead">{t(dict, 'pwa.promo.lead')}</p>
